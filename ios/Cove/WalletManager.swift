@@ -184,7 +184,7 @@ enum WalletManagerPreview {
         refreshState: .idle
     )
     var receiveAddressIsLoading = false
-    var receiveAddressError: TaggedString?
+    var receiveAddressError: TaggedItem<Void>?
 
     /// scroll position for transaction list (persists across navigation)
     var scrolledTransactionId: String?

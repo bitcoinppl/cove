@@ -67,7 +67,7 @@ private struct CloudBackupSyncHealthLabel: View {
                 .foregroundStyle(Color.statusSuccess)
         case .uploading:
             CloudBackupSyncProgressLabel(title: "Syncing to iCloud...")
-        case let .failed(message):
+        case .failed:
             ProbedLabel("Sync error: \(message)", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(Color.statusError)

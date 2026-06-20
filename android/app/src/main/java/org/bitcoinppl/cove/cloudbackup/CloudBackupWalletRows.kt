@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove.localizedDisplayText
 import org.bitcoinppl.cove.ui.theme.caption
 import org.bitcoinppl.cove_core.CloudBackupOwnRecord
@@ -206,7 +207,7 @@ internal fun CloudBackupHeaderSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (syncHealth is CloudSyncHealth.Uploading) {
+                    if (syncHealth == CloudSyncHealth.UPLOADING) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             color = colors.cloudBlue,
@@ -230,16 +231,19 @@ internal fun CloudBackupHeaderSection(
 
 @Composable
 internal fun cloudBackupHeaderTitle(syncHealth: CloudSyncHealth): String =
+    cloudBackupHeaderTitleText(syncHealth).asString()
+
+internal fun cloudBackupHeaderTitleText(syncHealth: CloudSyncHealth): UiText =
     when (syncHealth) {
-        is CloudSyncHealth.AllUploaded -> stringResource(R.string.cloud_backup_header_active)
-        is CloudSyncHealth.Uploading -> stringResource(R.string.cloud_backup_header_syncing)
-        is CloudSyncHealth.Unknown -> stringResource(R.string.cloud_backup_header_checking)
-        is CloudSyncHealth.NoFiles,
-        is CloudSyncHealth.AuthorizationRequired,
+        CloudSyncHealth.ALL_UPLOADED -> UiText.resource(R.string.cloud_backup_header_active)
+        CloudSyncHealth.UPLOADING -> UiText.resource(R.string.cloud_backup_header_syncing)
+        CloudSyncHealth.UNKNOWN -> UiText.resource(R.string.cloud_backup_header_checking)
+        CloudSyncHealth.NO_FILES,
+        CloudSyncHealth.AUTHORIZATION_REQUIRED,
         is CloudSyncHealth.AccountUnavailable,
-        is CloudSyncHealth.Unavailable,
-        is CloudSyncHealth.Failed,
-        -> stringResource(R.string.cloud_backup_header_attention)
+        CloudSyncHealth.UNAVAILABLE,
+        CloudSyncHealth.FAILED,
+        -> UiText.resource(R.string.cloud_backup_header_attention)
     }
 
 @Composable

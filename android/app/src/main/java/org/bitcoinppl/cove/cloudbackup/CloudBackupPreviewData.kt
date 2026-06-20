@@ -160,7 +160,7 @@ private fun cloudBackupPreviewScreen(): CloudBackupScreen {
                                 CloudBackupWalletsSection(
                                     upToDate = upToDate.map { CloudBackupOwnRow(it, CloudBackupOwnRecord.CURRENT) },
                                     needsSync = emptyList(),
-                                    sync = CloudBackupSyncState.Syncing,
+                                    sync = CloudBackupSyncState.SYNCING,
                                     controls = emptyList(),
                                 ),
                             ),
@@ -202,7 +202,7 @@ private fun cloudBackupPreviewScreen(): CloudBackupScreen {
                         ),
                     menu = listOf(CloudBackupMenuControl.SWITCH_DRIVE_ACCOUNT),
                     lastSync = 1_779_915_780UL,
-                    syncHealth = CloudSyncHealth.Uploading,
+                    syncHealth = CloudSyncHealth.UPLOADING,
                     disable = CloudBackupDisableScreen.Idle,
                     passkeyHint = null,
                 ),

@@ -94,13 +94,13 @@ import SwiftUI
                     "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
                 )
                 app.alertState = TaggedItem(
-                    .invalidFormat(message: String(localized: "This data is not in a format Cove can import."))
+                    .invalidFormat
                 )
 
             default:
                 Log.error("Unable to handle scanned code, error: \(error)")
                 app.alertState = TaggedItem(
-                    .invalidFileFormat(message: String(localized: "This file is not in a format Cove can import."))
+                    .invalidFileFormat
                 )
             }
         }
@@ -142,7 +142,7 @@ import SwiftUI
             case let FileHandlerError.NotRecognizedFormat(multiFormatError):
                 Log.error("Unrecognized format multi format error: \(multiFormatError)")
                 app.alertState = TaggedItem(
-                    .invalidFileFormat(message: String(localized: "This file is not in a format Cove can import."))
+                    .invalidFileFormat
                 )
 
             case let FileHandlerError.OpenFile(error):
@@ -196,6 +196,29 @@ import SwiftUI
     }
 
     @MainActor
+    private func importLabels(_ labels: Bip329Labels) {
+        guard let manager = app.walletManager,
+              let selectedWallet = Database().globalConfig().selectedWallet(),
+              selectedWallet == manager.id
+        else {
+            return setInvalidLabels()
+        }
+
+        do {
+            try manager.importLabels(labels: labels)
+            app.alertState = .init(.importedLabelsSuccessfully)
+        } catch {
+            Log.error("Failed to import labels: \(error)")
+            app.alertState = TaggedItem(
+                .general(
+                    title: String(localized: "Invalid File Format"),
+                    message: String(localized: "Failed to import labels")
+                )
+            )
+        }
+    }
+
+    @MainActor
     private func importHotWallet(_ words: [String]) {
         do {
             let manager = ImportWalletManager()
@@ -212,13 +235,13 @@ import SwiftUI
             default:
                 Log.error("Unable to import wallet: \(error)")
                 app.alertState = TaggedItem(
-                    .errorImportingHotWallet(message: String(localized: "Unable to import this wallet. Please check the file or words and try again."))
+                    .errorImportingHotWallet
                 )
             }
         } catch {
             Log.error("Unknown error \(error)")
             app.alertState = TaggedItem(
-                .errorImportingHotWallet(message: String(localized: "Unable to import this wallet. Please check the file or words and try again."))
+                .errorImportingHotWallet
             )
         }
     }
@@ -260,7 +283,7 @@ import SwiftUI
             }
         } catch {
             app.alertState = TaggedItem(
-                .errorImportingHardwareWallet(message: String(localized: "Unable to import this hardware wallet. Please try again."))
+                .errorImportingHardwareWallet
             )
         }
     }
@@ -354,7 +377,8 @@ import SwiftUI
     @MainActor
     private func setInvalidLabels() {
         app.alertState = TaggedItem(
-            .invalidFileFormat(
+            .general(
+                title: String(localized: "Invalid File Format"),
                 message: String(localized: "Currently BIP329 labels must be imported through the wallet actions")
             )
         )

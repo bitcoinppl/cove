@@ -334,13 +334,14 @@ class AndroidCloudStorageAccess internal constructor(
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             val mapped = mapDriveListError(error)
+            logDriveWarning("google drive sync health failed", mapped)
             when (mapped) {
                 is CloudStorageException.AuthorizationRequired ->
                     CloudSyncHealth.AuthorizationRequired(GOOGLE_DRIVE_AUTHORIZATION_REQUIRED_MESSAGE)
                 is CloudStorageException.AccountUnavailable ->
                     CloudSyncHealth.AccountUnavailable(GOOGLE_DRIVE_ACCOUNT_UNAVAILABLE_MESSAGE)
                 is CloudStorageException.Offline -> CloudSyncHealth.Failed(GOOGLE_DRIVE_OFFLINE_MESSAGE)
-                is CloudStorageException.NotAvailable -> CloudSyncHealth.Unavailable
+                is CloudStorageException.NotAvailable -> CloudSyncHealth.UNAVAILABLE
                 else -> CloudSyncHealth.Failed(GOOGLE_DRIVE_SYNC_FAILED_MESSAGE)
             }
         }

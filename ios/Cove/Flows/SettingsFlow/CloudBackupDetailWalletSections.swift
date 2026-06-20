@@ -265,8 +265,8 @@ private struct GroupKey: Hashable, Comparable {
         }
 
         return switch walletMode {
-        case .decoy: "\(network.displayName()) · Decoy"
-        default: network.displayName()
+        case .decoy: "\(network.displayName) · Decoy"
+        default: network.displayName
         }
     }
 
@@ -281,7 +281,7 @@ private struct GroupKey: Hashable, Comparable {
         let lhsNetwork = lhs.network!
         let rhsNetwork = rhs.network!
         if lhsNetwork != rhsNetwork {
-            return lhsNetwork.displayName() < rhsNetwork.displayName()
+            return lhsNetwork.displayName < rhsNetwork.displayName
         }
         return lhs.walletMode == .main && rhs.walletMode != .main
     }

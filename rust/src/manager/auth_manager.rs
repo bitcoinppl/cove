@@ -96,6 +96,14 @@ pub enum SecuritySheetState {
     RemoveAllTrickPins,
 }
 
+/// Why updating a PIN could not proceed
+#[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
+pub enum PinUpdateFailure {
+    UpdateFailed,
+    SameAsWipeDataPin,
+    SameAsDecoyPin,
+}
+
 /// What alert to show for validation messages
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum SecurityAlertState {
@@ -124,7 +132,7 @@ pub enum SecurityAlertState {
     /// Disabling biometric, then show confirm for decoy PIN
     NoteFaceIdDisablingForDecoyPin,
     ExtraSetPinError {
-        message: String,
+        failure: PinUpdateFailure,
     },
 }
 

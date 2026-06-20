@@ -148,13 +148,14 @@ impl Actor for WalletActor {
 
             Error::SigningError(_) | Error::BroadcastError(_) | Error::PayjoinSessionError(_) => {
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::SignAndBroadcast,
                 ));
             }
 
             Error::GetConfirmDetailsError(_) => {
+                warn!("Unable to get confirm details: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::ConfirmDetails(error.to_string()),
+                    SendFlowErrorAlert::ConfirmDetails,
                 ));
             }
 
@@ -2080,7 +2081,7 @@ mod tests {
     }
 
     fn node_connection_failed(message: &WalletManagerReconcileMessage) -> bool {
-        matches!(message, WalletManagerReconcileMessage::NodeConnectionFailed(_))
+        matches!(message, WalletManagerReconcileMessage::NodeConnectionFailed)
     }
 
     async fn wait_for_wallet_scan_started(receiver: &flume::Receiver<SingleOrMany>) {

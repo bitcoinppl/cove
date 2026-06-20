@@ -229,14 +229,14 @@ private struct MainSettingsCloudBackupStatusPresentation {
             .init(
                 symbol: "exclamationmark.icloud",
                 title: "iCloud Access Needed",
-                message: message,
+                message: "Open to reconnect iCloud Drive access",
                 color: Color.statusWarning
             )
-        case let .error(message):
+        case .error:
             .init(
                 symbol: "exclamationmark.icloud",
                 title: "Cloud Backup Error",
-                message: message,
+                message: "Open to review Cloud Backup",
                 color: Color.statusError
             )
         }

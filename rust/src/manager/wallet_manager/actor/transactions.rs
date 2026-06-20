@@ -865,9 +865,7 @@ impl WalletActor {
                 if let Err(error) = persister.set_pending_fallback() {
                     error!("failed to persist fallback intent before broadcast, aborting: {error}");
                     self.send(WalletManagerReconcileMessage::SendFlowError(
-                        SendFlowErrorAlert::SignAndBroadcast(
-                            "failed to persist recovery state; please restart the app".to_string(),
-                        ),
+                        SendFlowErrorAlert::RecoveryStateNotSaved,
                     ));
                     self.payjoin_actor = None;
                     return;
@@ -877,9 +875,7 @@ impl WalletActor {
             Err(error) => {
                 error!("failed to check for payjoin session before fallback, aborting: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(
-                        "failed to persist recovery state; please restart the app".to_string(),
-                    ),
+                    SendFlowErrorAlert::RecoveryStateNotSaved,
                 ));
                 self.payjoin_actor = None;
                 return;
@@ -927,9 +923,7 @@ impl WalletActor {
         if let Err(error) = persister.set_pending_proposal(&proposal_tx) {
             error!("failed to persist proposal broadcast intent, aborting: {error}");
             self.send(WalletManagerReconcileMessage::SendFlowError(
-                SendFlowErrorAlert::SignAndBroadcast(
-                    "failed to persist recovery state; please restart the app".to_string(),
-                ),
+                SendFlowErrorAlert::RecoveryStateNotSaved,
             ));
             self.payjoin_actor = None;
             return;
@@ -993,9 +987,7 @@ impl WalletActor {
             // initiate_payment will reject new sends until the record is gone
             // on restart resume_payjoin_session re-dispatches the stored terminal tx
             // because it is already in the wallet, broadcast is skipped and cleanup is retried
-            self.send(Msg::SendFlowError(SendFlowErrorAlert::SignAndBroadcast(
-                "transaction was broadcast; restart the app to unlock sending".to_string(),
-            )));
+            self.send(Msg::SendFlowError(SendFlowErrorAlert::BroadcastNeedsRestart));
         }
 
         Produces::ok(Ok(()))
@@ -1011,14 +1003,14 @@ impl WalletActor {
             Err(BroadcastTransactionError::BroadcastFailed(error)) => {
                 error!("payjoin broadcast failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::SignAndBroadcast,
                 ));
             }
 
             Err(BroadcastTransactionError::PostBroadcastFailed(error)) => {
                 error!("payjoin broadcast bookkeeping failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::SignAndBroadcast,
                 ));
             }
         }

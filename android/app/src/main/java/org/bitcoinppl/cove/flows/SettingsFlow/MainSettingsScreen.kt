@@ -98,32 +98,32 @@ private const val WALLET_SETTINGS_VISIBLE_LIMIT = 5
 @Composable
 private fun cloudBackupSettingsSubtitle(manager: CloudBackupManager): String =
     when (val status = manager.screen.settingsRow) {
-        is CloudBackupSettingsRowStatus.Disabled -> stringResource(R.string.cloud_backup_status_off)
+        CloudBackupSettingsRowStatus.DISABLED -> stringResource(R.string.cloud_backup_status_off)
         is CloudBackupSettingsRowStatus.Disabling -> stringResource(R.string.cloud_backup_status_turning_off)
         is CloudBackupSettingsRowStatus.TurnOffIncomplete ->
             stringResource(R.string.cloud_backup_status_turn_off_incomplete)
         is CloudBackupSettingsRowStatus.TurnedOnAgain -> stringResource(R.string.cloud_backup_status_turned_on_again)
-        is CloudBackupSettingsRowStatus.SettingUp -> stringResource(R.string.cloud_backup_status_setting_up)
-        is CloudBackupSettingsRowStatus.Restoring -> stringResource(R.string.cloud_backup_status_restoring)
-        is CloudBackupSettingsRowStatus.Active -> stringResource(R.string.cloud_backup_status_active)
-        is CloudBackupSettingsRowStatus.PasskeyMissing -> stringResource(R.string.cloud_backup_status_passkey_missing)
-        is CloudBackupSettingsRowStatus.PasskeyProviderUnsupported ->
+        CloudBackupSettingsRowStatus.SETTING_UP -> stringResource(R.string.cloud_backup_status_setting_up)
+        CloudBackupSettingsRowStatus.RESTORING -> stringResource(R.string.cloud_backup_status_restoring)
+        CloudBackupSettingsRowStatus.ACTIVE -> stringResource(R.string.cloud_backup_status_active)
+        CloudBackupSettingsRowStatus.PASSKEY_MISSING -> stringResource(R.string.cloud_backup_status_passkey_missing)
+        CloudBackupSettingsRowStatus.PASSKEY_PROVIDER_UNSUPPORTED ->
             stringResource(R.string.cloud_backup_status_passkey_provider_unsupported)
-        is CloudBackupSettingsRowStatus.Unverified -> stringResource(R.string.cloud_backup_status_unverified)
-        is CloudBackupSettingsRowStatus.Confirming -> stringResource(R.string.cloud_backup_status_confirming)
-        is CloudBackupSettingsRowStatus.VerificationRecommended ->
+        CloudBackupSettingsRowStatus.UNVERIFIED -> stringResource(R.string.cloud_backup_status_unverified)
+        CloudBackupSettingsRowStatus.CONFIRMING -> stringResource(R.string.cloud_backup_status_confirming)
+        CloudBackupSettingsRowStatus.VERIFICATION_RECOMMENDED ->
             stringResource(R.string.cloud_backup_status_verification_recommended)
-        is CloudBackupSettingsRowStatus.CheckingSync -> stringResource(R.string.cloud_backup_status_checking_sync)
-        is CloudBackupSettingsRowStatus.Syncing -> stringResource(R.string.cloud_backup_status_syncing)
-        is CloudBackupSettingsRowStatus.NoFiles -> stringResource(R.string.cloud_backup_status_no_files)
-        is CloudBackupSettingsRowStatus.DriveUnavailable -> stringResource(R.string.cloud_backup_status_drive_unavailable)
+        CloudBackupSettingsRowStatus.CHECKING_SYNC -> stringResource(R.string.cloud_backup_status_checking_sync)
+        CloudBackupSettingsRowStatus.SYNCING -> stringResource(R.string.cloud_backup_status_syncing)
+        CloudBackupSettingsRowStatus.NO_FILES -> stringResource(R.string.cloud_backup_status_no_files)
+        CloudBackupSettingsRowStatus.DRIVE_UNAVAILABLE -> stringResource(R.string.cloud_backup_status_drive_unavailable)
         is CloudBackupSettingsRowStatus.RecoveryRequired ->
             stringResource(R.string.cloud_backup_status_recovery_required)
-        is CloudBackupSettingsRowStatus.AuthorizationRequired ->
-            stringResource(R.string.cloud_backup_status_drive_authorization_required, status.v1)
+        CloudBackupSettingsRowStatus.AUTHORIZATION_REQUIRED ->
+            stringResource(R.string.cloud_backup_status_drive_authorization_required)
         is CloudBackupSettingsRowStatus.AccountUnavailable ->
             stringResource(R.string.cloud_backup_status_drive_account_unavailable)
-        is CloudBackupSettingsRowStatus.Error -> stringResource(R.string.cloud_backup_status_error, status.v1)
+        CloudBackupSettingsRowStatus.ERROR -> stringResource(R.string.cloud_backup_status_error)
     }
 
 @OptIn(ExperimentalMaterial3Api::class)

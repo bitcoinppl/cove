@@ -189,7 +189,7 @@ class WalletManager :
         ),
     )
     var receiveAddressIsLoading by mutableStateOf(false)
-    var receiveAddressError by mutableStateOf<TaggedItem<String>?>(null)
+    var receiveAddressError by mutableStateOf<TaggedItem<Unit>?>(null)
 
     // scroll position for transaction list (persists across navigation)
     var scrolledTransactionId: String? by mutableStateOf(null)
@@ -914,7 +914,7 @@ class WalletManager :
             }
 
             is WalletManagerReconcileMessage.NodeConnectionFailed -> {
-                logError(message.v1)
+                logError("Node connection failed")
                 errorAlert = TaggedItem(WalletErrorAlert.NodeConnectionFailed(message.v1))
             }
 
@@ -947,7 +947,7 @@ class WalletManager :
             }
 
             is WalletManagerReconcileMessage.ReceiveAddressError -> {
-                receiveAddressError = TaggedItem(message.v1)
+                receiveAddressError = TaggedItem(Unit)
             }
 
             is WalletManagerReconcileMessage.ReceiveAddressClosed -> {

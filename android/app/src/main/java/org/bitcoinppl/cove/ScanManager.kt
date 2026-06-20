@@ -1,6 +1,7 @@
 package org.bitcoinppl.cove
 
 import android.content.Intent
+import android.content.Context
 import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,10 @@ class ScanManager private constructor() {
         return true
     }
 
-    fun handleMultiFormat(multiFormat: MultiFormat) {
+    fun handleMultiFormat(
+        context: Context,
+        multiFormat: MultiFormat,
+    ) {
         try {
             routeMultiFormat(multiFormat)
         } catch (e: Exception) {
@@ -100,14 +104,18 @@ class ScanManager private constructor() {
     internal fun handleKeyTeleportText(input: String): KeyTeleportIngestOutcome =
         keyTeleport.handleText(input)
 
-    private fun importLabels(labels: Bip329Labels) {
+    private fun importLabels(
+        context: Context,
+        labels: Bip329Labels,
+    ) {
         val manager = app.walletManager
         val selectedWallet = Database().globalConfig().selectedWallet()
         if (manager == null || selectedWallet != manager.id) {
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(
-                        "Currently BIP329 labels must be imported through the wallet actions",
+                    AppAlertState.General(
+                        context.getString(R.string.app_alert_invalid_file_format_title),
+                        context.getString(R.string.common_remaining_labels_import_wallet_actions),
                     ),
                 )
             return

@@ -135,12 +135,11 @@ fun NewWalletSelectScreen(
                 app.alertState = TaggedItem(AppAlertState.ImportedSuccessfully)
             }
         } catch (e: WalletException.MultiFormat) {
+            android.util.Log.w("NewWalletSelectScreen", "Invalid hardware wallet export: ${e.v1}")
             app.popRoute()
             app.alertState =
                 TaggedItem(
-                    AppAlertState.ErrorImportingHardwareWallet(
-                        message = e.v1.toString(),
-                    ),
+                    AppAlertState.ErrorImportingHardwareWallet,
                 )
         } catch (e: WalletException.WalletAlreadyExists) {
             app.popRoute()

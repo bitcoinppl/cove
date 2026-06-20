@@ -82,7 +82,7 @@ pub enum WalletManagerReconcileMessage {
     TransactionUpdated(Transaction),
     TransactionDetailsUpdated(Arc<TransactionDetailsPresentation>),
 
-    NodeConnectionFailed(String),
+    NodeConnectionFailed,
     WalletMetadataChanged(Box<WalletMetadata>),
     WalletBalanceChanged(Arc<Balance>),
 
@@ -97,7 +97,7 @@ pub enum WalletManagerReconcileMessage {
     ReceiveAddressUpdated(ReceiveAddressState),
     ReceiveAddressPresentationUpdated(ReceiveAddressPresentation),
     ReceiveAddressLoadingChanged(bool),
-    ReceiveAddressError(String),
+    ReceiveAddressError,
     ReceiveAddressClosed(u64),
 
     PayjoinTxBroadcast,
@@ -153,14 +153,16 @@ pub enum WalletScanStatus {
 /// Alert shapes the platforms present for wallet-level failures; Rust defines the type and iOS raises it
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum WalletErrorAlert {
-    NodeConnectionFailed(String),
+    NodeConnectionFailed,
     NoBalance,
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum SendFlowErrorAlert {
-    SignAndBroadcast(String),
-    ConfirmDetails(String),
+    SignAndBroadcast,
+    RecoveryStateNotSaved,
+    BroadcastNeedsRestart,
+    ConfirmDetails,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -401,8 +403,8 @@ pub enum WalletManagerError {
     #[error("Unable to get output labels: {0}")]
     OutputLabelsError(String),
 
-    #[error("Wallet database corrupted for {id}: {error}")]
-    DatabaseCorruption { id: WalletId, error: String },
+    #[error("Wallet database corrupted for {id}")]
+    DatabaseCorruption { id: WalletId },
 
     #[error("unable to load pending unsigned transactions: {0}")]
     PendingUnsignedTransactionsLoadError(String),

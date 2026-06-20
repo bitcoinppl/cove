@@ -29,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.cloudbackup.CloudBackupManager
 import org.bitcoinppl.cove.cloudbackup.CloudBackupPendingEnableRecoveryContent
 import org.bitcoinppl.cove_core.OnboardingBranch
@@ -56,7 +58,7 @@ internal fun OnboardingCreatingWalletView(
             Spacer(modifier = Modifier.size(40.dp))
 
             Text(
-                text = "Creating your wallet",
+                text = stringResource(R.string.onboarding_creating_wallet_title),
                 color = Color.White,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
@@ -66,7 +68,7 @@ internal fun OnboardingCreatingWalletView(
             Spacer(modifier = Modifier.size(12.dp))
 
             Text(
-                text = "Generating keys and preparing your backup flow",
+                text = stringResource(R.string.onboarding_creating_wallet_subtitle),
                 color = OnboardingTextSecondary,
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,

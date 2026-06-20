@@ -29,10 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.cloudbackup.CloudBackupEnableBusyOverlay
 import org.bitcoinppl.cove.cloudbackup.CloudBackupEnableOnboardingContext
 import org.bitcoinppl.cove.cloudbackup.CloudBackupEnableOnboardingView
@@ -45,6 +47,7 @@ import org.bitcoinppl.cove.cloudbackup.isAvailable
 import org.bitcoinppl.cove.cloudbackup.lookup
 import org.bitcoinppl.cove.cloudbackup.section
 import org.bitcoinppl.cove.cloudbackup.verification
+import org.bitcoinppl.cove.localizedMessage
 import org.bitcoinppl.cove.ui.theme.CoveColor
 import org.bitcoinppl.cove.views.FlexibleSpacer
 import org.bitcoinppl.cove_core.CloudBackupActionAvailability
@@ -201,8 +204,8 @@ private fun OnboardingSoftwareImportCloudBackupStepView(
     } else {
         OnboardingPromptScreen(
             icon = Icons.Default.CloudDownload,
-            title = "Protect this wallet with Cloud Backup?",
-            subtitle = "Cloud Backup makes it easier to recover this wallet if you lose this device.",
+            title = stringResource(R.string.onboarding_cloud_backup_software_title),
+            subtitle = stringResource(R.string.onboarding_cloud_backup_software_subtitle),
         ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -216,12 +219,12 @@ private fun OnboardingSoftwareImportCloudBackupStepView(
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
                     Text(
-                        text = "Your wallet backup is end-to-end encrypted before it leaves your device, stored in Google Drive, and locked with a passkey only you control.",
+                        text = stringResource(R.string.onboarding_cloud_backup_software_body),
                         color = OnboardingTextSecondary,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     )
                     Text(
-                        text = "You can skip this now and enable it later from Settings.",
+                        text = stringResource(R.string.onboarding_cloud_backup_skip_later),
                         color = CoveColor.coveLightGray.copy(alpha = 0.64f),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     )
@@ -230,13 +233,13 @@ private fun OnboardingSoftwareImportCloudBackupStepView(
 
             Spacer(modifier = Modifier.size(14.dp))
             OnboardingPrimaryButton(
-                text = "Enable Cloud Backup",
+                text = stringResource(R.string.onboarding_enable_cloud_backup),
                 onClick = { showingDetails = true },
                 modifier = Modifier.testTag("onboarding.cloudBackup.enable"),
             )
             Spacer(modifier = Modifier.size(14.dp))
             OnboardingSecondaryButton(
-                text = "Not Now",
+                text = stringResource(R.string.onboarding_not_now),
                 onClick = onSkip,
                 modifier = Modifier.testTag("onboarding.cloudBackup.skip"),
             )
@@ -260,8 +263,8 @@ private fun OnboardingHardwareImportCloudBackupStepView(
     } else {
         OnboardingPromptScreen(
             icon = Icons.Default.CloudDownload,
-            title = "Protect this hardware wallet with Cloud Backup?",
-            subtitle = "Cloud Backup makes it easier to restore this wallet's configuration and labels if you lose this device.",
+            title = stringResource(R.string.onboarding_cloud_backup_hardware_title),
+            subtitle = stringResource(R.string.onboarding_cloud_backup_hardware_subtitle),
         ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -275,23 +278,23 @@ private fun OnboardingHardwareImportCloudBackupStepView(
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
                     Text(
-                        text = "This backs up the imported hardware wallet configuration and labels stored in Cove so you can restore this wallet view later.",
+                        text = stringResource(R.string.onboarding_cloud_backup_hardware_body),
                         color = OnboardingTextSecondary,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     )
                     Text(
-                        text = "Enabling this also turns on Cloud Backup for Cove more broadly, so compatible wallets you create later, as well as wallet labels, will be backed up.",
+                        text = stringResource(R.string.onboarding_cloud_backup_hardware_broader_body),
                         color = OnboardingTextSecondary,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     )
                     Text(
-                        text = "This does not back up your hardware wallet seed or private keys.",
+                        text = stringResource(R.string.onboarding_cloud_backup_hardware_seed_notice),
                         color = Color.White.copy(alpha = 0.86f),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "You can skip this now and enable it later from Settings.",
+                        text = stringResource(R.string.onboarding_cloud_backup_skip_later),
                         color = CoveColor.coveLightGray.copy(alpha = 0.64f),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     )
@@ -300,13 +303,13 @@ private fun OnboardingHardwareImportCloudBackupStepView(
 
             Spacer(modifier = Modifier.size(14.dp))
             OnboardingPrimaryButton(
-                text = "Enable Cloud Backup",
+                text = stringResource(R.string.onboarding_enable_cloud_backup),
                 onClick = { showingDetails = true },
                 modifier = Modifier.testTag("onboarding.cloudBackup.enable"),
             )
             Spacer(modifier = Modifier.size(14.dp))
             OnboardingSecondaryButton(
-                text = "Not Now",
+                text = stringResource(R.string.onboarding_not_now),
                 onClick = onSkip,
                 modifier = Modifier.testTag("onboarding.cloudBackup.skip"),
             )
@@ -329,7 +332,7 @@ private fun OnboardingCloudBackupDetailsStepView(
     val onboardingMessage =
         when {
             passkey is CloudBackupPasskeyState.UnsupportedProvider ->
-                "This passkey provider did not confirm support for Cloud Backup. Try another supported provider such as 1Password or Bitwarden."
+                stringResource(R.string.onboarding_unsupported_passkey_provider)
             screen.body is CloudBackupScreenBody.LoadFailed -> "Cove couldn't load Cloud Backup."
             verificationState is CloudBackupVerificationState.Failed -> verificationState.v1.message()
             else -> null
@@ -403,7 +406,7 @@ private fun OnboardingCloudBackupDetailsStepView(
             primaryButtonTitle = primaryButtonTitle,
             // onboarding's own identifier, which its flow tests share with the screens before this one
             primaryTestTag = "onboarding.cloudBackup.enable",
-            cancelButtonTitle = "Back",
+            cancelButtonTitle = stringResource(R.string.scoped_common_back),
             cancelButtonLeading = true,
             cancelEnabled = !showsBusyOverlay && !isPromptingForEnableChoice,
             // the Enable step's outcome shows here whichever of its controls it answers, and Try
@@ -475,7 +478,7 @@ internal fun OnboardingCloudBackupSuccessView(
             FlexibleSpacer()
 
             OnboardingPrimaryButton(
-                text = "Continue",
+                text = stringResource(R.string.scoped_common_continue),
                 onClick = onContinue,
                 modifier = Modifier.testTag("onboarding.cloudBackup.success.continue"),
             )

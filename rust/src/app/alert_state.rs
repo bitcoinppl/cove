@@ -37,9 +37,7 @@ pub enum AppAlertState {
 
     // errors
     InvalidWordGroup,
-    ErrorImportingHotWallet {
-        message: String,
-    },
+    ErrorImportingHotWallet,
     AddressWrongNetwork {
         address: Arc<Address>,
         network: Network,
@@ -52,35 +50,17 @@ pub enum AppAlertState {
         owner: Option<FoundAddressOwner>,
     },
     UnableToSelectWallet,
-    ErrorImportingHardwareWallet {
-        message: String,
-    },
-    InvalidFileFormat {
-        message: String,
-    },
-    NoWalletSelected {
-        address: Arc<Address>,
-    },
-    InvalidFormat {
-        message: String,
-    },
-    NoUnsignedTransactionFound {
-        tx_id: Arc<TxId>,
-    },
-    UnableToGetAddress {
-        error: String,
-    },
+    ErrorImportingHardwareWallet,
+    InvalidFileFormat,
+    NoWalletSelected { address: Arc<Address> },
+    InvalidFormat,
+    NoUnsignedTransactionFound { tx_id: Arc<TxId> },
+    UnableToGetAddress,
     NoCameraPermission,
-    FailedToScanQr {
-        error: String,
-    },
+    FailedToScanQr,
     CantSendOnWatchOnlyWallet,
-    TapSignerSetupFailed {
-        message: String,
-    },
-    TapSignerDeriveFailed {
-        message: String,
-    },
+    TapSignerSetupFailed,
+    TapSignerDeriveFailed,
     TapSignerInvalidAuth,
     TapSignerNoBackup {
         tap_signer: Arc<TapSigner>,
@@ -91,10 +71,7 @@ pub enum AppAlertState {
     },
 
     // database corruption
-    WalletDatabaseCorrupted {
-        wallet_id: WalletId,
-        error: String,
-    },
+    WalletDatabaseCorrupted { wallet_id: WalletId },
 
     // generic message or error
     General {
@@ -196,9 +173,9 @@ impl AppAlertState {
 
     pub fn display_type(&self) -> AlertDisplayType {
         match self {
-            Self::ImportedLabelsSuccessfully
-            | Self::UnableToGetAddress { .. }
-            | Self::FailedToScanQr { .. } => AlertDisplayType::Toast,
+            Self::ImportedLabelsSuccessfully | Self::UnableToGetAddress | Self::FailedToScanQr => {
+                AlertDisplayType::Toast
+            }
             _ => AlertDisplayType::FullAlert,
         }
     }

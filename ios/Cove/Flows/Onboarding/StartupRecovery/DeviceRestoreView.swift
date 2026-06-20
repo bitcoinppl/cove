@@ -226,7 +226,7 @@ private struct DeviceRestoreBottomContent: View {
         case let .complete(report):
             DeviceRestoreCompleteActions(report: report, onDone: onDone)
 
-        case .failed:
+        case let .failed(failure):
             DeviceRestoreFailedActions(
                 message: message,
                 onRetry: onRetry,
@@ -355,7 +355,7 @@ private struct DeviceRestoreWarningCard: View {
 
 #Preview("Restore Error") {
     DeviceRestoreContent(
-        restoreState: .failed(message: "Restore timed out. Please try again."),
+        restoreState: .failed(failure: .timedOut),
         combinedProgress: 0,
         onDone: {},
         onRetry: {},

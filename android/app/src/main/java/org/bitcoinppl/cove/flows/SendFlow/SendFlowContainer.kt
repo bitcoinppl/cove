@@ -82,7 +82,6 @@ fun SendFlowContainer(
     val walletNoLongerAvailableMessage = stringResource(R.string.common_remaining_wallet_no_longer_available_message)
     val unableToOpenWalletTitle = stringResource(R.string.common_remaining_unable_to_open_wallet_title)
     val unableToOpenSendMessage = stringResource(R.string.wallet_send_unable_to_open_wallet_for_sending)
-
     // initialize managers on appear
     LaunchedEffect(sendRoute) {
         try {
@@ -123,7 +122,7 @@ fun SendFlowContainer(
             Log.e(tag, "wallet database corrupted for ${e.`id`}: ${e.`error`}", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.WalletDatabaseCorrupted(walletId = e.`id`, error = e.`error`),
+                    AppAlertState.WalletDatabaseCorrupted(walletId = e.`id`),
                 )
             app.popRoute()
         } catch (e: WalletManagerException.WalletDoesNotExist) {
@@ -493,9 +492,11 @@ private fun SendFlowRouteToScreen(
             LaunchedEffect(walletManager.sendFlowErrorAlert) {
                 if (walletManager.sendFlowErrorAlert != null && sendState == SendState.Sending) {
                     val message =
-                        when (val alert = walletManager.sendFlowErrorAlert!!.item) {
-                            is SendFlowErrorAlert.SignAndBroadcast -> alert.v1
-                            is SendFlowErrorAlert.ConfirmDetails -> alert.v1
+                        when (walletManager.sendFlowErrorAlert!!.item) {
+                            SendFlowErrorAlert.SIGN_AND_BROADCAST ->
+                                signAndBroadcastFailedMessage
+                            SendFlowErrorAlert.CONFIRM_DETAILS ->
+                                confirmDetailsFailedMessage
                         }
                     sendState = SendState.Error(message)
                     showErrorAlert = true

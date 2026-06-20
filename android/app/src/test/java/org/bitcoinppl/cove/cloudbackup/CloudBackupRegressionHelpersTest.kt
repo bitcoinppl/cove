@@ -4,6 +4,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.bitcoinppl.cove_core.CloudBackupActions
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove_core.CloudBackupEnableContext
 import org.bitcoinppl.cove_core.CloudBackupEnablePromptChoice
 import org.bitcoinppl.cove_core.CloudBackupEnableFlow
@@ -229,7 +231,9 @@ class CloudBackupRegressionHelpersTest {
     @Test
     fun rootPromptVerificationResultsProduceFeedback() {
         assertEquals(
-            CloudBackupVerificationFeedback.SuccessFloater("Cloud Backup Verified"),
+            CloudBackupVerificationFeedback.SuccessFloater(
+                UiText.resource(R.string.cloud_backup_verified_floater),
+            ),
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Completed(
                     CloudBackupVerificationSource.ROOT_PROMPT,
@@ -238,13 +242,17 @@ class CloudBackupRegressionHelpersTest {
         )
         assertEquals(
             CloudBackupVerificationFeedback.FailureAlert(
-                title = "Cloud Backup Verification Failed",
-                message = "Drive unavailable",
+                title = UiText.resource(R.string.cloud_backup_verification_failed_title),
+                message = UiText.resource(R.string.deep_verification_retry),
             ),
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Failed(
                     source = CloudBackupVerificationSource.ROOT_PROMPT,
-                    message = "Drive unavailable",
+                    failure =
+                        DeepVerificationFailure.Retry(
+                            detail = null,
+                            retryContext = null,
+                        ),
                 ),
             ),
         )
@@ -263,7 +271,11 @@ class CloudBackupRegressionHelpersTest {
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Failed(
                     source = CloudBackupVerificationSource.ONBOARDING,
-                    message = "Drive unavailable",
+                    failure =
+                        DeepVerificationFailure.Retry(
+                            detail = null,
+                            retryContext = null,
+                        ),
                 ),
             ),
         )
