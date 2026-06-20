@@ -26,15 +26,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove_core.AfterPinAction
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.TapSignerRoute
 
@@ -58,14 +62,14 @@ fun TapSignerImportRetryView(
                 horizontalArrangement = Arrangement.Start,
             ) {
                 TextButton(onClick = { app.sheetState = null }) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.scoped_common_cancel), fontWeight = FontWeight.SemiBold)
                 }
             }
         },
         content = {
             Icon(
                 imageVector = Icons.Default.Warning,
-                contentDescription = "Warning",
+                contentDescription = stringResource(R.string.scoped_common_warning),
                 modifier = Modifier.size(100.dp),
                 tint = Color.Yellow,
             )

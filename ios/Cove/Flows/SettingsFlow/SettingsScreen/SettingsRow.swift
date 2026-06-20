@@ -10,8 +10,8 @@ import SwiftUI
 struct SettingsRow: View {
     @Environment(AppManager.self) private var app
 
-    let title: String
-    var subtitle: String? = nil
+    let title: Text
+    var subtitle: Text? = nil
 
     /// A short status beside the title, such as whether Tor is connected
     var badge: SettingsRowBadge? = nil

@@ -20,10 +20,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.callout
 import org.bitcoinppl.cove_core.TapSignerRoute
 import org.bitcoinppl.cove_core.util.generateRandomChainCode
@@ -52,7 +54,7 @@ fun TapSignerChooseChainCode(
                 horizontalArrangement = Arrangement.Start,
             ) {
                 TextButton(onClick = { app.sheetState = null }) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.scoped_common_cancel), fontWeight = FontWeight.SemiBold)
                 }
             }
         },
@@ -143,7 +145,7 @@ fun TapSignerChooseChainCode(
                     modifier = Modifier.padding(bottom = 30.dp).testTag("tapSignerChoose.advancedSetup"),
                 ) {
                     Text(
-                        text = "Advanced Setup",
+                        text = stringResource(R.string.tap_signer_advanced_setup),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )

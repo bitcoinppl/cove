@@ -312,6 +312,19 @@ pub enum CloudBackupManagerAction {
     AcceptEnablePrompt(CloudBackupEnablePromptChoice),
 }
 
+/// Background cloud backup health issues returned as typed diagnostics
+#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, uniffi::Enum)]
+pub enum CloudBackupIntegrityIssue {
+    MasterKeyMissing,
+    PasskeyCredentialMissing,
+    PasskeySaltMissing,
+    NamespaceMissing,
+    RemoteWalletListUnreadable,
+    RemoteBackupFreshnessUnknown,
+    LocalWalletInventoryUnreadable,
+    WalletsNotBackedUp,
+}
+
 /// Trust failure that tells the UI which recovery path is valid
 #[uniffi::remote(Enum)]
 pub enum DeepVerificationFailure {
@@ -1357,7 +1370,7 @@ impl RustCloudBackupManager {
     }
 
     /// Background startup health check for cloud backup integrity
-    pub async fn verify_backup_integrity(&self) -> Option<String> {
+    pub async fn verify_backup_integrity(&self) -> Vec<CloudBackupIntegrityIssue> {
         self.verify_backup_integrity_impl().await
     }
 

@@ -134,22 +134,22 @@ private struct SendFlowLoadedView: View {
             // the wallet id, not the route: send routes carry UTXO labels and transaction details
             Log.error("Wallet does not exist for send route, wallet id=\(sendRoute.id())")
             app.alertState = .init(.general(
-                title: "Wallet Not Found",
-                message: "This wallet is no longer available."
+                title: String(localized: "Wallet Not Found"),
+                message: String(localized: "This wallet is no longer available.")
             ))
             app.trySelectLatestOrNewWallet()
         case let walletError as WalletManagerError:
             Log.error("Unable to open wallet for send flow: \(walletError)")
             app.alertState = .init(.general(
-                title: "Unable to Open Wallet",
-                message: "The wallet could not be opened for sending. Please try again from the wallet screen."
+                title: String(localized: "Unable to Open Wallet"),
+                message: String(localized: "The wallet could not be opened for sending. Please try again from the wallet screen.")
             ))
             app.popRoute()
         default:
             Log.error("Unable to open wallet for send flow: \(error)")
             app.alertState = .init(.general(
-                title: "Unable to Open Wallet",
-                message: "The wallet could not be opened for sending. Please try again from the wallet screen."
+                title: String(localized: "Unable to Open Wallet"),
+                message: String(localized: "The wallet could not be opened for sending. Please try again from the wallet screen.")
             ))
             app.popRoute()
         }

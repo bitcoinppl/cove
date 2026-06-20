@@ -81,10 +81,11 @@ struct QrCodeLabelImportView: View {
                 }
             } catch {
                 scanner.reset()
+                Log.error("Unable to scan label QR code: \(error.localizedDescription)")
                 app.alertState = TaggedItem(
                     .general(
-                        title: "QR Scan Error",
-                        message: "Unable to scan QR code, error: \(error.localizedDescription)"
+                        title: String(localized: "QR Scan Error"),
+                        message: String(localized: "Unable to scan QR code. Please try again.")
                     )
                 )
             }

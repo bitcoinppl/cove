@@ -160,7 +160,7 @@ async fn startup_auto_sync_keeps_a_cloud_key_this_device_lost() {
 
         let warning = manager.verify_backup_integrity_impl().await;
 
-        assert_eq!(warning, None, "{:?}", lost.metadata.wallet_type);
+        assert!(warning.is_empty(), "{:?}", lost.metadata.wallet_type);
         assert_eq!(cloud_record(globals, &record_id), Some(before));
         assert!(
             !matches!(
@@ -295,7 +295,7 @@ async fn a_watch_only_wallet_still_replaces_its_watch_only_copy() {
 
     let warning = manager.verify_backup_integrity_impl().await;
 
-    assert_eq!(warning, None);
+    assert!(warning.is_empty());
     assert_eq!(globals.cloud.wallet_backup_upload_attempt_count(), 1);
     assert_ne!(cloud_record(globals, &record_id), Some(before));
 

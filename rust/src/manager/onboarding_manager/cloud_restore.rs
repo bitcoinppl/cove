@@ -12,23 +12,6 @@ use crate::manager::cloud_backup_manager::{
 
 use super::{CloudCheckIssue, CloudCheckOutcome, CloudRestoreProviderHint};
 
-pub(crate) fn cloud_check_inconclusive_message(issue: CloudCheckIssue) -> String {
-    match issue {
-        CloudCheckIssue::Offline => {
-            "You're offline, so Cove can't check for a cloud backup right now. You can continue onboarding now and check Cloud Backup later in Settings.".into()
-        }
-        CloudCheckIssue::CloudUnavailable => {
-            "We couldn't confirm whether a cloud backup is available because cloud storage may be unavailable. You can still try restoring with your passkey if you're reinstalling this device.".into()
-        }
-        CloudCheckIssue::BackupMetadataPending => {
-            "Cove found cloud backup data, but its recovery files are still loading. You can try restoring now or check again in a moment.".into()
-        }
-        CloudCheckIssue::Unknown => {
-            "We couldn't confirm whether a cloud backup is available. You can still try restoring with your passkey if you're reinstalling this device.".into()
-        }
-    }
-}
-
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub(crate) struct CloudRestoreBackupSnapshot {
     pub(crate) has_backup: bool,

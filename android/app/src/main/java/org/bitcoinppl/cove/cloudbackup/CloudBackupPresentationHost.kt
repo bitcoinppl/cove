@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -44,7 +46,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.AuthManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
+import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.localizedMessage
 import org.bitcoinppl.cove.ui.theme.CoveTheme
 import org.bitcoinppl.cove.ui.theme.coveColors
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
@@ -117,11 +122,11 @@ enum class CloudBackupPresentationBlocker {
 }
 
 internal sealed class CloudBackupVerificationFeedback {
-    data class SuccessFloater(val text: String) : CloudBackupVerificationFeedback()
+    data class SuccessFloater(val text: UiText) : CloudBackupVerificationFeedback()
 
     data class FailureAlert(
-        val title: String,
-        val message: String,
+        val title: UiText,
+        val message: UiText,
     ) : CloudBackupVerificationFeedback()
 }
 
@@ -131,7 +136,7 @@ internal fun cloudBackupVerificationFeedback(
     when (presentation) {
         is CloudBackupVerificationPresentation.Completed ->
             if (presentation.source == CloudBackupVerificationSource.ROOT_PROMPT) {
-                CloudBackupVerificationFeedback.SuccessFloater("Cloud Backup Verified")
+                CloudBackupVerificationFeedback.SuccessFloater(UiText.resource(R.string.cloud_backup_verified_floater))
             } else {
                 null
             }
@@ -139,8 +144,8 @@ internal fun cloudBackupVerificationFeedback(
         is CloudBackupVerificationPresentation.Failed ->
             if (presentation.source == CloudBackupVerificationSource.ROOT_PROMPT) {
                 CloudBackupVerificationFeedback.FailureAlert(
-                    title = "Cloud Backup Verification Failed",
-                    message = presentation.message,
+                    title = UiText.resource(R.string.cloud_backup_verification_failed_title),
+                    message = presentation.failure.localizedMessage(),
                 )
             } else {
                 null
@@ -389,10 +394,10 @@ internal fun cloudBackupPasskeyChoicePresentation(
             )
     }
 
-private fun existingBackupMessage(hint: CloudBackupPasskeyHint?): String =
+private fun existingBackupMessage(hint: CloudBackupPasskeyHint?): UiText =
     hint?.let {
-        "Creating a new Cloud Backup will not include wallets from your previous backup. If you still have access to the passkey named Cove Cloud Backup (${it.nameSuffix}), use that passkey instead."
-    } ?: "Creating a new Cloud Backup will not include wallets from your previous backup. If you still have access to the passkey for that backup, use the existing passkey instead."
+        UiText.resource(R.string.cloud_backup_existing_backup_message_named, it.nameSuffix)
+    } ?: UiText.resource(R.string.cloud_backup_existing_backup_message)
 
 @Composable
 fun CloudBackupPresentationHost(
@@ -404,6 +409,7 @@ fun CloudBackupPresentationHost(
 ) {
     val manager = remember { CloudBackupManager.getInstance() }
     val coordinator = remember { CloudBackupPresentationCoordinator() }
+    val androidContext = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isActivityResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var observedVerificationPresentation by remember { mutableStateOf(manager.screen.verificationPresentation) }
@@ -465,14 +471,14 @@ fun CloudBackupPresentationHost(
 
         when (val feedback = cloudBackupVerificationFeedback(presentation)) {
             is CloudBackupVerificationFeedback.SuccessFloater -> {
-                successFloaterText = feedback.text
+                successFloaterText = feedback.text.resolve(androidContext)
             }
             is CloudBackupVerificationFeedback.FailureAlert -> {
                 app.alertState =
                     TaggedItem(
                         AppAlertState.General(
-                            title = feedback.title,
-                            message = feedback.message,
+                            title = feedback.title.resolve(androidContext),
+                            message = feedback.message.resolve(androidContext),
                         ),
                     )
             }
@@ -697,18 +703,18 @@ private fun CloudBackupVerificationPrompt(
 
     val title =
         when {
-            isVerifying -> "Verifying cloud backup"
-            failure != null -> "Verification failed"
-            else -> "Verify cloud backup?"
+            isVerifying -> stringResource(R.string.cloud_backup_verification_prompt_running_title)
+            failure != null -> stringResource(R.string.cloud_backup_verification_prompt_failed_title)
+            else -> stringResource(R.string.cloud_backup_verification_prompt_title)
         }
 
     val message =
         when {
-            failure != null -> failure.message()
+            failure != null -> failure.localizedMessage().asString()
             isVerifying ->
-                "Confirming your updated cloud backup can be decrypted and restored. Continuing may ask for your passkey."
+                stringResource(R.string.cloud_backup_verification_prompt_running_message)
             else ->
-                "Verify your updated cloud backup now to confirm it is accessible. Continuing may ask for your passkey."
+                stringResource(R.string.cloud_backup_verification_prompt_message)
         }
 
     CloudBackupVerificationPromptDialog(
@@ -787,13 +793,19 @@ internal fun CloudBackupVerificationPromptDialog(
                 enabled = verify.isAvailable,
                 modifier = Modifier.testTag(CloudBackupTags.action(CloudBackupScreenAction.VERIFY)),
             ) {
-                Text(if (hasFailure) "Try Again" else "Verify")
+                Text(
+                    if (hasFailure) {
+                        stringResource(R.string.action_try_again)
+                    } else {
+                        stringResource(R.string.settings_action_verify)
+                    },
+                )
             }
         },
         dismissButton = {
             if (!isVerifying) {
                 TextButton(onClick = onDismiss) {
-                    Text("Not Now")
+                    Text(stringResource(R.string.settings_action_not_now))
                 }
             }
         },
@@ -809,8 +821,8 @@ internal fun CloudBackupVerificationPromptDialog(
 internal fun CloudBackupVerificationPromptPreviewContent() {
     CloudBackupVerificationPromptPreviewScaffold {
         CloudBackupVerificationPromptDialog(
-            title = "Verify cloud backup?",
-            message = "Verify your updated cloud backup now to confirm it is accessible. Continuing may ask for your passkey.",
+            title = stringResource(R.string.cloud_backup_verification_prompt_title),
+            message = stringResource(R.string.cloud_backup_verification_prompt_message),
             isVerifying = false,
             verify = CloudBackupActionAvailability.Available,
             hasFailure = false,
@@ -825,8 +837,8 @@ internal fun CloudBackupVerificationPromptPreviewContent() {
 internal fun CloudBackupVerificationPromptRunningPreviewContent() {
     CloudBackupVerificationPromptPreviewScaffold {
         CloudBackupVerificationPromptDialog(
-            title = "Verifying cloud backup",
-            message = "Confirming your updated cloud backup can be decrypted and restored. Continuing may ask for your passkey.",
+            title = stringResource(R.string.cloud_backup_verification_prompt_running_title),
+            message = stringResource(R.string.cloud_backup_verification_prompt_running_message),
             isVerifying = true,
             verify =
                 CloudBackupActionAvailability.Unavailable(
@@ -844,8 +856,8 @@ internal fun CloudBackupVerificationPromptRunningPreviewContent() {
 internal fun CloudBackupVerificationPromptFailurePreviewContent() {
     CloudBackupVerificationPromptPreviewScaffold {
         CloudBackupVerificationPromptDialog(
-            title = "Verification failed",
-            message = "Cove could not decrypt the latest cloud backup with the selected passkey.",
+            title = stringResource(R.string.cloud_backup_verification_prompt_failed_title),
+            message = stringResource(R.string.deep_verification_retry),
             isVerifying = false,
             verify = CloudBackupActionAvailability.Available,
             hasFailure = true,

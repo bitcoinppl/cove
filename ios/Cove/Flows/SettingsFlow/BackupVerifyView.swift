@@ -120,7 +120,8 @@ struct BackupVerifyView: View {
 
         case let .failure(error):
             logger.warn("backup file picker failed: \(error.logSummary)")
-            errorMessage = error.localizedDescription
+            Log.error("Unable to select backup file for verification: \(error.localizedDescription)")
+            errorMessage = String(localized: "Unable to select this backup file. Please try again.")
         }
     }
 
@@ -137,6 +138,7 @@ struct BackupVerifyView: View {
             } catch {
                 logUnexpectedBackupFailure(logger, "verify", error)
                 await MainActor.run {
+                    Log.error("Unable to verify backup: \(error.localizedDescription)")
                     isVerifying = false
                     errorMessage = (error as? BackupError)?.userMessage() ?? error.localizedDescription
                 }

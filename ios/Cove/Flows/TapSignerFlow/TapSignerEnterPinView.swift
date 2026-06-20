@@ -16,7 +16,7 @@ struct TapSignerEnterPin: View {
     let action: AfterPinAction
 
     var message: String {
-        action.userMessage()
+        action.localizedUserMessage
     }
 
     // private

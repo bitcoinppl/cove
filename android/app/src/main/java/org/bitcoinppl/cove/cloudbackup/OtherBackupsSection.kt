@@ -22,7 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.caption
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
@@ -142,7 +145,6 @@ private fun OtherBackupsLoadedSection(
                 OtherBackupsRecoveryResult(
                     walletsRestored = operation.walletsRestored.toInt(),
                     walletsFailed = operation.walletsFailed.toInt(),
-                    failedWalletErrors = operation.failedWalletErrors,
                 )
         }
     }
@@ -170,8 +172,18 @@ private fun OtherBackupsLoadedSection(
     SectionHeader("Backups with Another Key", modifier = Modifier.padding(horizontal = 16.dp))
     MaterialSection(modifier = Modifier.padding(horizontal = 16.dp)) {
         Column {
+            val backupSetText =
+                pluralStringResource(R.plurals.cloud_backup_backup_set_count, namespaceCount, namespaceCount)
+            val walletText =
+                pluralStringResource(R.plurals.cloud_backup_wallet_count, walletCount, walletCount)
             Text(
-                text = "${pluralize(namespaceCount, "backup set", "backup sets")} protected by ${otherPasskeyLabel(passkeySuffixes)}, containing ${pluralize(walletCount, "wallet", "wallets")}",
+                text =
+                    stringResource(
+                        R.string.cloud_backup_other_summary,
+                        backupSetText,
+                        otherPasskeyLabel(passkeySuffixes),
+                        walletText,
+                    ),
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -232,7 +244,10 @@ private fun OtherBackupsLoadedSection(
 
             if (operation is OtherBackupsOperation.Failed) {
                 MaterialDivider()
-                ErrorInlineMessage(operation.error, modifier = Modifier.padding(16.dp))
+                ErrorInlineMessage(
+                    stringResource(R.string.cloud_backup_other_operation_failed),
+                    modifier = Modifier.padding(16.dp),
+                )
             }
 
             CloudBackupLastOutcomeNote(
@@ -251,9 +266,9 @@ private fun OtherBackupsLoadedSection(
     if (showRecoverConfirmation) {
         AlertDialog(
             onDismissRequest = { showRecoverConfirmation = false },
-            title = { Text("Recover wallets from another passkey?") },
+            title = { Text(stringResource(R.string.cloud_backup_other_recover_confirm_title)) },
             text = {
-                Text("This will use the selected passkey once to decrypt these other backups. Your current Cloud Backup passkey will not change.")
+                Text(stringResource(R.string.cloud_backup_other_recover_confirm_message))
             },
             confirmButton = {
                 TextButton(
@@ -263,10 +278,10 @@ private fun OtherBackupsLoadedSection(
                         showRecoverConfirmation = false
                         manager.dispatch(CloudBackupManagerAction.RecoverOtherBackups)
                     },
-                ) { Text("Try Passkey") }
+                ) { Text(stringResource(R.string.settings_action_try_passkey)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRecoverConfirmation = false }) { Text("Cancel") }
+                TextButton(onClick = { showRecoverConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }
@@ -274,8 +289,8 @@ private fun OtherBackupsLoadedSection(
     recoveryResult?.let { result ->
         AlertDialog(
             onDismissRequest = { recoveryResult = null },
-            title = { Text("Wallets Recovered") },
-            text = { Text(result.message) },
+            title = { Text(stringResource(R.string.cloud_backup_other_recovered_title)) },
+            text = { Text(otherBackupsRecoveryMessage(result)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -286,10 +301,10 @@ private fun OtherBackupsLoadedSection(
                             ),
                         )
                     },
-                ) { Text("Verify Current Passkey") }
+                ) { Text(stringResource(R.string.settings_action_verify_current_passkey)) }
             },
             dismissButton = {
-                TextButton(onClick = { recoveryResult = null }) { Text("Done") }
+                TextButton(onClick = { recoveryResult = null }) { Text(stringResource(R.string.btn_done)) }
             },
         )
     }
@@ -298,7 +313,7 @@ private fun OtherBackupsLoadedSection(
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
             title = { Text("Delete Backups with Another Key?") },
-            text = { Text("This will permanently remove these other backups from Google Drive.") },
+            text = { Text(stringResource(R.string.cloud_backup_other_delete_confirm_message)) },
             confirmButton = {
                 TextButton(
                     enabled = delete?.isAvailable == true,
@@ -306,10 +321,10 @@ private fun OtherBackupsLoadedSection(
                         showDeleteConfirmation = false
                         showFinalDeleteConfirmation = true
                     },
-                ) { Text("Continue") }
+                ) { Text(stringResource(R.string.settings_action_continue)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmation = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }
@@ -317,8 +332,8 @@ private fun OtherBackupsLoadedSection(
     if (showFinalDeleteConfirmation) {
         AlertDialog(
             onDismissRequest = { showFinalDeleteConfirmation = false },
-            title = { Text("This Cannot Be Undone") },
-            text = { Text("These backups cannot be recovered later, even if you find the passkey that currently protects them.") },
+            title = { Text(stringResource(R.string.cloud_backup_other_final_delete_title)) },
+            text = { Text(stringResource(R.string.cloud_backup_other_final_delete_message)) },
             confirmButton = {
                 TextButton(
                     enabled = delete?.isAvailable == true,
@@ -327,10 +342,10 @@ private fun OtherBackupsLoadedSection(
                         showFinalDeleteConfirmation = false
                         manager.dispatch(CloudBackupManagerAction.DeleteOtherBackups)
                     },
-                ) { Text("Delete") }
+                ) { Text(stringResource(R.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showFinalDeleteConfirmation = false }) { Text("Cancel") }
+                TextButton(onClick = { showFinalDeleteConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }
@@ -339,29 +354,37 @@ private fun OtherBackupsLoadedSection(
 private data class OtherBackupsRecoveryResult(
     val walletsRestored: Int,
     val walletsFailed: Int,
-    val failedWalletErrors: List<String>,
-) {
-    val message: String
-        get() =
-            buildList {
-                add("Recovered ${pluralize(walletsRestored, "wallet", "wallets")}.")
-                add("Your current Cloud Backup passkey is unchanged. Verify your current passkey to make sure it opens your active backup.")
-                if (walletsFailed > 0) {
-                    add("${pluralize(walletsFailed, "wallet", "wallets")} could not be recovered.")
-                }
-                failedWalletErrors.firstOrNull()?.let(::add)
-            }.joinToString(" ")
-}
+)
 
+@Composable
+private fun otherBackupsRecoveryMessage(result: OtherBackupsRecoveryResult): String =
+    buildList {
+        add(
+            pluralStringResource(
+                R.plurals.cloud_backup_other_recovered_wallets,
+                result.walletsRestored,
+                result.walletsRestored,
+            ),
+        )
+        add(stringResource(R.string.cloud_backup_other_recovered_message_suffix))
+        if (result.walletsFailed > 0) {
+            add(
+                pluralStringResource(
+                    R.plurals.cloud_backup_other_unrecovered_wallets,
+                    result.walletsFailed,
+                    result.walletsFailed,
+                ),
+            )
+        }
+    }.joinToString(" ")
+
+@Composable
 private fun otherPasskeyLabel(suffixes: List<String>): String =
     when (suffixes.size) {
-        0 -> "a different passkey"
-        1 -> "Cove Cloud Backup (${suffixes.first()})"
-        else -> "passkeys ${suffixes.joinToString(", ") { "($it)" }}"
+        0 -> stringResource(R.string.cloud_backup_other_passkey_different)
+        1 -> stringResource(R.string.cloud_backup_other_passkey_named, suffixes.first())
+        else -> stringResource(
+            R.string.cloud_backup_other_passkeys_list,
+            suffixes.joinToString(", ") { "($it)" },
+        )
     }
-
-private fun pluralize(
-    count: Int,
-    singular: String,
-    plural: String,
-): String = "$count ${if (count == 1) singular else plural}"

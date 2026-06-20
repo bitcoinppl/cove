@@ -8,7 +8,7 @@ import SwiftUI
 
 struct NumberPadPinView: View {
     /// args
-    var title: String
+    var title: Text
     @Binding var lockState: LockState
 
     let isPinCorrect: (String) async -> Bool
@@ -28,7 +28,7 @@ struct NumberPadPinView: View {
     @State private var animateField: Bool
 
     public init(
-        title: String = "Enter Pin",
+        title: LocalizedStringKey = "Enter Pin",
         lockState: Binding<LockState> = .constant(.unlocked),
         isPinCorrect: @escaping (String) async -> Bool,
         showPin: Bool = false,
@@ -37,7 +37,7 @@ struct NumberPadPinView: View {
         onUnlock: @escaping (String) -> Void = { _ in },
         onWrongPin: @escaping (String) -> Void = { _ in }
     ) {
-        self.title = title
+        self.title = Text(title)
         _lockState = lockState
         self.isPinCorrect = isPinCorrect
         self.showPin = showPin

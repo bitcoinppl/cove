@@ -47,7 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -313,7 +313,7 @@ class MainActivity : FragmentActivity() {
                         catastrophicCloudRestoreCheck =
                             CatastrophicCloudRestoreCheck.Complete(
                                 CatastrophicCloudRestoreResult.Inconclusive(
-                                    "Cove could not check for a Cloud Backup.",
+                                    getString(R.string.common_remaining_cloud_backup_check_failed),
                                 ),
                             )
                     } finally {
@@ -408,7 +408,7 @@ class MainActivity : FragmentActivity() {
                         val warning: String?
 
                         try {
-                            warning = runBootstrapWithWatchdog { status, progress ->
+                            warning = runBootstrapWithWatchdog(this@MainActivity) { status, progress ->
                                 splashStatus = status
                                 encryptionProgress = progress
                             }

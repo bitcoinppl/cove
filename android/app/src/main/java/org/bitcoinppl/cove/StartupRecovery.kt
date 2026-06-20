@@ -34,7 +34,7 @@ internal sealed class BootstrapFailure {
     }
 
     data class Fatal(
-        val message: String,
+        val message: UiText,
     ) : BootstrapFailure()
 }
 
@@ -73,12 +73,12 @@ internal fun classifyBootstrapFailure(error: Exception): BootstrapFailure =
         }
 
         is AppInitException.AlreadyCalled -> {
-            BootstrapFailure.Fatal("App initialization error. Please force-quit and restart.")
+            BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_startup_init_error))
         }
 
         is AppInitException.Cancelled -> {
             BootstrapFailure.Fatal(
-                "App startup timed out. Please force-quit and try again.\n\nPlease contact feedback@covebitcoinwallet.com",
+                UiText.resource(R.string.common_remaining_startup_timeout_error),
             )
         }
 

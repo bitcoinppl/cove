@@ -85,7 +85,7 @@ class SendFlowPresenter(
     /**
      * get alert title based on alert state
      */
-    fun alertTitle(): String =
+    fun alertTitle(): UiText =
         when (val state = alertState?.item) {
             is SendFlowAlertState.Error -> errorAlertTitle(state.v1)
             is SendFlowAlertState.General -> state.title
@@ -128,7 +128,7 @@ class SendFlowPresenter(
     /**
      * get alert message text based on alert state
      */
-    fun alertMessage(): String =
+    fun alertMessage(): UiText =
         when (val state = alertState?.item) {
             is SendFlowAlertState.Error -> errorAlertMessage(state.v1)
             is SendFlowAlertState.General -> state.message
@@ -200,7 +200,13 @@ class SendFlowPresenter(
     fun alertButtonAction(): (() -> Unit)? =
         when (val state = alertState?.item) {
             is SendFlowAlertState.Error -> errorAlertButtonAction(state.v1)
-            is SendFlowAlertState.General -> {
+            is SendFlowAlertState.General,
+            is SendFlowAlertState.UnableToLoadFees,
+            is SendFlowAlertState.FeeTooHigh,
+            is SendFlowAlertState.HighFeeWarning,
+            is SendFlowAlertState.UnableToReadLockedCoins,
+            is SendFlowAlertState.BalanceStillLoading,
+            -> {
                 { alertState = null }
             }
             is SendFlowAlertState.Warning -> {

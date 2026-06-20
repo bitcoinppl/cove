@@ -222,7 +222,7 @@ fun SelectedWalletContainer(
                 }
 
                 if (wm.ledgerState.initialScanIncomplete) {
-                    app.showInitialScanIncompleteAlert()
+                    app.showInitialScanIncompleteAlert(initialScanIncompleteTitle, initialScanIncompleteMessage)
                     return@send
                 }
 
@@ -231,7 +231,7 @@ fun SelectedWalletContainer(
                     app.pushRoute(Route.Send(SendRoute.SetAmount(id, null, null)))
                 } else {
                     scope.launch {
-                        snackbarHostState.showSnackbar("No funds available to send")
+                        snackbarHostState.showSnackbar(noFundsAvailableMessage)
                     }
                 }
             }

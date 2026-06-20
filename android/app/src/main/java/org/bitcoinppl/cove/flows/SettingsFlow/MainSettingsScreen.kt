@@ -339,11 +339,11 @@ fun MainSettingsScreen(
                     )
                 }
 
-                SectionHeader("About")
+                SectionHeader(stringResource(R.string.settings_title_about))
                 MaterialSection {
                     Column {
                         MaterialSettingsItem(
-                            title = "About",
+                            title = stringResource(R.string.settings_title_about),
                             icon = Icons.Default.Info,
                             onClick = {
                                 app.pushRoute(
@@ -391,20 +391,20 @@ fun MainSettingsScreen(
     if (showImportExportWarning) {
         AlertDialog(
             onDismissRequest = { showImportExportWarning = false },
-            title = { Text("Experimental Feature") },
-            text = { Text("This is a very experimental feature. Use with caution. This is mostly used by developers for testing purposes.") },
+            title = { Text(stringResource(R.string.settings_experimental_feature_title)) },
+            text = { Text(stringResource(R.string.settings_experimental_feature_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     Database().globalFlag().set(GlobalFlagKey.BETA_IMPORT_EXPORT_ENABLED, true)
                     isBetaImportExportEnabled = true
                     showImportExportWarning = false
                 }) {
-                    Text("Accept")
+                    Text(stringResource(R.string.settings_action_accept))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showImportExportWarning = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -453,7 +453,7 @@ private fun WalletSettingsSection(app: AppManager) {
     val visibleWallets = wallets.take(WALLET_SETTINGS_VISIBLE_LIMIT)
     val hasMore = wallets.size > WALLET_SETTINGS_VISIBLE_LIMIT
 
-    SectionHeader("Wallet Settings")
+    SectionHeader(stringResource(R.string.settings_title_wallet_settings))
     MaterialSection {
         Column {
             walletSettingsWalletRows(
@@ -635,7 +635,7 @@ private fun BackupExportAuthDialog(
                     .background(Color.Black),
             ) {
                 NumberPadPinView(
-                    title = "Enter PIN",
+                    title = stringResource(R.string.settings_pin_enter_pin),
                     isPinCorrect = { pin -> Auth.checkPin(pin) },
                     backAction = onDismiss,
                     onUnlock = { onUnlock() },
@@ -665,13 +665,13 @@ private fun BackupSection(
                 .padding(start = MaterialSpacing.medium, end = MaterialSpacing.medium, top = 12.dp, bottom = 4.dp),
         ) {
             Text(
-                text = "Backup",
+                text = stringResource(R.string.settings_title_backup),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "BETA",
+                text = stringResource(R.string.settings_beta_badge),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
@@ -684,19 +684,19 @@ private fun BackupSection(
     MaterialSection {
         Column {
             MaterialSettingsItem(
-                title = "Export All",
+                title = stringResource(R.string.settings_import_export_export_all),
                 icon = Icons.Default.FileUpload,
                 onClick = onExport,
             )
             MaterialDivider()
             MaterialSettingsItem(
-                title = "Import All",
+                title = stringResource(R.string.settings_import_export_import_all),
                 icon = Icons.Default.FileDownload,
                 onClick = onImport,
             )
             MaterialDivider()
             MaterialSettingsItem(
-                title = "Verify Backup",
+                title = stringResource(R.string.settings_backup_verify_title),
                 icon = Icons.Default.VerifiedUser,
                 onClick = onVerify,
             )
@@ -711,12 +711,12 @@ private fun BetaToggleSection(
     isBetaImportExportEnabled: Boolean,
     onImportExportToggle: (Boolean) -> Unit,
 ) {
-    SectionHeader("Beta")
+    SectionHeader(stringResource(R.string.settings_title_beta))
     MaterialSection {
         Column {
             MaterialSettingsItem(
-                title = "Beta Features",
-                subtitle = "Disable to hide experimental features",
+                title = stringResource(R.string.settings_beta_features_title),
+                subtitle = stringResource(R.string.settings_beta_features_subtitle),
                 icon = Icons.Default.Science,
                 isSwitch = true,
                 switchCheckedState = isBetaEnabled,
@@ -724,7 +724,7 @@ private fun BetaToggleSection(
             )
             MaterialDivider()
             MaterialSettingsItem(
-                title = "Enable Beta Import Export",
+                title = stringResource(R.string.settings_beta_import_export_title),
                 icon = Icons.Default.ImportExport,
                 isSwitch = true,
                 switchCheckedState = isBetaImportExportEnabled,

@@ -252,7 +252,10 @@ extension CoveApplicationRoot {
             try resetLocalDataForCatastrophicRecovery()
             rebootstrap()
         } catch {
-            startupState = .fatalError("Failed to reset local data: \(error.localizedDescription)")
+            Log.error("[STARTUP] failed to reset local data for catastrophic recovery: \(error)")
+            startupState = .fatalError(
+                String(localized: "Cove couldn't reset local data. Please contact feedback@covebitcoinwallet.com.")
+            )
         }
     }
 
@@ -309,7 +312,7 @@ extension CoveApplicationRoot {
             } else {
                 Log.error("[STARTUP] bootstrap timed out, last step: \(step)")
                 startupState = .fatalError(
-                    "App startup timed out. Please force-quit and try again.\n\nPlease contact feedback@covebitcoinwallet.com"
+                    String(localized: "App startup timed out. Please force-quit and try again.\n\nPlease contact feedback@covebitcoinwallet.com")
                 )
             }
         } else if error is CancellationError {
@@ -416,8 +419,8 @@ extension CoveApplicationRoot {
             let isICloudAvailable = await MainActor.run { FileManager.default.ubiquityIdentityToken != nil }
             guard isICloudAvailable else { return }
 
-            let warning = await CloudBackupManager.shared.rust.verifyBackupIntegrity()
-            if let warning { Log.error("[STARTUP] backup integrity warning: \(warning)") }
+            let issues = await CloudBackupManager.shared.rust.verifyBackupIntegrity()
+            if !issues.isEmpty { Log.error("[STARTUP] backup integrity issues: \(issues)") }
         }
     }
 }

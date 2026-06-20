@@ -29,6 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove_core.types.WalletId
 import org.bitcoinppl.cove.Log
@@ -78,6 +81,7 @@ fun TapSignerImportSuccessView(
 ) {
     var saveState: TapSignerImportSaveState by remember { mutableStateOf(TapSignerImportSaveState.Saving) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     suspend fun save() {
         saveState = TapSignerImportSaveState.Saving
@@ -228,7 +232,7 @@ private fun ImportCompleteMessage() {
         )
 
         Text(
-            text = "Your TAPSIGNER wallet has been imported successfully.",
+            text = stringResource(R.string.tap_signer_import_complete_body),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),

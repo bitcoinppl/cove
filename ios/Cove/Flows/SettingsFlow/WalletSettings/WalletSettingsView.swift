@@ -31,10 +31,10 @@ struct WalletSettingsView: View {
 
     private var finalDeleteConfirmationMessage: String {
         if isBackedUpByCloudBackup {
-            return "This wallet will be deleted from this device. You can recover it from the Cloud Backup screen, or permanently delete it from there."
+            return String(localized: "This wallet will be deleted from this device. You can recover it from the Cloud Backup screen, or permanently delete it from there.")
         }
 
-        return "This wallet is not backed up and contains funds. You will lose access to these funds forever."
+        return String(localized: "This wallet is not backed up and contains funds. You will lose access to these funds forever.")
     }
 
     private var finalDeleteButtonTitle: String {

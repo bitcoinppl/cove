@@ -1333,8 +1333,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1359,8 +1358,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1394,8 +1392,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1592,8 +1589,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1607,8 +1603,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Estimate Still Loading"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeEstimateStillLoading)
         ));
     }
 
@@ -1622,8 +1617,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Estimate Still Loading"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeEstimateStillLoading)
         ));
     }
 
@@ -1646,7 +1640,7 @@ mod tests {
 
         assert!(matches!(
             alert,
-            super::SendFlowAlertState::General { title, .. } if title.contains("Locked")
+            super::SendFlowAlertState::UnableToReadLockedCoins
         ));
     }
 
@@ -1721,8 +1715,7 @@ mod tests {
 
         assert!(matches!(
             alert,
-            super::SendFlowAlertState::General { title, .. }
-                if title == "Fee Estimate Still Loading"
+            super::SendFlowAlertState::FeeEstimateStillLoading
         ));
     }
 
@@ -2282,8 +2275,7 @@ mod tests {
         assert!(
             matches!(
                 &outcome,
-                NextOutcome::Alert(super::SendFlowAlertState::General { title, .. })
-                    if title == "Balance Still Loading"
+                NextOutcome::Alert(super::SendFlowAlertState::BalanceStillLoading)
             ),
             "Next must wait for the balance, got {outcome:?}"
         );

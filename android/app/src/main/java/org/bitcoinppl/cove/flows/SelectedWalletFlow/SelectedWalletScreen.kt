@@ -141,7 +141,7 @@ fun SelectedWalletScreen(
     isCloudBackupOn: Boolean = app.cloudBackupManager.recovery.configured,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
-    val actualWalletName = manager.walletMetadata?.name ?: "Wallet"
+    val actualWalletName = manager.walletMetadata?.name ?: stringResource(R.string.wallet_send_default_wallet_name)
     val spendableBalance = manager.balance.spendable()
     val actualSatsAmount = manager.displayAmount(spendableBalance, showUnit = true)
 
@@ -306,14 +306,14 @@ fun SelectedWalletScreen(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.wallet_send_back),
                             )
                         }
                     } else {
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.Filled.Menu,
-                                contentDescription = "Menu",
+                                contentDescription = stringResource(R.string.wallet_send_menu),
                             )
                         }
                     }
@@ -326,7 +326,7 @@ fun SelectedWalletScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.QrCode2,
-                                contentDescription = "QR Code",
+                                contentDescription = stringResource(R.string.wallet_send_qr_code),
                             )
                         }
                         IconButton(
@@ -335,7 +335,7 @@ fun SelectedWalletScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More",
+                                contentDescription = stringResource(R.string.wallet_send_more),
                             )
                         }
                     }

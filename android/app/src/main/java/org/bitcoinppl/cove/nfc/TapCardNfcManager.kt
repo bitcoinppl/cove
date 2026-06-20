@@ -26,6 +26,8 @@ import org.bitcoinppl.cove.uitest.UiTestSeams
 import org.bitcoinppl.cove_core.TapSignerCmd
 import org.bitcoinppl.cove_core.TapSignerReader
 import org.bitcoinppl.cove_core.TapSignerResponse
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove_core.TapcardTransportProtocol
 import org.bitcoinppl.cove_core.TransportException
 import org.bitcoinppl.cove_core.createTapSignerReader
@@ -311,6 +313,9 @@ class TapCardNfcManager private constructor(
                 instance ?: TapCardNfcManager().also { instance = it }
             }
     }
+
+    private fun appString(id: Int): String =
+        activityRef?.get()?.getString(id) ?: ""
 }
 
 private const val NFC_SCAN_TIMEOUT_MS = 60_000L

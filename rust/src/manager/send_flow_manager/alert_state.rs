@@ -13,6 +13,11 @@ pub enum SendFlowWarningKind {
 pub enum SendFlowAlertState {
     Error(SendFlowError),
     General { title: String, message: String },
+    UnableToLoadFees,
+    FeeTooHigh,
+    FeeEstimateStillLoading,
+    UnableToReadLockedCoins,
+    BalanceStillLoading,
     Warning { kind: SendFlowWarningKind, title: String, message: String },
 }
 

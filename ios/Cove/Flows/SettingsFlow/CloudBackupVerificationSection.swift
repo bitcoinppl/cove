@@ -263,7 +263,7 @@ private struct CloudBackupVerifiedSection: View {
         }
 
         if report.walletsVerified > 0 {
-            parts.append("\(report.walletsVerified) wallet(s) verified")
+            parts.append(verifiedWalletsMessage(report.walletsVerified))
         }
 
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
@@ -539,7 +539,7 @@ struct CloudBackupSyncNowControl: View {
         }
 
         if case let .failed(error) = syncState {
-            Text(error)
+            Text("Unable to sync Cloud Backup. Please try again.")
                 .font(.caption)
                 .uiTestTruncationProbe()
                 .foregroundStyle(Color.statusError)

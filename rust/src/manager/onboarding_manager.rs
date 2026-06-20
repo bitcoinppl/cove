@@ -40,7 +40,7 @@ mod progress;
 #[cfg(test)]
 use self::cloud_restore::{CloudRestoreBackupSnapshot, CloudRestoreInspectionError};
 pub(crate) use self::cloud_restore::{
-    cloud_check_inconclusive_message, determine_cloud_check_outcome, inspect_cloud_restore_backup,
+    determine_cloud_check_outcome, inspect_cloud_restore_backup,
 };
 #[cfg(test)]
 use self::flow_state::{CloudCheckState, RestoreOrigin};
@@ -108,7 +108,7 @@ pub struct OnboardingState {
     pub cloud_backup_enabled: bool,
     pub secret_words_saved: bool,
     pub cloud_restore_state: OnboardingCloudRestoreState,
-    pub cloud_restore_message: Option<String>,
+    pub cloud_restore_issue: Option<CloudCheckIssue>,
     pub cloud_restore_provider_hint: Option<CloudRestoreProviderHint>,
     pub should_offer_cloud_restore: bool,
     pub cloud_restore_alert_visible: bool,
@@ -126,7 +126,7 @@ impl fmt::Debug for OnboardingState {
             .field("cloud_backup_enabled", &self.cloud_backup_enabled)
             .field("secret_words_saved", &self.secret_words_saved)
             .field("cloud_restore_state", &self.cloud_restore_state)
-            .field("cloud_restore_message", &self.cloud_restore_message)
+            .field("cloud_restore_issue", &self.cloud_restore_issue)
             .field("cloud_restore_provider_hint", &self.cloud_restore_provider_hint)
             .field("should_offer_cloud_restore", &self.should_offer_cloud_restore)
             .field("cloud_restore_alert_visible", &self.cloud_restore_alert_visible)
@@ -215,7 +215,7 @@ pub enum OnboardingReconcileMessage {
     CloudBackupEnabled(bool),
     SecretWordsSaved(bool),
     CloudRestoreState(OnboardingCloudRestoreState),
-    CloudRestoreMessageChanged(Option<String>),
+    CloudRestoreIssueChanged(Option<CloudCheckIssue>),
     CloudRestoreProviderHintChanged(Option<CloudRestoreProviderHint>),
     ShouldOfferCloudRestore(bool),
     CloudRestoreAlertVisible(bool),
@@ -242,8 +242,8 @@ impl fmt::Debug for OnboardingReconcileMessage {
             Self::CloudRestoreState(state) => {
                 formatter.debug_tuple("CloudRestoreState").field(state).finish()
             }
-            Self::CloudRestoreMessageChanged(message) => {
-                formatter.debug_tuple("CloudRestoreMessageChanged").field(message).finish()
+            Self::CloudRestoreIssueChanged(message) => {
+                formatter.debug_tuple("CloudRestoreIssueChanged").field(message).finish()
             }
             Self::CloudRestoreProviderHintChanged(hint) => {
                 formatter.debug_tuple("CloudRestoreProviderHintChanged").field(hint).finish()
@@ -316,8 +316,8 @@ pub(crate) enum CloudCheckOutcome {
     Inconclusive(CloudCheckIssue),
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum CloudCheckIssue {
+#[derive(Debug, Clone, Copy, Eq, PartialEq, uniffi::Enum)]
+pub enum CloudCheckIssue {
     Offline,
     CloudUnavailable,
     BackupMetadataPending,
@@ -2256,7 +2256,7 @@ mod tests {
         assert!(matches!(state.flow, FlowState::Welcome { error_message: None }));
         assert_eq!(state.ui.step, OnboardingStep::Welcome);
         assert_eq!(state.ui.cloud_restore_state, OnboardingCloudRestoreState::Checking);
-        assert_eq!(state.ui.cloud_restore_message, None);
+        assert_eq!(state.ui.cloud_restore_issue, None);
     }
 
     #[test]
@@ -2340,7 +2340,7 @@ mod tests {
         );
         assert_eq!(cloud_check_state(&manager), CloudCheckState::InFlight);
         assert_eq!(manager.state().cloud_restore_state, OnboardingCloudRestoreState::Checking);
-        assert_eq!(manager.state().cloud_restore_message, None);
+        assert_eq!(manager.state().cloud_restore_issue, None);
         assert_no_reconcile_messages(&manager);
     }
 
@@ -2370,7 +2370,7 @@ mod tests {
         assert_eq!(command, TransitionCommand::StartCloudCheck);
         assert_eq!(cloud_check_state(&manager), CloudCheckState::InFlight);
         assert_eq!(manager.state().cloud_restore_state, OnboardingCloudRestoreState::Checking);
-        assert_eq!(manager.state().cloud_restore_message, None);
+        assert_eq!(manager.state().cloud_restore_issue, None);
     }
 
     #[test]
@@ -2394,7 +2394,7 @@ mod tests {
         assert_eq!(cloud_check_state(&manager), CloudCheckState::InFlight);
         assert_eq!(manager.state().step, OnboardingStep::CloudCheck);
         assert_eq!(manager.state().cloud_restore_state, OnboardingCloudRestoreState::Checking);
-        assert_eq!(manager.state().cloud_restore_message, None);
+        assert_eq!(manager.state().cloud_restore_issue, None);
         assert_no_reconcile_messages(&manager);
     }
 

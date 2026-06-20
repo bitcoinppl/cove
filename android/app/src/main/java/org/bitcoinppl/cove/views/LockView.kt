@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,7 @@ import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.Auth
 import org.bitcoinppl.cove.BiometricPolicy
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.UnlockMode
 import org.bitcoinppl.cove.WIPE_FAILURE_MESSAGE
 import org.bitcoinppl.cove.WIPE_FAILURE_TITLE
@@ -89,12 +91,15 @@ fun LockView(
     val context = LocalContext.current
     val activity = context.findFragmentActivity()
     val biometricManager = remember { BiometricManager.from(context) }
+    val biometricTitle = stringResource(R.string.lock_unlock_cove)
+    val biometricSubtitle = stringResource(R.string.lock_use_biometric)
+    val cancelTitle = stringResource(R.string.scoped_common_cancel)
 
     val isBiometricAvailable = remember { BiometricPolicy.isAvailable(biometricManager) }
 
     // keep promptInfo cached (it's just config, doesn't go stale)
     val promptInfo =
-        remember {
+        remember(biometricTitle, biometricSubtitle, cancelTitle) {
             BiometricPolicy.promptInfo(
                 title = "Unlock Cove",
                 subtitle = "Use your biometric to unlock",
@@ -323,7 +328,7 @@ internal fun PermissionsNeeded() {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Cove needs permissions to use biometric authentication to unlock your wallet. Please open settings and enable biometric authentication.",
+            text = stringResource(R.string.lock_permissions_needed),
             style = MaterialTheme.typography.callout,
             textAlign = TextAlign.Center,
             color = Color.White,
@@ -337,7 +342,7 @@ internal fun PermissionsNeeded() {
                 context.startActivity(intent)
             },
         ) {
-            Text("Open Settings")
+            Text(stringResource(R.string.lock_open_settings))
         }
     }
 }
@@ -407,13 +412,13 @@ internal fun BiometricView(
             ) {
                 Icon(
                     imageVector = Icons.Default.Fingerprint,
-                    contentDescription = "Biometric",
+                    contentDescription = stringResource(R.string.lock_biometric),
                     tint = Color.White,
                     modifier = Modifier.size(48.dp),
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Tap to Unlock",
+                    text = stringResource(R.string.lock_tap_to_unlock),
                     fontSize = 11.sp,
                     color = Color.Gray,
                 )
@@ -436,7 +441,7 @@ internal fun BiometricView(
                 color = Color.White.copy(alpha = 0.1f),
             ) {
                 Text(
-                    text = "Enter Cove PIN",
+                    text = stringResource(R.string.lock_enter_cove_pin),
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     fontWeight = FontWeight.Normal,

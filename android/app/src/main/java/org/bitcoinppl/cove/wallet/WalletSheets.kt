@@ -24,12 +24,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SelectedWalletFlow.ChooseWalletTypeSheet
 import org.bitcoinppl.cove.flows.SelectedWalletFlow.ReceiveAddressSheet
@@ -92,7 +94,7 @@ internal fun WalletSheetsHost(
             onExportLabels = {
                 onDismissMoreOptions()
                 // show confirmation dialog instead of direct export
-                exportLabelManager = manager.labelManager()
+                exportLabelManager = manager.rust.labelManager()
                 showExportLabelsDialog = true
             },
             onExportTransactions = {
@@ -121,7 +123,7 @@ internal fun WalletSheetsHost(
                 exportLabelManager?.close()
                 exportLabelManager = null
             },
-            title = { Text("Export Labels") },
+            title = { Text(stringResource(R.string.wallet_send_export_labels)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
@@ -132,7 +134,7 @@ internal fun WalletSheetsHost(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Default.QrCode, contentDescription = null)
-                        Text("QR Code", modifier = Modifier.padding(start = 8.dp))
+                        Text(stringResource(R.string.wallet_send_qr_code), modifier = Modifier.padding(start = 8.dp))
                     }
 
                     TextButton(
@@ -152,7 +154,7 @@ internal fun WalletSheetsHost(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null)
-                        Text("Share...", modifier = Modifier.padding(start = 8.dp))
+                        Text(stringResource(R.string.wallet_send_share), modifier = Modifier.padding(start = 8.dp))
                     }
                 }
             },
@@ -162,7 +164,7 @@ internal fun WalletSheetsHost(
                     exportLabelManager?.close()
                     exportLabelManager = null
                 }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.wallet_send_cancel))
                 }
             },
         )
@@ -179,11 +181,11 @@ internal fun WalletSheetsHost(
                 },
             ) {
                 QrExportView(
-                    title = "Export Labels",
-                    subtitle = "Scan to import labels\ninto another wallet",
-                    generateBbqrStrings = { density -> manager.exportLabelsForQr(density) },
+                    title = stringResource(R.string.wallet_send_export_labels),
+                    subtitle = stringResource(R.string.wallet_send_scan_import_labels_subtitle),
+                    generateBbqrStrings = { density -> manager.rust.exportLabelsForQr(density) },
                     generateUr = null,
-                    onCopy = { manager.exportLabelsForShare().content },
+                    onCopy = { manager.rust.exportLabelsForShare().content },
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
                 )
             }
@@ -225,12 +227,12 @@ internal fun WalletSheetsHost(
     LaunchedEffect(showNfcScanner, manager) {
         if (showNfcScanner) {
             try {
-                nfcLabelManager = manager.labelManager()
+                nfcLabelManager = manager.rust.labelManager()
             } catch (e: Exception) {
                 Log.e(tag, "Failed to get label manager")
                 nfcLabelManager = null
                 onDismissNfcScanner()
-                snackbarHostState.showSnackbar("Unable to access label manager")
+                snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_unable_to_access_label_manager))
             }
         } else {
             nfcLabelManager?.close()
@@ -252,22 +254,20 @@ internal fun WalletSheetsHost(
                 onSuccess = {
                     onDismissNfcScanner()
                     scope.launch {
-                        val refreshed =
-                            AppManager.getInstance().reconcileAfterLabelImportAndWait(manager.id)
-                        val message =
-                            if (refreshed) {
-                                "Labels imported successfully"
-                            } else {
-                                "Labels imported successfully, but transaction list may need manual refresh"
-                            }
-
-                        snackbarHostState.showSnackbar(message)
+                        // refresh transactions with updated labels
+                        try {
+                            manager.rust.getTransactions()
+                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported))
+                        } catch (e: Exception) {
+                            android.util.Log.e(tag, "Failed to refresh transactions after NFC label import")
+                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported_refresh_failed))
+                        }
                     }
                 },
                 onError = { errorMsg ->
                     onDismissNfcScanner()
                     scope.launch {
-                        snackbarHostState.showSnackbar("Failed to import labels: $errorMsg")
+                        snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_failed_to_import_labels, errorMsg))
                     }
                 },
             )
@@ -298,7 +298,7 @@ private suspend fun shareLabelsFile(
     context: Context,
     manager: WalletManager,
 ) {
-    val result = manager.exportLabelsForShare()
+    val result = manager.rust.exportLabelsForShare()
 
     val uri =
         withContext(Dispatchers.IO) {
@@ -319,14 +319,14 @@ private suspend fun shareLabelsFile(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-    context.startActivity(Intent.createChooser(intent, "Share Labels"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.wallet_send_share_labels)))
 }
 
 private suspend fun shareTransactionsFile(
     context: Context,
     manager: WalletManager,
 ) {
-    val result = manager.exportTransactionsCsv()
+    val result = manager.rust.exportTransactionsCsv()
 
     val uri =
         withContext(Dispatchers.IO) {
@@ -347,7 +347,7 @@ private suspend fun shareTransactionsFile(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-    context.startActivity(Intent.createChooser(intent, "Share Transactions"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.wallet_send_share_transactions)))
 }
 
 /** Asks whether to show the wallet's xpub as a QR code or share it as a file */
@@ -404,7 +404,7 @@ private suspend fun shareXpubFile(
     context: Context,
     manager: WalletManager,
 ) {
-    val result = manager.exportXpubForShare()
+    val result = manager.rust.exportXpubForShare()
 
     val uri =
         withContext(Dispatchers.IO) {
@@ -425,5 +425,5 @@ private suspend fun shareXpubFile(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-    context.startActivity(Intent.createChooser(intent, "Share Xpub"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.wallet_send_share_xpub)))
 }

@@ -21,11 +21,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove_core.CloudBackupConfiguredScreen
 import org.bitcoinppl.cove_core.CloudBackupHealNotice
 import org.bitcoinppl.cove_core.CloudBackupInventoryControl
 import org.bitcoinppl.cove_core.CloudBackupInventoryIncompleteReason
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove_core.CloudBackupManagerAction
 import org.bitcoinppl.cove_core.CloudBackupNoticeKind
 import org.bitcoinppl.cove_core.CloudBackupOutcomeTarget

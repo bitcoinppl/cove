@@ -165,10 +165,7 @@ impl RustSendFlowManager {
         total_fee: Option<Amount>,
     ) {
         if self.total_fee_blocks_send(amount_sats, total_fee) {
-            return self.send_alert(SendFlowAlertState::General {
-                title: "Fee Too High!".to_string(),
-                message: "The fee is too high for the amount you are sending".to_string(),
-            });
+            return self.send_alert(SendFlowAlertState::FeeTooHigh);
         }
 
         self.update_selected_fee_total_if_current(selected_fee_rate.clone());

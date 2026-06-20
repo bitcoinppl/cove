@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.utils.writeExportBytes
 import org.bitcoinppl.cove.views.rememberLockAwareLauncherForActivityResult
@@ -52,7 +53,7 @@ fun rememberWalletExportLaunchers(
                     // capture manager at coroutine start to avoid null during suspension
                     val currentManager =
                         manager ?: run {
-                            snackbarHostState.showSnackbar("Manager not available")
+                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_manager_not_available))
                             return@launch
                         }
 
@@ -63,22 +64,23 @@ fun rememberWalletExportLaunchers(
                                 context.contentResolver.openInputStream(uri)?.use { input ->
                                     input.bufferedReader().use { it.readText() }
                                 }
-                            } ?: throw Exception("Unable to read file")
+                            } ?: throw Exception(context.getString(R.string.wallet_send_unable_to_read_file))
 
                         // validate import was successful before showing success message
-                        currentManager.labelManager().use { labelManager ->
+                        currentManager.rust.labelManager().use { labelManager ->
                             labelManager.import(fileContents.trim())
                         }
 
-                        val refreshed =
-                            AppManager.getInstance()
-                                .reconcileAfterLabelImportAndWait(currentManager.id)
-                        if (!refreshed) {
-                            snackbarHostState.showSnackbar("Labels imported successfully, but transaction list may need manual refresh")
+                        // refresh transactions with updated labels
+                        try {
+                            currentManager.rust.getTransactions()
+                        } catch (refreshError: Exception) {
+                            android.util.Log.e(tag, "failed to refresh transactions after label import", refreshError)
+                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported_refresh_manual))
                             return@launch
                         }
 
-                        snackbarHostState.showSnackbar("Labels imported successfully")
+                        snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported))
                     } catch (e: Exception) {
                         Log.e(tag, "error importing labels", e)
                         snackbarHostState.showSnackbar("Unable to import labels: ${e.displayMessage()}")

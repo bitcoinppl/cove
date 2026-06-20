@@ -226,7 +226,7 @@ private struct DeviceRestoreBottomContent: View {
         case let .complete(report):
             DeviceRestoreCompleteActions(report: report, onDone: onDone)
 
-        case let .failed(message):
+        case .failed:
             DeviceRestoreFailedActions(
                 message: message,
                 onRetry: onRetry,
@@ -288,7 +288,7 @@ private struct DeviceRestoreWarningCard: View {
                 .foregroundStyle(.orange)
                 .padding(.top, 2)
 
-            Text(message)
+            message
                 .font(OnboardingRecoveryTypography.footnote)
                 .foregroundStyle(.orange.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)

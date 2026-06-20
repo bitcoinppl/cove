@@ -122,30 +122,18 @@ pub(crate) fn unavailable_spendable_balance_alert(
     }
 
     if lock_state_load_failed {
-        return Some(SendFlowAlertState::General {
-            title: "Unable to Read Locked Coins".to_string(),
-            message: "Cove could not read the lock state for this wallet. Locked coins are excluded for safety. Please try again shortly.".to_string(),
-        });
+        return Some(SendFlowAlertState::UnableToReadLockedCoins);
     }
 
     if unlocked_spendable_sats.is_none() {
-        return Some(SendFlowAlertState::General {
-            title: "Balance Still Loading".to_string(),
-            message: "Cove is still checking which coins are unlocked. Please try again shortly."
-                .to_string(),
-        });
+        return Some(SendFlowAlertState::BalanceStillLoading);
     }
 
     None
 }
 
 pub(crate) fn missing_fee_total_alert() -> SendFlowAlertState {
-    SendFlowAlertState::General {
-        title: "Fee Estimate Still Loading".to_string(),
-        message:
-            "Cove is still calculating the network fee for this send. Please try again shortly."
-                .to_string(),
-    }
+    SendFlowAlertState::FeeEstimateStillLoading
 }
 
 #[cfg(test)]
@@ -206,10 +194,7 @@ mod tests {
         let alert =
             super::unavailable_spendable_balance_alert(None, true, &super::EnterMode::SetAmount);
 
-        assert!(matches!(
-            alert,
-            Some(super::SendFlowAlertState::General { title, .. }) if title.contains("Locked")
-        ));
+        assert!(matches!(alert, Some(super::SendFlowAlertState::UnableToReadLockedCoins)));
     }
 
     #[test]
@@ -219,7 +204,7 @@ mod tests {
 
         assert!(matches!(
             alert,
-            Some(super::SendFlowAlertState::General { title, .. }) if title.contains("Loading")
+            Some(super::SendFlowAlertState::BalanceStillLoading)
         ));
         assert_eq!(
             super::unavailable_spendable_balance_alert(
