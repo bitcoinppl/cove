@@ -1,4 +1,7 @@
+use std::fmt::Display;
+
 use cove_types::{Network, address::AddressError};
+use tracing::warn;
 
 use crate::manager::wallet_manager::WalletManagerError;
 
@@ -25,8 +28,8 @@ pub enum SendFlowError {
     #[error("zero amount")]
     ZeroAmount,
 
-    #[error("insufficient funds")]
-    UnableToGetMaxSend(String),
+    #[error("unable to get max send")]
+    UnableToGetMaxSend,
 
     #[error("insufficient funds")]
     InsufficientFunds,
@@ -49,17 +52,20 @@ pub enum SendFlowError {
     #[error("fee rate is below the minimum of 1 sat/vB")]
     FeeRateBelowMinimum,
 
-    #[error("unable to build txn: {0}")]
-    UnableToBuildTxn(String),
+    #[error("unable to build txn")]
+    UnableToBuildTxn,
 
     #[error("unable to save unsigned transaction")]
-    UnableToSaveUnsignedTransaction(String),
+    UnableToSaveUnsignedTransaction,
 
-    #[error(transparent)]
-    WalletManager(WalletManagerError),
+    #[error("selected outputs are locked")]
+    LockedOutputsSelected,
 
-    #[error("unable to get fee details: {0}")]
-    UnableToGetFeeDetails(String),
+    #[error("wallet manager error")]
+    WalletManager,
+
+    #[error("unable to get fee details")]
+    UnableToGetFeeDetails,
 }
 
 impl From<WalletManagerError> for SendFlowError {
@@ -67,12 +73,36 @@ impl From<WalletManagerError> for SendFlowError {
         match error {
             WalletManagerError::OutputBelowDustLimit => Self::SendBelowDustLimit,
             WalletManagerError::InsufficientFunds(_) => Self::InsufficientFunds,
-            error => Self::WalletManager(error),
+            WalletManagerError::LockedOutputsSelected => Self::LockedOutputsSelected,
+            error => {
+                warn!("Wallet manager send flow error: {error}");
+                Self::WalletManager
+            }
         }
     }
 }
 
 impl SendFlowError {
+    pub(crate) fn unable_to_get_max_send(error: impl Display) -> Self {
+        warn!("Unable to calculate max send: {error}");
+        Self::UnableToGetMaxSend
+    }
+
+    pub(crate) fn unable_to_build_txn(error: impl Display) -> Self {
+        warn!("Unable to build transaction: {error}");
+        Self::UnableToBuildTxn
+    }
+
+    pub(crate) fn unable_to_save_unsigned_transaction(error: impl Display) -> Self {
+        warn!("Unable to save unsigned transaction: {error}");
+        Self::UnableToSaveUnsignedTransaction
+    }
+
+    pub(crate) fn unable_to_get_fee_details(error: impl Display) -> Self {
+        warn!("Unable to get fee details: {error}");
+        Self::UnableToGetFeeDetails
+    }
+
     pub fn from_address_error(error: AddressError, address: String) -> Self {
         match error {
             AddressError::EmptyAddress => Self::EmptyAddress,
@@ -85,21 +115,6 @@ impl SendFlowError {
         }
     }
 
-    pub(crate) fn unable_to_build_txn(error: impl std::fmt::Display) -> Self {
-        Self::UnableToBuildTxn(error.to_string())
-    }
-
-    pub(crate) fn unable_to_get_fee_details(error: impl std::fmt::Display) -> Self {
-        Self::UnableToGetFeeDetails(error.to_string())
-    }
-
-    pub(crate) fn unable_to_get_max_send(error: impl std::fmt::Display) -> Self {
-        Self::UnableToGetMaxSend(error.to_string())
-    }
-
-    pub(crate) fn unable_to_save_unsigned_transaction(error: impl std::fmt::Display) -> Self {
-        Self::UnableToSaveUnsignedTransaction(error.to_string())
-    }
 }
 
 #[cfg(test)]

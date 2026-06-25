@@ -28,7 +28,6 @@ use crate::{
     manager::{
         coin_control_manager::{CoinControlManagerAction, RustCoinControlManager},
         deferred_sender::SingleOrMany,
-        wallet_manager::WalletManagerError,
     },
     test_support::{
         hardware_signing::external_recipient,
@@ -129,7 +128,7 @@ fn psbt_inputs(psbt: &Psbt) -> HashSet<OutPoint> {
 
 fn assert_rejects_locked_coin<T: std::fmt::Debug>(result: Result<T, SendFlowError>) {
     match result {
-        Err(SendFlowError::WalletManager(WalletManagerError::LockedOutputsSelected)) => {}
+        Err(SendFlowError::LockedOutputsSelected) => {}
         other => panic!("a selection holding a locked coin built anyway: {other:?}"),
     }
 }
@@ -176,9 +175,7 @@ async fn alert_after_next(send: &Arc<RustSendFlowManager>) -> SendFlowAlertState
 fn assert_locked_coin_alert(alert: SendFlowAlertState) {
     assert_eq!(
         alert,
-        SendFlowAlertState::Error(SendFlowError::WalletManager(
-            WalletManagerError::LockedOutputsSelected
-        ))
+        SendFlowAlertState::Error(SendFlowError::LockedOutputsSelected)
     );
 }
 

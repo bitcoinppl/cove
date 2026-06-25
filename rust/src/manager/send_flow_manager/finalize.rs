@@ -107,7 +107,7 @@ impl RustSendFlowManager {
                                 Ok(total_fee) => total_fee,
                                 Err(error) => {
                                     return me
-                                        .send_alert_async(SendFlowError::UnableToGetFeeDetails(
+                                        .send_alert_async(SendFlowError::unable_to_get_fee_details(
                                             format!("selected fee total unavailable: {error}"),
                                         ))
                                         .await;
@@ -134,7 +134,7 @@ impl RustSendFlowManager {
                         }
                         Err(error) => {
                             return me
-                                .send_alert_async(SendFlowError::UnableToGetFeeDetails(format!(
+                                .send_alert_async(SendFlowError::unable_to_get_fee_details(format!(
                                     "selected fee total unavailable: {error}"
                                 )))
                                 .await;

@@ -210,7 +210,7 @@ impl RustSendFlowManager {
 
             let psbt: Psbt = drain.await.unwrap_or(Err(WalletManagerError::ActorNotFound))?.into();
             let amount = Arc::new(psbt.output_total_amount());
-            let fee = psbt.fee().map_err_str(SendFlowError::UnableToGetFeeDetails)?;
+            let fee = psbt.fee().map_err(SendFlowError::unable_to_get_fee_details)?;
             trace!("max drain: {amount:?} paying {fee:?} at {:?}", request.fee_rate);
 
             match self.commit_max_drain(trigger, MaxSelection { amount, fee, request }) {
