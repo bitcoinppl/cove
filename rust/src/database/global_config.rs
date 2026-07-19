@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
+use cove_util::ResultExt as _;
 use parking_lot::Mutex;
 use redb::{ReadableTable as _, TableDefinition};
 use tracing::warn;
@@ -647,8 +648,8 @@ impl GlobalConfigTable {
             return Ok(None);
         }
 
-        let parsed = url::Url::parse(&url)
-            .map_err(|error| GlobalConfigTableError::InvalidOhttpRelayUrl(error.to_string()))?;
+        let parsed =
+            url::Url::parse(&url).map_err_str(GlobalConfigTableError::InvalidOhttpRelayUrl)?;
 
         if parsed.scheme() != "https" {
             return Err(GlobalConfigTableError::InvalidOhttpRelayUrl(
