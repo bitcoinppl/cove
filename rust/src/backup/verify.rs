@@ -184,7 +184,7 @@ mod tests {
                 color_scheme: None,
                 selected_nodes: vec![],
                 custom_block_explorers: Default::default(),
-                ohttp_relay_url: None,
+                ohttp_relay_urls: vec![],
             },
         }
     }
