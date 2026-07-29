@@ -20,11 +20,13 @@ use payjoin::{
     },
     uri::v2::PjParam as V2PjParam,
 };
+use redb::TableDefinition;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 use url::Url;
 
+use crate::database::key::OutPointKey;
 use crate::database::wallet_data::{
     PayjoinSenderSession, PendingAction, WalletDataDb, WalletDataError,
 };
@@ -40,6 +42,9 @@ pub use status::{PayjoinIntent, PayjoinSessionId, PayjoinStatus, PayjoinTransact
 
 #[cfg(test)]
 pub(crate) use config::OhttpRelays;
+
+const INPUTS_OFFERED_TABLE: TableDefinition<OutPointKey, u64> =
+    TableDefinition::new("payjoin_inputs_offered");
 
 /// Persists payjoin session events to the wallet's database so sessions survive app restarts.
 ///
@@ -242,6 +247,70 @@ impl PayjoinSessionPersister {
             ohttp_relay: None,
         };
         self.db.set_payjoin_sender_session(session).map_err(CreateSessionError::Write)
+    }
+
+    /// Returns Err if any outpoint was already offered in a prior payjoin session
+    pub(crate) fn check_no_inputs_seen_before(&self, inputs: &[bitcoin::OutPoint]) -> Result<()> {
+        let read_txn =
+            self.db.db.begin_read().map_err(|e| eyre::eyre!("failed to begin read: {e:?}"))?;
+
+        let table = match read_txn.open_table(INPUTS_OFFERED_TABLE) {
+            Ok(t) => t,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(()),
+            Err(e) => return Err(eyre::eyre!("failed to open inputs_offered table: {e:?}")),
+        };
+
+        for outpoint in inputs {
+            let key = OutPointKey::from(outpoint);
+            if table
+                .get(&key)
+                .map_err(|e| eyre::eyre!("failed to read inputs_offered: {e:?}"))?
+                .is_some()
+            {
+                return Err(eyre::eyre!(
+                    "input {}:{} was already offered in a prior payjoin session",
+                    outpoint.txid,
+                    outpoint.vout
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Records outpoints as offered so they are not reused in future payjoin sessions
+    ///
+    /// Inputs are never cleaned up, even after fallback or cancellation, because a
+    /// malicious receiver has already seen them and could probe again on retry
+    pub(crate) fn record_offered_inputs(&self, inputs: &[bitcoin::OutPoint]) -> Result<()> {
+        let _persistence = (!self.db.is_in_memory())
+            .then(|| {
+                crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
+                    .begin_persistence_operation(self.db.id.clone())
+            })
+            .transpose()?;
+
+        let now = unix_now_secs();
+
+        let write_txn =
+            self.db.db.begin_write().map_err(|e| eyre::eyre!("failed to begin write: {e:?}"))?;
+
+        {
+            let mut table = write_txn
+                .open_table(INPUTS_OFFERED_TABLE)
+                .map_err(|e| eyre::eyre!("failed to open inputs_offered table: {e:?}"))?;
+
+            for outpoint in inputs {
+                let key = OutPointKey::from(outpoint);
+                table
+                    .insert(&key, now)
+                    .map_err(|e| eyre::eyre!("failed to insert offered input: {e:?}"))?;
+            }
+        }
+
+        write_txn.commit().map_err(|e| eyre::eyre!("failed to commit offered inputs: {e:?}"))?;
+
+        Ok(())
     }
 
     /// Saves the accepted POST and its relay together under the event log lock
@@ -516,8 +585,12 @@ pub(crate) fn build_sender(
     persister: &PayjoinSessionPersister,
     is_mine: impl Fn(&Script) -> bool,
 ) -> Result<V2Sender<WithReplyKey>> {
-    // TODO: anti-probing (inputs_seen), verify our inputs have not appeared in a prior session
     // TODO: surface payjoin downgrade to the user when the fallback tx is broadcast instead of the proposal
+
+    // reject inputs that were already offered to a receiver in a prior session
+    let input_outpoints: Vec<bitcoin::OutPoint> =
+        signed_psbt.unsigned_tx.input.iter().map(|i| i.previous_output).collect();
+    persister.check_no_inputs_seen_before(&input_outpoints)?;
 
     let pj_param = v2_pj_param(&endpoint)?;
 
@@ -540,10 +613,17 @@ pub(crate) fn build_sender(
         })
         .unwrap_or(BdkFeeRate::BROADCAST_MIN);
 
-    let sender = SenderBuilder::from_parts(signed_psbt, &pj_param, &address, Some(amount))
+    let send_session = SenderBuilder::from_parts(signed_psbt, &pj_param, &address, Some(amount))
         .always_disable_output_substitution()
         .build_recommended(fee_rate)
-        .map_err(|e| eyre::eyre!("failed to build payjoin sender: {e:?}"))?
+        .map_err(|e| eyre::eyre!("failed to build payjoin sender: {e:?}"))?;
+
+    // record after sender construction so a build failure does not burn inputs,
+    // but before .save() so a save failure never creates a session with
+    // unrecorded inputs; burned inputs on a save failure are harmless
+    persister.record_offered_inputs(&input_outpoints)?;
+
+    let sender = send_session
         .save(persister)
         .map_err(|e| eyre::eyre!("failed to persist payjoin session: {e:?}"))?;
 
@@ -1326,7 +1406,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use crate::{database::wallet_data::test_support, wallet::metadata::WalletId};
-    use bitcoin::{Amount, ScriptBuf, Transaction, TxOut, transaction::Version};
+    use bitcoin::{Amount, ScriptBuf, Transaction, TxOut, hashes::Hash as _, transaction::Version};
 
     // in-memory storage skips the process-global lifecycle coordinator, so these
     // persister tests cannot race with wipe-phase tests in the same cargo test process
@@ -1342,6 +1422,10 @@ mod tests {
     {
         let (db, tmp) = test_support::new_test_wallet_data_db(WalletId::preview_new_random());
         (PayjoinSessionPersister::new(db.clone()), db, tmp)
+    }
+
+    fn test_outpoint(txid_byte: u8, vout: u32) -> bitcoin::OutPoint {
+        bitcoin::OutPoint { txid: bitcoin::Txid::from_byte_array([txid_byte; 32]), vout }
     }
 
     fn test_fallback_tx() -> BdkTransaction {
@@ -1937,5 +2021,79 @@ mod tests {
             db.get_payjoin_sender_session().unwrap().is_some(),
             "record must be retained when broadcast outcome is unknown"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn sender_setup_rejects_reuse_but_does_not_reserve_inputs_on_build_failure() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let (persister, _db, _tmp) = new_persistent_test_persister();
+        let input = test_outpoint(0xab, 1);
+        let mut tx = empty_transaction();
+        tx.input.push(bitcoin::TxIn { previous_output: input, ..Default::default() });
+        tx.output.push(TxOut {
+            value: Amount::from_sat(50_000),
+            script_pubkey: ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([1; 20])),
+        });
+
+        // missing prevout data makes the sender builder fail for an otherwise fresh input
+        let psbt = Psbt::from_unsigned_tx(tx.clone()).unwrap();
+        let setup_error = || {
+            build_sender(
+                psbt.clone(),
+                &tx,
+                V2_ENDPOINT.to_owned(),
+                bitcoin::Network::Signet,
+                &persister,
+                |_| false,
+            )
+            .err()
+            .expect("sender setup must fail")
+            .to_string()
+        };
+
+        let error = setup_error();
+        assert!(error.contains("failed to build payjoin sender"), "{error}");
+        persister.check_no_inputs_seen_before(&[input]).unwrap();
+        persister.record_offered_inputs(&[input]).unwrap();
+
+        let error = setup_error();
+        assert!(error.contains("already offered in a prior payjoin session"), "{error}");
+    }
+
+    #[test]
+    fn inputs_offered_check_passes_for_fresh_inputs() {
+        let (persister, _db) = new_test_persister();
+        let inputs = vec![test_outpoint(0xaa, 0), test_outpoint(0xbb, 1)];
+
+        let result = persister.check_no_inputs_seen_before(&inputs);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn inputs_offered_check_rejects_previously_seen_input() {
+        let (persister, _db) = new_test_persister();
+        let inputs = vec![test_outpoint(0xaa, 0), test_outpoint(0xbb, 1)];
+
+        persister.record_offered_inputs(&inputs).expect("record succeeds");
+
+        let fresh = vec![test_outpoint(0xcc, 0)];
+        assert!(persister.check_no_inputs_seen_before(&fresh).is_ok());
+
+        let reused = vec![test_outpoint(0xcc, 0), test_outpoint(0xaa, 0)];
+        assert!(persister.check_no_inputs_seen_before(&reused).is_err());
+    }
+
+    #[test]
+    fn record_offered_inputs_persists_across_sessions() {
+        let (persister, db) = new_test_persister();
+        let inputs = vec![test_outpoint(0xdd, 2)];
+
+        persister.record_offered_inputs(&inputs).expect("record succeeds");
+
+        let new_persister = PayjoinSessionPersister::new(db);
+        assert!(new_persister.check_no_inputs_seen_before(&inputs).is_err());
+
+        let fresh = vec![test_outpoint(0xee, 0)];
+        assert!(new_persister.check_no_inputs_seen_before(&fresh).is_ok());
     }
 }
