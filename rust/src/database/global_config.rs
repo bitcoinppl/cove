@@ -668,14 +668,14 @@ impl GlobalConfigTable {
     pub fn ohttp_relay_urls(&self) -> Vec<String> {
         if let Some(json) = self.get(GlobalConfigKey::OhttpRelayUrls).unwrap_or(None) {
             let urls: Vec<String> = serde_json::from_str(&json)
-                .tap_err(|error| warn!("failed to deserialize ohttp_relay_urls from db: {error}"))
+                .inspect_err(|error| warn!("failed to deserialize ohttp_relay_urls from db: {error}"))
                 .unwrap_or_default();
 
             return urls
                 .into_iter()
                 .filter_map(|url| {
                     Self::parse_ohttp_relay_url(&url)
-                        .tap_err(|error| warn!("skipping invalid stored relay URL: {error}"))
+                        .inspect_err(|error| warn!("skipping invalid stored relay URL: {error}"))
                         .ok()
                 })
                 .collect();
