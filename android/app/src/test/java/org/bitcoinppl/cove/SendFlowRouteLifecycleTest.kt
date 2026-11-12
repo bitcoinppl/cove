@@ -112,7 +112,7 @@ class SendFlowRouteLifecycleTest {
         assertTrue(
             routeStackKeepsSendFlow(
                 default = Route.SelectedWallet(walletId),
-                routes = backAtTheList + Route.Send(SendRoute.SetAmount(walletId, null, null)),
+                routes = backAtTheList + Route.Send(SendRoute.SetAmount(walletId, null)),
                 walletId = walletId,
                 sessionKind = SendSessionKind.NORMAL,
             ),

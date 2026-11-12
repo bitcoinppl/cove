@@ -46,6 +46,7 @@ use backon::{ExponentialBuilder, Retryable};
 use btc_on_change::BtcOnChangeHandler;
 use cove_common::consts::LOW_SEND_WARNING_SATS;
 use cove_types::{
+    address::AddressWithNetwork,
     amount::Amount,
     fees::{FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee},
     unit::BitcoinUnit,
@@ -55,8 +56,8 @@ use error::SendFlowError;
 use fiat_on_change::FiatOnChangeHandler;
 use parking_lot::Mutex;
 use state::{
-    AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, RecipientDropped,
-    SendFlowManagerState, SendFlowWallet, State,
+    AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, SendFlowManagerState,
+    SendFlowWallet, State,
 };
 use tracing::{debug, error, trace, warn};
 use validation::AmountAlert;
@@ -201,9 +202,8 @@ pub enum SendFlowManagerAction {
         new: Option<SetAmountFocusField>,
     },
 
-    // starting with an amount and address from scan
-    NotifyAddressChanged(Arc<Address>),
-    NotifyAmountChanged(Arc<Amount>),
+    /// Pay a scanned address or BIP 21 payment request, taking its amount and Payjoin endpoint
+    SetPaymentRequest(Arc<AddressWithNetwork>),
 
     // notify coin control custom amount changed
     NotifyCoinControlAmountChanged(Arc<Amount>),
@@ -229,7 +229,7 @@ impl SendFlowManagerAction {
             Self::ChangeEnteringAddress(_)
                 | Self::SelectTransferDestination(_)
                 | Self::NotifyEnteringAddressChanged(_)
-                | Self::NotifyAddressChanged(_)
+                | Self::SetPaymentRequest(_)
                 | Self::NotifyScanCodeChanged { .. }
                 | Self::ClearAddress
         )
@@ -659,14 +659,7 @@ impl RustSendFlowManager {
                 self.acknowledge_warning_and_finalize(kind);
             }
 
-            Action::NotifyAddressChanged(address) => {
-                self.state.lock().entering_address = address.to_string();
-                if self.replace_address(Some(address), None) == RecipientDropped::Yes {
-                    self.reconciler.send(Message::UpdateTransferRecipient(None));
-                }
-            }
-
-            Action::NotifyAmountChanged(amount) => self.handle_amount_changed(*amount),
+            Action::SetPaymentRequest(request) => self.handle_payment_request(&request),
 
             Action::NotifyFocusFieldChanged { old, new } => {
                 self.handle_focus_field_changed(old, new);
@@ -869,6 +862,7 @@ mod tests {
     use std::sync::Arc;
 
     use cove_types::{
+        address::AddressWithNetwork,
         fees::{
             FeeRate, FeeRateOption, FeeRateOptionWithTotalFee, FeeRateOptions,
             FeeRateOptionsWithTotalFee, FeeSpeed,
@@ -1522,9 +1516,7 @@ mod tests {
             super::SendFlowWarningKind::HighFee
         )));
 
-        manager
-            .clone()
-            .dispatch(super::Action::NotifyAmountChanged(Arc::new(super::Amount::from_sat(2_000))));
+        manager.handle_amount_changed(super::Amount::from_sat(2_000));
 
         assert_eq!(pending_warning_kind(&manager), Some(super::SendFlowWarningKind::SmallAmount));
     }
@@ -1559,9 +1551,9 @@ mod tests {
         let manager = manager_for_validation();
         manager.state.lock().acknowledge_warning(super::SendFlowWarningKind::SmallAmount);
 
-        manager
-            .clone()
-            .dispatch(super::Action::NotifyAddressChanged(Arc::new(Address::preview_new())));
+        let request = AddressWithNetwork::try_new(&Address::preview_new().to_string())
+            .expect("the preview address parses");
+        manager.clone().dispatch(super::Action::SetPaymentRequest(Arc::new(request)));
 
         assert!(
             !manager.state.lock().has_acknowledged_warning(super::SendFlowWarningKind::SmallAmount)
@@ -2121,9 +2113,7 @@ mod tests {
         let fee = selected_total_fee_sats(&manager).expect("fee total is estimated");
         assert!(fee < dust_limit, "the fee alone must not be what blocks the send");
 
-        manager.clone().dispatch(super::Action::NotifyAmountChanged(Arc::new(
-            super::Amount::from_sat(dust_limit - 1),
-        )));
+        manager.handle_amount_changed(super::Amount::from_sat(dust_limit - 1));
 
         let outcome = next_past_warnings(&manager).await;
         assert!(
@@ -2138,9 +2128,7 @@ mod tests {
 
         assert!(pushed_confirm_details().is_none(), "a below-dust send reached confirm");
 
-        manager.clone().dispatch(super::Action::NotifyAmountChanged(Arc::new(
-            super::Amount::from_sat(dust_limit),
-        )));
+        manager.handle_amount_changed(super::Amount::from_sat(dust_limit));
 
         let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
             panic!("an amount at the dust limit must reach confirm");

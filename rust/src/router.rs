@@ -12,12 +12,11 @@ use crate::{
     mnemonic::NumberOfBip39Words,
     psbt::Psbt,
     tap_card::tap_signer_reader::{DeriveInfo, SetupCmdResponse, TapSignerSetupComplete},
-    transaction::{Amount, TxId, ffi::BitcoinTransaction},
-    wallet::Address,
+    transaction::{TxId, ffi::BitcoinTransaction},
 };
 
 use cove_macros::impl_default_for;
-use cove_types::{ConfirmDetails, WalletId, utxo::Utxo};
+use cove_types::{ConfirmDetails, WalletId, address::AddressWithNetwork, utxo::Utxo};
 use derive_more::From;
 use tracing::warn;
 
@@ -94,9 +93,19 @@ pub enum WalletSettingsRoute {
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum SendRoute {
-    SetAmount { id: WalletId, address: Option<Arc<Address>>, amount: Option<Arc<Amount>> },
-    CoinControlSetAmount { id: WalletId, utxos: Vec<Utxo> },
-    HardwareExport { id: WalletId, details: Arc<ConfirmDetails> },
+    /// Enter a payment, starting from a scanned address or BIP 21 payment request if there is one
+    SetAmount {
+        id: WalletId,
+        request: Option<Arc<AddressWithNetwork>>,
+    },
+    CoinControlSetAmount {
+        id: WalletId,
+        utxos: Vec<Utxo>,
+    },
+    HardwareExport {
+        id: WalletId,
+        details: Arc<ConfirmDetails>,
+    },
     Confirm(SendRouteConfirmArgs),
 }
 
@@ -467,14 +476,13 @@ impl RouteFactory {
         Route::KeyTeleport(KeyTeleportRoute::Send)
     }
 
-    #[uniffi::method(default(address = None, amount = None))]
+    #[uniffi::method(default(request = None))]
     pub const fn send_set_amount(
         &self,
         id: WalletId,
-        address: Option<Arc<Address>>,
-        amount: Option<Arc<Amount>>,
+        request: Option<Arc<AddressWithNetwork>>,
     ) -> Route {
-        let send = SendRoute::SetAmount { id, address, amount };
+        let send = SendRoute::SetAmount { id, request };
 
         Route::Send(send)
     }
@@ -605,8 +613,7 @@ mod tests {
         let wallet = WalletId::preview_new_random();
         let other_wallet = WalletId::preview_new_random();
 
-        let normal =
-            Route::Send(SendRoute::SetAmount { id: wallet.clone(), address: None, amount: None });
+        let normal = Route::Send(SendRoute::SetAmount { id: wallet.clone(), request: None });
         let coin_control_send =
             Route::Send(SendRoute::CoinControlSetAmount { id: wallet.clone(), utxos: vec![] });
         let coin_list = Route::CoinControl(CoinControlRoute::List(wallet));
@@ -630,7 +637,7 @@ mod tests {
         assert_eq!(factory.routes_replacing_open_send(normal_open, normal), None);
 
         let other_wallet_send =
-            Route::Send(SendRoute::SetAmount { id: other_wallet, address: None, amount: None });
+            Route::Send(SendRoute::SetAmount { id: other_wallet, request: None });
         let pushed_other = factory
             .routes_replacing_open_send(vec![coin_list, coin_control_send], other_wallet_send);
         assert_eq!(pushed_other, None);
