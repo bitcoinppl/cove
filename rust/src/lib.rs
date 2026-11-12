@@ -66,7 +66,6 @@ mod multi_format;
 mod node;
 mod node_connect;
 mod node_discovery;
-mod payjoin_setting;
 mod pending_wallet;
 mod push_tx;
 mod qr_scanner;
