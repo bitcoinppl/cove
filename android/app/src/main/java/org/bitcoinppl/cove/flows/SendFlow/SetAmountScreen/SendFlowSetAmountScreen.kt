@@ -311,6 +311,7 @@ fun SendFlowSetAmountScreen(
                                 isEditingAddress = presenter.focusField == SetAmountFocusField.ADDRESS,
                                 onEditAddress = { presenter.focusField = SetAmountFocusField.ADDRESS },
                                 initialAddress = initialAddress,
+                                ownershipMessage = sendFlowManager.addressOwnershipMessage,
                                 onAddressChanged = { newAddress ->
                                     sendFlowManager.enteringAddress = newAddress
                                 },

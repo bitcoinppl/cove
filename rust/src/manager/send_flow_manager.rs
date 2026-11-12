@@ -1,4 +1,5 @@
 mod address_input;
+pub mod address_ownership;
 pub mod alert_state;
 mod amount_input;
 pub mod amount_or_max;
@@ -133,6 +134,7 @@ pub enum SendFlowManagerReconcileMessage {
     UpdateEnteringFiatAmount(String),
     UpdateEnteringAddress(String),
     UpdateAddress(Option<Arc<Address>>),
+    UpdateAddressOwnership(address_ownership::SendFlowAddressOwnership),
 
     /// The wallet the user picked to pay, or `None` once the address is no longer its own
     UpdateTransferRecipient(Option<TransferRecipient>),
@@ -658,13 +660,8 @@ impl RustSendFlowManager {
             }
 
             Action::NotifyAddressChanged(address) => {
-                let dropped = {
-                    let mut state = self.state.lock();
-                    state.entering_address = address.to_string();
-                    state.set_address(Some(address), None)
-                };
-
-                if dropped == RecipientDropped::Yes {
+                self.state.lock().entering_address = address.to_string();
+                if self.replace_address(Some(address), None) == RecipientDropped::Yes {
                     self.reconciler.send(Message::UpdateTransferRecipient(None));
                 }
             }

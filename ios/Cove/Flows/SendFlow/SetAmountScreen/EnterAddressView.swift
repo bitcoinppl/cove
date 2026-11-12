@@ -19,6 +19,7 @@ struct EnterAddressView: View {
 
     /// args
     @Binding var address: String
+    var ownershipMessage: String? = nil
 
     /// The first few other wallets' colors, for the dots on the row that opens them
     ///
@@ -51,6 +52,17 @@ struct EnterAddressView: View {
                 )
             } else {
                 AddressCard(address: $address, scan: showQrScanner)
+
+                // the picked wallet's card already names the wallet
+                if let ownershipMessage {
+                    HStack {
+                        Label(ownershipMessage, systemImage: "person.crop.circle.badge.checkmark")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+                    }
+                }
             }
 
             if !otherWalletColors.isEmpty {

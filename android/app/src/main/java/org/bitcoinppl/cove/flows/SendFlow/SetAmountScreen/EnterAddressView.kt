@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Icon
@@ -67,7 +68,9 @@ private const val WALLET_DOT_OVERLAP_DP = -6
  * opens the user's other wallets
  *
  * [transferRecipient] is the picked wallet, which shows as its own card until the user goes back
- * to editing the address with [isEditingAddress]
+ * to editing the address with [isEditingAddress]. [ownershipMessage] names the user's wallet that
+ * owns a typed or scanned address, under the address card; the picked wallet's card names it
+ * already
  */
 @Composable
 fun EnterAddressView(
@@ -82,6 +85,7 @@ fun EnterAddressView(
     onEditAddress: () -> Unit = {},
     otherWalletColors: List<WalletColor> = emptyList(),
     onPickWallet: () -> Unit = {},
+    ownershipMessage: String? = null,
 ) {
     var address by remember { mutableStateOf(initialAddress) }
 
@@ -121,6 +125,10 @@ fun EnterAddressView(
                 onFocusChanged = onFocusChanged,
                 onDone = onDone,
             )
+
+            if (ownershipMessage != null) {
+                AddressOwnershipNote(ownershipMessage)
+            }
         }
 
         if (otherWalletColors.isNotEmpty()) {
@@ -390,5 +398,26 @@ private fun StackedWalletDots(colors: List<WalletColor>) {
                         .border(1.5.dp, ring, CircleShape),
             )
         }
+    }
+}
+
+// the line under the address field naming which of the user's wallets owns the address
+@Composable
+internal fun AddressOwnershipNote(message: String) {
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = Icons.Filled.AccountCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = message,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+            modifier = Modifier.testTag("sendFlow.addressOwnership"),
+        )
     }
 }

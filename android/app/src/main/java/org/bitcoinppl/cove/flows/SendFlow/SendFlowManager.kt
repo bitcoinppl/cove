@@ -82,6 +82,16 @@ class SendFlowManager internal constructor(
     var transferRecipient by mutableStateOf<TransferRecipient?>(null)
         private set
 
+    private var addressOwnership by mutableStateOf<SendFlowAddressOwnership?>(null)
+
+    // which of the user's wallets owns the address being sent to, while the note is still about it;
+    // the field's text changes before rust confirms the new address, so the note must match both
+    val addressOwnershipMessage: String?
+        get() =
+            addressOwnership
+                ?.takeIf { it.address == address && it.address.unformatted() == _enteringAddress }
+                ?.message
+
     var amount by mutableStateOf<Amount?>(null)
 
     var fiatAmount by mutableStateOf<Double?>(null)
@@ -403,6 +413,10 @@ class SendFlowManager internal constructor(
 
             is SendFlowManagerReconcileMessage.UpdateTransferRecipient -> {
                 transferRecipient = message.v1
+            }
+
+            is SendFlowManagerReconcileMessage.UpdateAddressOwnership -> {
+                addressOwnership = message.v1
             }
 
             is SendFlowManagerReconcileMessage.UpdateAmountEntryMode,
