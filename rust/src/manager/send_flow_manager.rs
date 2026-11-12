@@ -192,17 +192,14 @@ pub enum SendFlowManagerAction {
     NotifyEnteringAddressChanged(String),
 
     // front end lets the one of the values were changed
-    NotifyScanCodeChanged {
-        old: String,
-        new: String,
-    },
     NotifyPricesChanged(Arc<PriceResponse>),
     NotifyFocusFieldChanged {
         old: Option<SetAmountFocusField>,
         new: Option<SetAmountFocusField>,
     },
 
-    /// Pay a scanned address or BIP 21 payment request, taking its amount and Payjoin endpoint
+    /// Pay an address or BIP 21 payment request, scanned in the send screen or passed in when it
+    /// opened, taking its amount and Payjoin endpoint
     SetPaymentRequest(Arc<AddressWithNetwork>),
 
     // notify coin control custom amount changed
@@ -230,7 +227,6 @@ impl SendFlowManagerAction {
                 | Self::SelectTransferDestination(_)
                 | Self::NotifyEnteringAddressChanged(_)
                 | Self::SetPaymentRequest(_)
-                | Self::NotifyScanCodeChanged { .. }
                 | Self::ClearAddress
         )
     }
@@ -622,7 +618,12 @@ impl RustSendFlowManager {
             Action::NotifyEnteringFiatAmountChanged(text) => self.handle_fiat_field_changed(text),
 
             Action::NotifyEnteringAddressChanged(address) => {
-                self.handle_entering_address_changed(address);
+                // a platform echoing back the text rust set, such as the bare address it shows for
+                // a payment request, is not an edit, and re-parsing it would drop the request's
+                // Payjoin endpoint
+                if self.state.lock().entering_address != address {
+                    self.handle_entering_address_changed(address);
+                }
             }
 
             Action::ChangeSetAmountFocusField(set_amount_focus_field) => {
@@ -646,10 +647,6 @@ impl RustSendFlowManager {
                     me.get_or_update_fee_rate_options().await;
                     me.reconciler.send(Message::RefreshPresenters);
                 });
-            }
-
-            Action::NotifyScanCodeChanged { old, new } => {
-                self.handle_scan_code_changed(old, new);
             }
 
             Action::NotifyPricesChanged(prices) => self.handle_prices_changed(prices),

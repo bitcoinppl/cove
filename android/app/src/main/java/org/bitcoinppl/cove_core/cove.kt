@@ -65864,16 +65864,6 @@ sealed class SendFlowManagerAction: Disposable  {
         companion object
     }
 
-    data class NotifyScanCodeChanged(
-        val `old`: kotlin.String,
-        val `new`: kotlin.String) : SendFlowManagerAction()
-
-    {
-
-
-        companion object
-    }
-
     data class NotifyPricesChanged(
         val v1: org.bitcoinppl.cove_core.PriceResponse) : SendFlowManagerAction()
 
@@ -65894,7 +65884,8 @@ sealed class SendFlowManagerAction: Disposable  {
     }
 
     /**
-     * Pay a scanned address or BIP 21 payment request, taking its amount and Payjoin endpoint
+     * Pay an address or BIP 21 payment request, scanned in the send screen or passed in when it
+     * opened, taking its amount and Payjoin endpoint
      */
     data class SetPaymentRequest(
         val v1: org.bitcoinppl.cove_core.types.AddressWithNetwork) : SendFlowManagerAction()
@@ -66020,14 +66011,6 @@ sealed class SendFlowManagerAction: Disposable  {
     )
 
             }
-            is SendFlowManagerAction.NotifyScanCodeChanged -> {
-
-    Disposable.destroy(
-        this.`old`,
-        this.`new`
-    )
-
-            }
             is SendFlowManagerAction.NotifyPricesChanged -> {
 
     Disposable.destroy(
@@ -66128,32 +66111,28 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
             13 -> SendFlowManagerAction.NotifyEnteringAddressChanged(
                 FfiConverterString.read(buf),
                 )
-            14 -> SendFlowManagerAction.NotifyScanCodeChanged(
-                FfiConverterString.read(buf),
-                FfiConverterString.read(buf),
-                )
-            15 -> SendFlowManagerAction.NotifyPricesChanged(
+            14 -> SendFlowManagerAction.NotifyPricesChanged(
                 FfiConverterTypePriceResponse.read(buf),
                 )
-            16 -> SendFlowManagerAction.NotifyFocusFieldChanged(
+            15 -> SendFlowManagerAction.NotifyFocusFieldChanged(
                 FfiConverterOptionalTypeSetAmountFocusField.read(buf),
                 FfiConverterOptionalTypeSetAmountFocusField.read(buf),
                 )
-            17 -> SendFlowManagerAction.SetPaymentRequest(
+            16 -> SendFlowManagerAction.SetPaymentRequest(
                 FfiConverterTypeAddressWithNetwork.read(buf),
                 )
-            18 -> SendFlowManagerAction.NotifyCoinControlAmountChanged(
+            17 -> SendFlowManagerAction.NotifyCoinControlAmountChanged(
                 FfiConverterTypeAmount.read(buf),
                 )
-            19 -> SendFlowManagerAction.NotifyCoinControlEnteredAmountChanged(
+            18 -> SendFlowManagerAction.NotifyCoinControlEnteredAmountChanged(
                 FfiConverterString.read(buf),
                 FfiConverterTypeBitcoinUnit.read(buf),
                 )
-            20 -> SendFlowManagerAction.ChangeFeeRateOptions(
+            19 -> SendFlowManagerAction.ChangeFeeRateOptions(
                 FfiConverterTypeFeeRateOptionsWithTotalFee.read(buf),
                 )
-            21 -> SendFlowManagerAction.FinalizeAndGoToNextScreen
-            22 -> SendFlowManagerAction.AcknowledgeWarningAndFinalize(
+            20 -> SendFlowManagerAction.FinalizeAndGoToNextScreen
+            21 -> SendFlowManagerAction.AcknowledgeWarningAndFinalize(
                 FfiConverterTypeSendFlowWarningKind.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -66246,14 +66225,6 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
             (
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
-            )
-        }
-        is SendFlowManagerAction.NotifyScanCodeChanged -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-                + FfiConverterString.allocationSize(value.`old`)
-                + FfiConverterString.allocationSize(value.`new`)
             )
         }
         is SendFlowManagerAction.NotifyPricesChanged -> {
@@ -66378,50 +66349,44 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is SendFlowManagerAction.NotifyScanCodeChanged -> {
-                buf.putInt(14)
-                FfiConverterString.write(value.`old`, buf)
-                FfiConverterString.write(value.`new`, buf)
-                Unit
-            }
             is SendFlowManagerAction.NotifyPricesChanged -> {
-                buf.putInt(15)
+                buf.putInt(14)
                 FfiConverterTypePriceResponse.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerAction.NotifyFocusFieldChanged -> {
-                buf.putInt(16)
+                buf.putInt(15)
                 FfiConverterOptionalTypeSetAmountFocusField.write(value.`old`, buf)
                 FfiConverterOptionalTypeSetAmountFocusField.write(value.`new`, buf)
                 Unit
             }
             is SendFlowManagerAction.SetPaymentRequest -> {
-                buf.putInt(17)
+                buf.putInt(16)
                 FfiConverterTypeAddressWithNetwork.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerAction.NotifyCoinControlAmountChanged -> {
-                buf.putInt(18)
+                buf.putInt(17)
                 FfiConverterTypeAmount.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerAction.NotifyCoinControlEnteredAmountChanged -> {
-                buf.putInt(19)
+                buf.putInt(18)
                 FfiConverterString.write(value.`text`, buf)
                 FfiConverterTypeBitcoinUnit.write(value.`unit`, buf)
                 Unit
             }
             is SendFlowManagerAction.ChangeFeeRateOptions -> {
-                buf.putInt(20)
+                buf.putInt(19)
                 FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerAction.FinalizeAndGoToNextScreen -> {
-                buf.putInt(21)
+                buf.putInt(20)
                 Unit
             }
             is SendFlowManagerAction.AcknowledgeWarningAndFinalize -> {
-                buf.putInt(22)
+                buf.putInt(21)
                 FfiConverterTypeSendFlowWarningKind.write(value.v1, buf)
                 Unit
             }
