@@ -53,6 +53,7 @@ import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SendFlow.Common.SendFlowAccountSection
+import org.bitcoinppl.cove.flows.SendFlow.Common.PayjoinWaitingCard
 import org.bitcoinppl.cove.flows.SendFlow.Common.SendFlowAdvancedDetailsView
 import org.bitcoinppl.cove.flows.SendFlow.SendFlowManager
 import org.bitcoinppl.cove.flows.SendFlow.SendState
@@ -65,6 +66,8 @@ import org.bitcoinppl.cove.views.AutoSizeText
 import org.bitcoinppl.cove.views.KeyValueRow
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove.views.FlexibleSpacer
+import org.bitcoinppl.cove_core.PayjoinSessionId
+import org.bitcoinppl.cove_core.PayjoinStatus
 import org.bitcoinppl.cove_core.RecipientAddressCheck
 import org.bitcoinppl.cove_core.TransferRecipient
 import org.bitcoinppl.cove_core.WalletManagerAction
@@ -92,6 +95,8 @@ fun SendFlowConfirmScreen(
     sendFlowManager: SendFlowManager,
     details: ConfirmDetails,
     sendState: SendState,
+    payjoinWaiting: PayjoinStatus.Negotiating?,
+    onSendWithoutPayjoin: (PayjoinSessionId) -> Unit,
     onBack: () -> Unit,
     onSwipeToSend: () -> Unit,
 ) {
@@ -208,6 +213,14 @@ fun SendFlowConfirmScreen(
                         FlexibleSpacer()
 
                         Column(Modifier.testTag("sendFlowConfirm.bottomSection")) {
+                            payjoinWaiting?.let { status ->
+                                PayjoinWaitingCard(
+                                    status = status,
+                                    onSendWithoutPayjoin = onSendWithoutPayjoin,
+                                    modifier = Modifier.padding(bottom = 16.dp),
+                                )
+                            }
+
                             SwipeToSendStub(
                                 text = stringResource(R.string.action_swipe_to_send),
                                 sendState = sendState,
