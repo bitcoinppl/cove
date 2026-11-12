@@ -271,12 +271,11 @@ private enum SendFlowManagerAccessError: LocalizedError {
         previousWorkItem?.cancel()
     }
 
-    public func setAddress(_ address: Address) {
+    /// Pay a scanned address or BIP 21 payment request, with its amount and Payjoin endpoint
+    public func setPaymentRequest(_ request: AddressWithNetwork) {
         guard canApplyReconcileMessages else { return }
 
-        self._enteringAddress = address.unformatted()
-        self.address = address
-        self.dispatch(action: .notifyAddressChanged(address))
+        self.dispatch(action: .setPaymentRequest(request))
     }
 
     /// The user's other wallets this send can pay directly, for the wallet picker
@@ -292,13 +291,6 @@ private enum SendFlowManagerAccessError: LocalizedError {
     /// The picked wallet a send to `address` pays, for the Confirm screen
     func transferRecipientPaying(_ address: Address) -> TransferRecipient? {
         withRustOr(nil) { $0.transferRecipientPaying(address: address) }
-    }
-
-    public func setAmount(_ amount: Amount) {
-        guard canApplyReconcileMessages else { return }
-
-        self.amount = amount
-        self.dispatch(action: .notifyAmountChanged(amount))
     }
 
     public func refreshPresenters() {

@@ -35,7 +35,7 @@ final class WalletTransitionTests: XCTestCase {
 
     private func router(sendingFrom ids: WalletId...) -> Router {
         var router = AppManager.shared.router
-        router.routes = ids.map { .send(.setAmount(id: $0, address: nil, amount: nil)) }
+        router.routes = ids.map { .send(.setAmount(id: $0, request: nil)) }
         return router
     }
 
@@ -520,7 +520,7 @@ final class WalletTransitionTests: XCTestCase {
             walletManager,
             presenter: retainedManager.presenter,
             router: router,
-            for: .setAmount(id: walletManager.id, address: nil, amount: nil)
+            for: .setAmount(id: walletManager.id, request: nil)
         ))
 
         retainedManager.close()
@@ -538,7 +538,7 @@ final class WalletTransitionTests: XCTestCase {
             walletManager,
             presenter: retainedManager.presenter,
             router: router,
-            for: .setAmount(id: walletManager.id, address: nil, amount: nil)
+            for: .setAmount(id: walletManager.id, request: nil)
         ))
         cache.clearWalletManager()
 
@@ -556,7 +556,7 @@ final class WalletTransitionTests: XCTestCase {
 
         let cache = makeSendFlowManagerCache()
         let presenter = sendFlowManager.presenter
-        let normalSend = SendRoute.setAmount(id: walletManager.id, address: nil, amount: nil)
+        let normalSend = SendRoute.setAmount(id: walletManager.id, request: nil)
 
         let noSendRoute = router()
         XCTAssertNil(try cache.ensureSendFlowManager(
@@ -635,7 +635,7 @@ extension WalletTransitionTests {
         let cache = makeSendFlowManagerCache()
         let presenter = sendFlowManager.presenter
         let coinControlSend = SendRoute.coinControlSetAmount(id: walletManager.id, utxos: [])
-        let normalSend = SendRoute.setAmount(id: walletManager.id, address: nil, amount: nil)
+        let normalSend = SendRoute.setAmount(id: walletManager.id, request: nil)
 
         var continued = router()
         continued.routes = [.coinControl(.list(walletManager.id)), .send(coinControlSend)]
