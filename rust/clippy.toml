@@ -26,4 +26,17 @@ disallowed-methods = [
     { path = "tokio::runtime::Builder::new_current_thread", reason = "the app has one runtime, which cove_tokio holds" },
     { path = "tokio::runtime::Builder::new_multi_thread", allow-invalid = true, reason = "the app has one runtime, which cove_tokio holds" },
     { path = "act_zero::runtimes::tokio::spawn_actor", reason = "start actors on the app runtime with cove_tokio::task::spawn_actor" },
+
+    # every outbound connection takes the Tor route while Tor is on, so clients are only built
+    # from a `NetworkRoute`: reqwest in `cove_http`, Electrum and Esplora in `node::client`. A raw
+    # constructor or socket skips the route and could connect outside Tor
+    { path = "reqwest::Client::new", reason = "build HTTP clients with cove_http::new_client, which takes the Tor route" },
+    { path = "reqwest::Client::builder", reason = "build HTTP clients with cove_http::new_client, which takes the Tor route" },
+    { path = "reqwest::ClientBuilder::new", reason = "build HTTP clients with cove_http::new_client, which takes the Tor route" },
+    { path = "electrum_client::Client::new", reason = "connect through node::client::NodeClient, which takes the Tor route" },
+    { path = "electrum_client::Client::from_config", reason = "connect through node::client::NodeClient, which takes the Tor route" },
+    { path = "esplora_client::Builder::build_async", reason = "connect through node::client::NodeClient, which takes the Tor route" },
+    { path = "std::net::TcpStream::connect", reason = "outbound sockets skip the Tor route; use a route-aware client" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "outbound sockets skip the Tor route; use a route-aware client" },
+    { path = "tokio::net::TcpStream::connect", reason = "outbound sockets skip the Tor route; use a route-aware client" },
 ]
