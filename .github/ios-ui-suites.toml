@@ -141,6 +141,10 @@ paths = ["ios/CoveUITests/AddressOwnershipSendFullLaunchUITests.swift"]
 suites = ["CoveUITests/AddressOwnershipSendFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/AddressOwnershipScanFullLaunchUITests.swift"]
+suites = ["CoveUITests/AddressOwnershipScanFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/WatchOnlyUpgradeFullLaunchUITests.swift"]
 suites = ["CoveUITests/WatchOnlyUpgradeFullLaunchUITests"]
 
@@ -234,6 +238,7 @@ suites = [
     "CoveUITests/PublicKeyImportFullLaunchUITests",
     "CoveUITests/SendToMyWalletFullLaunchUITests",
     "CoveUITests/AddressOwnershipSendFullLaunchUITests",
+    "CoveUITests/AddressOwnershipScanFullLaunchUITests",
     "CoveUITests/TapSignerLayoutFullLaunchUITests",
 ]
 
