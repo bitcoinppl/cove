@@ -65,6 +65,7 @@ env:
     CoveUITests/SendFlowUnitFullLaunchUITests,
     CoveUITests/SendFlowPrefilledAmountFullLaunchUITests,
     CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests,
+    CoveUITests/TransferLabelsFullLaunchUITests,
     CoveUITests/NfcScanPrivacyCoverFullLaunchUITests,
     CoveUITests/PrivacyCoverFullLaunchUITests,
     CoveUITests/QrSheetAppearanceFullLaunchUITests,
