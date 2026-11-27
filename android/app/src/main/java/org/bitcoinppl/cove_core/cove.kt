@@ -1495,6 +1495,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_unsignedtransactionrecord_created_at(
     ): Short
+    external fun uniffi_cove_checksum_method_unsignedtransactionrecord_fee_bump(
+    ): Short
     external fun uniffi_cove_checksum_method_unsignedtransactionrecord_tx_id(
     ): Short
     external fun uniffi_cove_checksum_method_unsignedtransactionrecord_wallet_id(
@@ -1800,8 +1802,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_rusttormanager_state(
     ): Short
     external fun uniffi_cove_checksum_method_rusttormanager_validate_proxy_address(
-    ): Short
-    external fun uniffi_cove_checksum_method_rustwalletmanager_fee_bump_context(
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_new_fee_bump_manager(
     ): Short
@@ -2668,6 +2668,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_method_unsignedtransactionrecord_created_at(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_cove_fn_method_unsignedtransactionrecord_fee_bump(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_unsignedtransactionrecord_tx_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_method_unsignedtransactionrecord_wallet_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3138,8 +3140,6 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_constructor_rustwalletmanager_try_new_from_xpub(`xpub`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_cove_fn_method_rustwalletmanager_fee_bump_context(`ptr`: Long,`details`: Long,
-    ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_new_fee_bump_manager(`ptr`: Long,`txId`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_address_at(`ptr`: Long,`index`: Int,
@@ -3376,11 +3376,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_routefactory_send(`ptr`: Long,`send`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_confirm(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`payjoinEndpoint`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_confirm(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`payjoinEndpoint`: RustBuffer.ByValue,`feeBump`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_psbt(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`psbt`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_psbt(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`psbt`: Long,`feeBump`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_transaction(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`transaction`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_transaction(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`transaction`: Long,`feeBump`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_routefactory_send_hardware_export(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -4760,6 +4760,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_unsignedtransactionrecord_created_at() != 64486.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_unsignedtransactionrecord_fee_bump() != 29716.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_unsignedtransactionrecord_tx_id() != 11601.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5219,9 +5222,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rusttormanager_validate_proxy_address() != 16199.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_fee_bump_context() != 488.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_new_fee_bump_manager() != 49383.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5510,13 +5510,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_routefactory_send() != 19857.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm() != 6786.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm() != 2438.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 63483.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 52399.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 47823.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 21365.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_routefactory_send_hardware_export() != 13876.toShort()) {
@@ -20094,11 +20094,17 @@ public interface RouteFactoryInterface {
 
     fun `send`(`send`: SendRoute): Route
 
-    fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?): Route
+    fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?, `feeBump`: FeeBumpConfirmContext?): Route
 
-    fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt): Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt, `feeBump`: FeeBumpConfirmContext?): Route
 
-    fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction): Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction, `feeBump`: FeeBumpConfirmContext?): Route
 
     fun `sendHardwareExport`(`id`: WalletId, `details`: ConfirmDetails): Route
 
@@ -20466,7 +20472,7 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
     }
 
 
-    override fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?): Route {
+    override fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?, `feeBump`: FeeBumpConfirmContext?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20475,14 +20481,18 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
 
         FfiConverterTypeWalletId.lower(`id`),
         FfiConverterTypeConfirmDetails.lower(`details`),
-        FfiConverterOptionalString.lower(`payjoinEndpoint`),_status)
+        FfiConverterOptionalString.lower(`payjoinEndpoint`),
+        FfiConverterOptionalTypeFeeBumpConfirmContext.lower(`feeBump`),_status)
 }
     }
     )
     }
 
 
-    override fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt): Route {
+
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */override fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt, `feeBump`: FeeBumpConfirmContext?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20491,14 +20501,18 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
 
         FfiConverterTypeWalletId.lower(`id`),
         FfiConverterTypeConfirmDetails.lower(`details`),
-        FfiConverterTypePsbt.lower(`psbt`),_status)
+        FfiConverterTypePsbt.lower(`psbt`),
+        FfiConverterOptionalTypeFeeBumpConfirmContext.lower(`feeBump`),_status)
 }
     }
     )
     }
 
 
-    override fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction): Route {
+
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */override fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction, `feeBump`: FeeBumpConfirmContext?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20507,7 +20521,8 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
 
         FfiConverterTypeWalletId.lower(`id`),
         FfiConverterTypeConfirmDetails.lower(`details`),
-        FfiConverterTypeBitcoinTransaction.lower(`transaction`),_status)
+        FfiConverterTypeBitcoinTransaction.lower(`transaction`),
+        FfiConverterOptionalTypeFeeBumpConfirmContext.lower(`feeBump`),_status)
 }
     }
     )
@@ -26021,16 +26036,6 @@ public object FfiConverterTypeRustTorManager: FfiConverter<RustTorManager, Long>
 public interface RustWalletManagerInterface {
 
     /**
-     * The pending payment the transaction in `details` replaces when it is a fee bump, with
-     * the fee that one paid, for the confirm screen to show it as a replacement
-     *
-     * Works for every way a transaction reaches the confirm screen: one built here, signed on
-     * a hardware wallet, or scanned back in. Ask before broadcasting and keep the answer,
-     * since once the replacement is broadcast nothing is left for it to replace
-     */
-    suspend fun `feeBumpContext`(`details`: ConfirmDetails): FeeBumpConfirmContext?
-
-    /**
      * A manager that speeds up the pending transaction `tx_id`, loading its options right away
      */
     fun `newFeeBumpManager`(`txId`: TxId): RustFeeBumpManager
@@ -26368,35 +26373,6 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
         return uniffiRustCall() { status ->
             UniffiLib.uniffi_cove_fn_clone_rustwalletmanager(handle, status)
         }
-    }
-
-
-    /**
-     * The pending payment the transaction in `details` replaces when it is a fee bump, with
-     * the fee that one paid, for the confirm screen to show it as a replacement
-     *
-     * Works for every way a transaction reaches the confirm screen: one built here, signed on
-     * a hardware wallet, or scanned back in. Ask before broadcasting and keep the answer,
-     * since once the replacement is broadcast nothing is left for it to replace
-     */
-    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `feeBumpContext`(`details`: ConfirmDetails) : FeeBumpConfirmContext? {
-        return uniffiRustCallAsync(
-        callWithHandle { uniffiHandle ->
-            UniffiLib.uniffi_cove_fn_method_rustwalletmanager_fee_bump_context(
-                uniffiHandle,
-
-        FfiConverterTypeConfirmDetails.lower(`details`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.ffi_cove_rust_future_free_rust_buffer(future) },
-        // lift function
-        { FfiConverterOptionalTypeFeeBumpConfirmContext.lift(it) },
-        // Error FFI converter
-        UniffiNullRustCallStatusErrorHandler,
-    )
     }
 
 
@@ -31736,6 +31712,12 @@ public interface UnsignedTransactionRecordInterface {
 
     fun `createdAt`(): kotlin.ULong
 
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */
+    fun `feeBump`(): FeeBumpConfirmContext?
+
     fun `txId`(): TxId
 
     fun `walletId`(): WalletId
@@ -31862,6 +31844,23 @@ open class UnsignedTransactionRecord: Disposable, AutoCloseable, UnsignedTransac
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_unsignedtransactionrecord_created_at(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */override fun `feeBump`(): FeeBumpConfirmContext? {
+            return FfiConverterOptionalTypeFeeBumpConfirmContext.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_unsignedtransactionrecord_fee_bump(
         it,
         _status)
 }
@@ -37790,6 +37789,9 @@ public object FfiConverterTypeFeeBumpBroadcast: FfiConverterRustBuffer<FeeBumpBr
 
 /**
  * Shown on the confirm screen when the transaction being signed replaces a pending one
+ *
+ * Saved with a hardware wallet's draft of the replacement, so the confirm screen it returns to
+ * after signing knows from its first frame that it confirms a fee bump
  */
 data class FeeBumpConfirmContext (
     /**
@@ -39759,6 +39761,12 @@ data class SendRouteConfirmArgs (
     var `input`: SendConfirmationInput
     ,
     var `payjoinEndpoint`: kotlin.String?
+    ,
+    /**
+     * The pending send the transaction replaces when it is a fee bump, known before the
+     * screen opens so it shows as Speed Up from its first frame
+     */
+    var `feeBump`: FeeBumpConfirmContext?
 
 ): Disposable{
 
@@ -39773,7 +39781,8 @@ data class SendRouteConfirmArgs (
         this.`id`,
         this.`details`,
         this.`input`,
-        this.`payjoinEndpoint`
+        this.`payjoinEndpoint`,
+        this.`feeBump`
     )
     }
 
@@ -39790,6 +39799,7 @@ public object FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer<SendR
             FfiConverterTypeConfirmDetails.read(buf),
             FfiConverterTypeSendConfirmationInput.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeFeeBumpConfirmContext.read(buf),
         )
     }
 
@@ -39797,7 +39807,8 @@ public object FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer<SendR
             FfiConverterTypeWalletId.allocationSize(value.`id`) +
             FfiConverterTypeConfirmDetails.allocationSize(value.`details`) +
             FfiConverterTypeSendConfirmationInput.allocationSize(value.`input`) +
-            FfiConverterOptionalString.allocationSize(value.`payjoinEndpoint`)
+            FfiConverterOptionalString.allocationSize(value.`payjoinEndpoint`) +
+            FfiConverterOptionalTypeFeeBumpConfirmContext.allocationSize(value.`feeBump`)
     )
 
     override fun write(value: SendRouteConfirmArgs, buf: ByteBuffer) {
@@ -39805,6 +39816,7 @@ public object FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer<SendR
             FfiConverterTypeConfirmDetails.write(value.`details`, buf)
             FfiConverterTypeSendConfirmationInput.write(value.`input`, buf)
             FfiConverterOptionalString.write(value.`payjoinEndpoint`, buf)
+            FfiConverterOptionalTypeFeeBumpConfirmContext.write(value.`feeBump`, buf)
     }
 }
 
