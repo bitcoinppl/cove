@@ -55,14 +55,7 @@ struct EnterAddressView: View {
 
                 // the picked wallet's card already names the wallet
                 if let ownershipMessage {
-                    HStack {
-                        Label(ownershipMessage, systemImage: "person.crop.circle.badge.checkmark")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("sendFlow.addressOwnership")
-
-                        Spacer()
-                    }
+                    AddressOwnershipNote(message: ownershipMessage)
                 }
             }
 
@@ -90,6 +83,22 @@ struct EnterAddressView: View {
 
     private func showWalletPicker() {
         presenter.sheetState = TaggedItem(.transferDestination)
+    }
+}
+
+/// Tells the user that the address they are sending to is one of their own
+struct AddressOwnershipNote: View {
+    let message: String
+
+    var body: some View {
+        HStack {
+            Label(message, systemImage: "person.crop.circle.badge.checkmark")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("sendFlow.addressOwnership")
+
+            Spacer()
+        }
     }
 }
 
