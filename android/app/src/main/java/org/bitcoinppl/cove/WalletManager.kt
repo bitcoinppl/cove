@@ -472,16 +472,6 @@ class WalletManager :
             txId,
         )
 
-    /**
-     * The pending send the transaction in [details] replaces when it is a fee bump
-     *
-     * Ask before broadcasting, since afterwards nothing is left for it to replace
-     */
-    suspend fun feeBumpContext(details: ConfirmDetails): FeeBumpConfirmContext? =
-        withRustOrSuspend(null) {
-            feeBumpContext(details)
-        }
-
     suspend fun refreshTransactions() {
         withRustSuspend {
             getTransactions()

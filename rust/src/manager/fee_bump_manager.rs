@@ -384,7 +384,7 @@ pub struct RustFeeBumpManager {
     reconciler: ReconcileChannel<Message>,
 }
 
-#[uniffi::export(async_runtime = "tokio")]
+#[uniffi::export]
 impl RustWalletManager {
     /// A manager that speeds up the pending transaction `tx_id`, loading its options right away
     #[uniffi::method]
@@ -396,15 +396,15 @@ impl RustWalletManager {
 
         manager
     }
+}
 
+impl RustWalletManager {
     /// The pending payment the transaction in `details` replaces when it is a fee bump, with
     /// the fee that one paid, for the confirm screen to show it as a replacement
     ///
-    /// Works for every way a transaction reaches the confirm screen: one built here, signed on
-    /// a hardware wallet, or scanned back in. Ask before broadcasting and keep the answer,
-    /// since once the replacement is broadcast nothing is left for it to replace
-    #[uniffi::method]
-    pub async fn fee_bump_context(
+    /// Asked once, when Continue builds the replacement, and carried on its confirm route or
+    /// saved with its hardware draft, since once it is broadcast nothing is left to replace
+    pub(crate) async fn fee_bump_context(
         &self,
         details: Arc<ConfirmDetails>,
     ) -> Option<FeeBumpConfirmContext> {
@@ -686,12 +686,23 @@ impl RustFeeBumpManager {
         let details = Arc::new(details);
         let metadata = self.wallet_manager.current_metadata();
 
-        let route = match metadata.wallet_type {
-            WalletType::Hot => RouteFactory::new().send_confirm(metadata.id, details, None),
+        // the replacement isn't in the wallet yet, so the send it replaces is still there to find
+        let fee_bump = self.wallet_manager.fee_bump_context(details.clone()).await;
+        if fee_bump.is_none() {
+            warn!("the replacement for {} replaces nothing the wallet still lists", self.txid);
+        }
 
-            // the export screen signs a saved draft, which the replacement must be too
+        let route = match metadata.wallet_type {
+            WalletType::Hot => {
+                RouteFactory::new().send_confirm(metadata.id, details, None, fee_bump)
+            }
+
+            // the export screen signs a saved draft, which the replacement must be too, and the
+            // signed transaction comes back to the confirm screen through that draft
             WalletType::Cold | WalletType::XpubOnly => {
-                self.wallet_manager.save_unsigned_transaction(details.clone())?;
+                self.wallet_manager.ensure_active()?;
+                self.wallet_manager
+                    .save_unsigned_transaction_internal(details.clone(), fee_bump)?;
                 RouteFactory::new().send_hardware_export(metadata.id, details)
             }
 

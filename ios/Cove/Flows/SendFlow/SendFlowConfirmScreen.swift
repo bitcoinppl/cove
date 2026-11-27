@@ -24,6 +24,10 @@ struct SendFlowConfirmScreen: View {
     /// The user's own wallet this send pays, when they picked it from Your Wallets
     var recipient: TransferRecipient? = nil
 
+    /// The pending send this transaction replaces when it is a fee bump, which the route
+    /// carries so the screen shows Speed Up from its first frame
+    let feeBump: FeeBumpConfirmContext?
+
     let prices: PriceResponse? = nil
 
     // private
@@ -38,11 +42,6 @@ struct SendFlowConfirmScreen: View {
 
     /// Lock this screen took to ask for authentication before sending
     @State private var sendConfirmationLock: SendConfirmationLock? = nil
-
-    /// The pending send this transaction replaces when it is a fee bump, asked for as the screen
-    /// opens and before sending at the latest, since after the broadcast nothing is left for it
-    /// to replace
-    @State private var feeBump: FeeBumpCheck = .checking
 
     /// The fee bump's replacement once broadcast, which this screen then shows as Sped Up
     @State private var spedUp: FeeBumpBroadcast?
@@ -93,7 +92,7 @@ struct SendFlowConfirmScreen: View {
                 manager: manager,
                 details: details,
                 recipient: recipient,
-                feeBump: feeBump.context,
+                feeBump: feeBump,
                 prices: prices,
                 fiatAmount: fiatAmount,
                 showingMenu: $showingMenu,
@@ -108,9 +107,6 @@ struct SendFlowConfirmScreen: View {
             // nothing here takes text, and the amount screen's keyboard and its toolbar must not
             // lift the swipe control while they leave
             .ignoresSafeArea(.keyboard)
-            // the screen shows as a plain send until the answer comes, a few milliseconds later,
-            // so no send waits behind a spinner
-            .task { await checkFeeBump() }
             .onDisappear(perform: handleDisappear)
             .onChange(of: manager.payjoinTxBroadcast, payjoinBroadcastChanged)
             .onChange(of: manager.sendFlowErrorAlert, sendFlowErrorChanged)
@@ -122,22 +118,11 @@ struct SendFlowConfirmScreen: View {
         }
     }
 
-    /// Asks once, keeping the first answer, since one that arrives after the broadcast would
-    /// find nothing left to replace
-    private func checkFeeBump() async {
-        guard case .checking = feeBump else { return }
-
-        let context = await manager.feeBumpContext(details: details)
-        guard case .checking = feeBump else { return }
-
-        feeBump = .checked(context)
-    }
-
     /// A fee bump goes on to the Sped Up screen, any other send shows the sent alert
     private func sent(txId: TxId) {
         sendState = .sent
 
-        guard feeBump.context != nil else {
+        guard feeBump != nil else {
             presenter.confirmationAlertState = .init(.sent(id))
             return
         }
@@ -191,9 +176,6 @@ struct SendFlowConfirmScreen: View {
 
     @MainActor
     private func sendTransaction() async {
-        // a swipe that beats the check still needs its answer, which the broadcast would erase
-        await checkFeeBump()
-
         do {
             switch input {
             case let .signedTransaction(txn):
@@ -554,17 +536,6 @@ private struct SendFlowConfirmationFooter: View {
     }
 }
 
-/// Whether the transaction replaces a pending send, which takes a moment to learn
-private enum FeeBumpCheck {
-    case checking
-    case checked(FeeBumpConfirmContext?)
-
-    var context: FeeBumpConfirmContext? {
-        if case let .checked(context) = self { return context }
-        return nil
-    }
-}
-
 private enum SendConfirmationError: LocalizedError {
     case unfinalizedSignedPsbt
 
@@ -597,7 +568,8 @@ private enum SendConfirmationError: LocalizedError {
                                     manager: manager,
                                     details: confirmDetailsPreviewNew(),
                                     input: .unsigned,
-                                    payjoinEndpoint: nil
+                                    payjoinEndpoint: nil,
+                                    feeBump: nil
                                 )
                                 .environment(AppManager.shared)
                                 .environment(AuthManager.shared)
@@ -626,7 +598,8 @@ private enum SendConfirmationError: LocalizedError {
             manager: WalletManager(preview: .only),
             details: confirmDetailsPreviewNew(),
             input: .unsigned,
-            payjoinEndpoint: nil
+            payjoinEndpoint: nil,
+            feeBump: nil
         )
         .environment(AppManager.shared)
         .environment(AuthManager.shared)

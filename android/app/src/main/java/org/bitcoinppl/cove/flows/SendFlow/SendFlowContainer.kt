@@ -456,26 +456,15 @@ private fun SendFlowRouteToScreen(
             val input = sendRoute.v1.input
             val payjoinEndpoint = sendRoute.v1.payjoinEndpoint
 
+            // the pending send this transaction replaces when it is a fee bump, which the route
+            // carries so the screen shows Speed Up from its first frame
+            val feeBump = sendRoute.v1.feeBump
+
             var sendState by remember { mutableStateOf<SendState>(SendState.Idle) }
             var finalizedTransaction by remember { mutableStateOf<BitcoinTransaction?>(null) }
             var showSuccessAlert by remember { mutableStateOf(false) }
             var showErrorAlert by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
-
-            // asked as the screen opens and before sending at the latest, since after the broadcast
-            // nothing is left to replace
-            var feeBump by remember(details) { mutableStateOf<FeeBumpCheck>(FeeBumpCheck.Checking) }
-
-            // asks once, keeping the first answer, since one that arrives after the broadcast would
-            // find nothing left to replace
-            suspend fun checkFeeBump() {
-                if (feeBump !is FeeBumpCheck.Checking) return
-
-                val context = walletManager.feeBumpContext(details)
-                if (feeBump !is FeeBumpCheck.Checking) return
-
-                feeBump = FeeBumpCheck.Checked(context)
-            }
 
             // a fee bump's replacement once broadcast, which this screen then shows as Sped Up
             var spedUp by remember { mutableStateOf<FeeBumpBroadcast?>(null) }
@@ -548,14 +537,10 @@ private fun SendFlowRouteToScreen(
                 }
             }
 
-            // the screen shows as a plain send until the answer comes, a few milliseconds later,
-            // so no send waits behind a spinner
-            LaunchedEffect(details) { checkFeeBump() }
-
             // a fee bump goes on to Sped Up in place, any other send shows the sent alert
             fun sent(txId: TxId) {
                 sendState = SendState.Sent
-                if (feeBump.context == null) {
+                if (feeBump == null) {
                     showSuccessAlert = true
                     return
                 }
@@ -587,16 +572,12 @@ private fun SendFlowRouteToScreen(
                 walletManager = walletManager,
                 sendFlowManager = sendFlowManager,
                 details = details,
-                feeBump = feeBump.context,
+                feeBump = feeBump,
                 sendState = sendState,
                 onBack = { app.popRoute() },
                 onSwipeToSend = {
                     sendState = SendState.Sending
                     scope.launch {
-                        // a swipe that beats the check still needs its answer, which the
-                        // broadcast would erase
-                        checkFeeBump()
-
                         try {
                             when (input) {
                                 is SendConfirmationInput.SignedTransaction -> {
@@ -743,14 +724,3 @@ private fun SendFlowRouteToScreen(
     }
 }
 
-/** Whether a confirm screen's transaction replaces a pending send, which takes a moment to learn */
-private sealed interface FeeBumpCheck {
-    data object Checking : FeeBumpCheck
-
-    data class Checked(
-        val context: FeeBumpConfirmContext?,
-    ) : FeeBumpCheck
-}
-
-private val FeeBumpCheck.context: FeeBumpConfirmContext?
-    get() = (this as? FeeBumpCheck.Checked)?.context

@@ -367,10 +367,12 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         assertConfirmInBumpMode()
     }
 
+    /// The confirm route says it confirms a fee bump, so the screen is titled Speed Up from the
+    /// moment it appears, never the plain send's title first
     private func assertConfirmInBumpMode() {
         let title = app.element("sendFlowConfirm.title")
         XCTAssertTrue(title.waitForExistence(timeout: 30), "the bump didn't reach the confirm screen")
-        waitForLabel(title, equalTo: "Speed Up", timeout: 15)
+        XCTAssertEqual(title.label, "Speed Up", "the confirm screen first showed as a plain send")
         XCTAssertTrue(app.element("sendFlowConfirm.previousFee").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["New Network Fee"].exists)
         XCTAssertTrue(app.staticTexts["Swipe to confirm new fee"].exists)

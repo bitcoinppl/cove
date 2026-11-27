@@ -2,7 +2,7 @@ use cove_types::{ConfirmDetails, WalletId};
 
 use crate::database::unsigned_transactions::UnsignedTransactionRecord;
 
-use super::{Amount, TxId};
+use super::{Amount, TxId, fee_bump::FeeBumpConfirmContext};
 
 #[derive(
     Debug, Clone, Hash, Eq, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Object,
@@ -12,6 +12,8 @@ pub struct UnsignedTransaction {
     pub tx_id: TxId,
     pub confirm_details: ConfirmDetails,
     pub created_at: u64,
+    #[serde(default)]
+    pub fee_bump: Option<FeeBumpConfirmContext>,
 }
 
 #[uniffi::export]
@@ -44,6 +46,7 @@ impl From<UnsignedTransactionRecord> for UnsignedTransaction {
             tx_id: record.tx_id,
             confirm_details: record.confirm_details,
             created_at: record.created_at,
+            fee_bump: record.fee_bump,
         }
     }
 }
@@ -55,6 +58,7 @@ impl From<UnsignedTransaction> for UnsignedTransactionRecord {
             tx_id: txn.tx_id,
             confirm_details: txn.confirm_details,
             created_at: txn.created_at,
+            fee_bump: txn.fee_bump,
         }
     }
 }
@@ -69,6 +73,7 @@ impl UnsignedTransaction {
             tx_id: TxId::preview_new(),
             confirm_details: cove_types::confirm::confirm_details_preview_new(),
             created_at: jiff::Timestamp::now().as_second() as u64,
+            fee_bump: None,
         }
     }
 }

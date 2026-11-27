@@ -723,7 +723,7 @@ impl RustWalletManager {
     #[uniffi::method]
     pub fn save_unsigned_transaction(&self, details: Arc<ConfirmDetails>) -> Result<(), Error> {
         self.ensure_active()?;
-        self.save_unsigned_transaction_internal(details)
+        self.save_unsigned_transaction_internal(details, None)
     }
 
     #[uniffi::method]

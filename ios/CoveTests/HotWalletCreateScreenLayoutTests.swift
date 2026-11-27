@@ -1016,7 +1016,8 @@ private extension HotWalletCreateScreenLayoutTests {
                     manager: manager,
                     details: confirmDetailsPreviewNew(),
                     input: .unsigned,
-                    payjoinEndpoint: nil
+                    payjoinEndpoint: nil,
+                    feeBump: nil
                 )
                 .environment(AppManager.shared)
                 .environment(AuthManager.shared)

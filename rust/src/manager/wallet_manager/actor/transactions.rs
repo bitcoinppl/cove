@@ -1607,6 +1607,7 @@ mod tests {
             tx_id: psbt.tx_id(),
             confirm_details,
             created_at: 0,
+            fee_bump: None,
         }
     }
 

@@ -429,11 +429,14 @@ class FeeBumpFullLaunchTest {
         assertConfirmInBumpMode()
     }
 
+    /**
+     * The confirm route says it confirms a fee bump, so the screen is titled Speed Up from the
+     * moment it appears, never the plain send's title first
+     */
     private fun assertConfirmInBumpMode() {
         device.waitFor(By.res("sendFlowConfirm.title"), timeoutMs = 30_000L)
-        wallet.waitUntil("the confirm screen should be titled Speed Up", timeoutMs = 15_000L) {
-            device.findText(By.res("sendFlowConfirm.title")) == "Speed Up"
-        }
+        val firstTitle = device.waitForText(By.res("sendFlowConfirm.title"))
+        assertEquals("the confirm screen first showed as a plain send", "Speed Up", firstTitle)
 
         device.waitFor(By.res("sendFlowConfirm.previousFee"), timeoutMs = 10_000L)
         assertTrue(device.hasObject(By.text("New Network Fee")))

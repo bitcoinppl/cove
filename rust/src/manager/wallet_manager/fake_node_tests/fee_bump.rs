@@ -20,6 +20,7 @@ use super::{
     receive_script, transaction_list, tx_id, wait_for_refresh_to_settle,
 };
 use crate::{
+    database::Database,
     label_manager::LabelManager,
     manager::{
         import_wallet_manager::import_mnemonic_with_target,
@@ -714,16 +715,29 @@ async fn a_hardware_wallet_signs_the_replacement_it_exports() {
     let destination = outside_address(fx.network);
     let sent = pay(&manager, &mut screen, &hardware, &destination, 10_000, sat_per_vb(2)).await;
 
+    let sent_fee = paid(&manager, sent).await;
     let target = manager.fee_bump_target(sent).await.expect("the payment can be sped up");
     let confirm = manager
         .confirm_fee_bump_txn(sent, FeeRate::from(target.minimum_fee_rate))
         .await
         .expect("the replacement builds");
 
-    // Send saves the draft before showing the export, and the broadcast settles it
+    // Continue saves the draft with what it replaces before showing the export, and the
+    // broadcast settles it
     let confirm = Arc::new(confirm);
-    manager.save_unsigned_transaction(confirm.clone()).expect("the draft saves");
+    let fee_bump = manager.fee_bump_context(confirm.clone()).await;
+    manager.save_unsigned_transaction_internal(confirm.clone(), fee_bump).expect("the draft saves");
+
     assert_eq!(manager.get_unsigned_transactions().unwrap().len(), 1);
+
+    // every way the signed replacement comes back reads this record to open the confirm screen
+    let draft = Database::global()
+        .unsigned_transactions()
+        .get_tx(&confirm.psbt.tx_id())
+        .unwrap()
+        .expect("the draft is saved");
+
+    assert_eq!(draft.fee_bump(), Some(bump_of(&sent_fee)), "it returns to confirm as a fee bump");
 
     let psbt = confirm.psbt().0;
     assert!(

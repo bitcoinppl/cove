@@ -297,6 +297,7 @@ private suspend fun signAction(
                             id = record.walletId(),
                             details = record.confirmDetails(),
                             psbt = signedPsbt,
+                            feeBump = record.feeBump(),
                         )
                     }
                 }.getOrNull()

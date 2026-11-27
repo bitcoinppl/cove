@@ -446,7 +446,12 @@ pub struct PreviousFee {
 }
 
 /// Shown on the confirm screen when the transaction being signed replaces a pending one
-#[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
+///
+/// Saved with a hardware wallet's draft of the replacement, so the confirm screen it returns to
+/// after signing knows from its first frame that it confirms a fee bump
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Record,
+)]
 pub struct FeeBumpConfirmContext {
     /// The pending transaction the signed one takes the place of
     pub replaces: Arc<TxId>,

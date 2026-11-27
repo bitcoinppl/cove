@@ -408,14 +408,6 @@ enum WalletManagerPreview {
         return FeeBumpManager(rust, txId: txId)
     }
 
-    /// The pending send the transaction in `details` replaces when it is a fee bump
-    ///
-    /// Ask before broadcasting, since afterwards nothing is left for it to replace
-    func feeBumpContext(details: ConfirmDetails) async -> FeeBumpConfirmContext? {
-        guard let rust else { return nil }
-        return await rust.feeBumpContext(details: details)
-    }
-
     func newSendFlowManager() throws -> RustSendFlowManager {
         try withRust { try $0.newSendFlowManager(balance: balance) }
     }
