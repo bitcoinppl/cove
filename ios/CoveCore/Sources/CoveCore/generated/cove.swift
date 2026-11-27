@@ -7745,11 +7745,17 @@ public protocol RouteFactoryProtocol: AnyObject, Sendable {
 
     func send(send: SendRoute)  -> Route
 
-    func sendConfirm(id: WalletId, details: ConfirmDetails, payjoinEndpoint: String?)  -> Route
+    func sendConfirm(id: WalletId, details: ConfirmDetails, payjoinEndpoint: String?, feeBump: FeeBumpConfirmContext?)  -> Route
 
-    func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt)  -> Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt, feeBump: FeeBumpConfirmContext?)  -> Route
 
-    func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction)  -> Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction, feeBump: FeeBumpConfirmContext?)  -> Route
 
     func sendHardwareExport(id: WalletId, details: ConfirmDetails)  -> Route
 
@@ -7999,38 +8005,47 @@ open func send(send: SendRoute) -> Route  {
 })
 }
 
-open func sendConfirm(id: WalletId, details: ConfirmDetails, payjoinEndpoint: String?) -> Route  {
+open func sendConfirm(id: WalletId, details: ConfirmDetails, payjoinEndpoint: String?, feeBump: FeeBumpConfirmContext?) -> Route  {
     return try!  FfiConverterTypeRoute_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_routefactory_send_confirm(
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletId_lower(id),
         FfiConverterTypeConfirmDetails_lower(details),
-        FfiConverterOptionString.lower(payjoinEndpoint),uniffiCallStatus
+        FfiConverterOptionString.lower(payjoinEndpoint),
+        FfiConverterOptionTypeFeeBumpConfirmContext.lower(feeBump),uniffiCallStatus
     )
 })
 }
 
-open func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt) -> Route  {
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+open func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt, feeBump: FeeBumpConfirmContext?) -> Route  {
     return try!  FfiConverterTypeRoute_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_routefactory_send_confirm_signed_psbt(
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletId_lower(id),
         FfiConverterTypeConfirmDetails_lower(details),
-        FfiConverterTypePsbt_lower(psbt),uniffiCallStatus
+        FfiConverterTypePsbt_lower(psbt),
+        FfiConverterOptionTypeFeeBumpConfirmContext.lower(feeBump),uniffiCallStatus
     )
 })
 }
 
-open func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction) -> Route  {
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+open func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction, feeBump: FeeBumpConfirmContext?) -> Route  {
     return try!  FfiConverterTypeRoute_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_routefactory_send_confirm_signed_transaction(
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletId_lower(id),
         FfiConverterTypeConfirmDetails_lower(details),
-        FfiConverterTypeBitcoinTransaction_lower(transaction),uniffiCallStatus
+        FfiConverterTypeBitcoinTransaction_lower(transaction),
+        FfiConverterOptionTypeFeeBumpConfirmContext.lower(feeBump),uniffiCallStatus
     )
 })
 }
@@ -11356,16 +11371,6 @@ public func FfiConverterTypeRustTorManager_lower(_ value: RustTorManager) -> UIn
 public protocol RustWalletManagerProtocol: AnyObject, Sendable {
 
     /**
-     * The pending payment the transaction in `details` replaces when it is a fee bump, with
-     * the fee that one paid, for the confirm screen to show it as a replacement
-     *
-     * Works for every way a transaction reaches the confirm screen: one built here, signed on
-     * a hardware wallet, or scanned back in. Ask before broadcasting and keep the answer,
-     * since once the replacement is broadcast nothing is left for it to replace
-     */
-    func feeBumpContext(details: ConfirmDetails) async  -> FeeBumpConfirmContext?
-
-    /**
      * A manager that speeds up the pending transaction `tx_id`, loading its options right away
      */
     func newFeeBumpManager(txId: TxId)  -> RustFeeBumpManager
@@ -11692,32 +11697,6 @@ public static func tryNewFromXpub(xpub: String)throws  -> RustWalletManager  {
 }
 
 
-
-    /**
-     * The pending payment the transaction in `details` replaces when it is a fee bump, with
-     * the fee that one paid, for the confirm screen to show it as a replacement
-     *
-     * Works for every way a transaction reaches the confirm screen: one built here, signed on
-     * a hardware wallet, or scanned back in. Ask before broadcasting and keep the answer,
-     * since once the replacement is broadcast nothing is left for it to replace
-     */
-open func feeBumpContext(details: ConfirmDetails)async  -> FeeBumpConfirmContext?  {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_cove_fn_method_rustwalletmanager_fee_bump_context(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeConfirmDetails_lower(details)
-                )
-            },
-            pollFunc: ffi_cove_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cove_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cove_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionTypeFeeBumpConfirmContext.lift,
-            errorHandler: nil
-
-        )
-}
 
     /**
      * A manager that speeds up the pending transaction `tx_id`, loading its options right away
@@ -14888,6 +14867,12 @@ public protocol UnsignedTransactionRecordProtocol: AnyObject, Sendable {
 
     func createdAt()  -> UInt64
 
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */
+    func feeBump()  -> FeeBumpConfirmContext?
+
     func txId()  -> TxId
 
     func walletId()  -> WalletId
@@ -14959,6 +14944,19 @@ open func createdAt() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_unsignedtransactionrecord_created_at(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */
+open func feeBump() -> FeeBumpConfirmContext?  {
+    return try!  FfiConverterOptionTypeFeeBumpConfirmContext.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_unsignedtransactionrecord_fee_bump(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -20737,6 +20735,9 @@ public func FfiConverterTypeFeeBumpBroadcast_lower(_ value: FeeBumpBroadcast) ->
 
 /**
  * Shown on the confirm screen when the transaction being signed replaces a pending one
+ *
+ * Saved with a hardware wallet's draft of the replacement, so the confirm screen it returns to
+ * after signing knows from its first frame that it confirms a fee bump
  */
 public struct FeeBumpConfirmContext {
     /**
@@ -23182,14 +23183,24 @@ public struct SendRouteConfirmArgs {
     public var details: ConfirmDetails
     public var input: SendConfirmationInput
     public var payjoinEndpoint: String?
+    /**
+     * The pending send the transaction replaces when it is a fee bump, known before the
+     * screen opens so it shows as Speed Up from its first frame
+     */
+    public var feeBump: FeeBumpConfirmContext?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: WalletId, details: ConfirmDetails, input: SendConfirmationInput, payjoinEndpoint: String?) {
+    public init(id: WalletId, details: ConfirmDetails, input: SendConfirmationInput, payjoinEndpoint: String?,
+        /**
+         * The pending send the transaction replaces when it is a fee bump, known before the
+         * screen opens so it shows as Speed Up from its first frame
+         */feeBump: FeeBumpConfirmContext?) {
         self.id = id
         self.details = details
         self.input = input
         self.payjoinEndpoint = payjoinEndpoint
+        self.feeBump = feeBump
     }
 
 
@@ -23211,7 +23222,8 @@ public struct FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer {
                 id: FfiConverterTypeWalletId.read(from: &buf),
                 details: FfiConverterTypeConfirmDetails.read(from: &buf),
                 input: FfiConverterTypeSendConfirmationInput.read(from: &buf),
-                payjoinEndpoint: FfiConverterOptionString.read(from: &buf)
+                payjoinEndpoint: FfiConverterOptionString.read(from: &buf),
+                feeBump: FfiConverterOptionTypeFeeBumpConfirmContext.read(from: &buf)
         )
     }
 
@@ -23220,6 +23232,7 @@ public struct FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer {
         FfiConverterTypeConfirmDetails.write(value.details, into: &buf)
         FfiConverterTypeSendConfirmationInput.write(value.input, into: &buf)
         FfiConverterOptionString.write(value.payjoinEndpoint, into: &buf)
+        FfiConverterOptionTypeFeeBumpConfirmContext.write(value.feeBump, into: &buf)
     }
 }
 
@@ -61506,6 +61519,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_unsignedtransactionrecord_created_at() != 64486) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_unsignedtransactionrecord_fee_bump() != 29716) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_unsignedtransactionrecord_tx_id() != 11601) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -61965,9 +61981,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rusttormanager_validate_proxy_address() != 16199) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_fee_bump_context() != 488) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cove_checksum_method_rustwalletmanager_new_fee_bump_manager() != 49383) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -62256,13 +62269,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_routefactory_send() != 19857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_send_confirm() != 6786) {
+    if (uniffi_cove_checksum_method_routefactory_send_confirm() != 2438) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 63483) {
+    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 52399) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 47823) {
+    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 21365) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_routefactory_send_hardware_export() != 13876) {
