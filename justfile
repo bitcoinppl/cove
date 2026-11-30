@@ -162,42 +162,42 @@ mobile-artifact-fetch-ios-core ref:
 # [bounded] Build Android debug Rust FFI and Kotlin bindings for ARM64 devices
 [group('build')]
 build-android:
-    just xtask build-android debug --arm64 && just say "done android"
+    just xtask build-android debug --arm64 && just notf "done android"
 
 alias ba := build-android
 
 # [bounded, external] Build Android debug Rust FFI and Kotlin bindings for the connected device ABI
 [group('build')]
 build-android-connected-device:
-    just xtask build-android debug --connected-device && just say "done android connected device"
+    just xtask build-android debug --connected-device && just notf "done android connected device"
 
 alias bad := build-android-connected-device
 
 # [long] Build Android release APK
 [group('build')]
 build-android-release:
-    just xtask build-android release-speed && just say "done android release"
+    just xtask build-android release-speed && just notf "done android release"
 
 alias bar := build-android-release
 
 # [long, external] Build signed AAB for Google Play, copy to Downloads
 [group('build')]
 bundle-android: build-android-release
-    just xtask bundle-android && just say "done android bundle"
+    just xtask bundle-android && just notf "done android bundle"
 
 alias bua := bundle-android
 
 # [long] Build iOS debug for simulator
 [group('build')]
 build-ios profile="debug" *flags="":
-    just xtask build-ios {{ profile }} {{ flags }} && just say "done ios"
+    just xtask build-ios {{ profile }} {{ flags }} && just notf "done ios"
 
 alias bi := build-ios
 
 # [long] Build iOS release for device
 [group('build')]
 build-ios-release:
-    just xtask build-ios release-speed --device && just say "done ios release"
+    just xtask build-ios release-speed --device && just notf "done ios release"
 
 alias bir := build-ios-release
 
@@ -214,7 +214,7 @@ alias utf := upload-testflight
 # [long] Build iOS debug for device
 [group('build')]
 build-ios-debug-device:
-    just xtask build-ios debug --device && just say "done ios device"
+    just xtask build-ios debug --device && just notf "done ios device"
 
 alias bidd := build-ios-debug-device
 
@@ -776,20 +776,6 @@ logcat:
 # ------------------------------------------------------------------------------
 # helpers
 # ------------------------------------------------------------------------------
-
-# text-to-speech helper
-[private]
-say *args:
-    #!/usr/bin/env bash
-    # `say` can block forever without an audio session, as in background or daemon-run builds,
-    # so a watchdog kills it and the message falls back to stdout
-    say {{ args }} >/dev/null 2>&1 &
-    pid=$!
-    (sleep 10; kill "$pid" 2>/dev/null) >/dev/null 2>&1 &
-    watchdog=$!
-    wait "$pid" || echo {{ args }}
-    kill "$watchdog" 2>/dev/null
-    just notf {{ args }} || true
 
 [private]
 notf *args:
