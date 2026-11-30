@@ -37885,6 +37885,60 @@ public object FfiConverterTypeSendConfirmationLock: FfiConverterRustBuffer<SendC
 
 
 /**
+ * Tells the user that the address they are sending to is one of their own
+ */
+data class SendFlowAddressOwnership (
+    /**
+     * The address this note describes; the apps show the note only while the send is to it, so
+     * a note that arrives after the address changed is never shown
+     */
+    var `address`: Address
+    ,
+    var `message`: kotlin.String
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`address`,
+        this.`message`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSendFlowAddressOwnership: FfiConverterRustBuffer<SendFlowAddressOwnership> {
+    override fun read(buf: ByteBuffer): SendFlowAddressOwnership {
+        return SendFlowAddressOwnership(
+            FfiConverterTypeAddress.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SendFlowAddressOwnership) = (
+            FfiConverterTypeAddress.allocationSize(value.`address`) +
+            FfiConverterString.allocationSize(value.`message`)
+    )
+
+    override fun write(value: SendFlowAddressOwnership, buf: ByteBuffer) {
+            FfiConverterTypeAddress.write(value.`address`, buf)
+            FfiConverterString.write(value.`message`, buf)
+    }
+}
+
+
+
+/**
  * The unit bitcoin amounts are shown in and whether the amount is typed in fiat or bitcoin
  */
 data class SendFlowAmountEntryMode (
@@ -65813,6 +65867,15 @@ sealed class SendFlowManagerReconcileMessage: Disposable  {
         companion object
     }
 
+    data class UpdateAddressOwnership(
+        val v1: org.bitcoinppl.cove_core.SendFlowAddressOwnership) : SendFlowManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
     /**
      * The wallet the user picked to pay, or `None` once the address is no longer its own
      */
@@ -65933,6 +65996,13 @@ sealed class SendFlowManagerReconcileMessage: Disposable  {
     )
 
             }
+            is SendFlowManagerReconcileMessage.UpdateAddressOwnership -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
             is SendFlowManagerReconcileMessage.UpdateTransferRecipient -> {
 
     Disposable.destroy(
@@ -66024,33 +66094,36 @@ public object FfiConverterTypeSendFlowManagerReconcileMessage : FfiConverterRust
             4 -> SendFlowManagerReconcileMessage.UpdateAddress(
                 FfiConverterOptionalTypeAddress.read(buf),
                 )
-            5 -> SendFlowManagerReconcileMessage.UpdateTransferRecipient(
+            5 -> SendFlowManagerReconcileMessage.UpdateAddressOwnership(
+                FfiConverterTypeSendFlowAddressOwnership.read(buf),
+                )
+            6 -> SendFlowManagerReconcileMessage.UpdateTransferRecipient(
                 FfiConverterOptionalTypeTransferRecipient.read(buf),
                 )
-            6 -> SendFlowManagerReconcileMessage.SetMaxSelected(
+            7 -> SendFlowManagerReconcileMessage.SetMaxSelected(
                 FfiConverterTypeAmount.read(buf),
                 )
-            7 -> SendFlowManagerReconcileMessage.UnsetMaxSelected
-            8 -> SendFlowManagerReconcileMessage.UpdateAmountSats(
+            8 -> SendFlowManagerReconcileMessage.UnsetMaxSelected
+            9 -> SendFlowManagerReconcileMessage.UpdateAmountSats(
                 FfiConverterULong.read(buf),
                 )
-            9 -> SendFlowManagerReconcileMessage.UpdateAmountFiat(
+            10 -> SendFlowManagerReconcileMessage.UpdateAmountFiat(
                 FfiConverterDouble.read(buf),
                 )
-            10 -> SendFlowManagerReconcileMessage.UpdateFocusField(
+            11 -> SendFlowManagerReconcileMessage.UpdateFocusField(
                 FfiConverterOptionalTypeSetAmountFocusField.read(buf),
                 )
-            11 -> SendFlowManagerReconcileMessage.UpdateAmountEntryMode(
+            12 -> SendFlowManagerReconcileMessage.UpdateAmountEntryMode(
                 FfiConverterTypeSendFlowAmountEntryMode.read(buf),
                 )
-            12 -> SendFlowManagerReconcileMessage.UpdateFeeSelection(
+            13 -> SendFlowManagerReconcileMessage.UpdateFeeSelection(
                 FfiConverterTypeFeeSelection.read(buf),
                 )
-            13 -> SendFlowManagerReconcileMessage.RefreshPresenters
-            14 -> SendFlowManagerReconcileMessage.SetAlert(
+            14 -> SendFlowManagerReconcileMessage.RefreshPresenters
+            15 -> SendFlowManagerReconcileMessage.SetAlert(
                 FfiConverterTypeSendFlowAlertState.read(buf),
                 )
-            15 -> SendFlowManagerReconcileMessage.ClearAlert
+            16 -> SendFlowManagerReconcileMessage.ClearAlert
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -66082,6 +66155,13 @@ public object FfiConverterTypeSendFlowManagerReconcileMessage : FfiConverterRust
             (
                 4UL
                 + FfiConverterOptionalTypeAddress.allocationSize(value.v1)
+            )
+        }
+        is SendFlowManagerReconcileMessage.UpdateAddressOwnership -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSendFlowAddressOwnership.allocationSize(value.v1)
             )
         }
         is SendFlowManagerReconcileMessage.UpdateTransferRecipient -> {
@@ -66182,56 +66262,61 @@ public object FfiConverterTypeSendFlowManagerReconcileMessage : FfiConverterRust
                 FfiConverterOptionalTypeAddress.write(value.v1, buf)
                 Unit
             }
-            is SendFlowManagerReconcileMessage.UpdateTransferRecipient -> {
+            is SendFlowManagerReconcileMessage.UpdateAddressOwnership -> {
                 buf.putInt(5)
+                FfiConverterTypeSendFlowAddressOwnership.write(value.v1, buf)
+                Unit
+            }
+            is SendFlowManagerReconcileMessage.UpdateTransferRecipient -> {
+                buf.putInt(6)
                 FfiConverterOptionalTypeTransferRecipient.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.SetMaxSelected -> {
-                buf.putInt(6)
+                buf.putInt(7)
                 FfiConverterTypeAmount.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.UnsetMaxSelected -> {
-                buf.putInt(7)
+                buf.putInt(8)
                 Unit
             }
             is SendFlowManagerReconcileMessage.UpdateAmountSats -> {
-                buf.putInt(8)
+                buf.putInt(9)
                 FfiConverterULong.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.UpdateAmountFiat -> {
-                buf.putInt(9)
+                buf.putInt(10)
                 FfiConverterDouble.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.UpdateFocusField -> {
-                buf.putInt(10)
+                buf.putInt(11)
                 FfiConverterOptionalTypeSetAmountFocusField.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.UpdateAmountEntryMode -> {
-                buf.putInt(11)
+                buf.putInt(12)
                 FfiConverterTypeSendFlowAmountEntryMode.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.UpdateFeeSelection -> {
-                buf.putInt(12)
+                buf.putInt(13)
                 FfiConverterTypeFeeSelection.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.RefreshPresenters -> {
-                buf.putInt(13)
+                buf.putInt(14)
                 Unit
             }
             is SendFlowManagerReconcileMessage.SetAlert -> {
-                buf.putInt(14)
+                buf.putInt(15)
                 FfiConverterTypeSendFlowAlertState.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerReconcileMessage.ClearAlert -> {
-                buf.putInt(15)
+                buf.putInt(16)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
