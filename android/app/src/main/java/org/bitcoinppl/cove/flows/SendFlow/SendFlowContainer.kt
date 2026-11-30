@@ -326,7 +326,7 @@ private fun SendFlowRouteToScreen(
                                         is MultiFormat.Address -> {
                                             // the whole request goes to rust, so a BIP 21 amount and pj endpoint
                                             // are kept with the address, and rust moves the focus once it's applied
-                                            sendFlowManager.setPaymentRequest(multiFormat.v1)
+                                            sendFlowManager.setScannedPaymentRequest(multiFormat.v1)
                                         }
                                         else -> {
                                             app.alertState =

@@ -40,6 +40,7 @@ use crate::{
     },
 };
 use act_zero::WeakAddr;
+use address_input::PaymentRequestOrigin;
 use alert_state::{SendFlowAlertState, SendFlowWarningKind};
 use amount_or_max::AmountOrMax;
 use backon::{ExponentialBuilder, Retryable};
@@ -198,9 +199,13 @@ pub enum SendFlowManagerAction {
         new: Option<SetAmountFocusField>,
     },
 
-    /// Pay an address or BIP 21 payment request, scanned in the send screen or passed in when it
-    /// opened, taking its amount and Payjoin endpoint
+    /// Pay the address or BIP 21 payment request the send screen opened with, taking its amount
+    /// and Payjoin endpoint
     SetPaymentRequest(Arc<AddressWithNetwork>),
+
+    /// Pay an address or BIP 21 payment request scanned in the send screen, taking its amount and
+    /// Payjoin endpoint
+    SetScannedPaymentRequest(Arc<AddressWithNetwork>),
 
     // notify coin control custom amount changed
     NotifyCoinControlAmountChanged(Arc<Amount>),
@@ -227,6 +232,7 @@ impl SendFlowManagerAction {
                 | Self::SelectTransferDestination(_)
                 | Self::NotifyEnteringAddressChanged(_)
                 | Self::SetPaymentRequest(_)
+                | Self::SetScannedPaymentRequest(_)
                 | Self::ClearAddress
         )
     }
@@ -656,7 +662,13 @@ impl RustSendFlowManager {
                 self.acknowledge_warning_and_finalize(kind);
             }
 
-            Action::SetPaymentRequest(request) => self.handle_payment_request(&request),
+            Action::SetPaymentRequest(request) => {
+                self.handle_payment_request(&request, PaymentRequestOrigin::Opened);
+            }
+
+            Action::SetScannedPaymentRequest(request) => {
+                self.handle_payment_request(&request, PaymentRequestOrigin::Scanned);
+            }
 
             Action::NotifyFocusFieldChanged { old, new } => {
                 self.handle_focus_field_changed(old, new);
@@ -1809,6 +1821,54 @@ mod tests {
                 excess_sats: 100
             })]
         );
+    }
+
+    /// A send flow with 50,000 sats spendable and a fee rate chosen but no fee total yet, paying
+    /// a BIP 21 request for `amount_sats` that `action` delivers
+    fn request_paid_before_the_fee_total_loads(
+        amount_sats: u64,
+        action: fn(Arc<AddressWithNetwork>) -> super::Action,
+    ) -> Arc<super::RustSendFlowManager> {
+        let manager = manager_for_validation();
+        manager.state.lock().unlocked_spendable_sats = Some(50_000);
+        set_selected_fee_without_total(&manager);
+        drain_reconcile_messages(&manager);
+
+        let btc = super::Amount::from_sat(amount_sats).as_btc();
+        let uri = format!("bitcoin:{}?amount={btc}", Address::preview_new());
+        let request = AddressWithNetwork::try_new(&uri).expect("the BIP 21 request parses");
+        manager.clone().dispatch(action(Arc::new(request)));
+        manager
+    }
+
+    #[test]
+    fn scanned_request_alerts_once_the_fee_total_shows_the_spend_is_over_balance() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager = request_paid_before_the_fee_total_loads(
+            49_900,
+            super::Action::SetScannedPaymentRequest,
+        );
+
+        assert_eq!(manager.amount_sats(), 49_900);
+        assert_eq!(alerts(&manager), vec![]);
+
+        // 49,900 sats fits the 50,000 spendable alone, but not with a 156 sat fee
+        let expected =
+            super::SendFlowAlertState::Error(super::SendFlowError::SpendExceedsBalance {
+                shortfall_sats: 56,
+            });
+        assert_eq!(land_fee_total(&manager, 156), vec![expected]);
+    }
+
+    #[test]
+    fn opened_request_leaves_its_amount_check_to_the_screen() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager =
+            request_paid_before_the_fee_total_loads(49_900, super::Action::SetPaymentRequest);
+
+        assert_eq!(manager.amount_sats(), 49_900);
+        assert_eq!(alerts(&manager), vec![]);
+        assert_eq!(land_fee_total(&manager, 156), vec![]);
     }
 
     #[test]

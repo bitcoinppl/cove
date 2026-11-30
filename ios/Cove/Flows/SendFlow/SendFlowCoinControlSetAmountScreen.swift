@@ -230,7 +230,7 @@ struct SendFlowCoinControlSetAmountScreen: View {
         presenter.sheetState = nil
 
         // the whole request goes to rust, so its amount and Payjoin endpoint stay with the address
-        sendFlowManager.setPaymentRequest(newValue.item)
+        sendFlowManager.setScannedPaymentRequest(newValue.item)
     }
 }
 

@@ -15,6 +15,27 @@ use crate::{
     wallet::metadata::WalletId,
 };
 
+/// Where a payment request reached the send screen from, which decides how its amount is checked
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaymentRequestOrigin {
+    /// The request Send opened with: the balance may still be loading, so its amount is checked
+    /// quietly here and the screen checks it once it shows
+    Opened,
+
+    /// Scanned in the send screen: an amount it carries alerts once the fee total lands, so an
+    /// amount that fits the balance alone but not with the fee still alerts
+    Scanned,
+}
+
+impl PaymentRequestOrigin {
+    const fn amount_alert(self, took_amount: bool) -> AmountAlert {
+        match self {
+            Self::Opened => AmountAlert::Silent,
+            Self::Scanned => AmountAlert::shown_once_fee_loads_if(took_amount),
+        }
+    }
+}
+
 impl RustSendFlowManager {
     /// Point the send at `address`; every change to the send's address goes through here
     ///
@@ -125,20 +146,22 @@ impl RustSendFlowManager {
     }
 
     /// Pay a payment request scanned in the send screen or passed in when it opened
-    ///
-    /// The request's amount is applied quietly, since the wallet's balance may still be loading
-    /// when the screen opens, and an amount checked against it then would alert wrongly
-    pub(crate) fn handle_payment_request(self: &Arc<Self>, request: &AddressWithNetwork) {
+    pub(crate) fn handle_payment_request(
+        self: &Arc<Self>,
+        request: &AddressWithNetwork,
+        origin: PaymentRequestOrigin,
+    ) {
         if let Err(error) = self.check_request_network(request) {
             return self.send_alert(error);
         }
 
         let mut sender = self.reconciler.deferred_sender();
-        self.apply_payment_request(request, &mut sender);
+        let took_amount = self.apply_payment_request(request, &mut sender);
+        let amount_alert = origin.amount_alert(took_amount);
 
         // go to the amount field while it still needs one, and leave the fields once both are set
         if self.validate_address_internal(false) {
-            let focus_field = if self.validate_amount_internal(AmountAlert::Silent) {
+            let focus_field = if self.validate_amount_internal(amount_alert) {
                 None
             } else {
                 Some(SetAmountFocusField::Amount)
@@ -250,12 +273,12 @@ impl RustSendFlowManager {
     }
 
     /// Take the request's address and Payjoin endpoint, and its amount unless coin control fixes
-    /// the amount
+    /// the amount, returning whether the amount was taken
     fn apply_payment_request(
         self: &Arc<Self>,
         request: &AddressWithNetwork,
         sender: &mut DeferredSender<Message>,
-    ) {
+    ) -> bool {
         let address = Arc::new(request.address.clone());
         let dropped = self.replace_address(Some(address.clone()), request.payjoin.clone());
         sender.queue(Message::UpdateAddress(Some(address.clone())));
@@ -268,7 +291,7 @@ impl RustSendFlowManager {
 
         let is_coin_control = self.state.lock().mode.is_coin_control();
         let Some(amount) = request.amount.filter(|_| !is_coin_control) else {
-            return;
+            return false;
         };
 
         let max_was_selected = self.state.lock().max_selected.take().is_some();
@@ -277,6 +300,7 @@ impl RustSendFlowManager {
         }
 
         self.handle_amount_changed(amount);
+        true
     }
 }
 
@@ -740,7 +764,7 @@ mod tests {
         let manager = funded_send_flow_for(sending);
         manager.clone().dispatch(Action::NotifyEnteringAddressChanged(MAINNET_ADDRESS.into()));
         let scanned = AddressWithNetwork::try_new(&own.to_string()).unwrap();
-        manager.clone().dispatch(Action::SetPaymentRequest(Arc::new(scanned)));
+        manager.clone().dispatch(Action::SetScannedPaymentRequest(Arc::new(scanned)));
 
         // a note for the address no wallet owns would arrive here first
         assert_eq!(

@@ -276,7 +276,7 @@ fun CoinControlSetAmountScreen(
                                 is MultiFormat.Address -> {
                                     // the whole request goes to rust, so a pj endpoint is kept with the
                                     // address, and rust clears the focus once it's applied
-                                    sendFlowManager.setPaymentRequest(multiFormat.v1)
+                                    sendFlowManager.setScannedPaymentRequest(multiFormat.v1)
                                 }
                                 else -> {
                                     app.alertState =

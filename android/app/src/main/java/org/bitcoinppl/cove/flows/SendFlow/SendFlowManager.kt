@@ -276,10 +276,16 @@ class SendFlowManager internal constructor(
             validateAmount(displayAlert)
         }
 
-    /** Pay a scanned address or BIP 21 payment request, with its amount and Payjoin endpoint */
+    /** Pay the address or BIP 21 payment request Send opened with, with its amount and Payjoin endpoint */
     fun setPaymentRequest(request: AddressWithNetwork) {
         if (isClosed.get()) return
         dispatch(SendFlowManagerAction.SetPaymentRequest(request))
+    }
+
+    /** Pay an address or BIP 21 payment request scanned in the send screen, with its amount and Payjoin endpoint */
+    fun setScannedPaymentRequest(request: AddressWithNetwork) {
+        if (isClosed.get()) return
+        dispatch(SendFlowManagerAction.SetScannedPaymentRequest(request))
     }
 
     /**

@@ -45587,10 +45587,16 @@ public enum SendFlowManagerAction {
     case notifyFocusFieldChanged(old: SetAmountFocusField?, new: SetAmountFocusField?
     )
     /**
-     * Pay an address or BIP 21 payment request, scanned in the send screen or passed in when it
-     * opened, taking its amount and Payjoin endpoint
+     * Pay the address or BIP 21 payment request the send screen opened with, taking its amount
+     * and Payjoin endpoint
      */
     case setPaymentRequest(AddressWithNetwork
+    )
+    /**
+     * Pay an address or BIP 21 payment request scanned in the send screen, taking its amount and
+     * Payjoin endpoint
+     */
+    case setScannedPaymentRequest(AddressWithNetwork
     )
     case notifyCoinControlAmountChanged(Amount
     )
@@ -45668,18 +45674,21 @@ public struct FfiConverterTypeSendFlowManagerAction: FfiConverterRustBuffer {
         case 16: return .setPaymentRequest(try FfiConverterTypeAddressWithNetwork.read(from: &buf)
         )
 
-        case 17: return .notifyCoinControlAmountChanged(try FfiConverterTypeAmount.read(from: &buf)
+        case 17: return .setScannedPaymentRequest(try FfiConverterTypeAddressWithNetwork.read(from: &buf)
         )
 
-        case 18: return .notifyCoinControlEnteredAmountChanged(text: try FfiConverterString.read(from: &buf), unit: try FfiConverterTypeBitcoinUnit.read(from: &buf)
+        case 18: return .notifyCoinControlAmountChanged(try FfiConverterTypeAmount.read(from: &buf)
         )
 
-        case 19: return .changeFeeRateOptions(try FfiConverterTypeFeeRateOptionsWithTotalFee.read(from: &buf)
+        case 19: return .notifyCoinControlEnteredAmountChanged(text: try FfiConverterString.read(from: &buf), unit: try FfiConverterTypeBitcoinUnit.read(from: &buf)
         )
 
-        case 20: return .finalizeAndGoToNextScreen
+        case 20: return .changeFeeRateOptions(try FfiConverterTypeFeeRateOptionsWithTotalFee.read(from: &buf)
+        )
 
-        case 21: return .acknowledgeWarningAndFinalize(try FfiConverterTypeSendFlowWarningKind.read(from: &buf)
+        case 21: return .finalizeAndGoToNextScreen
+
+        case 22: return .acknowledgeWarningAndFinalize(try FfiConverterTypeSendFlowWarningKind.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -45767,28 +45776,33 @@ public struct FfiConverterTypeSendFlowManagerAction: FfiConverterRustBuffer {
             FfiConverterTypeAddressWithNetwork.write(v1, into: &buf)
 
 
-        case let .notifyCoinControlAmountChanged(v1):
+        case let .setScannedPaymentRequest(v1):
             writeInt(&buf, Int32(17))
+            FfiConverterTypeAddressWithNetwork.write(v1, into: &buf)
+
+
+        case let .notifyCoinControlAmountChanged(v1):
+            writeInt(&buf, Int32(18))
             FfiConverterTypeAmount.write(v1, into: &buf)
 
 
         case let .notifyCoinControlEnteredAmountChanged(text,unit):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterString.write(text, into: &buf)
             FfiConverterTypeBitcoinUnit.write(unit, into: &buf)
 
 
         case let .changeFeeRateOptions(v1):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
             FfiConverterTypeFeeRateOptionsWithTotalFee.write(v1, into: &buf)
 
 
         case .finalizeAndGoToNextScreen:
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
 
 
         case let .acknowledgeWarningAndFinalize(v1):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(22))
             FfiConverterTypeSendFlowWarningKind.write(v1, into: &buf)
 
         }
