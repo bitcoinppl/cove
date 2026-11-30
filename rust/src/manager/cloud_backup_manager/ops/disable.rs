@@ -114,8 +114,19 @@ impl RustCloudBackupManager {
     /// configuration the inventory applies while this reads makes the read stale
     ///
     /// Reads inline, as the namespace read before it does: keychain reads are local and answer
-    /// promptly, so they need no deadline
-    fn read_local_wallets_for_disable(&self) -> LocalEvidence {
+    /// promptly, so they need no deadline. A wallet deletion or full wipe that has already
+    /// started returns unread evidence: the secret can leave between this read and the Turn Off
+    /// commit, so trusting a Held snapshot would let Turn Off delete the only remaining copy
+    pub(crate) fn read_local_wallets_for_disable(&self) -> LocalEvidence {
+        if crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
+            .destructive_work_in_progress()
+        {
+            warn!(
+                "Turn Off skipped the local wallet read because a wallet deletion or wipe is in progress"
+            );
+            return LocalEvidence::Unread;
+        }
+
         let read_at = self.inventory_read_at();
         let keychain = Keychain::global();
         let wallets = match CloudBackupStore::global().all_wallets() {

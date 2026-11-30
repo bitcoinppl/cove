@@ -675,14 +675,16 @@ pub(crate) async fn delete_wallet_with_tier(
         return Ok(());
     };
 
-    PreparedWalletDeletion::new(lifecycle, target).delete().map_err(AppError::WalletDeletion)?;
+    let deletion = PreparedWalletDeletion::new(lifecycle, target).delete();
 
-    // a cloud backup manager that never started has no cloud-only rows to re-check
+    // Secrets are removed first, so a partway failure can leave the wallet listed without its
+    // keychain items. Tell Cloud Backup either way so Turn Off and the inventory re-read the
+    // keychain instead of trusting a Held snapshot from before the deletion (#1162)
     if let Some(cloud_backup) = LazyLock::get(&CLOUD_BACKUP_MANAGER) {
         cloud_backup.handle_local_wallets_changed();
     }
 
-    Ok(())
+    deletion.map_err(AppError::WalletDeletion)
 }
 
 async fn wipe_all_data_with_tier(
@@ -715,6 +717,10 @@ async fn wipe_all_data_with_tier(
         }
 
         if let Some(error) = first_failure {
+            // same as single-wallet delete: secrets may already be gone for earlier targets
+            if let Some(cloud_backup) = LazyLock::get(&CLOUD_BACKUP_MANAGER) {
+                cloud_backup.handle_local_wallets_changed();
+            }
             return Err(AppError::WalletDeletion(error));
         }
 
