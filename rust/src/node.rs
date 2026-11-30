@@ -97,6 +97,14 @@ impl Node {
         }
     }
 
+    /// Whether the node is a Tor onion service, which only Tor can reach
+    pub fn is_onion(&self) -> bool {
+        url::Url::parse(&self.url)
+            .ok()
+            .and_then(|url| url.host_str().map(cove_http::route::is_onion_host))
+            .unwrap_or(false)
+    }
+
     /// The route a new connection to this node takes
     pub(crate) fn route(&self) -> Result<NetworkRoute, RouteError> {
         let host =

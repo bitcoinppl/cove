@@ -35,6 +35,10 @@ use crate::{
 /// A name only the test proxy resolves; a system lookup of it fails
 pub(crate) const PROXY_ONLY_HOST: &str = "fake-node.invalid";
 
+/// An onion address the test proxy resolves to loopback, standing in for an onion service
+pub(crate) const PROXY_ONLY_ONION_HOST: &str =
+    "fakenodeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion";
+
 /// A stream the proxy was asked to open
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProxiedTarget {
@@ -111,7 +115,8 @@ impl Connector for RecordingConnector {
 
             SocksAddr::Hostname(name) => {
                 let name: &str = name.as_ref();
-                let destination = (name == PROXY_ONLY_HOST)
+                let destination = [PROXY_ONLY_HOST, PROXY_ONLY_ONION_HOST]
+                    .contains(&name)
                     .then(|| SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
                 (ProxiedTarget::Name(name.to_string(), port), destination)
             }

@@ -53,6 +53,12 @@ struct NodeSelectionView: View {
         return node.url
     }
 
+    /// What saving the custom form does, which turns on Tor first for a .onion URL while Tor is off
+    private var customNodeSave: CustomNodeSave {
+        guard let apiType = customNodeApiType, !customUrl.isEmpty else { return .save }
+        return nodeSelector.customNodeSave(url: customUrl, apiType: apiType)
+    }
+
     /// Whether the custom form holds something other than the saved custom node
     private var customFormHasUnsavedChanges: Bool {
         guard let apiType = customNodeApiType else { return false }
@@ -80,11 +86,11 @@ struct NodeSelectionView: View {
         selectedRow = NodeRowSelection(refreshedNodeSelector.selectedNode())
     }
 
-    private func showLoadingPopup() {
+    private func showLoadingPopup(message: String? = nil) {
         cancelCheckUrlTask()
 
         Task { @MainActor in
-            await MiddlePopup(state: .loading, onClose: cancelCheckUrlTask)
+            await MiddlePopup(state: .loading, message: message, onClose: cancelCheckUrlTask)
                 .present()
         }
     }
@@ -129,14 +135,16 @@ struct NodeSelectionView: View {
         }
 
         if let node {
-            showLoadingPopup()
+            let turnsOnTor = customNodeSave == .turnOnTor
+
+            showLoadingPopup(message: turnsOnTor ? "Turning on Tor to reach this node…" : nil)
             checkUrlTask = Task {
                 let result = await Result { try await nodeSelector.checkAndSaveNode(node: node) }
 
                 switch result {
                 case .success:
                     refreshNodeState()
-                    completeLoading(.success("Connected to node successfully"))
+                    completeLoading(.success(turnsOnTor ? "Tor is on and connected to your node" : "Connected to node successfully"))
                 case let .failure(error):
                     let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
                     let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
@@ -179,6 +187,7 @@ struct NodeSelectionView: View {
             ),
             customUrl: $customUrl,
             customNodeName: $customNodeName,
+            customNodeSave: customNodeSave,
             saveCustomNode: checkAndSaveNode
         )
         // one selection is checked at a time, so an older check can't save over a newer choice
@@ -261,6 +270,7 @@ private struct NodeSelectionForm: View {
     let lanSection: NodeSelectionLanSection
     @Binding var customUrl: String
     @Binding var customNodeName: String
+    let customNodeSave: CustomNodeSave
     let saveCustomNode: () -> Void
 
     var body: some View {
@@ -274,6 +284,7 @@ private struct NodeSelectionForm: View {
                 customRow: CustomNodeRow(selectedRow),
                 customUrl: $customUrl,
                 customNodeName: $customNodeName,
+                customNodeSave: customNodeSave,
                 save: saveCustomNode
             )
         }
@@ -501,11 +512,12 @@ private struct NodeSelectionCustomFields: View {
     let customRow: CustomNodeRow?
     @Binding var customUrl: String
     @Binding var customNodeName: String
+    let customNodeSave: CustomNodeSave
     let save: () -> Void
 
     var body: some View {
         if let customRow {
-            Section(customRow.rawValue) {
+            Section {
                 NodeSelectionTextField(
                     title: "URL",
                     placeholder: "Enter URL",
@@ -518,9 +530,22 @@ private struct NodeSelectionCustomFields: View {
                     text: $customNodeName,
                     isUrl: false
                 )
-                Button("Save Custom Node", action: save)
+                Button(saveTitle, action: save)
                     .disabled(customUrl.isEmpty)
+            } header: {
+                Text(customRow.rawValue)
+            } footer: {
+                if customNodeSave == .turnOnTor {
+                    Text("This is a .onion address, so Cove will turn on built-in Tor to connect to it.")
+                }
             }
+        }
+    }
+
+    private var saveTitle: String {
+        switch customNodeSave {
+        case .save: "Save Custom Node"
+        case .turnOnTor: "Connect through Tor"
         }
     }
 }

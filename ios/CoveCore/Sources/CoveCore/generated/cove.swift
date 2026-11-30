@@ -6917,10 +6917,19 @@ public protocol NodeSelectorProtocol: AnyObject, Sendable {
 
     /**
      * Check the node url and set it as selected node if it is valid
+     *
+     * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+     * describes
      */
     func checkAndSaveNode(node: Node) async throws
 
     func checkSelectedNode(node: Node) async throws
+
+    /**
+     * What saving the custom node form does with `url`, which is a plain save unless the url is
+     * a .onion address while Tor is off
+     */
+    func customNodeSave(url: String, apiType: ApiType)  -> CustomNodeSave
 
     /**
      * Parse a custom node url for the given api, naming it after the host unless a name is entered
@@ -7003,6 +7012,9 @@ public convenience init() {
 
     /**
      * Check the node url and set it as selected node if it is valid
+     *
+     * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+     * describes
      */
 open func checkAndSaveNode(node: Node)async throws   {
     return
@@ -7036,6 +7048,21 @@ open func checkSelectedNode(node: Node)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeNodeSelectorError_lift
         )
+}
+
+    /**
+     * What saving the custom node form does with `url`, which is a plain save unless the url is
+     * a .onion address while Tor is off
+     */
+open func customNodeSave(url: String, apiType: ApiType) -> CustomNodeSave  {
+    return try!  FfiConverterTypeCustomNodeSave_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_nodeselector_custom_node_save(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(url),
+        FfiConverterTypeApiType_lower(apiType),uniffiCallStatus
+    )
+})
 }
 
     /**
@@ -35519,6 +35546,82 @@ public func FfiConverterTypeConverterError_lower(_ value: ConverterError) -> Rus
 }
 
 
+/**
+ * What saving a custom node does, so the node screen can say so before the save
+ */
+
+public enum CustomNodeSave: Equatable, Hashable {
+
+    /**
+     * Checks the node and saves it
+     */
+    case save
+    /**
+     * The node is a .onion address and Tor is off, so saving turns on built-in Tor first, and
+     * turns it back off if the node isn't saved
+     */
+    case turnOnTor
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CustomNodeSave: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCustomNodeSave: FfiConverterRustBuffer {
+    typealias SwiftType = CustomNodeSave
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CustomNodeSave {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .save
+
+        case 2: return .turnOnTor
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CustomNodeSave, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .save:
+            writeInt(&buf, Int32(1))
+
+
+        case .turnOnTor:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomNodeSave_lift(_ buf: RustBuffer) throws -> CustomNodeSave {
+    return try FfiConverterTypeCustomNodeSave.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomNodeSave_lower(_ value: CustomNodeSave) -> RustBuffer {
+    return FfiConverterTypeCustomNodeSave.lower(value)
+}
+
+
+
 public
 enum DatabaseError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -41735,6 +41838,8 @@ enum NodeSelectorError: Swift.Error, Equatable, Hashable, Foundation.LocalizedEr
     )
     case ParseNodeUrlError(String
     )
+    case TorUnavailable(String
+    )
 
 
 
@@ -41787,6 +41892,9 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
         case 4: return .ParseNodeUrlError(
             try FfiConverterString.read(from: &buf)
             )
+        case 5: return .TorUnavailable(
+            try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -41816,6 +41924,11 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
 
         case let .ParseNodeUrlError(v1):
             writeInt(&buf, Int32(4))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .TorUnavailable(v1):
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(v1, into: &buf)
 
         }
@@ -59726,10 +59839,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_mnemonic_words() != 8009) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 42980) {
+    if (uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 39589) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_nodeselector_custom_node_save() != 65469) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_parse_custom_node() != 28549) {

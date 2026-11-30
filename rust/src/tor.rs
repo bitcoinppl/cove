@@ -174,7 +174,48 @@ impl TorService {
     /// that node would stop working; saving the mode that's already applied changes nothing
     pub fn set_settings(&self, settings: TorSettings) -> Result<(), SetTorError> {
         let mut built_in = self.built_in.lock();
+        self.set_settings_locked(&mut built_in, settings)
+    }
 
+    /// Turns Tor off if it still has `settings`, leaving a mode chosen since then in place
+    pub fn turn_off_if_still(&self, settings: &TorSettings) -> Result<(), SetTorError> {
+        let mut built_in = self.built_in.lock();
+        if self.state.borrow().settings.as_ref() != Some(settings) {
+            return Ok(());
+        }
+
+        self.set_settings_locked(&mut built_in, TorSettings::Off)
+    }
+
+    /// Whether Tor is saved as off, so connections go straight to their destination
+    pub fn is_off(&self) -> bool {
+        self.state.borrow().settings == Some(TorSettings::Off)
+    }
+
+    /// Waits until Tor carries traffic, failing with the reason when it fails or turns off
+    pub async fn wait_until_connected(&self) -> Result<(), String> {
+        let mut state = self.subscribe();
+        loop {
+            match &state.borrow_and_update().status {
+                TorStatus::Ready | TorStatus::UsingProxy => return Ok(()),
+                TorStatus::Failed { message } => return Err(message.clone()),
+                TorStatus::Off => return Err("Tor is off".to_string()),
+                TorStatus::Starting { .. } => {}
+            }
+
+            // the service lives for the whole process, so its channel never closes
+            if state.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    /// [`Self::set_settings`] for a caller that holds the change lock, whose guard is `built_in`
+    fn set_settings_locked(
+        &self,
+        built_in: &mut Option<BuiltInTor>,
+        settings: TorSettings,
+    ) -> Result<(), SetTorError> {
         // checked under the change lock, so it compares with the mode the last change applied;
         // choosing the running mode again keeps built-in Tor running instead of restarting it
         if self.state.borrow().settings.as_ref() == Some(&settings) {
@@ -203,7 +244,7 @@ impl TorService {
             return Err(SetTorError::Save(error.to_string()));
         }
 
-        self.apply(&mut built_in, Ok(Some(settings)));
+        self.apply(built_in, Ok(Some(settings)));
         Ok(())
     }
 
@@ -351,8 +392,7 @@ fn tor_data_dir() -> PathBuf {
 /// The name of the first selected node, across every network, that only Tor can reach
 fn selected_onion_node() -> Option<String> {
     let config = &Database::global().global_config;
-    Network::iter().map(|network| config.selected_node_for_network(network)).find_map(|node| {
-        let url = url::Url::parse(&node.url).ok()?;
-        is_onion_host(url.host_str()?).then_some(node.name)
-    })
+    Network::iter()
+        .map(|network| config.selected_node_for_network(network))
+        .find_map(|node| node.is_onion().then_some(node.name))
 }

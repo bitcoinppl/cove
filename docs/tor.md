@@ -25,6 +25,8 @@ Every client builder asks for the route when it builds a client, through `tor::c
 
 A `.onion` host on a direct route fails with `RouteError::OnionNeedsTor`, so the system resolver never sees an onion name. Turning Tor off is refused while any network's selected node is a `.onion` node.
 
+The user doesn't have to turn Tor on before adding a `.onion` node. While Tor is off, `NodeSelector::custom_node_save` tells the node screen that saving a `.onion` URL turns on Tor (`CustomNodeSave::TurnOnTor`), so the screen shows **Connect through Tor** and says why. `NodeSelector::check_and_save_node` then turns on built-in Tor, waits up to 2 minutes for it to connect, checks the node, and saves it. If the node isn't saved, Tor goes back to Off, unless the user picked another mode meanwhile. The save runs as its own task, so closing the screen mid-check also turns Tor back off. With Tor already on, in either mode, a `.onion` node saves like any other node.
+
 Host names are resolved by the proxy, never on the device: reqwest and Esplora use `socks5h://` URLs, and electrum-client sends the host name in the SOCKS request. TLS runs inside the SOCKS stream, so certificate checks still use the real host name.
 
 ### Enforcement

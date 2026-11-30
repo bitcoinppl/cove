@@ -58,6 +58,7 @@ import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.SectionHeader
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.ApiType
+import org.bitcoinppl.cove_core.CustomNodeSave
 import org.bitcoinppl.cove_core.DiscoveredNode
 import org.bitcoinppl.cove_core.NodeDiscoveryException
 import org.bitcoinppl.cove_core.NodeDiscoveryState
@@ -93,6 +94,7 @@ fun NodeSettingsScreen(
     var customNodeName by remember { mutableStateOf("") }
 
     var isLoading by remember { mutableStateOf(false) }
+    var isTurningOnTor by remember { mutableStateOf(false) }
     var showErrorDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     var errorTitle by remember { mutableStateOf("") }
@@ -102,6 +104,8 @@ fun NodeSettingsScreen(
     val customEsplora = stringResource(R.string.node_custom_esplora)
     val successConnected = stringResource(R.string.node_success_connected)
     val successSaved = stringResource(R.string.node_success_saved)
+    val successSavedThroughTor = stringResource(R.string.node_success_saved_through_tor)
+    val errorTorTitle = stringResource(R.string.node_error_tor_title)
     val errorTitleDefault = stringResource(R.string.node_error_title)
     val errorNotFound = stringResource(R.string.node_error_not_found)
     val errorConnectionFailed = stringResource(R.string.node_error_connection_failed)
@@ -116,6 +120,14 @@ fun NodeSettingsScreen(
     // the api the custom form saves as, which only a custom row decides
     val customApiType: ApiType? = (selectedRow as? NodeRowSelection.Custom)?.apiType
     val showCustomFields = customApiType != null
+
+    // a .onion URL while Tor is off saves by turning on Tor first, which the form says up front
+    val customNodeSave =
+        if (customApiType == null || customUrl.isEmpty()) {
+            CustomNodeSave.SAVE
+        } else {
+            nodeSelector.customNodeSave(customUrl, customApiType)
+        }
 
     // pull a fresh snapshot because NodeSelector mutates persisted node settings directly
     fun refreshNodeState() {
@@ -246,7 +258,10 @@ fun NodeSettingsScreen(
             return
         }
 
+        val turnsOnTor = customNodeSave == CustomNodeSave.TURN_ON_TOR
+
         isLoading = true
+        isTurningOnTor = turnsOnTor
         scope.launch {
             try {
                 val node =
@@ -265,7 +280,7 @@ fun NodeSettingsScreen(
 
                 // launch snackbar in separate coroutine so it doesn't block finally
                 scope.launch {
-                    snackbarHostState.showSnackbar(successSaved)
+                    snackbarHostState.showSnackbar(if (turnsOnTor) successSavedThroughTor else successSaved)
                 }
             } catch (e: NodeSelectorException.ParseNodeUrlException) {
                 errorTitle = errorParseTitle
@@ -275,12 +290,19 @@ fun NodeSettingsScreen(
                 errorTitle = errorConnectionFailed
                 errorMessage = errorConnectionMessage.format(e.v1)
                 showErrorDialog = true
+            } catch (e: NodeSelectorException.TorUnavailable) {
+                errorTitle = errorTorTitle
+                errorMessage = e.v1
+                showErrorDialog = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorTitle = errorTitleDefault
                 errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
                 showErrorDialog = true
             } finally {
                 isLoading = false
+                isTurningOnTor = false
             }
         }
     }
@@ -412,7 +434,27 @@ fun NodeSettingsScreen(
                                 enabled = customUrl.isNotEmpty() && !isLoading,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(stringResource(R.string.node_save_button))
+                                val saveTitle =
+                                    when (customNodeSave) {
+                                        CustomNodeSave.SAVE -> R.string.node_save_button
+                                        CustomNodeSave.TURN_ON_TOR -> R.string.node_connect_through_tor_button
+                                    }
+                                Text(stringResource(saveTitle))
+                            }
+
+                            when {
+                                isTurningOnTor ->
+                                    Text(
+                                        text = stringResource(R.string.node_turning_on_tor),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+
+                                customNodeSave == CustomNodeSave.TURN_ON_TOR ->
+                                    Text(
+                                        text = stringResource(R.string.node_tor_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                             }
                         }
                     }

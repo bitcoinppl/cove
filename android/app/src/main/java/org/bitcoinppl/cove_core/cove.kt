@@ -1897,6 +1897,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_nodeselector_check_selected_node(
     ): Short
+    external fun uniffi_cove_checksum_method_nodeselector_custom_node_save(
+    ): Short
     external fun uniffi_cove_checksum_method_nodeselector_parse_custom_node(
     ): Short
     external fun uniffi_cove_checksum_method_nodeselector_preset_nodes(
@@ -3207,6 +3209,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_method_nodeselector_check_selected_node(`ptr`: Long,`node`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_cove_fn_method_nodeselector_custom_node_save(`ptr`: Long,`url`: RustBuffer.ByValue,`apiType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_nodeselector_parse_custom_node(`ptr`: Long,`url`: RustBuffer.ByValue,`apiType`: RustBuffer.ByValue,`enteredName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_nodeselector_preset_nodes(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -5266,10 +5270,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_mnemonic_words() != 8009.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 42980.toShort()) {
+    if (lib.uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 39589.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_nodeselector_custom_node_save() != 65469.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_nodeselector_parse_custom_node() != 28549.toShort()) {
@@ -18345,10 +18352,19 @@ public interface NodeSelectorInterface {
 
     /**
      * Check the node url and set it as selected node if it is valid
+     *
+     * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+     * describes
      */
     suspend fun `checkAndSaveNode`(`node`: Node)
 
     suspend fun `checkSelectedNode`(`node`: Node)
+
+    /**
+     * What saving the custom node form does with `url`, which is a plain save unless the url is
+     * a .onion address while Tor is off
+     */
+    fun `customNodeSave`(`url`: kotlin.String, `apiType`: ApiType): CustomNodeSave
 
     /**
      * Parse a custom node url for the given api, naming it after the host unless a name is entered
@@ -18482,6 +18498,9 @@ open class NodeSelector: Disposable, AutoCloseable, NodeSelectorInterface
 
     /**
      * Check the node url and set it as selected node if it is valid
+     *
+     * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+     * describes
      */
     @Throws(NodeSelectorException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -18527,6 +18546,25 @@ open class NodeSelector: Disposable, AutoCloseable, NodeSelectorInterface
         NodeSelectorException.ErrorHandler,
     )
     }
+
+
+    /**
+     * What saving the custom node form does with `url`, which is a plain save unless the url is
+     * a .onion address while Tor is off
+     */override fun `customNodeSave`(`url`: kotlin.String, `apiType`: ApiType): CustomNodeSave {
+            return FfiConverterTypeCustomNodeSave.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_nodeselector_custom_node_save(
+        it,
+
+        FfiConverterString.lower(`url`),
+        FfiConverterTypeApiType.lower(`apiType`),_status)
+}
+    }
+    )
+    }
+
 
 
     /**
@@ -53271,6 +53309,50 @@ public object FfiConverterTypeConverterError : FfiConverterRustBuffer<ConverterE
 
 
 
+/**
+ * What saving a custom node does, so the node screen can say so before the save
+ */
+
+enum class CustomNodeSave {
+
+    /**
+     * Checks the node and saves it
+     */
+    SAVE,
+    /**
+     * The node is a .onion address and Tor is off, so saving turns on built-in Tor first, and
+     * turns it back off if the node isn't saved
+     */
+    TURN_ON_TOR;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCustomNodeSave: FfiConverterRustBuffer<CustomNodeSave> {
+    override fun read(buf: ByteBuffer) = try {
+        CustomNodeSave.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CustomNodeSave) = 4UL
+
+    override fun write(value: CustomNodeSave, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 sealed class DatabaseException: kotlin.Exception() {
@@ -61276,6 +61358,14 @@ sealed class NodeSelectorException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
 
+    class TorUnavailable(
+
+        val v1: kotlin.String
+        ) : NodeSelectorException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
 
 
 
@@ -61316,6 +61406,9 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
             4 -> NodeSelectorException.ParseNodeUrlException(
                 FfiConverterString.read(buf),
                 )
+            5 -> NodeSelectorException.TorUnavailable(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -61342,6 +61435,11 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
             )
+            is NodeSelectorException.TorUnavailable -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
         }
     }
 
@@ -61364,6 +61462,11 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
             }
             is NodeSelectorException.ParseNodeUrlException -> {
                 buf.putInt(4)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is NodeSelectorException.TorUnavailable -> {
+                buf.putInt(5)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }

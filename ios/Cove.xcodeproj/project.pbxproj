@@ -46,6 +46,7 @@
 		C0F800022F90000000000001 /* AddressOwnershipSendFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F800012F90000000000001 /* AddressOwnershipSendFullLaunchUITests.swift */; };
 		C0F800042F90000000000001 /* AddressOwnershipScanFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F800032F90000000000001 /* AddressOwnershipScanFullLaunchUITests.swift */; };
 		C0FA00022F90000000000001 /* TorSettingsFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FA00012F90000000000001 /* TorSettingsFullLaunchUITests.swift */; };
+		C0FA00042F90000000000001 /* NodeOnionTorFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FA00032F90000000000001 /* NodeOnionTorFullLaunchUITests.swift */; };
 		C0F600012F90000000000001 /* KeyTeleportAppScannerFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F600022F90000000000001 /* KeyTeleportAppScannerFullLaunchUITests.swift */; };
 		F3F300022F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F300012F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift */; };
 		F3F400022F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F400012F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift */; };
@@ -183,6 +184,7 @@
 		C0F800012F90000000000001 /* AddressOwnershipSendFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressOwnershipSendFullLaunchUITests.swift; sourceTree = "<group>"; };
 		C0F800032F90000000000001 /* AddressOwnershipScanFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressOwnershipScanFullLaunchUITests.swift; sourceTree = "<group>"; };
 		C0FA00012F90000000000001 /* TorSettingsFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorSettingsFullLaunchUITests.swift; sourceTree = "<group>"; };
+		C0FA00032F90000000000001 /* NodeOnionTorFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeOnionTorFullLaunchUITests.swift; sourceTree = "<group>"; };
 		C0F600022F90000000000001 /* KeyTeleportAppScannerFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyTeleportAppScannerFullLaunchUITests.swift; sourceTree = "<group>"; };
 		F3F300012F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NfcScanPrivacyCoverFullLaunchUITests.swift; sourceTree = "<group>"; };
 		F3F400012F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrScanCameraPermissionFullLaunchUITests.swift; sourceTree = "<group>"; };
@@ -373,6 +375,7 @@
 				C0F800012F90000000000001 /* AddressOwnershipSendFullLaunchUITests.swift */,
 				C0F800032F90000000000001 /* AddressOwnershipScanFullLaunchUITests.swift */,
 				C0FA00012F90000000000001 /* TorSettingsFullLaunchUITests.swift */,
+				C0FA00032F90000000000001 /* NodeOnionTorFullLaunchUITests.swift */,
 				C0F600022F90000000000001 /* KeyTeleportAppScannerFullLaunchUITests.swift */,
 				F3F300012F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift */,
 				F3F400012F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift */,
@@ -719,6 +722,7 @@
 				C0F800022F90000000000001 /* AddressOwnershipSendFullLaunchUITests.swift in Sources */,
 				C0F800042F90000000000001 /* AddressOwnershipScanFullLaunchUITests.swift in Sources */,
 				C0FA00022F90000000000001 /* TorSettingsFullLaunchUITests.swift in Sources */,
+				C0FA00042F90000000000001 /* NodeOnionTorFullLaunchUITests.swift in Sources */,
 				C0F600012F90000000000001 /* KeyTeleportAppScannerFullLaunchUITests.swift in Sources */,
 				F3F300022F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift in Sources */,
 				F3F400022F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift in Sources */,
