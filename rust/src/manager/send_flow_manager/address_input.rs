@@ -25,13 +25,17 @@ impl RustSendFlowManager {
         address: Option<Arc<Address>>,
         payjoin_endpoint: Option<String>,
     ) -> RecipientDropped {
-        let (changed, dropped) = {
+        let (needs_check, dropped) = {
             let mut state = self.state.lock();
             let changed = state.address != address;
-            (changed, state.set_address(address.clone(), payjoin_endpoint))
+            let dropped = state.set_address(address.clone(), payjoin_endpoint);
+
+            // a wallet picked from Send between wallets shows on its own card, which already names
+            // it, so the apps hide its note and there is nothing to look up
+            (changed && state.transfer_recipient.is_none(), dropped)
         };
 
-        if let Some(address) = address.filter(|_| changed) {
+        if let Some(address) = address.filter(|_| needs_check) {
             self.check_address_ownership(address);
         }
 

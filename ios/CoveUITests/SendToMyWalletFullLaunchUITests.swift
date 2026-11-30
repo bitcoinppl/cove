@@ -89,6 +89,10 @@ final class SendToMyWalletFullLaunchUITests: XCTestCase {
         let tapSignerName = recipientName.label
         let recipientAddress = app.staticTexts["sendFlow.transferRecipient.address"]
         XCTAssertTrue(Self.unspaced(recipientAddress.label).hasPrefix("tb1"), "the card should show the picked address, it shows '\(recipientAddress.label)'")
+        XCTAssertFalse(
+            app.element("sendFlow.addressOwnership").waitForExistence(timeout: 3),
+            "the picked wallet's card names the wallet, so the address ownership note should stay hidden"
+        )
 
         // 7: tapping the address goes back to editing it, and an edit drops the pick for good: once the
         // amount takes the focus back, the card would show again for a pick that was kept

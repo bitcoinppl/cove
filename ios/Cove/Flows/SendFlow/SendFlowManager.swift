@@ -124,9 +124,11 @@ private enum SendFlowManagerAccessError: LocalizedError {
 
     /// Which of the user's wallets owns the address being sent to, while the note is still about it
     ///
-    /// The field's text changes before Rust confirms the new address, so the note must match both
+    /// The field's text changes before Rust confirms the new address, so the note must match both.
+    /// A wallet picked from Send between wallets shows on its own card, which already names it
     var addressOwnershipMessage: String? {
-        guard let addressOwnership,
+        guard transferRecipient == nil,
+              let addressOwnership,
               addressOwnership.address == address,
               addressOwnership.address.unformatted() == _enteringAddress
         else { return nil }

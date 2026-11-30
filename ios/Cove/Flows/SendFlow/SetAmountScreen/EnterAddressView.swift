@@ -53,7 +53,6 @@ struct EnterAddressView: View {
             } else {
                 AddressCard(address: $address, scan: showQrScanner)
 
-                // the picked wallet's card already names the wallet
                 if let ownershipMessage {
                     AddressOwnershipNote(message: ownershipMessage)
                 }

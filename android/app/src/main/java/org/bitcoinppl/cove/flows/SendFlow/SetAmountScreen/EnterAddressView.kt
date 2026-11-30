@@ -69,8 +69,7 @@ private const val WALLET_DOT_OVERLAP_DP = -6
  *
  * [transferRecipient] is the picked wallet, which shows as its own card until the user goes back
  * to editing the address with [isEditingAddress]. [ownershipMessage] names the user's wallet that
- * owns a typed or scanned address, under the address card; the picked wallet's card names it
- * already
+ * owns the entered address, under the address card
  */
 @Composable
 fun EnterAddressView(
