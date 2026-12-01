@@ -245,10 +245,10 @@ async fn system_lookup(hostnames: &[String], wait: Duration) -> MdnsAnswers {
 }
 
 /// Whether the system resolver, which a saved node connects through, finds the hostname at the
-/// address, waiting no longer than an mDNS lookup
+/// address and at no other IPv4 address, waiting no longer than an mDNS lookup
 pub async fn system_resolves(hostname: &str, address: Ipv4Addr) -> bool {
     match tokio::net::lookup_host((hostname, 0)).with_timeout(MDNS_WAIT).await {
-        Ok(Ok(mut found)) => found.any(|found| found.ip() == IpAddr::V4(address)),
+        Ok(Ok(found)) => points_only_at(found.map(|found| found.ip()), address),
         Ok(Err(error)) => {
             debug!("{hostname} doesn't resolve here: {error}");
             false
@@ -258,6 +258,20 @@ pub async fn system_resolves(hostname: &str, address: Ipv4Addr) -> bool {
             false
         }
     }
+}
+
+/// Whether a name's addresses lead only to the server: a name that also resolves elsewhere,
+/// such as to a container bridge, could connect the saved node to another address than the one
+/// that was checked
+fn points_only_at(found: impl Iterator<Item = IpAddr>, address: Ipv4Addr) -> bool {
+    let ipv4: Vec<Ipv4Addr> = found
+        .filter_map(|found| match found {
+            IpAddr::V4(found) => Some(found),
+            IpAddr::V6(_) => None,
+        })
+        .collect();
+
+    !ipv4.is_empty() && ipv4.iter().all(|found| *found == address)
 }
 
 /// The `in-addr.arpa` name a reverse lookup asks for
@@ -434,6 +448,17 @@ mod tests {
         assert!(system_resolves("localhost", Ipv4Addr::LOCALHOST).await);
         assert!(!system_resolves("localhost", Ipv4Addr::new(192, 168, 1, 10)).await);
         assert!(!system_resolves("cove-missing-host.invalid", Ipv4Addr::LOCALHOST).await);
+    }
+
+    #[test]
+    fn a_name_that_also_resolves_elsewhere_does_not_point_only_at_the_server() {
+        let server = Ipv4Addr::new(192, 168, 1, 20);
+        let bridge = IpAddr::from([172, 17, 0, 1]);
+        let link_local_v6: IpAddr = "fe80::1".parse().unwrap();
+
+        assert!(points_only_at([IpAddr::V4(server), link_local_v6].into_iter(), server));
+        assert!(!points_only_at([IpAddr::V4(server), bridge].into_iter(), server));
+        assert!(!points_only_at([link_local_v6].into_iter(), server));
     }
 
     #[test]

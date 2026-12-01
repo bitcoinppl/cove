@@ -67,6 +67,12 @@ impl LanSubnet {
         self.binding == other.binding && self.swept == other.swept && self.network == other.network
     }
 
+    /// Whether the address is on the interface's own network, reached directly rather than
+    /// through a router that could carry a probe off the local network
+    pub fn is_on_link(&self, address: Ipv4Addr) -> bool {
+        self.network.contains(&address)
+    }
+
     /// The device's own address on this subnet, which mDNS queries are sent from
     pub const fn own_address(&self) -> Ipv4Addr {
         self.own_address

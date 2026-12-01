@@ -397,22 +397,40 @@ fn open_ports_on(
     let swept: BTreeSet<SocketAddr> = sweep_targets.iter().copied().collect();
     let sweep = prober.open_ports(binding, sweep_targets, probe::CONNECT_TIMEOUT);
 
-    // known hosts may sit outside the swept /24, and their own ports are probed either way
+    let subnet = *subnet;
     let prober = prober.clone();
     let known_ports = known.into_stream().flat_map(move |known| {
-        let targets: Vec<SocketAddr> = known
-            .on_subnet(index)
-            .flat_map(|(hostname, addresses)| {
-                let hosts: Vec<IpAddr> = addresses.iter().copied().map(IpAddr::V4).collect();
-                probe::targets(&hosts, &catalog.port_numbers_for(hostname))
-            })
-            .filter(|target| !swept.contains(target))
-            .collect();
-
+        let targets = known_host_targets(&subnet, known.on_subnet(index), catalog, &swept);
         prober.open_ports(binding, targets, probe::CONNECT_TIMEOUT)
     });
 
     stream::select(sweep, known_ports).map(move |address| OpenPort { address, binding, mdns })
+}
+
+/// The well-known hosts' own ports the sweep didn't already probe, on the interface's network
+///
+/// Known hosts may sit outside the swept /24 on a wider network. An address off the network,
+/// such as a container bridge a node also answers mDNS from, would only be reached through a
+/// router, so it is never probed
+fn known_host_targets<'a>(
+    subnet: &LanSubnet,
+    known: impl Iterator<Item = (&'a str, &'a BTreeSet<Ipv4Addr>)>,
+    catalog: Catalog,
+    swept: &BTreeSet<SocketAddr>,
+) -> Vec<SocketAddr> {
+    known
+        .flat_map(|(hostname, addresses)| {
+            let hosts: Vec<IpAddr> = addresses
+                .iter()
+                .copied()
+                .filter(|address| subnet.is_on_link(*address))
+                .map(IpAddr::V4)
+                .collect();
+
+            probe::targets(&hosts, &catalog.port_numbers_for(hostname))
+        })
+        .filter(|target| !swept.contains(target))
+        .collect()
 }
 
 /// The subnets to sweep, in the order the platform reported their interfaces

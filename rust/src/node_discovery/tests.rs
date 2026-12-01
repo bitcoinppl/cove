@@ -224,6 +224,28 @@ async fn a_network_sockets_cannot_be_bound_to_is_reported_as_blocked() {
     );
 }
 
+// a node's mDNS answer can include addresses off the phone's network, such as a container
+// bridge, which only a router would reach, so those are never probed
+#[test]
+fn only_known_host_addresses_on_the_interfaces_network_are_probed() {
+    let subnet = LanSubnet::try_from(&on("192.168.1.18", 16, 1)).unwrap();
+    let catalog = Catalog::for_network(Network::Bitcoin);
+    let swept: BTreeSet<SocketAddr> = BTreeSet::from([address("192.168.1.20:50001")]);
+    let addresses = BTreeSet::from([ip("192.168.1.20"), ip("192.168.7.20"), ip("172.17.0.1")]);
+
+    let targets =
+        known_host_targets(&subnet, [("umbrel.local", &addresses)].into_iter(), catalog, &swept);
+
+    assert_eq!(
+        targets,
+        vec![
+            address("192.168.1.20:50002"),
+            address("192.168.7.20:50001"),
+            address("192.168.7.20:50002"),
+        ]
+    );
+}
+
 fn on(address: &str, prefix_length: u8, index: u32) -> LanInterface {
     LanInterface {
         ipv4_address: address.to_string(),
