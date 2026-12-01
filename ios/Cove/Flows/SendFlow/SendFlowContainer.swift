@@ -218,7 +218,6 @@ private struct SendFlowRouteView: View {
                 manager: manager,
                 details: confirm.details,
                 input: confirm.input,
-                payjoinEndpoint: confirm.payjoinEndpoint,
                 // every send route shares this manager, which keeps the pick out of the persisted
                 // confirm details and the route
                 recipient: sendFlowManager.transferRecipientPaying(confirm.details.sendingTo())
