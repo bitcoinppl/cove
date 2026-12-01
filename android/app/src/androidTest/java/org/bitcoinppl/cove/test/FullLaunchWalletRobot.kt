@@ -216,7 +216,8 @@ class FullLaunchWalletRobot(
         return becomesTrue(UNCOVERED_ADDRESS_TIMEOUT_MS) { showsAddress(address) }
     }
 
-    private fun setAddress(address: String) {
+    /** Taps the send address field until it has focus */
+    fun focusAddress() {
         // the send screen opens with the amount focused, and the keyboard sliding in can move the
         // address field out from under a tap; tapping again is harmless once it has focus
         for (attempt in 1..3) {
@@ -226,6 +227,10 @@ class FullLaunchWalletRobot(
         }
 
         device.waitFor(By.res("sendFlow.address").focused(true))
+    }
+
+    private fun setAddress(address: String) {
+        focusAddress()
         device.findObject(By.res("sendFlow.address")).text = address
     }
 

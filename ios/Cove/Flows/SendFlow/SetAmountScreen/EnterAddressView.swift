@@ -19,6 +19,7 @@ struct EnterAddressView: View {
 
     /// args
     @Binding var address: String
+    var ownershipMessage: String? = nil
 
     /// The first few other wallets' colors, for the dots on the row that opens them
     ///
@@ -51,6 +52,10 @@ struct EnterAddressView: View {
                 )
             } else {
                 AddressCard(address: $address, scan: showQrScanner)
+
+                if let ownershipMessage {
+                    AddressOwnershipNote(message: ownershipMessage)
+                }
             }
 
             if !otherWalletColors.isEmpty {
@@ -77,6 +82,22 @@ struct EnterAddressView: View {
 
     private func showWalletPicker() {
         presenter.sheetState = TaggedItem(.transferDestination)
+    }
+}
+
+/// Tells the user that the address they are sending to is one of their own
+struct AddressOwnershipNote: View {
+    let message: String
+
+    var body: some View {
+        HStack {
+            Label(message, systemImage: "person.crop.circle.badge.checkmark")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("sendFlow.addressOwnership")
+
+            Spacer()
+        }
     }
 }
 

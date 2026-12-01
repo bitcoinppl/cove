@@ -191,6 +191,10 @@ class SendToMyWalletFullLaunchTest {
         pressImeDone("sendFlow.address")
         wallet.waitUntil("Done on the address should move to the amount field") { amountIsFocused() }
         waitForText(RECIPIENT_NAME, tapSignerName, "Done without an edit should keep the picked wallet")
+        assertFalse(
+            "the picked wallet's card names the wallet, so the address ownership note should stay hidden",
+            device.wait(Until.hasObject(By.res("sendFlow.addressOwnership")), 3_000L),
+        )
 
         // 8. tapping the address goes back to editing it, and an edit drops the pick for good
         device.waitFor(By.res("sendFlow.transferRecipient.address")).click()

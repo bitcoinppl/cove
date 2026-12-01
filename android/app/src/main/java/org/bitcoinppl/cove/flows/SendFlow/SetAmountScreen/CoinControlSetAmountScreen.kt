@@ -200,6 +200,7 @@ fun CoinControlSetAmountScreen(
                             isEditingAddress = presenter.focusField == SetAmountFocusField.ADDRESS,
                             onEditAddress = { presenter.focusField = SetAmountFocusField.ADDRESS },
                             initialAddress = initialAddress,
+                            ownershipMessage = sendFlowManager.addressOwnershipMessage,
                             onAddressChanged = onAddressChanged,
                             focusRequester = addressFocusRequester,
                             onDone = onAddressDone,

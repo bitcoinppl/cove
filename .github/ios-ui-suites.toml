@@ -137,6 +137,10 @@ paths = ["ios/CoveUITests/SendToMyWalletFullLaunchUITests.swift"]
 suites = ["CoveUITests/SendToMyWalletFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/AddressOwnershipSendFullLaunchUITests.swift"]
+suites = ["CoveUITests/AddressOwnershipSendFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/WatchOnlyUpgradeFullLaunchUITests.swift"]
 suites = ["CoveUITests/WatchOnlyUpgradeFullLaunchUITests"]
 
@@ -229,6 +233,7 @@ suites = [
     "CoveUITests/HardwareSigningFullLaunchUITests",
     "CoveUITests/PublicKeyImportFullLaunchUITests",
     "CoveUITests/SendToMyWalletFullLaunchUITests",
+    "CoveUITests/AddressOwnershipSendFullLaunchUITests",
     "CoveUITests/TapSignerLayoutFullLaunchUITests",
 ]
 
@@ -306,6 +311,7 @@ paths = [
 suites = [
     "CoveUITests/UtxoLockFullLaunchUITests",
     "CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests",
+    "CoveUITests/AddressOwnershipSendFullLaunchUITests",
 ]
 
 # the wallet picker sheet, which opens only from the wallet picker button on Send's address field

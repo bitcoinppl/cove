@@ -98,6 +98,7 @@ private enum SendFlowManagerAccessError: LocalizedError {
     /// The wallet the user picked to pay, while the address is still the one it handed out
     var transferRecipient: TransferRecipient? = nil
 
+    private var addressOwnership: SendFlowAddressOwnership? = nil
     var amount: Amount? = nil
     var fiatAmount: Double? = nil
 
@@ -120,6 +121,20 @@ private enum SendFlowManagerAccessError: LocalizedError {
     var totalSpentInFiat: String = ""
     var totalSpentInBtc: String = ""
     var totalFeeString: String? = nil
+
+    /// Which of the user's wallets owns the address being sent to, while the note is still about it
+    ///
+    /// The field's text changes before Rust confirms the new address, so the note must match both.
+    /// A wallet picked from Send between wallets shows on its own card, which already names it
+    var addressOwnershipMessage: String? {
+        guard transferRecipient == nil,
+              let addressOwnership,
+              addressOwnership.address == address,
+              addressOwnership.address.unformatted() == _enteringAddress
+        else { return nil }
+
+        return addressOwnership.message
+    }
 
     var enteringAddress: Binding<String> {
         Binding<String>(
@@ -393,6 +408,9 @@ private enum SendFlowManagerAccessError: LocalizedError {
 
         case let .updateTransferRecipient(recipient):
             self.transferRecipient = recipient
+
+        case let .updateAddressOwnership(ownership):
+            self.addressOwnership = ownership
 
         case .updateAmountEntryMode, .updateEnteringBtcAmount, .updateEnteringFiatAmount,
              .updateEnteringAddress:
