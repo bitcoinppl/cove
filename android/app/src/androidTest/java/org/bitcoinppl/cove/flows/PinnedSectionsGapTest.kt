@@ -401,6 +401,8 @@ enum class PinnedSectionsScreen(
                     sendFlowManager = send.sendFlowManager,
                     details = details,
                     sendState = SendState.Idle,
+                    payjoinWaiting = null,
+                    onSendWithoutPayjoin = {},
                     onBack = {},
                     onSwipeToSend = {},
                 )
