@@ -50,6 +50,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.displayMessage
 import org.bitcoinppl.cove.ui.theme.MaterialSpacing
@@ -91,15 +92,29 @@ private enum class TorModeOption(
     }
 }
 
-/** What Check Connection last found, while the saved mode stays the one it checked */
-private sealed interface TorCheckState {
-    data object Idle : TorCheckState
+/** How the picked option stands against the saved mode, which decides what Status can say */
+private enum class TorChoiceState {
+    /** The picked option is the saved mode, so Status describes it */
+    SAVED,
 
-    data object Running : TorCheckState
+    /** The picked option went to Rust, which is still applying it */
+    SWITCHING,
 
-    data class Finished(
-        val message: String,
-    ) : TorCheckState
+    /** Tor proxy is picked but its address isn't saved, so the saved mode stays in use */
+    PROXY_NOT_SAVED,
+    ;
+
+    companion object {
+        fun of(
+            selected: TorModeOption?,
+            savedMode: TorMode?,
+        ): TorChoiceState =
+            when (selected) {
+                TorModeOption.of(savedMode) -> SAVED
+                TorModeOption.PROXY -> PROXY_NOT_SAVED
+                else -> SWITCHING
+            }
+    }
 }
 
 @Composable
@@ -157,13 +172,27 @@ fun TorSettingsScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(paddingValues),
             ) {
+                val choiceState = TorChoiceState.of(selectedOption, savedMode)
+
                 TorModeSection(selectedOption = selectedOption, onSelect = ::selectOption)
 
                 if (selectedOption == TorModeOption.PROXY) {
-                    TorProxySection(manager = manager, savedMode = savedMode)
+                    TorProxySection(
+                        manager = manager,
+                        savedMode = savedMode,
+                        isSaved = choiceState != TorChoiceState.PROXY_NOT_SAVED,
+                    )
                 }
 
-                TorStatusSection(manager = manager, savedMode = savedMode)
+                // an unsaved proxy changes nothing yet, and the saved mode's status under the
+                // proxy's checkmark would read as the proxy's
+                if (choiceState != TorChoiceState.PROXY_NOT_SAVED) {
+                    TorStatusSection(
+                        manager = manager,
+                        savedMode = savedMode,
+                        isSwitching = choiceState == TorChoiceState.SWITCHING,
+                    )
+                }
 
                 SectionHeader(stringResource(R.string.tor_section_about))
                 MaterialSection {
@@ -173,21 +202,36 @@ fun TorSettingsScreen(
         },
     )
 
-    rejection?.let { shown ->
-        AlertDialog(
-            onDismissRequest = { manager.consumeModeRejection(shown) },
-            title = { Text(stringResource(R.string.tor_mode_rejected_title)) },
-            text = { Text(shown.item.displayMessage()) },
-            confirmButton = {
-                TextButton(onClick = { manager.consumeModeRejection(shown) }) {
-                    Text(stringResource(R.string.btn_ok))
-                }
-            },
-        )
-    }
+    rejection?.let { TorModeRejectionDialog(manager = manager, rejection = it) }
+}
+
+@Composable
+private fun TorModeRejectionDialog(
+    manager: TorManager,
+    rejection: TaggedItem<TorManagerException>,
+) {
+    AlertDialog(
+        onDismissRequest = { manager.consumeModeRejection(rejection) },
+        title = { Text(stringResource(R.string.tor_mode_rejected_title)) },
+        text = { Text(rejection.item.displayMessage()) },
+        confirmButton = {
+            TextButton(onClick = { manager.consumeModeRejection(rejection) }) {
+                Text(stringResource(R.string.btn_ok))
+            }
+        },
+    )
 }
 
 private fun savedProxyAddress(mode: TorMode?): String? = (mode as? TorMode.Proxy)?.address
+
+/** What stays in use while the picked proxy isn't saved */
+@StringRes
+private fun proxyNotSavedNote(savedMode: TorMode?): Int =
+    when (savedMode) {
+        is TorMode.Off -> R.string.tor_proxy_not_saved_off
+        is TorMode.BuiltIn -> R.string.tor_proxy_not_saved_built_in
+        is TorMode.Proxy, null -> R.string.tor_proxy_not_saved_unknown
+    }
 
 @Composable
 private fun TorModeSection(
@@ -250,6 +294,7 @@ private fun TorModeRow(
 private fun TorProxySection(
     manager: TorManager,
     savedMode: TorMode?,
+    isSaved: Boolean,
 ) {
     var address by remember { mutableStateOf(savedProxyAddress(savedMode) ?: manager.defaultProxyAddress()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -301,6 +346,15 @@ private fun TorProxySection(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+
+            if (!isSaved) {
+                Text(
+                    text = stringResource(proxyNotSavedNote(savedMode)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("tor.proxy.notSaved"),
+                )
+            }
         }
     }
 }
@@ -336,130 +390,6 @@ private fun TorProxyAddressField(
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("tor.proxy.address"),
     )
-}
-
-@Composable
-private fun TorStatusSection(
-    manager: TorManager,
-    savedMode: TorMode?,
-) {
-    val scope = rememberCoroutineScope()
-    val isTorText = stringResource(R.string.tor_check_is_tor)
-    val notTorText = stringResource(R.string.tor_check_not_tor)
-
-    var check by remember { mutableStateOf<TorCheckState>(TorCheckState.Idle) }
-    var checkJob by remember { mutableStateOf<Job?>(null) }
-
-    // a check describes the mode it ran under, so a new saved mode drops the result and stops a
-    // check still running for the old one
-    LaunchedEffect(savedMode) {
-        checkJob?.cancel()
-        checkJob = null
-        check = TorCheckState.Idle
-    }
-
-    fun checkConnection() {
-        checkJob?.cancel()
-        check = TorCheckState.Running
-        checkJob = scope.launch {
-            check =
-                try {
-                    val result = manager.checkConnection()
-                    TorCheckState.Finished(if (result.isTor) isTorText else notTorText)
-                } catch (e: TorManagerException) {
-                    TorCheckState.Finished(e.displayMessage())
-                }
-        }
-    }
-
-    SectionHeader(stringResource(R.string.tor_section_status))
-    MaterialSection {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(MaterialSpacing.medium),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            TorStatusRow(status = manager.status, onRetry = { manager.dispatch(TorManagerAction.Restart) })
-
-            if (savedMode != null && savedMode !is TorMode.Off) {
-                TorCheckConnection(check = check, onCheck = ::checkConnection)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TorStatusRow(
-    status: TorStatus,
-    onRetry: () -> Unit,
-) {
-    val label =
-        when (status) {
-            is TorStatus.Off -> stringResource(R.string.tor_status_off)
-            is TorStatus.Starting -> stringResource(R.string.tor_status_starting, status.percent.toInt())
-            is TorStatus.Ready -> stringResource(R.string.tor_status_ready)
-            is TorStatus.Failed -> stringResource(R.string.tor_status_failed)
-            is TorStatus.UsingProxy -> stringResource(R.string.tor_status_using_proxy)
-        }
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(MaterialSpacing.small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (status is TorStatus.Starting) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        }
-
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("tor.status"),
-        )
-    }
-
-    if (status is TorStatus.Failed) {
-        Text(
-            text = status.message,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        OutlinedButton(onClick = onRetry, modifier = Modifier.testTag("tor.status.retry")) {
-            Text(stringResource(R.string.tor_try_again))
-        }
-    }
-}
-
-@Composable
-private fun TorCheckConnection(
-    check: TorCheckState,
-    onCheck: () -> Unit,
-) {
-    val isRunning = check is TorCheckState.Running
-
-    OutlinedButton(
-        onClick = onCheck,
-        enabled = !isRunning,
-        modifier = Modifier.fillMaxWidth().testTag("tor.checkConnection"),
-    ) {
-        if (isRunning) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            Spacer(modifier = Modifier.width(MaterialSpacing.small))
-        }
-
-        Text(stringResource(R.string.tor_check_connection))
-    }
-
-    if (check is TorCheckState.Finished) {
-        Text(
-            text = check.message,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("tor.checkConnection.result"),
-        )
-    }
 }
 
 @Composable

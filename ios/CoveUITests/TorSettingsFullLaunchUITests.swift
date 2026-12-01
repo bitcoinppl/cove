@@ -41,25 +41,31 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         waitForLabel(status, equalTo: "Off", timeout: 5)
         XCTAssertTrue(app.buttons["tor.mode.off"].isSelected, "a fresh install didn't start with Tor off")
 
-        // picking the proxy only opens its form, so nothing is saved yet
+        // picking the proxy only opens its form, so nothing is saved yet, and the screen says what
+        // stays in use instead of showing the old mode's status under the proxy's checkmark
         app.tapButton(named: "tor.mode.proxy")
         let field = app.textFields["tor.proxy.address"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "picking Tor proxy never showed the proxy form")
-        waitForLabel(status, equalTo: "Off", timeout: 5)
+        let notSaved = app.staticTexts["tor.proxy.notSaved"]
+        XCTAssertTrue(notSaved.waitForExistence(timeout: 5), "an unsaved proxy didn't say what stays in use")
+        waitForLabel(notSaved, equalTo: "Tor stays off until you tap Use Proxy.", timeout: 5)
+        XCTAssertFalse(status.exists, "Status showed the saved mode's state while the proxy wasn't saved: \(status.label)")
 
         replaceText(in: field, with: "not a proxy")
         app.tapButton(named: "tor.proxy.use")
         let error = app.staticTexts["tor.proxy.error"]
         XCTAssertTrue(error.waitForExistence(timeout: 5), "an invalid proxy address showed no error")
         XCTAssertFalse(error.label.isEmpty, "the proxy error has no text")
-        waitForLabel(status, equalTo: "Off", timeout: 5)
+        XCTAssertFalse(status.exists, "Status showed the saved mode's state after a refused proxy address")
 
         // editing the address clears the old error
         replaceText(in: field, with: "127.0.0.1:9")
         XCTAssertTrue(error.waitForNonExistence(timeout: 5), "the proxy error stayed after the address changed")
         app.tapButton(named: "tor.proxy.use")
+        XCTAssertTrue(status.waitForExistence(timeout: 15), "Status never came back once the proxy was saved")
         waitForLabel(status, equalTo: "Using proxy", timeout: 15)
         XCTAssertFalse(error.exists, "a valid proxy address showed an error")
+        XCTAssertFalse(notSaved.exists, "the screen still says the proxy isn't saved after Use Proxy")
 
         // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
         // the check service rather than showing a Rust crash

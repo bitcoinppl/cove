@@ -54,6 +54,37 @@ extension TorMode {
     }
 }
 
+/// How the picked option stands against the saved mode, which decides what Status can say
+enum TorChoiceState: Equatable {
+    /// The picked option is the saved mode, so Status describes it
+    case saved
+
+    /// The picked option went to Rust, which is still applying it
+    case switching
+
+    /// Tor proxy is picked but its address isn't saved, so the saved mode stays in use
+    case proxyNotSaved
+
+    init(choice: TorModeChoice?, saved: TorMode?) {
+        self = switch choice {
+        case saved.map(TorModeChoice.init): .saved
+        case .some(.proxy): .proxyNotSaved
+        default: .switching
+        }
+    }
+}
+
+extension TorMode? {
+    /// What stays in use while a picked proxy isn't saved
+    var proxyNotSavedNote: String {
+        switch self {
+        case .some(.off): "Tor stays off until you tap Use Proxy."
+        case .some(.builtIn): "Cove keeps using Built-in Tor until you tap Use Proxy."
+        case .some(.proxy), nil: "Nothing changes until you tap Use Proxy."
+        }
+    }
+}
+
 /// Where the Check Connection button stands, reset whenever the saved mode changes since a result
 /// only describes the route it was checked on
 enum TorConnectionCheckState: Equatable {
@@ -82,9 +113,14 @@ struct TorSettingsScreen: View {
         _proxyInput = State(initialValue: tor.mode?.proxyAddress ?? tor.defaultProxyAddress())
     }
 
-    /// Checking needs a Tor route, which only a saved mode other than Off has
+    private var choiceState: TorChoiceState {
+        TorChoiceState(choice: choice, saved: tor.mode)
+    }
+
+    /// Checking needs a Tor route, which only a saved mode other than Off has, and a result
+    /// while a pick is still being applied would describe the old mode
     private var isCheckAvailable: Bool {
-        tor.mode.map { $0 != .off } ?? false
+        choiceState == .saved && (tor.mode.map { $0 != .off } ?? false)
     }
 
     var body: some View {
@@ -92,19 +128,26 @@ struct TorSettingsScreen: View {
             TorModeSection(choice: choice, onSelect: select)
             TorProxySection(
                 isVisible: choice == .proxy,
+                notSavedNote: choiceState == .proxyNotSaved ? tor.mode.proxyNotSavedNote : nil,
                 input: $proxyInput,
                 error: proxyError,
                 isFocused: $isProxyFocused,
                 onInputChanged: clearProxyError,
                 onUse: useProxy
             )
-            TorStatusSection(
-                status: tor.status,
-                isCheckAvailable: isCheckAvailable,
-                check: check,
-                onRestart: restart,
-                onCheck: checkConnection
-            )
+
+            // an unsaved proxy changes nothing yet, and the saved mode's status under the
+            // proxy's checkmark would read as the proxy's
+            if choiceState != .proxyNotSaved {
+                TorStatusSection(
+                    status: tor.status,
+                    isSwitching: choiceState == .switching,
+                    isCheckAvailable: isCheckAvailable,
+                    check: check,
+                    onRestart: restart,
+                    onCheck: checkConnection
+                )
+            }
             TorAboutSection()
         }
         .scrollContentBackground(.hidden)
@@ -120,6 +163,9 @@ struct TorSettingsScreen: View {
 
         choice = next
         proxyError = nil
+
+        // a check result describes the mode it ran under, which this pick replaces
+        resetCheck()
 
         // every pick goes to Rust, which skips one matching the mode it last applied; a check
         // against the saved mode here would drop a quick reversal while a change is still saving
@@ -273,6 +319,7 @@ private struct TorModeRow: View {
 
 private struct TorProxySection: View {
     let isVisible: Bool
+    let notSavedNote: String?
     @Binding var input: String
     let error: String?
     let isFocused: FocusState<Bool>.Binding
@@ -281,7 +328,7 @@ private struct TorProxySection: View {
 
     var body: some View {
         if isVisible {
-            Section("Proxy") {
+            Section {
                 TorProxyAddressField(
                     input: $input,
                     error: error,
@@ -292,6 +339,13 @@ private struct TorProxySection: View {
 
                 Button("Use Proxy", action: onUse)
                     .accessibilityIdentifier("tor.proxy.use")
+            } header: {
+                Text("Proxy")
+            } footer: {
+                if let notSavedNote {
+                    Text(notSavedNote)
+                        .accessibilityIdentifier("tor.proxy.notSaved")
+                }
             }
         }
     }
@@ -338,6 +392,7 @@ private struct TorProxyAddressField: View {
 
 private struct TorStatusSection: View {
     let status: TorStatus
+    let isSwitching: Bool
     let isCheckAvailable: Bool
     let check: TorConnectionCheckState
     let onRestart: () -> Void
@@ -345,7 +400,7 @@ private struct TorStatusSection: View {
 
     var body: some View {
         Section {
-            TorStatusRow(status: status, onRestart: onRestart)
+            TorStatusRow(presentation: isSwitching ? .switching : TorStatusPresentation(status), onRestart: onRestart)
             TorConnectionCheckRows(isVisible: isCheckAvailable, check: check, onCheck: onCheck)
         }
     }
@@ -373,6 +428,9 @@ private struct TorStatusPresentation {
         }
     }
 
+    /// A pick Rust is still applying, while the status still describes the old mode
+    static let switching = TorStatusPresentation(title: "Switching…", isConnecting: true)
+
     private init(title: String, message: String? = nil, isConnecting: Bool = false, canRetry: Bool = false) {
         self.title = title
         self.message = message
@@ -382,13 +440,8 @@ private struct TorStatusPresentation {
 }
 
 private struct TorStatusRow: View {
+    let presentation: TorStatusPresentation
     let onRestart: () -> Void
-    private let presentation: TorStatusPresentation
-
-    init(status: TorStatus, onRestart: @escaping () -> Void) {
-        self.onRestart = onRestart
-        presentation = TorStatusPresentation(status)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {

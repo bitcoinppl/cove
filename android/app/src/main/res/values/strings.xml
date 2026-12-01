@@ -268,12 +268,16 @@
     <string name="tor_section_proxy">Proxy</string>
     <string name="tor_proxy_address_label">Proxy address</string>
     <string name="tor_use_proxy">Use Proxy</string>
+    <string name="tor_proxy_not_saved_off">Tor stays off until you tap Use Proxy.</string>
+    <string name="tor_proxy_not_saved_built_in">Cove keeps using Built-in Tor until you tap Use Proxy.</string>
+    <string name="tor_proxy_not_saved_unknown">Nothing changes until you tap Use Proxy.</string>
     <string name="tor_section_status">Status</string>
     <string name="tor_status_off">Off</string>
     <string name="tor_status_starting">Connecting… %1$d%%</string>
     <string name="tor_status_ready">Connected</string>
     <string name="tor_status_failed">Not connected</string>
     <string name="tor_status_using_proxy">Using proxy</string>
+    <string name="tor_status_switching">Switching…</string>
     <string name="tor_try_again">Try Again</string>
     <string name="tor_check_connection">Check Connection</string>
     <string name="tor_check_is_tor">Traffic is going through Tor</string>

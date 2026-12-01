@@ -79,10 +79,25 @@ class TorSettingsFullLaunchTest {
         device.clickSettled(By.res(NODE_TOR_LINK), "the node screen's link to Tor")
         waitForStatus("Off")
 
+        // picking the proxy only opens its form, so nothing is saved yet, and the screen says what
+        // stays in use instead of showing the old mode's status under the proxy's checkmark
         device.clickSettled(By.res(MODE_PROXY), "the Tor proxy option")
+        device.scrollTo(By.res(PROXY_NOT_SAVED))
+        wallet.waitUntil("expected the screen to say Tor stays off until Use Proxy", timeoutMs = UI_TIMEOUT_MS) {
+            device.findText(By.res(PROXY_NOT_SAVED)) == "Tor stays off until you tap Use Proxy."
+        }
+        assertTrue(
+            "Status showed the saved mode's state while the proxy wasn't saved\n${device.hierarchy()}",
+            !device.hasObject(By.res(STATUS)),
+        )
+
         enterProxyAddress("not a proxy")
         device.clickSettled(By.res(USE_PROXY), "Use Proxy")
         device.waitFor(By.res(PROXY_ERROR))
+        assertTrue(
+            "Status showed the saved mode's state after a refused proxy address\n${device.hierarchy()}",
+            !device.hasObject(By.res(STATUS)),
+        )
 
         enterProxyAddress("127.0.0.1:9")
         device.clickSettled(By.res(USE_PROXY), "Use Proxy")
@@ -90,6 +105,10 @@ class TorSettingsFullLaunchTest {
         assertTrue(
             "the proxy error stayed after a valid address was saved",
             device.wait(Until.gone(By.res(PROXY_ERROR)), UI_TIMEOUT_MS),
+        )
+        assertTrue(
+            "the screen still says the proxy isn't saved after Use Proxy\n${device.hierarchy()}",
+            !device.hasObject(By.res(PROXY_NOT_SAVED)),
         )
 
         // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
@@ -187,6 +206,7 @@ class TorSettingsFullLaunchTest {
         const val PROXY_FIELD = "tor.proxy.address"
         const val PROXY_ERROR = "tor.proxy.error"
         const val USE_PROXY = "tor.proxy.use"
+        const val PROXY_NOT_SAVED = "tor.proxy.notSaved"
         const val STATUS = "tor.status"
         const val CHECK_CONNECTION = "tor.checkConnection"
         const val CHECK_RESULT = "tor.checkConnection.result"
