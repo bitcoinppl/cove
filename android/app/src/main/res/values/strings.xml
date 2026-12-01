@@ -264,7 +264,7 @@
     <string name="tor_mode_proxy">Tor proxy</string>
     <string name="tor_mode_off_footer">Cove connects to your node and to price and fee servers directly.</string>
     <string name="tor_mode_built_in_footer">Cove runs Tor itself. The first start takes a few seconds while Tor joins the network.</string>
-    <string name="tor_mode_proxy_footer">Use a Tor SOCKS5 proxy you run, such as Orbot.</string>
+    <string name="tor_mode_proxy_footer">Use a Tor app you already run, like Orbot.</string>
     <string name="tor_section_proxy">Proxy</string>
     <string name="tor_proxy_address_label">Proxy address</string>
     <string name="tor_use_proxy">Use Proxy</string>
@@ -283,7 +283,7 @@
     <string name="tor_check_is_tor">Traffic is going through Tor</string>
     <string name="tor_check_not_tor">This proxy isn\'t sending traffic through Tor</string>
     <string name="tor_section_about">About</string>
-    <string name="tor_about">While Tor is on, connections to your node, fee and price updates, Payjoin, and diagnostics reports go through Tor. If Tor isn\'t connected, Cove waits instead of connecting directly. Google Drive backups and links you open in your browser use your regular connection.</string>
+    <string name="tor_about">Tor hides your IP address from the servers Cove talks to, like your node and price services. Cove never connects without it.\n\nWith Tor on, the only traffic that doesn\'t go through it is Google Drive backups and passkeys, which Android handles, and links you open in your browser.</string>
     <string name="tor_mode_rejected_title">Couldn\'t Change Tor</string>
 
     <!-- More Options Menu -->

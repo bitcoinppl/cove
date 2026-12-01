@@ -30,7 +30,7 @@ enum TorModeChoice: CaseIterable, Hashable {
         case .builtIn:
             "Cove runs Tor itself. The first start takes a few seconds while Tor joins the network."
         case .proxy:
-            "Use a Tor SOCKS5 proxy you run, such as Orbot."
+            "Use a Tor app you already run, like Orbot."
         }
     }
 
@@ -540,7 +540,7 @@ private struct TorAboutSection: View {
     var body: some View {
         Section("About") {
             Text(
-                "While Tor is on, connections to your node, fee and price updates, Payjoin, and diagnostics reports go through Tor. If Tor isn't connected, Cove waits instead of connecting directly. iCloud backups and links you open in your browser use your regular connection."
+                "Tor hides your IP address from the servers Cove talks to, like your node and price services. Cove never connects without it.\n\nWith Tor on, the only traffic that doesn't go through it is iCloud backups and passkeys, which iOS handles, and links you open in Safari."
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
