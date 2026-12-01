@@ -342,14 +342,23 @@ fun UiDevice.scrollTo(
     val deadline = System.currentTimeMillis() + timeoutMs
 
     while (System.currentTimeMillis() < deadline) {
-        findObject(selector)?.let { node ->
-            if (isTappable(node)) {
-                settledObject(selector)?.takeIf { isTappable(it) }?.let { return it }
+        when (placementOf(selector)) {
+            NodePlacement.Tappable -> {
+                settledObject(selector)
+                    ?.takeIf { placementOf(it) == NodePlacement.Tappable }
+                    ?.let { return it }
+            }
+
+            // a swipe here could scroll a node that was already on screen out of view
+            NodePlacement.Replaced -> {
+                Thread.sleep(100)
+            }
+
+            NodePlacement.Hidden -> {
+                swipe(displayWidth / 2, displayHeight * 2 / 3, displayWidth / 2, displayHeight / 3, 20)
+                Thread.sleep(250)
             }
         }
-
-        swipe(displayWidth / 2, displayHeight * 2 / 3, displayWidth / 2, displayHeight / 3, 20)
-        Thread.sleep(250)
     }
 
     error("Timed out scrolling to $selector\n${hierarchy()}")
@@ -361,6 +370,27 @@ fun UiDevice.isTappable(node: UiObject2): Boolean {
 
     return node.visibleBounds.bottom <= displayHeight - (48 * density).toInt()
 }
+
+/** Where a found node sits for a tap, read once so a recomposition mid read isn't a failure */
+private enum class NodePlacement {
+    Tappable,
+
+    /** Missing, or under the gesture navigation strip */
+    Hidden,
+
+    /** Recomposition replaced the node between finding and reading it, so find it again */
+    Replaced,
+}
+
+private fun UiDevice.placementOf(node: UiObject2): NodePlacement =
+    try {
+        if (isTappable(node)) NodePlacement.Tappable else NodePlacement.Hidden
+    } catch (_: StaleObjectException) {
+        NodePlacement.Replaced
+    }
+
+private fun UiDevice.placementOf(selector: BySelector): NodePlacement =
+    findObject(selector)?.let { placementOf(it) } ?: NodePlacement.Hidden
 
 // a swipe keeps flinging after it ends, and a tap on a moving node lands on whatever scrolls under it
 private fun UiDevice.settledObject(selector: BySelector): UiObject2? {
