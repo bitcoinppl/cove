@@ -86,6 +86,7 @@ env:
     CoveUITests/AddressOwnershipSendFullLaunchUITests,
     CoveUITests/AddressOwnershipScanFullLaunchUITests,
     CoveUITests/TorSettingsFullLaunchUITests,
+    CoveUITests/NodeOnionTorFullLaunchUITests,
     CoveCloudBackupUITests/CloudBackupRestoreAllFullAppUITests,
     CoveCloudBackupUITests/CloudBackupOnboardingLateOfferFullAppUITests,
     CoveCloudBackupUITests/PrivateKeyExportFullAppUITests,
