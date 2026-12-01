@@ -264,6 +264,7 @@
     <string name="tor_mode_off">Off</string>
     <string name="tor_mode_built_in">Built-in Tor</string>
     <string name="tor_mode_proxy">Tor proxy</string>
+    <string name="tor_mode_advanced">Advanced</string>
     <string name="tor_mode_off_footer">Cove connects to your node and to price and fee servers directly.</string>
     <string name="tor_mode_built_in_footer">Cove runs Tor itself. The first start takes a few seconds while Tor joins the network.</string>
     <string name="tor_mode_proxy_footer">Use a Tor app you already run, like Orbot.</string>

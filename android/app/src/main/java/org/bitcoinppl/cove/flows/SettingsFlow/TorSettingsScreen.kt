@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,9 @@ private enum class TorModeOption(
     BUILT_IN("tor.mode.builtIn", R.string.tor_mode_built_in, R.string.tor_mode_built_in_footer, TorMode.BuiltIn),
     PROXY("tor.mode.proxy", R.string.tor_mode_proxy, R.string.tor_mode_proxy_footer, null),
     ;
+
+    /** Most people never run their own Tor, so this option waits under Advanced */
+    val isAdvanced: Boolean get() = this == PROXY
 
     companion object {
         fun of(mode: TorMode?): TorModeOption? =
@@ -264,19 +268,40 @@ private fun TorModeSection(
     selectedOption: TorModeOption?,
     onSelect: (TorModeOption) -> Unit,
 ) {
+    var isAdvancedOpen by rememberSaveable { mutableStateOf(false) }
+
+    // a picked advanced option keeps Advanced open, so its checkmark never hides
+    val isAdvancedPicked = selectedOption?.isAdvanced == true
+    val showsAdvanced = isAdvancedOpen || isAdvancedPicked
+
     SectionHeader(stringResource(R.string.tor_section_mode), showDivider = false)
     MaterialSection {
         Column {
-            TorModeOption.entries.forEachIndexed { index, option ->
+            TorModeOption.entries.filterNot { it.isAdvanced }.forEach { option ->
                 TorModeRow(
                     title = stringResource(option.title),
                     isSelected = option == selectedOption,
                     onClick = { onSelect(option) },
                     modifier = Modifier.testTag(option.testTag),
                 )
+                MaterialDivider()
+            }
 
-                if (index < TorModeOption.entries.size - 1) {
+            TorAdvancedRow(
+                isOpen = showsAdvanced,
+                canClose = !isAdvancedPicked,
+                onToggle = { isAdvancedOpen = !isAdvancedOpen },
+            )
+
+            if (showsAdvanced) {
+                TorModeOption.entries.filter { it.isAdvanced }.forEach { option ->
                     MaterialDivider()
+                    TorModeRow(
+                        title = stringResource(option.title),
+                        isSelected = option == selectedOption,
+                        onClick = { onSelect(option) },
+                        modifier = Modifier.testTag(option.testTag),
+                    )
                 }
             }
 

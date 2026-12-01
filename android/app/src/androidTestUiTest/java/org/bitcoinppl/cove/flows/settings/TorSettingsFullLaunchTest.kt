@@ -80,6 +80,13 @@ class TorSettingsFullLaunchTest {
         device.clickSettled(By.res(NODE_TOR_LINK), "the node screen's link to Tor")
         waitForStatus("Off")
 
+        // most people never use a proxy, so it waits under Advanced
+        assertTrue(
+            "the proxy option shows before Advanced is opened\n${device.hierarchy()}",
+            !device.hasObject(By.res(MODE_PROXY)),
+        )
+        device.clickSettled(By.res(MODE_ADVANCED), "Advanced")
+
         // picking the proxy only opens its form, so nothing is saved yet, and the screen says what
         // stays in use instead of showing the old mode's status under the proxy's checkmark
         device.clickSettled(By.res(MODE_PROXY), "the Tor proxy option")
@@ -179,6 +186,13 @@ class TorSettingsFullLaunchTest {
 
         // the line opens the Tor screen
         device.clickSettled(By.res(SIDEBAR_TOR_LINE), "the sidebar's Tor line")
+
+        // a saved proxy keeps Advanced open, so its checkmark shows
+        val proxyOption = device.waitFor(By.res(MODE_PROXY))
+        assertTrue(
+            "the saved proxy's option isn't checked\n${device.hierarchy()}",
+            proxyOption.hasObject(By.desc("Selected")),
+        )
         device.clickSettled(By.res(MODE_OFF), "the Off option")
         waitForStatus("Off")
 
@@ -280,6 +294,7 @@ class TorSettingsFullLaunchTest {
         const val NODE_TOR_LINK = "node.tor.link"
         const val NODE_TOR_ROW = "node.tor"
         const val MODE_OFF = "tor.mode.off"
+        const val MODE_ADVANCED = "tor.mode.advanced"
         const val MODE_PROXY = "tor.mode.proxy"
         const val PROXY_FIELD = "tor.proxy.address"
         const val PROXY_ERROR = "tor.proxy.error"

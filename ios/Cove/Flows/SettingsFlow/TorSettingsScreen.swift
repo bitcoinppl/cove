@@ -34,6 +34,11 @@ enum TorModeChoice: CaseIterable, Hashable {
         }
     }
 
+    /// Most people never run their own Tor, so this option waits under Advanced
+    var isAdvanced: Bool {
+        self == .proxy
+    }
+
     var accessibilityIdentifier: String {
         switch self {
         case .off: "tor.mode.off"
@@ -295,9 +300,11 @@ private struct TorModeSection: View {
 
     var body: some View {
         Section {
-            ForEach(TorModeChoice.allCases, id: \.self) { option in
+            ForEach(TorModeChoice.allCases.filter { !$0.isAdvanced }, id: \.self) { option in
                 TorModeRow(option: option, isSelected: option == choice, onSelect: onSelect)
             }
+
+            TorAdvancedModes(choice: choice, onSelect: onSelect)
         } header: {
             Text("Mode")
         } footer: {
@@ -305,6 +312,65 @@ private struct TorModeSection: View {
                 Text(choice.footer)
             }
         }
+    }
+}
+
+/// The Advanced row and, once it's open, the options under it
+private struct TorAdvancedModes: View {
+    let choice: TorModeChoice?
+    let onSelect: (TorModeChoice) -> Void
+
+    @State private var isOpen = false
+
+    /// A picked advanced option keeps Advanced open, so its checkmark never hides
+    private var isPicked: Bool {
+        choice?.isAdvanced ?? false
+    }
+
+    var body: some View {
+        TorAdvancedRow(isOpen: isOpen || isPicked, canClose: !isPicked) {
+            withAnimation { isOpen.toggle() }
+        }
+
+        if isOpen || isPicked {
+            ForEach(TorModeChoice.allCases.filter(\.isAdvanced), id: \.self) { option in
+                TorModeRow(option: option, isSelected: option == choice, onSelect: onSelect)
+            }
+        }
+    }
+}
+
+private struct TorAdvancedRow: View {
+    let isOpen: Bool
+    let canClose: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack {
+                Text("Advanced")
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if canClose {
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .foregroundStyle(.tertiary)
+                        .font(.footnote)
+                        .fontWeight(.semibold)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        .accessibilityIdentifier("tor.mode.advanced")
+    }
+
+    private func toggle() {
+        guard canClose else { return }
+
+        onToggle()
     }
 }
 
