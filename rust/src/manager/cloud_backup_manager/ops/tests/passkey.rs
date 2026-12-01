@@ -1597,6 +1597,10 @@ async fn wrapper_repair_refreshes_missing_master_key_sync_health_to_uploading() 
     persist_xpub_wallets(vec![metadata]);
     globals.passkey.set_create_result(Ok(vec![1, 2, 3]));
     globals.passkey.set_authenticate_result(Ok(vec![7; 32]));
+
+    // the provider still uploading the new wrapper keeps it unconfirmed, since a confirmed
+    // wrapper ends the upload grace and the wallet this test never uploaded would then show
+    globals.cloud.set_uploaded_master_key_pending_confirmation(true);
     manager.observe_sync_health(SyncHealthCheck::master_key_unconfirmed(
         manager.current_namespace_id().unwrap(),
         MasterKeyIssue::Missing,

@@ -920,11 +920,13 @@ After the activation commits, the restore marks the wrapper row
 `UploadedPendingConfirmation` with the revision it wrote, as a Verify repair
 does, so sync health reads the key as still uploading during its grace period,
 and the pending upload verifier confirms it against the provider. The grace
-period starts when the write landed. If that local record fails, the wrapper is
-already in the cloud; the restore logs it, and sync health asks the provider
-about the key as for any namespace. A restore that opened the namespace with
-the local master key, with no passkey match, read no wrapper, so it writes none
-back.
+period starts when the write landed and ends after a minute or once the
+verifier confirms the wrapper, whichever comes first, so a confirmed wrapper no
+longer keeps Settings showing the backup as syncing. If that local
+record fails, the wrapper is already in the cloud; the restore logs it, and
+sync health asks the provider about the key as for any namespace. A restore
+that opened the namespace with the local master key, with no passkey match,
+read no wrapper, so it writes none back.
 
 Enable's Use Existing does the same for the namespace it adopts: its passkey
 opened that namespace's wrapper, and the Enable writes those bytes back through
