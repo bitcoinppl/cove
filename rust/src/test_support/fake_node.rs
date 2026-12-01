@@ -8,7 +8,10 @@ use std::ops::{Deref, DerefMut};
 
 use bitcoin::Network;
 
-use crate::{database::Database, network::Network as CoveNetwork, node::Node};
+use crate::{
+    database::Database, network::Network as CoveNetwork, node::Node,
+    test_support::socks_proxy::PROXY_ONLY_HOST,
+};
 
 pub(crate) use cove_fake_node::{Protocol, unreachable_url, wait_until};
 
@@ -30,6 +33,18 @@ impl FakeNode {
 
     pub(crate) fn electrum_node(&self, name: &str) -> Node {
         Node::new_electrum(name.to_string(), self.electrum_url(), self.cove_network())
+    }
+
+    /// The Esplora node at a host only the test proxy resolves, which isn't on the local
+    /// network, so it connects only through Tor
+    pub(crate) fn esplora_node_behind_proxy(&self, name: &str) -> Node {
+        let node = self.esplora_node(name);
+        Node { url: node.url.replace("127.0.0.1", PROXY_ONLY_HOST), ..node }
+    }
+
+    /// Makes the wallet code connect to this node's Esplora server through Tor
+    pub(crate) fn select_esplora_behind_proxy(&self) -> Node {
+        self.select(self.esplora_node_behind_proxy("fake esplora"))
     }
 
     /// Makes the wallet code connect to this node's Esplora server

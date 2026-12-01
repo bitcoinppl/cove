@@ -19,7 +19,7 @@ const TOR_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// Where new outbound connections go
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NetworkRoute {
-    /// Straight to the destination, only while Tor is off
+    /// Straight to the destination, while Tor is off or for a host on the local network
     Direct,
 
     /// Through a SOCKS5 proxy into Tor, which also resolves every host name
@@ -198,6 +198,56 @@ pub fn is_onion_host(host: &str) -> bool {
     host.len() > ".onion".len() && host.to_ascii_lowercase().ends_with(".onion")
 }
 
+/// Where a host is, which decides whether a connection to it goes through Tor
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HostKind {
+    /// An onion service, which only Tor can reach
+    Onion,
+
+    /// On the user's own network: a private, loopback, or link-local IP address, or a `.local`
+    /// name, which multicast DNS resolves on the local network
+    ///
+    /// Tor can't reach these, since Arti and Tor exits refuse private addresses, and a direct
+    /// connection keeps the traffic on the local network
+    Local,
+
+    /// Anywhere else, which goes through Tor whenever Tor is on
+    ///
+    /// This includes names that resolve to a private address, since looking one up outside
+    /// Tor would hand it to the DNS server
+    Public,
+}
+
+impl HostKind {
+    /// Classifies a URL's host, as `url::Url::host_str` gives it, with IPv6 in brackets
+    pub fn of(host: &str) -> Self {
+        if is_onion_host(host) {
+            return Self::Onion;
+        }
+
+        let host = host.trim_end_matches('.');
+        let ip = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+        let local = match ip.parse::<IpAddr>() {
+            Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+            Ok(IpAddr::V6(ip)) => is_local_ipv6(ip),
+            Err(_) => {
+                let host = host.to_ascii_lowercase();
+                host == "localhost" || (host.len() > ".local".len() && host.ends_with(".local"))
+            }
+        };
+
+        if local { Self::Local } else { Self::Public }
+    }
+}
+
+fn is_local_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(ip) = ip.to_ipv4_mapped() {
+        return ip.is_private() || ip.is_loopback() || ip.is_link_local();
+    }
+
+    ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +294,45 @@ mod tests {
         assert!(!is_onion_host(".onion"));
         assert!(!is_onion_host("example.com"));
         assert!(!is_onion_host("onion.example.com"));
+    }
+
+    #[test]
+    fn classifies_local_onion_and_public_hosts() {
+        let local = [
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.16.4.1",
+            "127.0.0.1",
+            "169.254.10.10",
+            "[::1]",
+            "[fd12:3456::1]",
+            "[fe80::1]",
+            "[::ffff:192.168.1.20]",
+            "umbrel.local",
+            "Umbrel.Local.",
+            "localhost",
+        ];
+
+        for host in local {
+            assert_eq!(HostKind::of(host), HostKind::Local, "{host}");
+        }
+
+        let public = [
+            "electrum.blockstream.info",
+            "8.8.8.8",
+            "100.64.0.1",
+            "172.32.0.1",
+            "[2001:db8::1]",
+            "local",
+            ".local",
+            "umbrel",
+            "node.local.example.com",
+        ];
+
+        for host in public {
+            assert_eq!(HostKind::of(host), HostKind::Public, "{host}");
+        }
+
+        assert_eq!(HostKind::of("abcdefghijklmnop.onion"), HostKind::Onion);
     }
 }

@@ -2,12 +2,15 @@
 //!
 //! [`TorService`] is the process-wide owner. It loads the saved [`TorSettings`], runs the
 //! built-in Tor client when that mode is on, and publishes the [`NetworkRoute`] that every
-//! client builder reads through [`current_route`] or [`route_for_host`]
+//! client builder reads through [`current_route`] or [`TorService::route_for`]
 //!
-//! The invariant: while the saved setting is anything but [`TorSettings::Off`], no route
-//! resolves to [`NetworkRoute::Direct`]. When Tor can't carry traffic, such as when the
-//! built-in client failed to start or the settings can't be read, resolution fails and the
-//! connection never starts. Connections fail instead of leaving Tor
+//! The invariant: while the saved setting is anything but [`TorSettings::Off`], no route to a
+//! host off the local network resolves to [`NetworkRoute::Direct`]. When Tor can't carry
+//! traffic, such as when the built-in client failed to start or the settings can't be read,
+//! resolution fails and the connection never starts. Connections fail instead of leaving Tor
+//!
+//! A [`HostKind::Local`] host, such as a node at a private address, always connects directly,
+//! since Tor refuses private addresses and the traffic never leaves the local network
 
 mod settings;
 #[cfg(test)]
@@ -21,7 +24,7 @@ use std::{
     },
 };
 
-use cove_http::{NetworkRoute, SocksProxy, route::is_onion_host};
+use cove_http::{HostKind, NetworkRoute, SocksProxy};
 use cove_tor::{BootstrapState, BuiltInTor};
 use parking_lot::Mutex;
 use strum::IntoEnumIterator as _;
@@ -37,16 +40,6 @@ static TOR: LazyLock<TorService> = LazyLock::new(TorService::load);
 /// The route for a new connection to a fixed, well-known host
 pub fn current_route() -> Result<NetworkRoute, RouteError> {
     TOR.route()
-}
-
-/// The route for a new connection to `host`, refusing an onion host when Tor is off
-pub fn route_for_host(host: &str) -> Result<NetworkRoute, RouteError> {
-    let route = current_route()?;
-    if !route.is_tor() && is_onion_host(host) {
-        return Err(RouteError::OnionNeedsTor);
-    }
-
-    Ok(route)
 }
 
 /// Resolves with the route once one is available, such as after Tor finishes turning on
@@ -124,6 +117,18 @@ pub struct TorState {
 }
 
 impl TorState {
+    /// The route a new connection to a host of this kind takes
+    pub fn route_for(&self, host: HostKind) -> Result<NetworkRoute, RouteError> {
+        match host {
+            HostKind::Local => Ok(NetworkRoute::Direct),
+            HostKind::Public => self.route.clone(),
+            HostKind::Onion => match &self.route {
+                Ok(route) if !route.is_tor() => Err(RouteError::OnionNeedsTor),
+                route => route.clone(),
+            },
+        }
+    }
+
     /// Whether Settings lists Tor: once it has been on, while it's on, and while its saved
     /// setting can't be read, so the user can always reach the screen that fixes or turns it off
     pub fn shows_in_settings(&self) -> bool {
@@ -172,6 +177,11 @@ impl TorService {
 
     pub fn route(&self) -> Result<NetworkRoute, RouteError> {
         self.state.borrow().route.clone()
+    }
+
+    /// The route a new connection to a host of this kind takes
+    pub fn route_for(&self, host: HostKind) -> Result<NetworkRoute, RouteError> {
+        self.state.borrow().route_for(host)
     }
 
     /// Every published change to the settings, route, or status

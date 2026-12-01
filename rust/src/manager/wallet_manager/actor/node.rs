@@ -3,6 +3,7 @@ use std::{fmt, time::Duration};
 use act_zero::*;
 use act_zero_ext::into_actor_result;
 use bdk_wallet::chain::BlockId;
+use cove_http::HostKind;
 use cove_tokio::FutureTimeoutExt as _;
 use cove_util::result_ext::ResultExt as _;
 use eyre::Result;
@@ -317,13 +318,17 @@ impl WalletActor {
     }
 
     /// Tells the user the node couldn't be reached, unless built-in Tor is still joining the
-    /// network, when the failure only means Tor isn't up yet
+    /// network and the node goes through it, when the failure only means Tor isn't up yet
     ///
     /// Tor's proxy takes connections before Tor is up, and node clients give up on them sooner.
     /// The wallet then waits for Tor and scans again, so only a failure once Tor is up shows,
-    /// or this one if Tor fails or doesn't connect in time
+    /// or this one if Tor fails or doesn't connect in time. A node on the local network connects
+    /// directly, so its failure shows at once
     pub(crate) fn report_node_connection_failed(&mut self, error: String) {
-        if !TorService::global().is_connecting() {
+        let through_tor =
+            Database::global().global_config.selected_node().host_kind() != HostKind::Local;
+
+        if !through_tor || !TorService::global().is_connecting() {
             self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
             return;
         }
@@ -577,24 +582,31 @@ mod tests {
 
     // the check that starts a wallet's scan failed when Tor turned on while it ran, so a wallet
     // opened just then never scanned
+    //
+    // the check starts on one proxy rather than the direct route, since only the test proxy
+    // resolves a host that isn't on the local network, and a new route interrupts it the same way
     #[tokio::test]
-    async fn a_node_check_that_tor_interrupts_checks_again_through_tor() {
+    async fn a_node_check_that_a_route_change_interrupts_checks_again_on_the_new_route() {
         let tor = TorTest::start().await;
+        let first = RecordingSocksProxy::start();
+        tor.use_proxy(first.proxy_address());
+
         let node = FakeNode::start(bitcoin::Network::Bitcoin);
-        let esplora = node.esplora_node("esplora");
+        let esplora = node.esplora_node_behind_proxy("esplora");
 
         let (gate, rule) = node.on("/blocks/tip/height").hold();
         let check = tokio::spawn(async move { super::check_node_connection_inner(&esplora).await });
-        wait_until("the check to reach the node directly", || gate.waiting() > 0).await;
+        wait_until("the check to reach the node", || gate.waiting() > 0).await;
 
         let proxy = RecordingSocksProxy::start();
         tor.use_proxy(proxy.proxy_address());
-        wait_until("the check to reach the node through Tor", || !proxy.targets().is_empty()).await;
+        wait_until("the check to reach the node on the new route", || !proxy.targets().is_empty())
+            .await;
         drop(rule);
         gate.open();
 
         let result = check.await.unwrap();
-        assert_eq!(result, Ok(()), "the check gave up when Tor turned on");
+        assert_eq!(result, Ok(()), "the check gave up when the route changed");
     }
 
     // the check gave up after five seconds even over Tor, so a wallet opened while Tor was still

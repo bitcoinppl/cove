@@ -9,7 +9,7 @@ use crate::tor::RouteError;
 use std::time::Duration;
 
 use client::NodeClient;
-use cove_http::NetworkRoute;
+use cove_http::{HostKind, NetworkRoute};
 use cove_tokio::FutureTimeoutExt as _;
 use cove_types::network::Network;
 
@@ -99,17 +99,19 @@ impl Node {
 
     /// Whether the node is a Tor onion service, which only Tor can reach
     pub fn is_onion(&self) -> bool {
-        url::Url::parse(&self.url)
-            .ok()
-            .and_then(|url| url.host_str().map(cove_http::route::is_onion_host))
-            .unwrap_or(false)
+        self.host_kind() == HostKind::Onion
     }
 
     /// The route a new connection to this node takes
     pub(crate) fn route(&self) -> Result<NetworkRoute, RouteError> {
+        crate::tor::TorService::global().route_for(self.host_kind())
+    }
+
+    /// Where the node's host is, which decides whether it connects through Tor
+    pub(crate) fn host_kind(&self) -> HostKind {
         let host =
             url::Url::parse(&self.url).ok().and_then(|url| url.host_str().map(str::to_owned));
-        crate::tor::route_for_host(host.as_deref().unwrap_or_default())
+        HostKind::of(host.as_deref().unwrap_or_default())
     }
 
     pub fn default(network: Network) -> Self {

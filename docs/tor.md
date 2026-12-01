@@ -27,10 +27,10 @@ While Tor is on, the bottom of the sidebar shows one line with its status: Conne
 
 `TorService` (`rust/src/tor.rs`) is the process-wide owner. It loads the saved mode at bootstrap, runs the built-in client when that mode is on, and publishes the `NetworkRoute` (`rust/crates/cove-http/src/route.rs`) that every connection uses:
 
-- `NetworkRoute::Direct`, only while the saved mode is Off
+- `NetworkRoute::Direct`, while the saved mode is Off, or for a node on the local network
 - `NetworkRoute::Tor(SocksProxy)`, the SOCKS5 proxy to use
 
-Every client builder asks for the route when it builds a client, through `tor::current_route()` for fixed hosts or `Node::route()` / `tor::route_for_host()` for node hosts. While Tor is saved as on, route resolution never returns `Direct`. When Tor can't carry traffic, resolution fails with `RouteError::TorUnavailable` and the connection never starts:
+Every client builder asks for the route when it builds a client, through `tor::current_route()` for fixed hosts or `Node::route()` / `TorService::route_for(HostKind)` for node hosts. While Tor is saved as on, route resolution never returns `Direct` for a host off the local network. When Tor can't carry traffic, resolution fails with `RouteError::TorUnavailable` and the connection never starts:
 
 - the built-in client failed to start
 - the saved Tor setting can't be read, which blocks every connection instead of falling back to Off
@@ -82,7 +82,7 @@ These stay on the regular connection, and the Tor screen says so:
 - **Passkeys**, which the OS handles.
 - **Links opened in the browser**, such as block explorer links.
 
-Nodes on the local network don't work while Tor is on: a Tor exit can't reach a private address, and Arti refuses to connect to one. Use the node's `.onion` address instead, or turn Tor off.
+Nodes on the local network connect directly while Tor is on, since a Tor exit can't reach a private address and Arti refuses to connect to one. `HostKind::of` (`rust/crates/cove-http/src/route.rs`) treats a host as local when it's a private, loopback, or link-local IP address (IPv4 or IPv6), `localhost`, or a `.local` name, which multicast DNS resolves on the local network. Any other name still goes through Tor, even one that resolves to a private address, since looking it up outside Tor would hand it to the DNS server; use the node's IP address or `.local` name instead. Carrier-grade NAT addresses (`100.64.0.0/10`, which Tailscale also uses) aren't treated as local.
 
 ## Built-in Tor
 

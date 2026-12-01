@@ -1775,7 +1775,7 @@ mod tests {
 
     use crate::{
         database::wallet::WalletMetadataPatch,
-        test_support::socks_proxy::{TorTest, closed_proxy_address},
+        test_support::socks_proxy::{PROXY_ONLY_HOST, TorTest, closed_proxy_address},
         wallet::metadata::WalletMetadata,
     };
 
@@ -2138,9 +2138,18 @@ mod tests {
     }
 
     fn set_unreachable_bitcoin_esplora_node() {
+        set_unreachable_bitcoin_esplora_node_at("http://127.0.0.1:1");
+    }
+
+    /// A node off the local network, so its connections go through Tor whenever Tor is on
+    fn set_unreachable_tor_routed_esplora_node() {
+        set_unreachable_bitcoin_esplora_node_at(&format!("http://{PROXY_ONLY_HOST}:1"));
+    }
+
+    fn set_unreachable_bitcoin_esplora_node_at(url: &str) {
         let node = Node::new_esplora(
             "unreachable test node".to_string(),
-            "http://127.0.0.1:1".to_string(),
+            url.to_string(),
             CoveNetwork::Bitcoin,
         );
 
@@ -4065,7 +4074,7 @@ mod tests {
     async fn a_node_failure_while_tor_connects_shows_only_if_it_fails_once_tor_is_up() {
         let tor = TorTest::start().await;
         crate::database::test_support::init_test_database();
-        set_unreachable_bitcoin_esplora_node();
+        set_unreachable_tor_routed_esplora_node();
 
         // nothing listens on the proxy, so every node connection fails at once
         let proxy = closed_proxy_address();
@@ -4096,7 +4105,7 @@ mod tests {
     async fn a_node_failure_while_tor_connects_shows_once_tor_fails() {
         let tor = TorTest::start().await;
         crate::database::test_support::init_test_database();
-        set_unreachable_bitcoin_esplora_node();
+        set_unreachable_tor_routed_esplora_node();
         tor.hold_built_in_starting(closed_proxy_address());
 
         let metadata = WalletMetadata::preview_new();
@@ -4115,6 +4124,28 @@ mod tests {
             "the node failure showed while Tor was still connecting"
         );
         assert!(after_failing, "the node failure never showed once Tor failed");
+    }
+
+    // a node on the local network connects directly, so Tor connecting can't be why it failed
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_local_node_failure_while_tor_connects_shows_at_once() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_bitcoin_esplora_node();
+        tor.hold_built_in_starting(closed_proxy_address());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+        let while_connecting = messages_within(&receiver, Duration::from_secs(5)).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            while_connecting.iter().any(contains_node_connection_failed),
+            "a local node's failure waited for Tor"
+        );
     }
 
     async fn messages_within(

@@ -93,13 +93,28 @@ async fn a_down_proxy_fails_connections_instead_of_going_direct() {
     let nodes = [
         Node::new_esplora("esplora".into(), format!("http://{address}/api"), CoveNetwork::Bitcoin),
         Node::new_electrum("electrum".into(), format!("tcp://{address}"), CoveNetwork::Bitcoin),
-    ];
+    ]
+    .map(behind_proxy);
 
     for node in &nodes {
         assert!(node.check_url().await.is_err(), "{} connected without the proxy", node.name);
     }
 
     assert_eq!(server.count(), 0, "a client reached the server outside Tor");
+}
+
+// Tor can't reach a private address, so a node on the local network connects directly, and the
+// closed proxy shows Tor wasn't asked
+#[tokio::test]
+async fn a_local_node_connects_directly_while_tor_is_on() {
+    let tor = TorTest::start().await;
+    let node = FakeNode::start(Network::Bitcoin);
+    tor.use_proxy(closed_proxy_address());
+
+    for local in [node.esplora_node("esplora"), node.electrum_node("electrum")] {
+        assert_eq!(local.route(), Ok(NetworkRoute::Direct), "{} isn't routed directly", local.name);
+        assert!(local.check_url().await.is_ok(), "{} didn't connect while Tor was on", local.name);
+    }
 }
 
 #[tokio::test]
@@ -151,7 +166,7 @@ async fn unreadable_settings_block_every_connection() {
         format!("http://{}/api", server.address()),
         CoveNetwork::Bitcoin,
     );
-    assert!(node.check_url().await.is_err());
+    assert!(behind_proxy(node).check_url().await.is_err());
     assert_eq!(server.count(), 0, "a client connected while the Tor setting was unreadable");
 }
 
@@ -159,8 +174,9 @@ async fn unreadable_settings_block_every_connection() {
 async fn cached_clients_stop_matching_when_tor_turns_on() {
     let tor = TorTest::start().await;
     let node = FakeNode::start(Network::Bitcoin);
-    let esplora = node.esplora_node("esplora");
+    let esplora = behind_proxy(node.esplora_node("esplora"));
 
+    // an Esplora client connects only when it sends a request, so building it needs no lookup
     let direct_client = NodeClient::new(&esplora).await.unwrap();
     assert_eq!(direct_client.connection_identity(), &esplora.connection_identity());
 
@@ -177,7 +193,7 @@ async fn a_client_built_before_tor_turns_on_stops_instead_of_going_direct() {
     let server = ConnectionCounter::start();
     let node = Node::new_esplora(
         "esplora".into(),
-        format!("http://{}/api", server.address()),
+        format!("http://{PROXY_ONLY_HOST}:{}/api", server.address().port()),
         CoveNetwork::Bitcoin,
     );
 
@@ -192,13 +208,19 @@ async fn a_client_built_before_tor_turns_on_stops_instead_of_going_direct() {
 
 // a sync sends one request per address, so a sync that started on the direct route used to
 // send the rest of them outside Tor after Tor turned on
+//
+// the sync starts on one proxy rather than the direct route, since only the test proxy resolves
+// a host that isn't on the local network, and moving to another route stops it the same way
 #[tokio::test]
-async fn a_running_sync_stops_when_tor_turns_on() {
+async fn a_running_sync_stops_when_the_route_changes() {
     let tor = TorTest::start().await;
+    let first = RecordingSocksProxy::start();
+    tor.use_proxy(first.proxy_address());
 
-    // takes connections and never answers, so the sync is still running when Tor turns on
+    // takes connections and never answers, so the sync is still running when the route changes
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/api", silent.local_addr().unwrap());
+    let port = silent.local_addr().unwrap().port();
+    let url = format!("http://{PROXY_ONLY_HOST}:{port}/api");
     let node = Node::new_esplora("esplora".into(), url, CoveNetwork::Bitcoin);
     let client = NodeClient::new(&node).await.unwrap();
 
@@ -212,7 +234,7 @@ async fn a_running_sync_stops_when_tor_turns_on() {
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), sync)
         .await
-        .expect("the sync kept running on the direct route after Tor turned on")
+        .expect("the sync kept running on the old route after the route changed")
         .unwrap();
 
     assert!(

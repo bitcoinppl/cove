@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 
-pub use route::{NetworkRoute, ProxyAddress, ProxyAddressError, SocksCredentials, SocksProxy};
+pub use route::{
+    HostKind, NetworkRoute, ProxyAddress, ProxyAddressError, SocksCredentials, SocksProxy,
+};
 
 /// Build a reqwest Client that uses webpki-roots for TLS cert verification,
 /// bypassing rustls-platform-verifier (which requires Android JNI init)

@@ -23,7 +23,7 @@ use cove_bdk_progressive_scan::ScanEvent;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-use cove_http::NetworkRoute;
+use cove_http::{HostKind, NetworkRoute};
 
 use crate::{
     node::{Node, NodeConnectionIdentity},
@@ -42,6 +42,7 @@ const ESPLORA_BATCH_SIZE: usize = 1;
 #[derive(Clone)]
 pub struct NodeClient {
     connection_identity: NodeConnectionIdentity,
+    host: HostKind,
     route: NetworkRoute,
     backend: NodeClientBackend,
 }
@@ -196,7 +197,7 @@ impl NodeClient {
         };
 
         let connection_identity = node.connection_identity_on(Some(route.clone()));
-        Ok(Self { connection_identity, route, backend })
+        Ok(Self { connection_identity, host: node.host_kind(), route, backend })
     }
 
     pub(crate) fn connection_identity(&self) -> &NodeConnectionIdentity {
@@ -213,7 +214,8 @@ impl NodeClient {
     /// built on, including when no route is available, so callers can tell a stale client from
     /// a new one that couldn't connect
     fn ensure_route(&self) -> Result<(), Error> {
-        if crate::tor::current_route().as_ref() != Ok(&self.route) {
+        let current = crate::tor::TorService::global().route_for(self.host);
+        if current.as_ref() != Ok(&self.route) {
             return Err(RouteError::Changed.into());
         }
 
@@ -224,7 +226,7 @@ impl NodeClient {
     pub(crate) async fn route_changed(&self) {
         let mut state = crate::tor::TorService::global().subscribe();
         loop {
-            if state.borrow_and_update().route.as_ref().ok() != Some(&self.route) {
+            if state.borrow_and_update().route_for(self.host).as_ref() != Ok(&self.route) {
                 return;
             }
 

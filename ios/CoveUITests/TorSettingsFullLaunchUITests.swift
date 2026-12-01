@@ -96,7 +96,49 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         XCTAssertTrue(torLink.waitForExistence(timeout: 10), "the node screen lost its link to Tor once Tor was off")
     }
 
+    /// Tor can't reach a node on the local network, so a local node connects directly while Tor
+    /// is on. Nothing listens on the test proxy, so a refresh sent through it would fail and ask
+    /// to change node instead of finding the new coin
+    func testALocalNodeStillConnectsWhileTorIsOn() throws {
+        let node = FakeNodeControl()
+        try app.launchFundedWallet(node: node)
+
+        openSettings()
+        openNode()
+        app.tapButton(named: "node.tor.link")
+        let status = app.staticTexts["tor.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10), "the Tor screen never showed its status")
+        app.tapButton(named: "tor.mode.advanced")
+        app.tapButton(named: "tor.mode.proxy")
+        replaceText(in: app.textFields["tor.proxy.address"], with: "127.0.0.1:9")
+        app.tapButton(named: "tor.proxy.use")
+        waitForLabel(status, equalTo: "Using proxy", timeout: 15)
+
+        _ = try node.fundWallet(mnemonic: XCUIApplication.testMnemonic, sats: [50000])
+        try node.mine()
+
+        // back through the node screen and Settings to the wallet
+        app.goBack()
+        app.goBack()
+        app.goBack()
+
+        let balance = app.element("selectedWallet.balance")
+        XCTAssertTrue(balance.waitForExistence(timeout: 10), "going back never reached the wallet")
+        pullToRefresh(from: balance)
+
+        let nodeFailed = app.alerts["Node Connection Failed"]
+        XCTAssertFalse(nodeFailed.waitForExistence(timeout: 10), "a local node failed while Tor was on")
+        app.assertBalance(sats: 250_000, timeout: 60)
+        XCTAssertFalse(nodeFailed.exists, "a local node failed while Tor was on")
+    }
+
     // MARK: - Steps
+
+    /// Drags the wallet down from its balance far enough to start a refresh
+    private func pullToRefresh(from balance: XCUIElement) {
+        let start = balance.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 400)))
+    }
 
     /// Edits the saved proxy's address and puts it back, checking that Status steps aside while the
     /// form holds an address that isn't saved

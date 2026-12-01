@@ -850,14 +850,21 @@ async fn send_opens_only_after_the_initial_scan_completes() {
     manager.clone().new_send_flow_manager(balance).expect("Send opens once the scan completes");
 }
 
-/// A scan that was running on the direct route when Tor turned on stops instead of finishing
-/// outside Tor, and the wallet scans again through Tor rather than being left with an incomplete
-/// initial scan
+/// A scan that was running when the route changed, such as on the direct route when Tor turned
+/// on, stops instead of finishing on the old route, and the wallet scans again on the new one
+/// rather than being left with an incomplete initial scan
+///
+/// The scan starts on one proxy rather than the direct route, since only the test proxy resolves
+/// a host that isn't on the local network, and a new route stops it the same way
 #[tokio::test(flavor = "current_thread")]
-async fn a_scan_stopped_by_turning_tor_on_finishes_through_tor() {
+async fn a_scan_stopped_by_a_route_change_finishes_on_the_new_route() {
     // holds the global state lock for the whole test, and turns Tor off at the end
     let tor = TorTest::start().await;
+    let first = RecordingSocksProxy::start();
+    tor.use_proxy(first.proxy_address());
+
     let mut fx = Fixture::signet();
+    fx.node.select_esplora_behind_proxy();
 
     let wallet =
         import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
@@ -868,13 +875,14 @@ async fn a_scan_stopped_by_turning_tor_on_finishes_through_tor() {
 
     let (scan_gate, scan_rule) = fx.node.on("/scripthash/").hold();
     manager.start_wallet_scan().await.expect("the scan starts");
-    wait_until("the scan to reach the node directly", || scan_gate.waiting() > 0).await;
+    wait_until("the scan to reach the node", || scan_gate.waiting() > 0).await;
 
     let proxy = RecordingSocksProxy::start();
     tor.use_proxy(proxy.proxy_address());
 
-    // the gate stays shut until the new scan reaches the proxy, so the old scan can't finish
-    wait_until("the wallet to reach the node through Tor", || !proxy.targets().is_empty()).await;
+    // the gate stays shut until the new scan reaches the new proxy, so the old scan can't finish
+    wait_until("the wallet to reach the node on the new route", || !proxy.targets().is_empty())
+        .await;
     drop(scan_rule);
     scan_gate.open();
 
