@@ -62,8 +62,9 @@ const MAX_CONCURRENT_NAMINGS: usize = 16;
 /// A server found on the local network, which the person can pick as their node
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct DiscoveredNode {
-    /// The node to check and save when the person picks it, addressed by IP so it connects
-    /// without the platform resolving `.local` names
+    /// The node to check and save when the person picks it, addressed by its `.local` name
+    /// when this device resolves that name to the server, so the saved node follows the server
+    /// to a new address, and by IP otherwise
     pub node: Node,
     /// The server's `.local` hostname, or its IP address when it has none
     pub host: String,
@@ -123,11 +124,11 @@ impl Candidate {
         network: Network,
         catalog: &Catalog,
         address: SocketAddr,
-        hostname: Option<&str>,
+        name: &ServerName,
         route: Route,
     ) -> Option<Self> {
-        let service = catalog.service_for(hostname, address.port())?;
-        let found = discovered_node(network, address, hostname, service);
+        let service = catalog.service_for(name.hostname(), address.port())?;
+        let found = discovered_node(network, address, name, service);
 
         Some(Self { found, address, route, known_distribution: service.is_known_distribution() })
     }
@@ -152,6 +153,48 @@ impl Candidate {
         found.node.name = format!("{software} ({})", found.host);
         found.software = Some(software);
         found
+    }
+}
+
+/// What a found server is called, and so how the node saved for it reaches it
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ServerName {
+    /// No `.local` name was found, so the server is shown and saved by its IP address
+    Unnamed,
+    /// A `.local` name this device's resolver finds at the server, which the saved node
+    /// connects by, so it keeps working when the router hands the server a new address
+    Resolvable(String),
+    /// A `.local` name this device's resolver can't find, such as on Android versions whose
+    /// resolver has no mDNS, so the server is shown by name but saved by its IP address
+    ShownOnly(String),
+}
+
+impl ServerName {
+    /// Names the server at `address`, checking whether the name resolves here the way the
+    /// saved node will look it up
+    async fn check(hostname: Option<String>, address: Ipv4Addr) -> Self {
+        let Some(hostname) = hostname else { return Self::Unnamed };
+
+        if mdns::system_resolves(&hostname, address).await {
+            Self::Resolvable(hostname)
+        } else {
+            Self::ShownOnly(hostname)
+        }
+    }
+
+    fn hostname(&self) -> Option<&str> {
+        match self {
+            Self::Unnamed => None,
+            Self::Resolvable(hostname) | Self::ShownOnly(hostname) => Some(hostname),
+        }
+    }
+
+    /// The host and port the saved node connects to
+    fn node_address(&self, address: SocketAddr) -> String {
+        match self {
+            Self::Resolvable(hostname) => format!("{hostname}:{}", address.port()),
+            Self::Unnamed | Self::ShownOnly(_) => address.to_string(),
+        }
     }
 }
 
@@ -321,13 +364,9 @@ impl OpenPort {
         let (known, mut reverse) = join(known, self.mdns.lookup(&[], &[ip])).await;
 
         let hostname = known.name_for(ip, reverse.names.remove(&ip));
-        Candidate::new(
-            network,
-            &catalog,
-            self.address,
-            hostname.as_deref(),
-            Route::Lan(self.binding),
-        )
+        let name = ServerName::check(hostname, ip).await;
+
+        Candidate::new(network, &catalog, self.address, &name, Route::Lan(self.binding))
     }
 }
 
@@ -408,19 +447,20 @@ fn lan_subnets(interfaces: &[LanInterface]) -> Vec<LanSubnet> {
 fn discovered_node(
     network: Network,
     address: SocketAddr,
-    hostname: Option<&str>,
+    name: &ServerName,
     service: &ServicePort,
 ) -> DiscoveredNode {
-    let host = hostname.map_or_else(|| address.ip().to_string(), str::to_string);
+    let host = name.hostname().map_or_else(|| address.ip().to_string(), str::to_string);
     let software = service.software();
 
-    let name = match &software {
+    let label = match &software {
         Some(software) => format!("{software} ({host})"),
         None => host.clone(),
     };
 
     // only plain TCP ports are probed, see the catalog for why TLS servers are left out
-    let node = Node::new_electrum(name, format!("tcp://{address}"), network);
+    let url = format!("tcp://{}", name.node_address(address));
+    let node = Node::new_electrum(label, url, network);
 
     DiscoveredNode { node, host, address: address.to_string(), software }
 }

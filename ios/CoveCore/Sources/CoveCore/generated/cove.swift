@@ -19865,8 +19865,9 @@ public func FfiConverterTypeDiagnosticsSubmission_lower(_ value: DiagnosticsSubm
  */
 public struct DiscoveredNode: Equatable, Hashable {
     /**
-     * The node to check and save when the person picks it, addressed by IP so it connects
-     * without the platform resolving `.local` names
+     * The node to check and save when the person picks it, addressed by its `.local` name
+     * when this device resolves that name to the server, so the saved node follows the server
+     * to a new address, and by IP otherwise
      */
     public var node: Node
     /**
@@ -19886,8 +19887,9 @@ public struct DiscoveredNode: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
-         * The node to check and save when the person picks it, addressed by IP so it connects
-         * without the platform resolving `.local` names
+         * The node to check and save when the person picks it, addressed by its `.local` name
+         * when this device resolves that name to the server, so the saved node follows the server
+         * to a new address, and by IP otherwise
          */node: Node,
         /**
          * The server's `.local` hostname, or its IP address when it has none

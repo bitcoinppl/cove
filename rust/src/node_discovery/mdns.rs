@@ -244,6 +244,22 @@ async fn system_lookup(hostnames: &[String], wait: Duration) -> MdnsAnswers {
     MdnsAnswers { addresses, names: BTreeMap::new() }
 }
 
+/// Whether the system resolver, which a saved node connects through, finds the hostname at the
+/// address, waiting no longer than an mDNS lookup
+pub async fn system_resolves(hostname: &str, address: Ipv4Addr) -> bool {
+    match tokio::net::lookup_host((hostname, 0)).with_timeout(MDNS_WAIT).await {
+        Ok(Ok(mut found)) => found.any(|found| found.ip() == IpAddr::V4(address)),
+        Ok(Err(error)) => {
+            debug!("{hostname} doesn't resolve here: {error}");
+            false
+        }
+        Err(_) => {
+            debug!("Resolving {hostname} here timed out");
+            false
+        }
+    }
+}
+
 /// The `in-addr.arpa` name a reverse lookup asks for
 fn reverse_name(address: Ipv4Addr) -> String {
     let [a, b, c, d] = address.octets();
@@ -410,6 +426,14 @@ mod tests {
         let answers = client(destination).lookup(&["umbrel.local".to_string()], &[]).await;
 
         assert_eq!(answers, MdnsAnswers::default());
+    }
+
+    // a found server is saved by name only when the resolver the saved node uses finds it there
+    #[tokio::test]
+    async fn the_system_resolver_must_find_the_name_at_the_server() {
+        assert!(system_resolves("localhost", Ipv4Addr::LOCALHOST).await);
+        assert!(!system_resolves("localhost", Ipv4Addr::new(192, 168, 1, 10)).await);
+        assert!(!system_resolves("cove-missing-host.invalid", Ipv4Addr::LOCALHOST).await);
     }
 
     #[test]

@@ -36277,8 +36277,9 @@ public object FfiConverterTypeDiagnosticsSubmission: FfiConverterRustBuffer<Diag
  */
 data class DiscoveredNode (
     /**
-     * The node to check and save when the person picks it, addressed by IP so it connects
-     * without the platform resolving `.local` names
+     * The node to check and save when the person picks it, addressed by its `.local` name
+     * when this device resolves that name to the server, so the saved node follows the server
+     * to a new address, and by IP otherwise
      */
     var `node`: Node
     ,

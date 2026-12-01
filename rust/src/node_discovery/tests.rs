@@ -12,7 +12,8 @@ fn ip(text: &str) -> Ipv4Addr {
 }
 
 /// The servers a search lists for the given open ports, in its order, each named by the
-/// well-known hostname its address answered to on any subnet or else by its reverse lookup
+/// well-known hostname its address answered to on any subnet or else by its reverse lookup, on
+/// a device whose resolver finds every name
 fn listed(
     network: Network,
     open: &[&str],
@@ -45,8 +46,9 @@ fn listed(
                 .find(|(named, _)| ip(named) == host)
                 .map(|(_, name)| (*name).to_string());
 
-            let hostname = known.name_for(host, reverse);
-            Candidate::new(network, &catalog, address, hostname.as_deref(), route)
+            let name =
+                known.name_for(host, reverse).map_or(ServerName::Unnamed, ServerName::Resolvable);
+            Candidate::new(network, &catalog, address, &name, route)
         })
         .collect();
 
@@ -66,7 +68,7 @@ fn a_swept_electrum_port_becomes_a_node_named_by_its_reverse_lookup() {
     let expected = DiscoveredNode {
         node: Node::new_electrum(
             "bitcoin.local".to_string(),
-            "tcp://192.168.1.10:50001".to_string(),
+            "tcp://bitcoin.local:50001".to_string(),
             Network::Bitcoin,
         ),
         host: "bitcoin.local".to_string(),
@@ -104,9 +106,9 @@ fn a_known_distribution_uses_its_own_port_meanings_and_lists_first() {
     assert_eq!(
         summary,
         vec![
-            ("Umbrel Electrs (umbrel.local)", "tcp://192.168.1.20:50001"),
+            ("Umbrel Electrs (umbrel.local)", "tcp://umbrel.local:50001"),
             // Umbrel's Fulcrum serves plain TCP on 50002, unlike the usual TLS port
-            ("Umbrel Fulcrum (umbrel.local)", "tcp://192.168.1.20:50002"),
+            ("Umbrel Fulcrum (umbrel.local)", "tcp://umbrel.local:50002"),
             ("192.168.1.5", "tcp://192.168.1.5:50001"),
         ]
     );
@@ -140,6 +142,35 @@ fn other_networks_use_their_own_electrum_ports_and_no_distribution_ports() {
     assert_eq!(nodes.len(), 1, "a mainnet port is not a signet server: {nodes:?}");
     assert_eq!(nodes[0].node.url, "tcp://192.168.1.10:60601");
     assert_eq!(nodes[0].node.network, Network::Signet);
+}
+
+// a name the device can't resolve would leave the saved node unable to connect, so the server
+// keeps its name on screen but is saved by address, while a name that resolves follows the
+// server when the router hands it a new address
+#[test]
+fn a_server_is_saved_by_name_only_when_the_name_resolves_here() {
+    let catalog = Catalog::for_network(Network::Bitcoin);
+    let route = Route::Lan(LanBinding::InterfaceIndex { index: 1 });
+    let address = address("192.168.1.20:50001");
+
+    let saved = |name: ServerName| {
+        let found =
+            Candidate::new(Network::Bitcoin, &catalog, address, &name, route).unwrap().found;
+        (found.host, found.node.url)
+    };
+
+    assert_eq!(
+        saved(ServerName::Resolvable("umbrel.local".to_string())),
+        ("umbrel.local".to_string(), "tcp://umbrel.local:50001".to_string())
+    );
+    assert_eq!(
+        saved(ServerName::ShownOnly("umbrel.local".to_string())),
+        ("umbrel.local".to_string(), "tcp://192.168.1.20:50001".to_string())
+    );
+    assert_eq!(
+        saved(ServerName::Unnamed),
+        ("192.168.1.20".to_string(), "tcp://192.168.1.20:50001".to_string())
+    );
 }
 
 // the node screen re-saves the selected custom node by parsing its own values again, so a
