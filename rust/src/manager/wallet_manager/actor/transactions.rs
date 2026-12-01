@@ -39,7 +39,7 @@ use crate::{
     },
     node::{Node, client::NodeClient},
     transaction::{FeeRate, Transaction, TransactionDetails, TransactionDetailsPresentation, TxId},
-    transfer_labels::label_transfer,
+    transfer_labels::{TransferBroadcast, label_transfer},
     wallet::Address,
     wallet_secret::WalletSecretExt as _,
 };
@@ -798,12 +798,18 @@ impl WalletActor {
             });
 
         let txid = transaction.compute_txid();
-        self.label_transfer_in_background(transaction.clone());
 
         // a replacement must be seen after the transactions it replaces, since the wallet keeps
         // whichever of two double spends it saw last
         let replaced = self.transactions_replaced_by(&transaction);
         let seen_at = ReplacedTransaction::seen_at(&replaced, now);
+
+        let broadcast = match self.previous_version_of_payment(&replaced, &transaction) {
+            Some(previous) => TransferBroadcast::FeeBump { previous },
+            None => TransferBroadcast::NewPayment,
+        };
+
+        self.label_transfer_in_background(transaction.clone(), broadcast);
 
         // insert the unconfirmed transaction into the local wallet
         self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
@@ -841,14 +847,19 @@ impl WalletActor {
     ///
     /// The ownership lookup reads every wallet store on this network, so it runs on a blocking
     /// thread and only the refresh of this wallet's transaction list comes back to the actor
-    fn label_transfer_in_background(&self, transaction: BdkTransaction) {
+    fn label_transfer_in_background(
+        &self,
+        transaction: BdkTransaction,
+        broadcast: TransferBroadcast,
+    ) {
         let sender = self.wallet.metadata.clone();
 
         self.addr.send_fut_with(|addr| async move {
             let txid = transaction.compute_txid();
-            let labeled =
-                cove_tokio::task::spawn_blocking(move || label_transfer(&sender, &transaction))
-                    .await;
+            let labeled = cove_tokio::task::spawn_blocking(move || {
+                label_transfer(&sender, &transaction, broadcast)
+            })
+            .await;
 
             match labeled {
                 Ok(true) => send!(addr.transaction_labels_changed(txid)),
@@ -929,7 +940,9 @@ impl WalletActor {
         // the actor is shutting down, so nothing refreshes and the labels are read when the
         // wallets next load. A wallet being deleted refuses the label's persistence operation
         let sender = self.wallet.metadata.clone();
-        drop(cove_tokio::task::spawn_blocking(move || label_transfer(&sender, &tx)));
+        drop(cove_tokio::task::spawn_blocking(move || {
+            label_transfer(&sender, &tx, TransferBroadcast::NewPayment)
+        }));
 
         Ok(())
     }
@@ -967,7 +980,7 @@ impl WalletActor {
             });
 
         let txid = tx.compute_txid();
-        self.label_transfer_in_background(tx.clone());
+        self.label_transfer_in_background(tx.clone(), TransferBroadcast::NewPayment);
 
         self.wallet.bdk.apply_unconfirmed_txs([(tx, now)]);
 

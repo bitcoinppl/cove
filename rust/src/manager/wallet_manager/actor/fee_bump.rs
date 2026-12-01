@@ -412,6 +412,32 @@ impl WalletActor {
             .map_err(|error| error.to_string())
     }
 
+    /// The latest transaction of the same payment that `replacement` replaced, when it is a fee
+    /// bump of that payment
+    ///
+    /// Only a fee bump of the same payment takes over its labels: a double spend from another
+    /// device can pay someone else entirely. A payment sped up more than once leaves several
+    /// originals, and the latest one holds the labels the user saw last, or none when they deleted
+    /// them, which an older one mustn't undo
+    pub(crate) fn previous_version_of_payment(
+        &self,
+        replaced: &[ReplacedTransaction],
+        replacement: &BdkTransaction,
+    ) -> Option<Txid> {
+        let recipients = self.outside_scripts(replacement);
+        let graph = self.wallet.bdk.tx_graph();
+
+        replaced
+            .iter()
+            .filter(|replaced| {
+                graph
+                    .get_tx(replaced.txid)
+                    .is_some_and(|tx| self.outside_scripts(&tx) == recipients)
+            })
+            .max_by_key(|replaced| replaced.last_seen)
+            .map(|replaced| replaced.txid)
+    }
+
     fn carry_label_to_replacement(
         &self,
         replaced: &[ReplacedTransaction],
@@ -423,21 +449,11 @@ impl WalletActor {
             return Ok(());
         }
 
-        // only a fee bump of the same payment takes its label: a double spend from another
-        // device can pay someone else entirely
-        let recipients = self.outside_scripts(replacement);
-        let graph = self.wallet.bdk.tx_graph();
-        let same_payment = replaced.iter().filter(|replaced| {
-            graph.get_tx(replaced.txid).is_some_and(|tx| self.outside_scripts(&tx) == recipients)
-        });
-
-        // a payment sped up more than once leaves several originals, the latest one holds the
-        // label the user saw last, or none when they deleted it, which an older one mustn't undo
-        let Some(latest) = same_payment.max_by_key(|replaced| replaced.last_seen) else {
+        let Some(previous) = self.previous_version_of_payment(replaced, replacement) else {
             return Ok(());
         };
 
-        let record = labels.get_txn_label_record(latest.txid).map_err(|error| error.to_string())?;
+        let record = labels.get_txn_label_record(previous).map_err(|error| error.to_string())?;
         let Some(label) = record.map(|record| record.item).filter(|label| label.label.is_some())
         else {
             return Ok(());

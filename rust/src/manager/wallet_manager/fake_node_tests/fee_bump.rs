@@ -1,10 +1,10 @@
 //! Speeding up a pending payment by replacing it with one that pays a higher fee, against a fake
 //! node that enforces Bitcoin Core's replacement rules
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use act_zero::call;
-use bdk_wallet::{SignOptions, Wallet as BdkWallet};
+use bdk_wallet::{KeychainKind, SignOptions, Wallet as BdkWallet};
 use bip39::Mnemonic;
 use bitcoin::{
     Amount, FeeRate as BdkFeeRate, OutPoint, ScriptBuf, Sequence, Transaction as BdkTransaction,
@@ -17,6 +17,7 @@ use super::{
     transaction_list, tx_id, wait_for_refresh_to_settle,
 };
 use crate::{
+    label_manager::LabelManager,
     manager::{
         import_wallet_manager::import_mnemonic_with_target,
         wallet_manager::{RustWalletManager, TransactionLockState},
@@ -24,13 +25,13 @@ use crate::{
     mnemonic::MnemonicExt as _,
     network::Network,
     transaction::{
-        FeeRate,
+        FeeRate, TxId,
         fee_bump::{FeeBumpBlocker, FeeBumpError},
         ffi::BitcoinTransaction,
     },
     wallet::{
-        Address, WalletAddressType,
-        metadata::{WalletMode, WalletType},
+        Address, Wallet, WalletAddressType,
+        metadata::{WalletId, WalletMode, WalletType},
     },
 };
 
@@ -418,6 +419,74 @@ async fn a_label_deleted_from_a_replacement_stays_deleted_on_the_next_bump() {
 
     let second = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
     assert_eq!(listed_label(&manager, second).await, None);
+}
+
+/// Removes a second test wallet when the test ends, since the fixture removes only the one it
+/// opened
+struct RemoveWallet(WalletId);
+
+impl Drop for RemoveWallet {
+    fn drop(&mut self) {
+        crate::wallet::test_support::remove_wallet(&self.0);
+    }
+}
+
+/// Waits for transfer labelling, which runs off the wallet actor, to label `txid` in `wallet`
+async fn transfer_label(wallet: &WalletId, txid: Txid) -> String {
+    let labels = LabelManager::try_new(wallet.clone()).expect("the wallet's labels open");
+    let written = async {
+        loop {
+            if let Some(label) = labels.transaction_label(tx_id(txid)).expect("the label reads") {
+                return label;
+            }
+
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(10), written).await.expect("the label was written")
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_sped_up_transfer_keeps_the_labels_the_user_left_on_each_side() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[100_000]).await;
+    let signer = signer(&mnemonic, fx.network);
+
+    let savings =
+        import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
+    let _savings = RemoveWallet(savings.id.clone());
+    let to_savings = Wallet::try_load_persisted(savings.id.clone())
+        .expect("the savings wallet loads")
+        .bdk
+        .peek_address(KeychainKind::External, 0)
+        .address;
+
+    let to_savings = Address::new(to_savings);
+    let sent = pay(&manager, &mut screen, &signer, &to_savings, 10_000, sat_per_vb(2)).await;
+    let sender_id = manager.id.clone();
+    assert_eq!(transfer_label(&sender_id, sent).await, format!("Transfer to {}", savings.name));
+    assert!(transfer_label(&savings.id, sent).await.starts_with("Transfer from "));
+
+    // the sender drops its label and savings renames its own
+    let savings_labels = LabelManager::try_new(savings.id.clone()).unwrap();
+    manager.label_manager().delete_labels_for_txn(tx_id(sent)).expect("the label deletes");
+    savings_labels.delete_labels_for_txn(tx_id(sent)).expect("the label deletes");
+    savings_labels
+        .label_transaction_if_unlabeled(TxId::from(sent), "Tax reserve".into())
+        .expect("the label saves");
+
+    let target = manager.fee_bump_target(sent).await.expect("the payment can be sped up");
+    let confirm = manager
+        .confirm_fee_bump_txn(sent, FeeRate::from(target.minimum_fee_rate))
+        .await
+        .expect("the replacement builds");
+
+    let bumped = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    assert_eq!(transfer_label(&savings.id, bumped).await, "Tax reserve");
+    assert_eq!(listed_label(&manager, bumped).await, None);
+    assert_eq!(manager.label_manager().transaction_label(tx_id(bumped)).unwrap(), None);
 }
 
 #[tokio::test(flavor = "current_thread")]
