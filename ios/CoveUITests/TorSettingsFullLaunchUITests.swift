@@ -2,7 +2,8 @@ import XCTest
 
 /// Tor stays out of Settings until it has been on: the node screen links to the Tor screen while
 /// Tor is off and shows the mode while it's on, the proxy form refuses an address that isn't
-/// host:port and saves a valid one, and once Tor has been on Settings keeps its Tor row
+/// host:port and saves a valid one, Settings and the sidebar end with a Tor line while it's on,
+/// and once Tor has been on Settings keeps its Tor row
 ///
 /// Nothing listens on the test proxy's port, so the test checks only what the screen shows, which
 /// doesn't need the proxy to carry traffic. Needs the fake node, which `xtask ios-ui`
@@ -67,6 +68,48 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         XCTAssertFalse(error.exists, "a valid proxy address showed an error")
         XCTAssertFalse(notSaved.exists, "the screen still says the proxy isn't saved after Use Proxy")
 
+        editTheSavedProxyAddress(field: field, status: status, notSaved: notSaved)
+        checkConnectionThroughAClosedProxy()
+
+        // with Tor on, the node screen shows how it connects instead of the link
+        app.goBack()
+        let nodeTorValue = app.staticTexts["node.tor.value"]
+        XCTAssertTrue(nodeTorValue.waitForExistence(timeout: 10), "the node screen doesn't show Tor while it's on")
+        waitForLabel(nodeTorValue, equalTo: "Proxy", timeout: 5)
+        XCTAssertFalse(torLink.exists, "the node screen still offers to turn Tor on while it's on")
+
+        nodeTorValue.tap()
+        XCTAssertTrue(app.navigationBars["Tor"].waitForExistence(timeout: 10), "the node screen's Tor row never opened the Tor screen")
+        app.goBack()
+        XCTAssertTrue(nodeTorValue.waitForExistence(timeout: 10), "going back from Tor didn't return to the node screen")
+
+        // Settings and the sidebar end with a line saying how Cove connects while Tor is on, and
+        // the sidebar's line opens the Tor screen
+        app.goBack()
+        checkTorLines(reading: "Using your Tor proxy")
+        app.tapButton(named: "tor.mode.off")
+        waitForLabel(status, equalTo: "Off", timeout: 15)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "turning Tor off left the proxy form open")
+
+        // Tor has been on, so Settings keeps its row even with Tor off
+        app.goBack()
+        dismissNodeConnectionFailed()
+        openSettings()
+        XCTAssertTrue(settingsTorValue.waitForExistence(timeout: 10), "Settings dropped Tor after it had been on")
+        waitForLabel(settingsTorValue, equalTo: "Off", timeout: 5)
+
+        openNode()
+        XCTAssertTrue(torLink.waitForExistence(timeout: 10), "the node screen lost its link to Tor once Tor was off")
+
+        app.goBack()
+        assertSettingsHasNoTorLine()
+    }
+
+    // MARK: - Steps
+
+    /// Edits the saved proxy's address and puts it back, checking that Status steps aside while the
+    /// form holds an address that isn't saved
+    private func editTheSavedProxyAddress(field: XCUIElement, status: XCUIElement, notSaved: XCUIElement) {
         // a new address in the form isn't saved until Use Proxy, so Status, which describes the
         // saved proxy, steps aside until the form matches it again
         // one more digit makes the address differ from the saved one wherever the tap puts the
@@ -88,7 +131,9 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         // Use Proxy on the saved address changes nothing and puts the keyboard away
         app.tapButton(named: "tor.proxy.use")
         waitForLabel(status, equalTo: "Using proxy", timeout: 5)
+    }
 
+    private func checkConnectionThroughAClosedProxy() {
         // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
         // the check service rather than showing a Rust crash
         app.tapButton(named: "tor.checkConnection")
@@ -101,30 +146,48 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
             "Check Connection through a closed proxy didn't say it couldn't reach the check service"
         )
         XCTAssertFalse(checkResult.label.contains("Panic"), "Check Connection crashed in Rust: \(checkResult.label)")
-
-        // with Tor on, the node screen shows how it connects instead of the link
-        app.goBack()
-        let nodeTorValue = app.staticTexts["node.tor.value"]
-        XCTAssertTrue(nodeTorValue.waitForExistence(timeout: 10), "the node screen doesn't show Tor while it's on")
-        waitForLabel(nodeTorValue, equalTo: "Proxy", timeout: 5)
-        XCTAssertFalse(torLink.exists, "the node screen still offers to turn Tor on while it's on")
-
-        nodeTorValue.tap()
-        XCTAssertTrue(app.navigationBars["Tor"].waitForExistence(timeout: 10), "the node screen's Tor row never opened the Tor screen")
-        app.tapButton(named: "tor.mode.off")
-        waitForLabel(status, equalTo: "Off", timeout: 15)
-        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "turning Tor off left the proxy form open")
-
-        app.goBack()
-        XCTAssertTrue(torLink.waitForExistence(timeout: 10), "the node screen lost its link to Tor once Tor was off")
-
-        // Tor has been on, so Settings keeps its row even with Tor off
-        app.goBack()
-        XCTAssertTrue(settingsTorValue.waitForExistence(timeout: 10), "Settings dropped Tor after it had been on")
-        waitForLabel(settingsTorValue, equalTo: "Off", timeout: 5)
     }
 
-    // MARK: - Steps
+    /// Checks the Tor line at the bottom of Settings, then the one in the sidebar, and taps the
+    /// sidebar's to open the Tor screen; starts on Settings
+    private func checkTorLines(reading expected: String) {
+        let settingsLine = app.buttons["settings.torStatus"]
+        ScreenReachability(app: app).scrollDown(untilExists: app.buttons.matching(identifier: "settings.torStatus"))
+        XCTAssertTrue(settingsLine.waitForExistence(timeout: 10), "Settings has no Tor line while Tor is on")
+        waitForLabel(settingsLine, equalTo: expected, timeout: 5)
+
+        app.goBack()
+        dismissNodeConnectionFailed()
+        app.tapButton(named: "app.sidebar.open")
+        let sidebarLine = app.buttons["sidebar.torStatus"]
+        XCTAssertTrue(sidebarLine.waitForExistence(timeout: 10), "the sidebar has no Tor line while Tor is on")
+        waitForLabel(sidebarLine, equalTo: expected, timeout: 5)
+
+        app.tapButton(named: "sidebar.torStatus", until: app.navigationBars["Tor"])
+    }
+
+    /// Nothing listens on the test proxy, so the wallet's scan through it fails and the wallet
+    /// screen asks whether to change node once it shows
+    private func dismissNodeConnectionFailed() {
+        let alert = app.alerts["Node Connection Failed"]
+        guard alert.waitForExistence(timeout: 5) else { return }
+
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 10), "the node connection alert stayed after Cancel")
+    }
+
+    /// With Tor off, Settings ends at About with no Tor line
+    private func assertSettingsHasNoTorLine() {
+        let screen = ScreenReachability(app: app)
+        screen.scrollDown(untilExists: app.staticTexts.matching(identifier: "About"))
+        XCTAssertTrue(app.staticTexts["About"].waitForExistence(timeout: 10), "Settings has no About row")
+
+        // the list builds only what's near the screen, so it scrolls past About to where the line
+        // would be
+        screen.scroll(revealingContentBelow: true)
+        let settingsLine = app.buttons["settings.torStatus"]
+        XCTAssertFalse(settingsLine.exists, "Settings still shows the Tor line with Tor off: \(settingsLine.label)")
+    }
 
     /// Opens Settings from the wallet's sidebar
     private func openSettings() {

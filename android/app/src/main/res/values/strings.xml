@@ -281,6 +281,10 @@
     <string name="tor_status_failed">Not connected</string>
     <string name="tor_status_using_proxy">Using proxy</string>
     <string name="tor_status_switching">Switching…</string>
+    <string name="tor_line_starting">Connecting to Tor… %1$d%%</string>
+    <string name="tor_line_ready">Connected via Tor</string>
+    <string name="tor_line_using_proxy">Using your Tor proxy</string>
+    <string name="tor_line_failed">Tor isn\'t connected</string>
     <string name="tor_try_again">Try Again</string>
     <string name="tor_check_connection">Check Connection</string>
     <string name="tor_check_is_tor">Traffic is going through Tor</string>

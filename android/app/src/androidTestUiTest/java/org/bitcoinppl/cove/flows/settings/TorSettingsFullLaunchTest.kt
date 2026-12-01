@@ -27,7 +27,8 @@ import org.junit.runner.RunWith
 /**
  * Tor stays out of Settings until it has been on: the node screen links to the Tor screen while
  * Tor is off and shows the mode while it's on, a bad proxy address shows its error under the
- * field, a good one saves, and once Tor has been on Settings keeps its Tor row
+ * field, a good one saves, Settings and the sidebar end with a Tor line while it's on, and once
+ * Tor has been on Settings keeps its Tor row
  *
  * Nothing listens on 127.0.0.1:9, which doesn't matter here: saving a proxy publishes its status
  * without connecting. Runs in the uiTest flavour against the real app; needs the fake node up and
@@ -154,19 +155,67 @@ class TorSettingsFullLaunchTest {
         )
 
         device.clickSettled(By.res(NODE_TOR_ROW), "the node screen's Tor row")
+        waitForStatus("Using proxy")
+        device.pressBack()
+        device.scrollTo(By.res(NODE_TOR_ROW))
+
+        // Settings and the sidebar end with a line saying how Cove connects while Tor is on
+        device.pressBack()
+        device.scrollTo(By.res(SETTINGS_TOR_LINE))
+        waitForText(SETTINGS_TOR_LINE, "Using your Tor proxy")
+
+        device.pressBack()
+        dismissNodeConnectionFailed()
+        device.clickSettled(By.desc("Menu"), "the wallet's menu button")
+        device.waitFor(By.res(SIDEBAR_TOR_LINE))
+        waitForText(SIDEBAR_TOR_LINE, "Using your Tor proxy")
+
+        // the line opens the Tor screen
+        device.clickSettled(By.res(SIDEBAR_TOR_LINE), "the sidebar's Tor line")
         device.clickSettled(By.res(MODE_OFF), "the Off option")
         waitForStatus("Off")
 
-        device.pressBack()
-        device.scrollTo(By.res(NODE_TOR_LINK))
-
         // Tor has been on, so Settings keeps its row even with Tor off
         device.pressBack()
+        dismissNodeConnectionFailed()
+        openSettings()
         val settingsTorRow = device.scrollTo(By.res(SETTINGS_TOR_ROW))
         assertTrue(
             "expected Settings' Tor row to show Off\n${device.hierarchy()}",
             settingsTorRow.hasObject(By.text("Off")),
         )
+
+        device.clickText("Node")
+        device.scrollTo(By.res(NODE_TOR_LINK))
+
+        // with Tor off, Settings ends at About with no Tor line
+        device.pressBack()
+        device.scrollTo(By.text("About"))
+        assertTrue(
+            "Settings still shows the Tor line with Tor off\n${device.hierarchy()}",
+            !device.hasObject(By.res(SETTINGS_TOR_LINE)),
+        )
+    }
+
+    // nothing listens on the test proxy, so the wallet's scan through it fails and the wallet
+    // screen asks whether to change node once it shows
+    private fun dismissNodeConnectionFailed() {
+        if (device.wait(Until.hasObject(By.text(NODE_FAILED_TITLE)), NODE_FAILED_WAIT_MS) == true) {
+            device.clickSettled(By.text("Cancel"), "Cancel on the node connection alert")
+            assertTrue(
+                "the node connection alert stayed after Cancel\n${device.hierarchy()}",
+                device.wait(Until.gone(By.text(NODE_FAILED_TITLE)), UI_TIMEOUT_MS),
+            )
+        }
+    }
+
+    private fun waitForText(
+        tag: String,
+        expected: String,
+    ) {
+        wallet.waitUntil("expected $tag to read \"$expected\"", timeoutMs = UI_TIMEOUT_MS) {
+            device.findText(By.res(tag)) == expected
+        }
     }
 
     private fun waitForStatus(expected: String) {
@@ -218,6 +267,8 @@ class TorSettingsFullLaunchTest {
 
     private companion object {
         const val SETTINGS_TOR_ROW = "settings.tor"
+        const val SETTINGS_TOR_LINE = "settings.torStatus"
+        const val SIDEBAR_TOR_LINE = "sidebar.torStatus"
         const val NODE_TOR_LINK = "node.tor.link"
         const val NODE_TOR_ROW = "node.tor"
         const val MODE_OFF = "tor.mode.off"
@@ -231,6 +282,8 @@ class TorSettingsFullLaunchTest {
         const val CHECK_RESULT = "tor.checkConnection.result"
         const val CHECK_UNREACHABLE = "could not reach the Tor check service"
         const val UI_TIMEOUT_MS = 10_000L
+        const val NODE_FAILED_TITLE = "Node Connection Failed"
+        const val NODE_FAILED_WAIT_MS = 5_000L
         const val SHOW_IME_SETTING = "show_ime_with_hard_keyboard"
     }
 }
