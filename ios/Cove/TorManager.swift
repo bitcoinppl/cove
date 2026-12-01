@@ -79,6 +79,11 @@ final class TorManager: TorManagerReconciler {
         }
     }
 
+    /// Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+    func reopenIfClosed() async {
+        await rust.reopenIfClosed()
+    }
+
     /// Asks the Tor Project's check service, over Tor, whether traffic leaves through Tor
     func checkConnection() async -> Result<TorConnectionCheck, TorManagerError> {
         do {

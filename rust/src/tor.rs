@@ -278,6 +278,23 @@ impl TorService {
         self.apply(&mut built_in, read_saved_settings());
     }
 
+    /// Restarts built-in Tor when its local proxy stopped accepting connections
+    ///
+    /// iOS can take back a suspended app's listening sockets, which leaves every Tor connection
+    /// refused while built-in Tor still reports ready. The app calls this when it returns to the
+    /// foreground. Returns whether Tor restarted
+    pub fn restart_if_proxy_closed(&self) -> bool {
+        let mut built_in = self.built_in.lock();
+        let Some(running) = built_in.as_ref() else { return false };
+        if running.is_listening() {
+            return false;
+        }
+
+        warn!("built-in Tor's local proxy stopped accepting connections, restarting Tor");
+        self.apply(&mut built_in, read_saved_settings());
+        true
+    }
+
     /// Saves that Tor has been on, keeping it listed in Settings even if saving that fails
     fn mark_has_been_on(&self) {
         if self.state.borrow().has_been_on {

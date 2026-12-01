@@ -1,6 +1,6 @@
 //! The Tor client that runs inside the app, built on Arti
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 use arti_client::{
     BootstrapBehavior, ErrorKind, HasKind as _, IsolationToken, StreamPrefs, TorClient,
@@ -17,7 +17,7 @@ use tracing::{info, warn};
 
 use crate::{
     SocksAddr, SocksStatus,
-    bridge::{BoundBridge, Connector},
+    bridge::{self, BoundBridge, Connector},
 };
 
 /// Waits between bootstrap attempts after one fails, such as while the device is offline
@@ -54,6 +54,7 @@ pub enum StartError {
 #[derive(Debug)]
 pub struct BuiltInTor {
     proxy: SocksProxy,
+    listen_address: SocketAddr,
     state: watch::Receiver<BootstrapState>,
     cancel: CancellationToken,
 }
@@ -67,6 +68,7 @@ impl BuiltInTor {
     pub fn start(data_dir: &Path, runtime: &tokio::runtime::Handle) -> Result<Self, StartError> {
         let bridge = BoundBridge::bind(Some(random_credentials()))?;
         let proxy = bridge.proxy().clone();
+        let listen_address = bridge.local_address()?;
 
         let client = {
             let _entered = runtime.enter();
@@ -81,12 +83,18 @@ impl BuiltInTor {
         let connector = Arc::new(ArtiConnector { client, isolation: Mutex::default() });
         runtime.spawn(bridge.serve(connector, cancel.clone()));
 
-        Ok(Self { proxy, state, cancel })
+        Ok(Self { proxy, listen_address, state, cancel })
     }
 
     /// The local proxy every client on the Tor route connects through
     pub const fn proxy(&self) -> &SocksProxy {
         &self.proxy
+    }
+
+    /// Whether the local proxy still accepts connections, which iOS can stop while the app is
+    /// suspended
+    pub fn is_listening(&self) -> bool {
+        bridge::accepts_connections(self.listen_address)
     }
 
     /// Bootstrap progress, updated as it changes

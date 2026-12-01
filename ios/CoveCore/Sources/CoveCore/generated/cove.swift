@@ -10919,6 +10919,13 @@ public protocol RustTorManagerProtocol: AnyObject, Sendable {
     func listenForUpdates(reconciler: TorManagerReconciler)
 
     /**
+     * Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+     *
+     * Call when the app returns to the foreground, before refreshing anything over Tor
+     */
+    func reopenIfClosed() async
+
+    /**
      * The initial snapshot; later changes arrive as reconcile messages
      */
     func state()  -> TorManagerState
@@ -11041,6 +11048,29 @@ open func listenForUpdates(reconciler: TorManagerReconciler)  {try! rustCall() {
         FfiConverterCallbackInterfaceTorManagerReconciler_lower(reconciler),uniffiCallStatus
     )
 }
+}
+
+    /**
+     * Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+     *
+     * Call when the app returns to the foreground, before refreshing anything over Tor
+     */
+open func reopenIfClosed()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_method_rusttormanager_reopen_if_closed(
+                    self.uniffiCloneHandle()
+
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_void,
+            completeFunc: ffi_cove_rust_future_complete_void,
+            freeFunc: ffi_cove_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+
+        )
 }
 
     /**
@@ -59660,6 +59690,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rusttormanager_listen_for_updates() != 4082) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_reopen_if_closed() != 47095) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rusttormanager_state() != 2370) {

@@ -223,6 +223,20 @@ impl RustTorManager {
         DEFAULT_PROXY_ADDRESS.to_string()
     }
 
+    /// Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+    ///
+    /// Call when the app returns to the foreground, before refreshing anything over Tor
+    pub async fn reopen_if_closed(&self) {
+        // the probe blocks and a restart opens Tor's files, so both stay off the app's executor
+        let restarted =
+            cove_tokio::task::spawn_blocking(|| TorService::global().restart_if_proxy_closed())
+                .await;
+
+        if let Err(error) = restarted {
+            warn!("checking built-in Tor's local proxy stopped: {error}");
+        }
+    }
+
     /// Checks a typed proxy address, returning it in the form the app saves
     pub fn validate_proxy_address(&self, input: String) -> Result<String, TorManagerError> {
         let address = ProxyAddress::parse(&input).map_err_str(TorManagerError::InvalidProxy)?;

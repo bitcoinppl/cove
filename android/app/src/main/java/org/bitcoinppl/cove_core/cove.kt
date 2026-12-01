@@ -1755,6 +1755,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rusttormanager_listen_for_updates(
     ): Short
+    external fun uniffi_cove_checksum_method_rusttormanager_reopen_if_closed(
+    ): Short
     external fun uniffi_cove_checksum_method_rusttormanager_state(
     ): Short
     external fun uniffi_cove_checksum_method_rusttormanager_validate_proxy_address(
@@ -3035,6 +3037,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_rusttormanager_listen_for_updates(`ptr`: Long,`reconciler`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_cove_fn_method_rusttormanager_reopen_if_closed(`ptr`: Long,
+    ): Long
     external fun uniffi_cove_fn_method_rusttormanager_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rusttormanager_validate_proxy_address(`ptr`: Long,`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -5061,6 +5065,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rusttormanager_listen_for_updates() != 4082.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rusttormanager_reopen_if_closed() != 47095.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rusttormanager_state() != 2370.toShort()) {
@@ -25074,6 +25081,13 @@ public interface RustTorManagerInterface {
     fun `listenForUpdates`(`reconciler`: TorManagerReconciler)
 
     /**
+     * Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+     *
+     * Call when the app returns to the foreground, before refreshing anything over Tor
+     */
+    suspend fun `reopenIfClosed`()
+
+    /**
      * The initial snapshot; later changes arrive as reconcile messages
      */
     fun `state`(): TorManagerState
@@ -25263,6 +25277,32 @@ open class RustTorManager: Disposable, AutoCloseable, RustTorManagerInterface
     }
 
 
+
+
+    /**
+     * Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+     *
+     * Call when the app returns to the foreground, before refreshing anything over Tor
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `reopenIfClosed`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cove_fn_method_rusttormanager_reopen_if_closed(
+                uniffiHandle,
+
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
 
 
     /**

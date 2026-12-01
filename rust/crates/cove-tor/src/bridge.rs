@@ -32,6 +32,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 /// nothing can't hold the connection open
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long [`accepts_connections`] waits, which a loopback listener answers at once
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// Opens streams for the bridge
 pub trait Connector: Send + Sync + 'static {
     type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
@@ -82,6 +85,11 @@ impl BoundBridge {
         &self.proxy
     }
 
+    /// The loopback address the bridge listens on
+    pub fn local_address(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
     /// Serves streams until `cancel` fires, which also closes every open stream
     ///
     /// Must run inside a tokio runtime
@@ -121,6 +129,19 @@ impl BoundBridge {
             });
         }
     }
+}
+
+/// Whether a bridge still accepts connections at `address`, its own loopback port
+///
+/// iOS can take back a suspended app's listening sockets, after which every connection to the
+/// port is refused while the bridge's task still waits on it. The probe closes at once, which the
+/// bridge treats as a client that left during the handshake
+#[allow(
+    clippy::disallowed_methods,
+    reason = "probes the bridge's own loopback port, so nothing leaves the device"
+)]
+pub fn accepts_connections(address: SocketAddr) -> bool {
+    std::net::TcpStream::connect_timeout(&address, PROBE_TIMEOUT).is_ok()
 }
 
 async fn handle_stream<C: Connector>(
@@ -248,6 +269,21 @@ mod tests {
 
     fn credentials() -> SocksCredentials {
         SocksCredentials { username: "cove".to_string(), password: "secret".to_string() }
+    }
+
+    #[tokio::test]
+    async fn the_probe_sees_a_bridge_stop_accepting_connections() {
+        let bridge = BoundBridge::bind(Some(credentials())).unwrap();
+        let address = bridge.local_address().unwrap();
+        let cancel = CancellationToken::new();
+        let serving =
+            tokio::spawn(bridge.serve(Arc::new(DirectConnector::default()), cancel.clone()));
+        assert!(accepts_connections(address), "a serving bridge refused the probe");
+
+        // the listener closes once the bridge stops serving, as a reclaimed socket does
+        cancel.cancel();
+        serving.await.unwrap();
+        assert!(!accepts_connections(address), "the probe still connected to a closed bridge");
     }
 
     fn start_bridge() -> (SocksProxy, Arc<DirectConnector>, CancellationToken) {

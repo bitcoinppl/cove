@@ -91,6 +91,9 @@ class TorManager internal constructor(
      * @throws TorManagerException.TorOff when Tor is off
      * @throws TorManagerException.CheckFailed when the check service can't be reached
      */
+    /** Restarts built-in Tor if the OS closed its local proxy while the app was in the background */
+    suspend fun reopenIfClosed() = rustGuard.withHandleSuspend(rust) { reopenIfClosed() }
+
     suspend fun checkConnection(): TorConnectionCheck = rustGuard.withHandleSuspend(rust) { checkConnection() }
 
     fun consumeModeRejection(rejection: TaggedItem<TorManagerException>) {
