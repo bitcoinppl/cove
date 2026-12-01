@@ -91,9 +91,9 @@ final class NodeOnionTorFullLaunchUITests: XCTestCase {
         app.tapButton(named: "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
 
-        // the rows are titles with a tap gesture, not buttons
+        // Settings rows are titles with a tap gesture, while node rows read as buttons
         app.staticTexts["Node"].tap()
-        let customElectrum = app.staticTexts["Custom Electrum"]
+        let customElectrum = app.buttons["Custom Electrum"].firstMatch
         XCTAssertTrue(customElectrum.waitForExistence(timeout: 10), "the Node row never opened the node screen")
         customElectrum.tap()
     }

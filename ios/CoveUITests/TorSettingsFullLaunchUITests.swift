@@ -209,9 +209,9 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
 
     /// Opens the node screen from Settings
     private func openNode() {
-        // the row is a title with a tap gesture, not a button
+        // the Settings row is a title with a tap gesture, while node rows read as buttons
         app.staticTexts["Node"].tap()
-        XCTAssertTrue(app.staticTexts["Custom Electrum"].waitForExistence(timeout: 10), "the Node row never opened the node screen")
+        XCTAssertTrue(app.buttons["Custom Electrum"].firstMatch.waitForExistence(timeout: 10), "the Node row never opened the node screen")
     }
 
     /// Clears the field and types the text, as a user editing the prefilled address would
