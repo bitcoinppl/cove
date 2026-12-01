@@ -230,7 +230,9 @@
     <string name="node_error_tor_title">Couldn\'t Turn On Tor</string>
     <string name="node_success_title">Success</string>
     <string name="node_success_connected">Successfully connected to %1$s</string>
+    <string name="node_success_connected_through_tor">Connected to %1$s through Tor</string>
     <string name="node_success_saved">Connected to node successfully</string>
+    <string name="node_success_saved_tor_on">Connected to your node through Tor</string>
     <string name="node_error_title">Error</string>
     <string name="node_error_not_found">Node not found: %1$s</string>
     <string name="node_error_connection_failed">Connection Failed</string>

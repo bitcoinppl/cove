@@ -116,8 +116,10 @@ fun NodeSettingsScreen(
     val customElectrum = stringResource(R.string.node_custom_electrum)
     val customEsplora = stringResource(R.string.node_custom_esplora)
     val successConnected = stringResource(R.string.node_success_connected)
+    val successConnectedThroughTor = stringResource(R.string.node_success_connected_through_tor)
     val successSaved = stringResource(R.string.node_success_saved)
     val successSavedThroughTor = stringResource(R.string.node_success_saved_through_tor)
+    val successSavedTorOn = stringResource(R.string.node_success_saved_tor_on)
     val errorTorTitle = stringResource(R.string.node_error_tor_title)
     val errorTitleDefault = stringResource(R.string.node_error_title)
     val errorNotFound = stringResource(R.string.node_error_not_found)
@@ -201,9 +203,9 @@ fun NodeSettingsScreen(
 
                 // launch snackbar in separate coroutine so it doesn't block finally
                 scope.launch {
-                    snackbarHostState.showSnackbar(
-                        successConnected.format(node.url),
-                    )
+                    // a clearnet node leaves Tor on, so the confirmation says how Cove reached it
+                    val message = if (torManager.connectsThroughTor) successConnectedThroughTor else successConnected
+                    snackbarHostState.showSnackbar(message.format(node.url))
                 }
             } catch (e: NodeSelectorException.NodeNotFound) {
                 errorTitle = errorTitleDefault
@@ -247,7 +249,8 @@ fun NodeSettingsScreen(
                 customNodeName = found.node.name
 
                 scope.launch {
-                    snackbarHostState.showSnackbar(successSaved)
+                    val message = if (torManager.connectsThroughTor) successSavedTorOn else successSaved
+                    snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.NodeAccessException) {
                 errorTitle = errorConnectionFailed
@@ -299,7 +302,13 @@ fun NodeSettingsScreen(
 
                 // launch snackbar in separate coroutine so it doesn't block finally
                 scope.launch {
-                    snackbarHostState.showSnackbar(if (turnsOnTor) successSavedThroughTor else successSaved)
+                    val message =
+                        when {
+                            turnsOnTor -> successSavedThroughTor
+                            torManager.connectsThroughTor -> successSavedTorOn
+                            else -> successSaved
+                        }
+                    snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.ParseNodeUrlException) {
                 errorTitle = errorParseTitle

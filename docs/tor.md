@@ -12,6 +12,7 @@ Most users never need Tor, so Settings doesn't list it until it has been on. The
 
 - While Tor is off, the node screen ends with a **Hide your IP with Tor** link to the Tor screen.
 - While Tor is on, the node screen shows a Tor row with the mode instead.
+- Picking a clearnet node leaves Tor on. While Tor is on, the confirmation after switching or saving a node says it connected through Tor.
 - A `.onion` URL with Tor off offers **Connect through Tor**, which turns on built-in Tor, and a **Use Orbot or another proxy instead** link to the Tor screen. The form is kept while the Tor screen is open, and leaving for it doesn't save the form, so picking a proxy and coming back saves the node through that proxy.
 
 From the first time Tor is on, in any mode, Settings lists Tor and keeps listing it after Tor is off again. `TorService` saves that as the `TorHasBeenOn` global flag and publishes it in `TorState::has_been_on`. `TorState::shows_in_settings` also lists Tor while it's on or while its saved setting can't be read, so the user can always reach the screen that fixes or turns it off. `RustTorManager` passes it to the apps as `TorManagerState::shows_in_settings`. A full wipe clears the flag.

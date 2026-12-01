@@ -43,6 +43,10 @@ class TorManager internal constructor(
     var mode by mutableStateOf<TorMode?>(null)
         private set
 
+    /** Whether Cove's connections go through Tor, which every saved mode but Off does */
+    val connectsThroughTor: Boolean
+        get() = mode.let { it != null && it !is TorMode.Off }
+
     var status by mutableStateOf<TorStatus>(TorStatus.Off)
         private set
 

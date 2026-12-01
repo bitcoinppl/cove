@@ -158,7 +158,7 @@ struct NodeSelectionView: View {
                 switch result {
                 case .success:
                     refreshNodeState()
-                    completeLoading(.success(turnsOnTor ? "Tor is on and connected to your node" : "Connected to node successfully"))
+                    completeLoading(.success(customNodeSavedMessage(turnedOnTor: turnsOnTor)))
                 case let .failure(error):
                     let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
                     let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
@@ -181,11 +181,16 @@ struct NodeSelectionView: View {
                 customUrl = found.node.url
                 customNodeName = found.node.name
                 refreshNodeState()
-                completeLoading(.success("Connected to node successfully"))
+                completeLoading(.success(customNodeSavedMessage(turnedOnTor: false)))
             } catch {
                 completeLoading(.failure("Failed to connect to node\n\(error.localizedDescription)"))
             }
         }
+    }
+
+    private func customNodeSavedMessage(turnedOnTor: Bool) -> String {
+        if turnedOnTor { return "Tor is on and connected to your node" }
+        return tor.connectsThroughTor ? "Connected to your node through Tor" : "Connected to node successfully"
     }
 
     var body: some View {
@@ -260,7 +265,9 @@ struct NodeSelectionView: View {
             do {
                 try await nodeSelector.checkSelectedNode(node: node)
                 refreshNodeState()
-                completeLoading(.success("Succesfully connected to \(node.url)"))
+                // a clearnet node leaves Tor on, so the confirmation says how Cove reached it
+                let route = tor.connectsThroughTor ? " through Tor" : ""
+                completeLoading(.success("Connected to \(node.url)\(route)"))
             } catch {
                 completeLoading(.failure("Failed to connect to \(node.url), reason: \(error.localizedDescription)"))
             }
