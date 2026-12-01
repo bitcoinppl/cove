@@ -161,6 +161,13 @@ class TorSettingsFullLaunchTest {
 
         // Settings and the sidebar end with a line saying how Cove connects while Tor is on
         device.pressBack()
+        device.scrollTo(By.res(SETTINGS_TOR_ROW))
+
+        // a proxy's health shows only when a connection runs through it, so its row has no badge
+        assertTrue(
+            "Settings' Tor row shows a badge for a proxy\n${device.hierarchy()}",
+            !device.hasObject(By.res(SETTINGS_TOR_BADGE)),
+        )
         device.scrollTo(By.res(SETTINGS_TOR_LINE))
         waitForText(SETTINGS_TOR_LINE, "Using your Tor proxy")
 
@@ -268,6 +275,7 @@ class TorSettingsFullLaunchTest {
     private companion object {
         const val SETTINGS_TOR_ROW = "settings.tor"
         const val SETTINGS_TOR_LINE = "settings.torStatus"
+        const val SETTINGS_TOR_BADGE = "settings.tor.badge"
         const val SIDEBAR_TOR_LINE = "sidebar.torStatus"
         const val NODE_TOR_LINK = "node.tor.link"
         const val NODE_TOR_ROW = "node.tor"

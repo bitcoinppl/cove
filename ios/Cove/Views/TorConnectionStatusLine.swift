@@ -55,3 +55,20 @@ private struct TorConnectionLine {
         }
     }
 }
+
+extension TorStatus {
+    /// The badge on Settings' Tor row: nil while Tor is off, and while it uses a proxy, whose
+    /// health shows only when a connection runs through it
+    var settingsBadge: SettingsRowBadge? {
+        switch self {
+        case .off, .usingProxy:
+            nil
+        case let .starting(percent):
+            SettingsRowBadge(text: "Connecting \(percent)%", color: .statusWarning, identifier: "settings.tor.badge")
+        case .ready:
+            SettingsRowBadge(text: "Connected", color: .statusSuccess, identifier: "settings.tor.badge")
+        case .failed:
+            SettingsRowBadge(text: "Not connected", color: .statusError, identifier: "settings.tor.badge")
+        }
+    }
+}

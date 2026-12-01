@@ -80,6 +80,7 @@ import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.NumberPadPinView
 import org.bitcoinppl.cove.views.SectionHeader
 import org.bitcoinppl.cove.views.TorConnectionStatusLine
+import org.bitcoinppl.cove.views.TorStatusBadge
 import org.bitcoinppl.cove.views.WalletIcon
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.lockaware.Dialog
@@ -234,6 +235,7 @@ fun MainSettingsScreen(
                                 title = stringResource(R.string.title_settings_tor),
                                 subtitle = torModeRowValue(torManager.mode),
                                 icon = Icons.Default.VpnLock,
+                                titleBadge = { TorStatusBadge(torManager.status) },
                                 onClick = { app.pushRoute(Route.Settings(SettingsRoute.Tor)) },
                                 modifier = Modifier.testTag("settings.tor"),
                             )

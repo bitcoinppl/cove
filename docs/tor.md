@@ -17,7 +17,7 @@ Most users never need Tor, so Settings doesn't list it until it has been on. The
 
 From the first time Tor is on, in any mode, Settings lists Tor and keeps listing it after Tor is off again. `TorService` saves that as the `TorHasBeenOn` global flag and publishes it in `TorState::has_been_on`. `TorState::shows_in_settings` also lists Tor while it's on or while its saved setting can't be read, so the user can always reach the screen that fixes or turns it off. `RustTorManager` passes it to the apps as `TorManagerState::shows_in_settings`. A full wipe clears the flag.
 
-While Tor is on, the bottom of Settings and of the sidebar shows one line with its status: Connected via Tor, Connecting to Tor with the percentage, Using your Tor proxy, or Tor isn't connected. Tapping it opens the Tor screen, and it hides while Tor is off.
+While Tor is on, the bottom of Settings and of the sidebar shows one line with its status: Connected via Tor, Connecting to Tor with the percentage, Using your Tor proxy, or Tor isn't connected. Tapping it opens the Tor screen, and it hides while Tor is off. Settings' Tor row also carries a badge beside its title while built-in Tor runs: Connected, Connecting with the percentage, or Not connected. A proxy gets no badge, since its health shows only when a connection runs through it.
 
 - **Off**: connections go directly to their servers.
 - **Built-in**: Cove runs [Arti](https://gitlab.torproject.org/tpo/core/arti), the Rust Tor client, in process. Arti only starts in this mode, so Off and Proxy pay no startup or memory cost for it.

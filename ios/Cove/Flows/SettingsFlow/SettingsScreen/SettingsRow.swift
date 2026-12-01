@@ -13,6 +13,9 @@ struct SettingsRow: View {
     let title: String
     var subtitle: String? = nil
 
+    /// A short status beside the title, such as whether Tor is connected
+    var badge: SettingsRowBadge? = nil
+
     /// The setting's current value, shown at the trailing edge as iOS Settings does
     var value: String? = nil
     var valueIdentifier: String? = nil
@@ -34,7 +37,7 @@ struct SettingsRow: View {
                 icon ?? SettingsIcon(symbol: symbol ?? "")
             }
 
-            SettingsRowTitle(title: title, subtitle: subtitle)
+            SettingsRowTitle(title: title, subtitle: subtitle, badge: badge)
 
             Spacer()
 
@@ -72,15 +75,37 @@ private struct SettingsRowValue: View {
     }
 }
 
+/// A short status shown in a tinted capsule beside a row's title
+struct SettingsRowBadge: Equatable {
+    let text: String
+    let color: Color
+    var identifier: String? = nil
+}
+
 private struct SettingsRowTitle: View {
     let title: String
     let subtitle: String?
+    let badge: SettingsRowBadge?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.subheadline)
-                .uiTestTruncationProbe()
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.subheadline)
+                    .uiTestTruncationProbe()
+
+                if let badge {
+                    Text(badge.text)
+                        .font(.caption2)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(badge.color)
+                        .uiTestTruncationProbe()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(badge.color.opacity(0.16), in: Capsule())
+                        .accessibilityIdentifier(badge.identifier ?? "")
+                }
+            }
 
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)

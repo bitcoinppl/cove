@@ -23,6 +23,7 @@ struct MainSettingsGeneralSection: View {
             if tor.showsInSettings {
                 SettingsRow(
                     title: "Tor",
+                    badge: tor.status.settingsBadge,
                     value: tor.mode?.settingsSummary,
                     valueIdentifier: "settings.tor.value",
                     route: .tor,

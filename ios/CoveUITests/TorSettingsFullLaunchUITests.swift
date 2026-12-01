@@ -151,6 +151,9 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
     /// Checks the Tor line at the bottom of Settings, then the one in the sidebar, and taps the
     /// sidebar's to open the Tor screen; starts on Settings
     private func checkTorLines(reading expected: String) {
+        // a proxy's health shows only when a connection runs through it, so its row has no badge
+        XCTAssertFalse(app.staticTexts["settings.tor.badge"].exists, "Settings' Tor row shows a badge for a proxy")
+
         let settingsLine = app.buttons["settings.torStatus"]
         ScreenReachability(app: app).scrollDown(untilExists: app.buttons.matching(identifier: "settings.torStatus"))
         XCTAssertTrue(settingsLine.waitForExistence(timeout: 10), "Settings has no Tor line while Tor is on")
