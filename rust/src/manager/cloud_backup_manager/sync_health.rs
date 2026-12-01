@@ -140,8 +140,14 @@ impl RustCloudBackupManager {
         };
 
         let local_failure = Self::sync_health_from_local_failures(&sync_states);
-        let master_key_uploading = master_key_upload_grace_namespace == Some(namespace.as_str())
-            || Self::sync_health_has_pending_master_key_upload(&sync_states);
+
+        // the grace covers a wrapper upload the queue hasn't confirmed yet, so once the queue
+        // confirms it the provider answers, rather than Settings showing Syncing for the rest
+        // of the minute
+        let in_master_key_grace = master_key_upload_grace_namespace == Some(namespace.as_str())
+            && !Self::sync_health_has_confirmed_master_key(&sync_states);
+        let master_key_uploading =
+            in_master_key_grace || Self::sync_health_has_pending_master_key_upload(&sync_states);
         if master_key_uploading {
             return local_failure.unwrap_or(CloudSyncHealth::Uploading).into();
         }
@@ -316,6 +322,14 @@ impl RustCloudBackupManager {
                         | PersistedCloudBlobState::Uploading(_)
                         | PersistedCloudBlobState::UploadedPendingConfirmation(_)
                 )
+        })
+    }
+
+    fn sync_health_has_confirmed_master_key(sync_states: &[PersistedCloudBlobSyncState]) -> bool {
+        sync_states.iter().any(|sync_state| {
+            sync_state.is_master_key_wrapper()
+                && sync_state.record_id() == MASTER_KEY_RECORD_ID
+                && matches!(sync_state.state, PersistedCloudBlobState::Confirmed(_))
         })
     }
 

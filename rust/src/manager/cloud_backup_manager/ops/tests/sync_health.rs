@@ -1,5 +1,7 @@
 use cove_cspp::backup_data::MASTER_KEY_RECORD_ID;
 
+use crate::database::cloud_backup::CloudBlobConfirmedState;
+
 use super::*;
 
 #[tokio::test(flavor = "current_thread")]
@@ -330,6 +332,53 @@ async fn sync_health_respects_master_key_upload_confirmation_grace() {
     assert_eq!(
         manager.check_sync_health(Some(&namespace_id)).await.health().clone(),
         CloudSyncHealth::Uploading,
+    );
+
+    clear_wallet_upload_runtime_for_test_async(&manager).await;
+}
+
+// a restore uploads the wrapper and starts the grace, and the queue confirms it within a second,
+// so Settings must stop showing Syncing then rather than a minute later
+#[tokio::test(flavor = "current_thread")]
+async fn a_confirmed_master_key_ends_the_upload_confirmation_grace() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = global_manager();
+    clear_wallet_upload_runtime_for_test_async(&manager).await;
+    configure_enabled_cloud_backup(&manager, globals, 0);
+    upload_active_master_key_wrapper(globals);
+    let namespace_id = CloudBackupKeychain::global().namespace_id().unwrap().unwrap();
+
+    let wrapper =
+        |state| PersistedCloudBlobSyncState::master_key_wrapper(namespace_id.clone(), state);
+    Database::global()
+        .cloud_blob_sync_states
+        .set(&wrapper(PersistedCloudBlobState::UploadedPendingConfirmation(
+            CloudBlobUploadedPendingConfirmationState {
+                revision_hash: "wrapper".into(),
+                uploaded_at: 1,
+                attempt_count: 0,
+                last_checked_at: None,
+            },
+        )))
+        .unwrap();
+    assert_eq!(
+        manager.check_sync_health(Some(&namespace_id)).await.health().clone(),
+        CloudSyncHealth::Uploading,
+        "an unconfirmed wrapper in its grace is still uploading",
+    );
+
+    Database::global()
+        .cloud_blob_sync_states
+        .set(&wrapper(PersistedCloudBlobState::Confirmed(CloudBlobConfirmedState {
+            revision_hash: "wrapper".into(),
+            confirmed_at: 2,
+        })))
+        .unwrap();
+    assert_eq!(
+        manager.check_sync_health(Some(&namespace_id)).await.health().clone(),
+        CloudSyncHealth::AllUploaded,
+        "a confirmed wrapper should end the grace",
     );
 
     clear_wallet_upload_runtime_for_test_async(&manager).await;

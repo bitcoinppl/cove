@@ -7,12 +7,12 @@ import XCTest
 /// keeps it out of the app switcher. A cover presented as a `.fullScreenCover` waited behind a sheet
 /// a screen presented, such as Receive, and never showed. Pulling Notification Center down makes
 /// the app inactive, and hides the app from the screen while it is up, so the test checks the cover
-/// is in the tree and spans the app's window then. Once the app is back it also reads the screen,
-/// since a cover fading out stays on it after it leaves the tree, and taps Copy Address, since a
-/// button XCUITest calls hittable can still sit under a layer that takes the tap. The screen check
-/// needs Receive lighter than the cover's black, so the test switches the simulator to light mode,
-/// which other tests leave dark. Needs the fake node and the hardware signer host, which
-/// `xtask ios-ui` (`just ios-ui-background`) starts for every run
+/// is in the tree and spans the app's window then, at the scale iOS 26 shrinks the app to. Once
+/// the app is back it also reads the screen, since a cover fading out stays on it after it leaves
+/// the tree, and taps Copy Address, since a button XCUITest calls hittable can still sit under a
+/// layer that takes the tap. The screen check needs Receive lighter than the cover's black, so the
+/// test switches the simulator to light mode, which other tests leave dark. Needs the fake node and
+/// the hardware signer host, which `xtask ios-ui` (`just ios-ui-background`) starts for every run
 final class PrivacyCoverFullLaunchUITests: XCTestCase {
     private static let esploraUrl = UITestHostPorts.esploraUrl
 
@@ -60,7 +60,10 @@ final class PrivacyCoverFullLaunchUITests: XCTestCase {
 
         pullDownNotificationCenter()
         XCTAssertTrue(cover.waitForExistence(timeout: 5), "the privacy cover never covered Receive")
-        XCTAssertEqual(cover.frame, appFrame, "the privacy cover left part of the app uncovered")
+        XCTAssertTrue(
+            Self.spansWhole(appFrame, cover.frame),
+            "the privacy cover left part of the app uncovered: \(cover.frame) over \(appFrame)"
+        )
 
         closeNotificationCenter()
         XCTAssertTrue(cover.waitForNonExistence(timeout: 5), "the privacy cover stayed up after returning")
@@ -69,6 +72,30 @@ final class PrivacyCoverFullLaunchUITests: XCTestCase {
         // Copy Address closes Receive, so only a tap that lands closes it
         copy.tap()
         XCTAssertTrue(copy.waitForNonExistence(timeout: 10), "something stayed up over Receive and took the tap")
+    }
+
+    /// Whether `frame` is `window` itself, or on iOS 26 also `window` at one uniform scale about its
+    /// origin
+    ///
+    /// iOS 26 shrinks the app behind Notification Center and reports the cover's frame at that
+    /// scale, a third of the window on an iPhone 17, while iOS 27 reports the window's own frame, so
+    /// only iOS 26 may report a smaller cover; a cover inside a sheet or the safe area starts below
+    /// the window's origin or has another shape on either
+    private static func spansWhole(_ window: CGRect, _ frame: CGRect) -> Bool {
+        guard window.width > 0, window.height > 0, frame.width > 0, frame.height > 0 else { return false }
+
+        let atOrigin = abs(frame.minX - window.minX) < 1 && abs(frame.minY - window.minY) < 1
+        guard atOrigin else { return false }
+
+        let fullSize = abs(frame.width - window.width) < 1 && abs(frame.height - window.height) < 1
+        if fullSize { return true }
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 else { return false }
+
+        let tolerance = 0.01
+        let widthScale = frame.width / window.width
+        let heightScale = frame.height / window.height
+
+        return widthScale < 1 && abs(widthScale - heightScale) < tolerance
     }
 
     // MARK: - Steps
