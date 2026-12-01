@@ -26,6 +26,7 @@ disallowed-methods = [
     { path = "tokio::runtime::Builder::new_current_thread", reason = "the app has one runtime, which cove_tokio holds" },
     { path = "tokio::runtime::Builder::new_multi_thread", allow-invalid = true, reason = "the app has one runtime, which cove_tokio holds" },
     { path = "act_zero::runtimes::tokio::spawn_actor", reason = "start actors on the app runtime with cove_tokio::task::spawn_actor" },
+    { path = "cove_tokio::handle", reason = "spawn with cove_tokio::task; take the raw handle only to give it to a library that spawns on it" },
 
     # every outbound connection takes the Tor route while Tor is on, so clients are only built
     # from a `NetworkRoute`: reqwest in `cove_http`, Electrum and Esplora in `node::client`. A raw

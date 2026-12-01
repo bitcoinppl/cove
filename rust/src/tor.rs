@@ -436,6 +436,8 @@ fn read_has_been_on() -> bool {
     Database::global().global_flag.has_tor_been_on()
 }
 
+// Arti spawns its own background tasks, so it needs the app runtime itself rather than a task
+#[allow(clippy::disallowed_methods, reason = "hands the app runtime to cove-tor")]
 fn start_built_in() -> Result<BuiltInTor, String> {
     let runtime = cove_tokio::handle().ok_or("the app runtime isn't running yet")?;
 

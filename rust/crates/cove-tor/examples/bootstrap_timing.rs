@@ -3,6 +3,8 @@
 //! `cargo run -p cove-tor --release --example bootstrap_timing -- <dir>` starts cold when `<dir>`
 //! is empty and warm when an earlier run left its cache there
 
+#![allow(clippy::disallowed_methods, reason = "a standalone timing tool with its own runtime")]
+
 use std::{path::PathBuf, time::Instant};
 
 use cove_tor::{BootstrapState, BuiltInTor};

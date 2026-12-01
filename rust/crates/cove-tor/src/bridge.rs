@@ -93,6 +93,9 @@ impl BoundBridge {
     /// Serves streams until `cancel` fires, which also closes every open stream
     ///
     /// Must run inside a tokio runtime
+    // cove-tor has no app runtime of its own: `BuiltInTor::start` spawns this on the runtime Cove
+    // hands it, so each stream's task joins that same runtime
+    #[allow(clippy::disallowed_methods, reason = "runs on the runtime its caller spawned it on")]
     pub async fn serve<C: Connector>(self, connector: Arc<C>, cancel: CancellationToken) {
         let listener = match TcpListener::from_std(self.listener) {
             Ok(listener) => listener,

@@ -65,6 +65,9 @@ impl BuiltInTor {
     /// Tor keeps its state and its downloaded network directory under `data_dir`. The proxy is
     /// usable as soon as this returns: streams opened before the client is ready wait for it,
     /// and fail rather than leave Tor if it never gets there
+    // the caller passes its runtime in, so Tor's tasks run there rather than on a runtime this
+    // crate would have to own
+    #[allow(clippy::disallowed_methods, reason = "spawns on the runtime the caller passes in")]
     pub fn start(data_dir: &Path, runtime: &tokio::runtime::Handle) -> Result<Self, StartError> {
         let bridge = BoundBridge::bind(Some(random_credentials()))?;
         let proxy = bridge.proxy().clone();

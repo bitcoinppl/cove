@@ -194,7 +194,9 @@ fn apply_changes(
     }
 }
 
-#[uniffi::export]
+// tokio: the check's reqwest client needs a reactor, which the app's executor polling this
+// wouldn't have
+#[uniffi::export(async_runtime = "tokio")]
 impl RustTorManager {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
@@ -248,11 +250,8 @@ impl RustTorManager {
     /// Useful for a proxy, which Cove can't otherwise tell apart from a SOCKS proxy that isn't
     /// Tor. The request only ever goes over the Tor route
     pub async fn check_connection(&self) -> Result<TorConnectionCheck, TorManagerError> {
-        // the app's executor polls this future, so the request runs on the Tokio runtime that
-        // reqwest needs, and a caller that gives up, like a screen that closes, stops it
-        cove_tokio::AbortableTask::spawn(check_tor_connection())
-            .await
-            .map_err_prefix("the Tor check stopped", TorManagerError::CheckFailed)?
+        // a caller that gives up, like a screen that closes, drops this future and the request
+        check_tor_connection().await
     }
 }
 
@@ -368,14 +367,17 @@ mod tests {
     }
 
     // the apps poll exported futures on their own executors, outside Tokio, where reqwest panics
-    // unless the request runs on the app runtime; nothing listens on the proxy, so the check
-    // fails with the connection error
+    // without a reactor; `async_runtime = "tokio"` wraps the export in async-compat's `Compat`,
+    // so this polls it the same way. Nothing listens on the proxy, so the check fails with the
+    // connection error
     #[test]
     fn checking_the_connection_works_from_an_app_executor() {
         let tor = futures::executor::block_on(TorTest::start());
         tor.use_proxy(closed_proxy_address());
 
-        let result = futures::executor::block_on(RustTorManager::new().check_connection());
+        let manager = RustTorManager::new();
+        let check = uniffi::deps::async_compat::Compat::new(manager.check_connection());
+        let result = futures::executor::block_on(check);
         let Err(TorManagerError::CheckFailed(message)) = result else {
             panic!(
                 "a check through a closed proxy should fail to reach the service, got {result:?}"
