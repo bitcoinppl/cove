@@ -90,6 +90,7 @@ The `cove-tor` crate (`rust/crates/cove-tor`) wraps Arti. `BuiltInTor::start` cr
 
 - Each target host gets its own `IsolationToken`, so streams to different servers never share a circuit.
 - Node connection checks, in Settings and before a wallet scan, wait up to 60 seconds over Tor instead of the direct route's limit, since the first request can include joining the network.
+- Built-in Tor's proxy takes connections before Tor has joined the network, and node clients give up on them sooner. A wallet whose node fails while built-in Tor is connecting doesn't show Node Connection Failed then: `WalletActor::report_node_connection_failed` waits up to 2 minutes for Tor, scans again once it's up, and shows the failure only if that scan fails too, or if Tor fails or doesn't connect in time.
 - Bootstrap runs in the background and retries after 5, 15, 30, then 60 seconds. `TorStatus` reports `Starting { percent }`, `Ready`, or `Failed { message }`; connections made before bootstrap finishes wait for it.
 - Arti keeps its state and directory cache in `ROOT_DATA_DIR/tor/{state,cache}` (about 10 MB of cache), and a full wipe removes that directory.
 

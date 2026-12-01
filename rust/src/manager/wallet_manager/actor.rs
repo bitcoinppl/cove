@@ -88,6 +88,10 @@ pub(crate) struct WalletActor {
     last_scan_finished: Option<Duration>,
     last_height_fetched: Option<(Duration, usize)>,
     height_refreshes_in_flight: HashMap<node::NodeRefreshKey, node::HeightRefreshInFlight>,
+
+    /// A node failure came while built-in Tor was connecting, so the wallet waits for Tor and
+    /// tries again before telling the user
+    node_failure_awaits_tor: bool,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -139,7 +143,7 @@ impl Actor for WalletActor {
 
         match error {
             Error::NodeConnectionFailed(error_string) => {
-                self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error_string));
+                self.report_node_connection_failed(error_string);
             }
 
             Error::SigningError(_) | Error::BroadcastError(_) | Error::PayjoinSessionError(_) => {
@@ -415,6 +419,7 @@ impl WalletActor {
             last_scan_finished: None,
             last_height_fetched: None,
             height_refreshes_in_flight: HashMap::default(),
+            node_failure_awaits_tor: false,
             state: ActorState::Initial,
             metadata,
             receive_address: ReceiveAddressSession::default(),
@@ -1768,7 +1773,11 @@ mod tests {
 
     mod fake_node_scan;
 
-    use crate::{database::wallet::WalletMetadataPatch, wallet::metadata::WalletMetadata};
+    use crate::{
+        database::wallet::WalletMetadataPatch,
+        test_support::socks_proxy::{TorTest, closed_proxy_address},
+        wallet::metadata::WalletMetadata,
+    };
 
     use super::{
         ActorState, EMPTY_WALLET_SCAN_PROGRESS_DELAY, FullScanType, InitialScanRoute,
@@ -4048,6 +4057,95 @@ mod tests {
 
         assert!(error.to_string().contains("do not match published wallet metadata"));
         assert!(test_keychain().delete_public_descriptor(&metadata.id));
+    }
+
+    // built-in Tor's proxy takes connections before Tor has joined the network, and node clients
+    // give up on them sooner, so the wallet said the node failed while Tor was still connecting
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_node_failure_while_tor_connects_shows_only_if_it_fails_once_tor_is_up() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_bitcoin_esplora_node();
+
+        // nothing listens on the proxy, so every node connection fails at once
+        let proxy = closed_proxy_address();
+        tor.hold_built_in_starting(proxy.clone());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+
+        // the actor checks the node as it starts, which fails while Tor connects
+        let while_connecting = messages_within(&receiver, Duration::from_secs(2)).await;
+
+        // once Tor is up the wallet tries again, and that failure is real
+        tor.finish_built_in_start(proxy);
+        let after_connecting = wait_for_node_connection_failed(&receiver).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            !while_connecting.iter().any(contains_node_connection_failed),
+            "the node failure showed while Tor was still connecting"
+        );
+        assert!(after_connecting, "the node failure never showed once Tor was up");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_node_failure_while_tor_connects_shows_once_tor_fails() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_bitcoin_esplora_node();
+        tor.hold_built_in_starting(closed_proxy_address());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+        let while_connecting = messages_within(&receiver, Duration::from_secs(2)).await;
+
+        tor.fail_built_in_start();
+        let after_failing = wait_for_node_connection_failed(&receiver).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            !while_connecting.iter().any(contains_node_connection_failed),
+            "the node failure showed while Tor was still connecting"
+        );
+        assert!(after_failing, "the node failure never showed once Tor failed");
+    }
+
+    async fn messages_within(
+        receiver: &flume::Receiver<SingleOrMany>,
+        duration: Duration,
+    ) -> Vec<SingleOrMany> {
+        let mut messages = Vec::new();
+        let _ = async {
+            while let Ok(batch) = receiver.recv_async().await {
+                messages.push(batch);
+            }
+        }
+        .with_timeout(duration)
+        .await;
+
+        messages
+    }
+
+    async fn wait_for_node_connection_failed(receiver: &flume::Receiver<SingleOrMany>) -> bool {
+        async {
+            while let Ok(batch) = receiver.recv_async().await {
+                if contains_node_connection_failed(&batch) {
+                    return true;
+                }
+            }
+
+            false
+        }
+        .with_timeout(Duration::from_secs(20))
+        .await
+        .unwrap_or(false)
     }
 
     #[tokio::test(flavor = "current_thread")]

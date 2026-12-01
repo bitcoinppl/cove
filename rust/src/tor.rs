@@ -203,6 +203,12 @@ impl TorService {
         self.state.borrow().settings == Some(TorSettings::Off)
     }
 
+    /// Whether built-in Tor is still joining the network, when a connection through it can fail
+    /// only because Tor isn't up yet
+    pub fn is_connecting(&self) -> bool {
+        matches!(self.state.borrow().status, TorStatus::Starting { .. })
+    }
+
     /// Waits until Tor carries traffic, failing with the reason when it fails or turns off
     pub async fn wait_until_connected(&self) -> Result<(), String> {
         let mut state = self.subscribe();
@@ -375,7 +381,9 @@ impl TorService {
         }
     }
 
-    fn publish(
+    /// Sends a new state to every subscriber; tests also use it to hold a state, such as a start
+    /// that hasn't finished
+    pub(crate) fn publish(
         &self,
         settings: Option<TorSettings>,
         route: Result<NetworkRoute, RouteError>,

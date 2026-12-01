@@ -44,7 +44,7 @@ pub const TESTNET4_ELECTRUM: [(&str, &str); 1] =
 pub const SIGNET_ESPLORA: [(&str, &str); 1] = [("mutinynet", "https://mutinynet.com/api")];
 
 /// How long saving an onion node waits for Tor it turned on to join the network
-const TOR_START_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const TOR_START_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, uniffi::Object)]
 pub struct NodeSelector {

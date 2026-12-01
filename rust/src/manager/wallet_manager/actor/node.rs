@@ -18,7 +18,8 @@ use crate::{
         actor::{WalletActor, WalletScanGeneration},
     },
     node::{Node, NodeConnectionIdentity, client::NodeClient},
-    tor::RouteError,
+    node_connect::TOR_START_TIMEOUT,
+    tor::{RouteError, TorService},
     wallet::metadata::BlockSizeLast,
 };
 
@@ -289,10 +290,10 @@ impl WalletActor {
         }
     }
 
-    fn report_node_refresh_error(&self, error: &Error) {
+    fn report_node_refresh_error(&mut self, error: &Error) {
         match error {
             Error::NodeConnectionFailed(error) => {
-                self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error.clone()));
+                self.report_node_connection_failed(error.clone());
             }
 
             error => {
@@ -309,10 +310,50 @@ impl WalletActor {
         if self.is_selected_node(&node)
             && let Err(error) = result
         {
-            self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
+            self.report_node_connection_failed(error);
         }
 
         Produces::ok(())
+    }
+
+    /// Tells the user the node couldn't be reached, unless built-in Tor is still joining the
+    /// network, when the failure only means Tor isn't up yet
+    ///
+    /// Tor's proxy takes connections before Tor is up, and node clients give up on them sooner.
+    /// The wallet then waits for Tor and scans again, so only a failure once Tor is up shows,
+    /// or this one if Tor fails or doesn't connect in time
+    pub(crate) fn report_node_connection_failed(&mut self, error: String) {
+        if !TorService::global().is_connecting() {
+            self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
+            return;
+        }
+
+        // the scan, height and connection checks can all fail while Tor connects, and one wait
+        // covers them, so the wallet tries again once
+        if self.node_failure_awaits_tor {
+            return;
+        }
+
+        self.node_failure_awaits_tor = true;
+        self.addr.send_fut_with(|addr| async move {
+            let connected =
+                TorService::global().wait_until_connected().with_timeout(TOR_START_TIMEOUT).await;
+
+            match connected {
+                Ok(Ok(())) => send!(addr.retry_once_tor_connected()),
+                Ok(Err(_)) | Err(_) => send!(addr.report_node_failure_after_tor(error)),
+            }
+        });
+    }
+
+    pub async fn retry_once_tor_connected(&mut self) -> ActorResult<()> {
+        self.node_failure_awaits_tor = false;
+        self.wallet_scan_and_notify(false).await
+    }
+
+    pub async fn report_node_failure_after_tor(&mut self, error: String) {
+        self.node_failure_awaits_tor = false;
+        self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
     }
 
     fn is_selected_node(&self, node: &Node) -> bool {

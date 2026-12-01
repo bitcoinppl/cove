@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use cove_http::{ProxyAddress, SocksCredentials, SocksProxy};
+use cove_http::{NetworkRoute, ProxyAddress, SocksCredentials, SocksProxy};
 use cove_tor::{
     SocksAddr, SocksStatus,
     bridge::{BoundBridge, Connector},
@@ -29,7 +29,7 @@ use crate::{
     network::Network,
     node::Node,
     test_support::{ensure_tokio_runtime, global_state_test_lock},
-    tor::{TorService, TorSettings},
+    tor::{TorService, TorSettings, TorStatus},
 };
 
 /// A name only the test proxy resolves; a system lookup of it fails
@@ -188,12 +188,36 @@ impl TorTest {
     pub(crate) fn use_proxy(&self, proxy: ProxyAddress) {
         TorService::global().set_settings(TorSettings::Proxy(proxy)).expect("Tor proxy is saved");
     }
+
+    /// Holds built-in Tor as still joining the network, with its proxy at `proxy`
+    pub(crate) fn hold_built_in_starting(&self, proxy: ProxyAddress) {
+        let status = TorStatus::Starting { percent: 10 };
+        TorService::global().publish(Some(TorSettings::BuiltIn), Ok(built_in_route(proxy)), status);
+    }
+
+    /// Fails the start [`Self::hold_built_in_starting`] holds
+    pub(crate) fn fail_built_in_start(&self) {
+        let message = "Tor couldn't join the network".to_string();
+        let route = Err(crate::tor::RouteError::TorUnavailable(message.clone()));
+        let status = TorStatus::Failed { message };
+        TorService::global().publish(Some(TorSettings::BuiltIn), route, status);
+    }
+
+    /// Finishes the start [`Self::hold_built_in_starting`] holds
+    pub(crate) fn finish_built_in_start(&self, proxy: ProxyAddress) {
+        let status = TorStatus::Ready;
+        TorService::global().publish(Some(TorSettings::BuiltIn), Ok(built_in_route(proxy)), status);
+    }
 }
 
 impl Drop for TorTest {
     fn drop(&mut self) {
         reset_tor();
     }
+}
+
+fn built_in_route(proxy: ProxyAddress) -> NetworkRoute {
+    NetworkRoute::Tor(SocksProxy { address: proxy, credentials: None })
 }
 
 fn reset_tor() {
