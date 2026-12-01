@@ -1,3 +1,6 @@
+// integration tests run on their own runtimes, which `#[tokio::test]` builds
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::BTreeMap;
 use std::str::FromStr as _;
 

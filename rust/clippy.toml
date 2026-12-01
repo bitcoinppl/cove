@@ -4,4 +4,25 @@ disallowed-methods = [
     { path = "cove_device::passkey::PasskeyAccess::create_passkey", reason = "present passkey requests through PlatformAuthorizationRetrier, which checks the user permit" },
     { path = "cove_device::passkey::PasskeyAccess::authenticate_with_prf", reason = "present passkey requests through PlatformAuthorizationRetrier, which checks the user permit" },
     { path = "cove_device::passkey::PasskeyAccess::discover_and_authenticate_with_prf", reason = "present passkey requests through PlatformAuthorizationRetrier, which checks the user permit" },
+
+    # every task runs on the app runtime that `cove_tokio` holds, so spawning and blocking go
+    # through `cove_tokio::task`. Tokio's free functions and `Handle::current` use whichever runtime
+    # the calling thread happens to be in, and panic when Swift or Kotlin polls the caller on a
+    # thread with none. `cove-tokio` owns the runtime and allows these itself. `allow-invalid`
+    # marks the ones Tokio only has with `rt-multi-thread`, which most crates leave off
+    { path = "tokio::task::spawn", reason = "spawn on the app runtime with cove_tokio::task::spawn" },
+    { path = "tokio::task::spawn_blocking", reason = "run blocking work with cove_tokio::task::spawn_blocking or cove_tokio::unblock::run_blocking" },
+    { path = "tokio::task::spawn_local", reason = "spawn on the app runtime with cove_tokio::task::spawn" },
+    { path = "tokio::task::block_in_place", allow-invalid = true, reason = "run blocking work with cove_tokio::task::spawn_blocking or cove_tokio::unblock::run_blocking" },
+    { path = "tokio::task::JoinSet::spawn", reason = "JoinSet spawns on the caller's runtime; spawn on the app runtime with cove_tokio::task::spawn" },
+    { path = "tokio::task::JoinSet::spawn_blocking", reason = "JoinSet spawns on the caller's runtime; use cove_tokio::task::spawn_blocking" },
+    { path = "tokio::runtime::Handle::current", reason = "the caller may be on a foreign thread with no runtime; use cove_tokio::task" },
+    { path = "tokio::runtime::Handle::try_current", reason = "the caller may be on a foreign thread with no runtime; use cove_tokio::task" },
+    { path = "tokio::runtime::Handle::spawn", reason = "spawn on the app runtime with cove_tokio::task::spawn" },
+    { path = "tokio::runtime::Handle::spawn_blocking", reason = "run blocking work with cove_tokio::task::spawn_blocking" },
+    { path = "tokio::runtime::Handle::block_on", reason = "block on the app runtime with cove_tokio::task::block_on or cove_tokio::try_block_on" },
+    { path = "tokio::runtime::Runtime::new", allow-invalid = true, reason = "the app has one runtime, which cove_tokio holds" },
+    { path = "tokio::runtime::Builder::new_current_thread", reason = "the app has one runtime, which cove_tokio holds" },
+    { path = "tokio::runtime::Builder::new_multi_thread", allow-invalid = true, reason = "the app has one runtime, which cove_tokio holds" },
+    { path = "act_zero::runtimes::tokio::spawn_actor", reason = "start actors on the app runtime with cove_tokio::task::spawn_actor" },
 ]

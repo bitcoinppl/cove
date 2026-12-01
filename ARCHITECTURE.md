@@ -43,6 +43,8 @@
 
 **Async runtime.** The core is async-first: a Tokio runtime is initialised from the host app (`task::init_tokio`) and reused via a global `OnceLock`. Host apps must invoke `FfiApp::init_on_start` once after creating the app object (see the `.task { await app.rust.initOnStart() }` block in `ios/Cove/CoveApp.swift`) before dispatching actions so background tasks and caches spin up correctly.
 
+Spawn, block and start actors only through `cove_tokio::task` (`spawn`, `spawn_blocking`, `block_on`, `spawn_actor`) or `cove_tokio::unblock::run_blocking`. Tokio's own `spawn`, `spawn_blocking`, `block_in_place` and `Handle::current`, and act-zero's `runtimes::tokio::spawn_actor`, use whatever runtime the calling thread is in, and panic with "there is no reactor running" when Swift or Kotlin polls the caller. `rust/clippy.toml` rejects them through `disallowed-methods`, along with the runtime builders. The exemptions are `cove-tokio` itself, `cfg(test)` builds (tests run on their own runtimes), and the `cove-fake-node` fixture.
+
 **Actor system.** Long-lived concurrent components use `act-zero` actors spawned onto the shared Tokio runtime. Use `task::spawn_actor()` to create actors.
 
 Key actors include:
@@ -203,7 +205,7 @@ This pattern keeps business logic and validation centralized in Rust while givin
 - **New manager / feature flow:** Create a Rust manager module under `rust/src/manager/`, define its state, actions, and reconcile messages, and export it with `#[uniffi::export]`. Implement the matching Swift/Kotlin manager classes that conform to the generated `…Reconciler` protocol/interface.
 - **Routing additions:** Extend `rust/src/router.rs` enums, expose necessary helpers on `FfiApp`, and update the `RouterManager` on both platforms to handle the new routes.
 - **Database schema changes:** Update the relevant table builders under `rust/src/database/`. Because redb uses typed tables, add migration logic or regenerate tables as needed, and expose read/write helpers through UniFFI.
-- **Async work:** Prefer spawning onto the shared Tokio runtime via `task::spawn`. If the work belongs to a long-lived component, consider using an `act-zero` actor so you can push reconciliation messages back to the UI on completion.
+- **Async work:** Spawn onto the shared Tokio runtime via `cove_tokio::task::spawn`; clippy rejects Tokio's own spawn and runtime APIs (see **Async runtime**). If the work belongs to a long-lived component, consider using an `act-zero` actor so you can push reconciliation messages back to the UI on completion.
 
 ---
 

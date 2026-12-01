@@ -1,3 +1,6 @@
+// this crate owns the app runtime, so it is the one place that calls Tokio's runtime APIs
+#![allow(clippy::disallowed_methods, reason = "cove-tokio wraps the Tokio runtime APIs")]
+
 mod abortable_task;
 mod debounced_task;
 pub mod task;

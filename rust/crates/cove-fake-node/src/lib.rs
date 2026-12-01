@@ -14,6 +14,10 @@
 //! node through the JSON API that [`FakeNode::serve_control`] serves; the
 //! `cove-fake-node` binary runs a node with that API on fixed ports
 
+// a test fixture outside the app: each server owns a runtime on its own thread so it keeps
+// answering while the test blocks, and nothing here runs on the app runtime
+#![allow(clippy::disallowed_methods, reason = "the fake node runs its own runtimes")]
+
 mod chain;
 mod control;
 mod control_api;
