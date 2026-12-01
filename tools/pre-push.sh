@@ -7,7 +7,7 @@
 # Usage: just pre-push [<revision>...]
 # The revisions select the commits to check, as `git log` takes them; with none it checks the
 # commits on HEAD that origin/master doesn't have. Skip some checks with
-# COVE_PRE_PUSH_SKIP=rustfmt,error-text,qa,bindings,swiftformat,ktlint,compose-rules,detekt (any of
+# COVE_PRE_PUSH_SKIP=rustfmt,error-text,async-exports,qa,bindings,swiftformat,ktlint,compose-rules,detekt (any of
 # them, or `all`)
 #
 # Exit codes, which the git hook and other callers rely on:
@@ -256,6 +256,13 @@ if [ "$run_rustfmt" = true ]; then
     run_check error-text needs_cargo_and_just \
         "format the values it lists with Display, not Debug ({:?}), see docs/testing.md#pre-push-checks" \
         just error-text-check
+fi
+
+# clippy job, its async exports step
+if [ "$run_rustfmt" = true ]; then
+    run_check async-exports needs_cargo_and_just \
+        "run the exports it lists through cove_tokio::task::run, see ARCHITECTURE.md (Async runtime)" \
+        just async-exports-check
 fi
 
 # qa-manifest job, its manifest check

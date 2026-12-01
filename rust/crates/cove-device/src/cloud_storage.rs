@@ -227,6 +227,7 @@ impl CloudStorage {
     }
 
     /// Check if any cloud backup namespaces exist
+    // runtime-free: awaits only the platform's CloudStorageAccess callbacks
     pub async fn has_any_cloud_backup(
         &self,
         policy: CloudAccessPolicy,
@@ -235,6 +236,7 @@ impl CloudStorage {
     }
 
     /// Check if any namespace has a structurally valid master key backup
+    // runtime-free: awaits only the platform's CloudStorageAccess callbacks
     pub async fn has_restorable_cloud_backup(
         &self,
         policy: CloudAccessPolicy,

@@ -10,5 +10,9 @@ futures = "0.3.30"
 tokio = { workspace = true, features = ["time", "rt"] }
 tracing = { workspace = true }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+tracing-subscriber = { workspace = true }
+
 [lints]
 workspace = true

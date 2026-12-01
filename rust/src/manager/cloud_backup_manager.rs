@@ -1356,8 +1356,8 @@ impl RustCloudBackupManager {
     }
 
     /// Background startup health check for cloud backup integrity
-    pub async fn verify_backup_integrity(&self) -> Option<String> {
-        self.verify_backup_integrity_impl().await
+    pub async fn verify_backup_integrity(self: Arc<Self>) -> Option<String> {
+        cove_tokio::task::run(async move { self.verify_backup_integrity_impl().await }).await
     }
 
     /// Back up a newly created wallet, fire-and-forget

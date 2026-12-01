@@ -6,6 +6,7 @@ mod android_ci_emulator;
 mod android_cloud_backup_e2e;
 mod android_device;
 mod android_ui_shard;
+mod async_exports;
 mod common;
 mod error_text;
 mod fake_node;
@@ -438,6 +439,10 @@ enum Commands {
     #[command(name = "check-error-text")]
     CheckErrorText(error_text::CheckErrorText),
 
+    /// Fail when an async UniFFI export can poll Tokio-dependent work on the foreign executor
+    #[command(name = "check-async-exports")]
+    CheckAsyncExports(async_exports::CheckAsyncExports),
+
     /// Release checklist manifest: per-change plan, coverage, and consistency check
     #[command(subcommand)]
     Qa(qa::QaCommand),
@@ -657,6 +662,8 @@ fn run(cli: Cli) -> Result<()> {
         Commands::CheckReleaseSeams(args) => release_seams::run(args),
 
         Commands::CheckErrorText(args) => error_text::run(args),
+
+        Commands::CheckAsyncExports(args) => async_exports::run(args),
 
         Commands::Qa(command) => qa::run(command),
 

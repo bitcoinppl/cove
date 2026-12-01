@@ -1000,6 +1000,7 @@ impl TapSignerReader {
 #[uniffi::export]
 impl TapSignerReader {
     /// Execute the command supplied when this reader was created
+    // runtime-free: awaits only the platform's NFC transport and tokio::sync locks
     #[uniffi::method]
     pub async fn run(&self) -> Result<TapSignerResponse> {
         // the reader is single use: taking the command makes a second run() a NoCommand error
@@ -1757,6 +1758,7 @@ impl TapSignerReader {
 
 /// Create a TapSignerReader instance for FFI callers
 /// UniFFI's Kotlin bindings do not support async primary constructors
+// runtime-free: awaits only the platform's NFC transport and tokio::sync locks
 #[uniffi::export]
 pub async fn create_tap_signer_reader(
     transport: Box<dyn TapcardTransportProtocol>,

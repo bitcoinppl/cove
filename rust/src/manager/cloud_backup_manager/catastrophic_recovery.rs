@@ -60,6 +60,7 @@ pub fn reset_local_data_for_catastrophic_recovery() -> Result<(), CatastrophicRe
     reinit
 }
 
+// runtime-free: awaits only the platform's CloudStorageAccess callbacks
 #[uniffi::export]
 pub async fn check_catastrophic_cloud_restore_backup(
     provider: CatastrophicCloudRestoreProvider,
