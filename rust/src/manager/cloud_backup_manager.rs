@@ -1216,7 +1216,8 @@ mod manager_test_support {
     }
 }
 
-#[uniffi::export]
+// the integrity check's passkey retries need the app runtime's timers
+#[uniffi::export(async_runtime = "tokio")]
 impl RustCloudBackupManager {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {

@@ -25,6 +25,9 @@
 #![allow(clippy::map_unwrap_or)]
 #![allow(clippy::or_fun_call)]
 #![allow(clippy::needless_collect)]
+// tests own their runtimes (`#[tokio::test]` builds one) and spawn on them; the lib build without
+// `cfg(test)` still lints every production path
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests run on their own runtimes"))]
 
 mod database;
 

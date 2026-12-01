@@ -73,7 +73,9 @@ pub struct BackupImportApproval {
 #[derive(Debug, Clone, uniffi::Object)]
 pub struct BackupManager;
 
-#[uniffi::export]
+// keeps the backup crypto on the caller's thread, off the single app runtime thread, while
+// the work still has the app runtime's reactor and timers
+#[uniffi::export(async_runtime = "tokio")]
 impl BackupManager {
     #[uniffi::constructor]
     pub fn new() -> Self {

@@ -533,6 +533,7 @@ Both set `core.hooksPath` to `tools/git-hooks`, for one worktree through `git co
 | --- | --- | --- | --- |
 | `rustfmt` | `rust/` | `cargo fmt --all -- --check` in `rust/` | `rustfmt` |
 | `error-text` | `rust/` | `just error-text-check` | `clippy`, its error text step |
+| `async-exports` | `rust/` | `just async-exports-check` | `clippy`, its async exports step |
 | `qa` | `rust/`, `ios/`, `android/` or `qa/` | `just qa-check` | `qa-manifest` |
 | `swiftformat` | `*.swift`, `.swiftformat` or `tools/swift-tools.json` | `just lint-swift-format` | `swift-lint`, its SwiftFormat step |
 | `ktlint` | `*.kt`, `*.kts` or `android/.editorconfig` | `just ktlint --offline` | `ktlint`, its ktlint step |
@@ -549,6 +550,8 @@ A check whose tool is missing is skipped with a one-line warning rather than fai
 `just pre-push` should finish in under a minute. With warm caches, a Rust push took about 12 seconds and a Kotlin push about 2. The first run in a fresh checkout also builds xtask for the manifest check, which took up to a minute. CI's `./gradlew detekt` runs two tasks: `detekt`, which needs only the sources, and `detektDevDebug`, which compiles the app first, for the rules that need type resolution, such as LongParameterList and UnusedImport. `just pre-push` runs the first, through `just detekt-source`, and only over the Kotlin files the commits change and still have, which it passes in `-Pcove.detektOnly`, so it catches rules such as TooManyFunctions and LongMethod. Of those it lints only the ones the plain `detekt` task covers, so a file only `detektDevDebug` sees, such as one under `app/src/debug`, is left to CI. Neither task lints `settings.gradle.kts`. With Gradle warm, on a push of six Kotlin files, that took 0.5 to 0.9 seconds, as long as ktlint or less, where the whole source set took about 3; a change to `detekt.yml`, the baseline or `android/build.gradle.kts` or `android/app/build.gradle.kts`, which set detekt up, lints every file, and so does a push of so many Kotlin files that their list wouldn't fit one argument. These stay in CI because they can't finish in a minute: detekt's type resolution rules, swiftlint and the Cove Swift lint rules, clippy, and the tests.
 
 `just error-text-check` runs `cargo xtask check-error-text`, which fails on Rust Debug formatting (`{:?}`) in a `#[error("...")]` message. The apps show an error's Display text in alerts, so Debug output there reaches the user as a dump like `NodeConnectionFailed("...")`. Format such values with Display, adding a `Display` impl or a name function when the type has none. The check reads only `#[error]` attributes, so it doesn't catch Debug text built elsewhere, such as a `format!("{e:?}")` passed to an error constructor; review those by hand.
+
+`just async-exports-check` runs `cargo xtask check-async-exports`, which fails on an async `#[uniffi::export]` fn without `async_runtime` that can poll Tokio-dependent work on a Swift or Kotlin thread with no Tokio runtime; ARCHITECTURE.md (Async runtime) says how to fix one.
 
 To push without the hook's checks once, use `git push --no-verify`. To skip some of them, list them in `COVE_PRE_PUSH_SKIP`, as in `COVE_PRE_PUSH_SKIP=bindings git push` or `COVE_PRE_PUSH_SKIP=bindings just pre-push`, or use `COVE_PRE_PUSH_SKIP=all`.
 

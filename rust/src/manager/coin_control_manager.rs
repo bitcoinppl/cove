@@ -95,6 +95,7 @@ impl RustCoinControlManager {
         self.state.lock().lock_state_load_failed
     }
 
+    // runtime-free: awaits only sends on the flume reconcile channel
     #[uniffi::method]
     pub async fn reload_labels(&self) -> Result<(), LabelManagerError> {
         self.ensure_active()?;

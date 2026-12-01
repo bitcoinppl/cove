@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use act_zero::{runtimes::tokio::spawn_actor, *};
+use act_zero::*;
 use bdk_wallet::{
     KeychainKind,
     chain::{
@@ -8,6 +8,7 @@ use bdk_wallet::{
         spk_client::{SyncRequest, SyncResponse},
     },
 };
+use cove_tokio::task::spawn_actor;
 use cove_tokio::{AbortableTask, FutureTimeoutExt as _};
 use cove_types::address::AddressInfoWithDerivation;
 use cove_util::result_ext::ResultExt as _;

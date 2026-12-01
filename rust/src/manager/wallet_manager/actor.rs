@@ -30,7 +30,7 @@ mod transactions;
 
 use super::payjoin::{PayjoinActor, PayjoinSessionPersister, SessionResumption, resume_session};
 use crate::manager::deferred_sender::MessageSender;
-use act_zero::{runtimes::tokio::spawn_actor, *};
+use act_zero::*;
 use act_zero_ext::into_actor_result;
 use ahash::HashMap;
 use bdk_wallet::{
@@ -41,6 +41,7 @@ use bdk_wallet::{
 use bitcoin::{Amount, OutPoint, Txid, constants::COINBASE_MATURITY};
 use cove_bdk_progressive_scan::ScanUpdate;
 use cove_tokio::AbortableTask;
+use cove_tokio::task::spawn_actor;
 use cove_util::result_ext::ResultExt as _;
 use eyre::Result;
 use parking_lot::RwLock;

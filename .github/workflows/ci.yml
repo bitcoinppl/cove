@@ -567,8 +567,12 @@ jobs:
           prefix-key: v1-rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - run: cd rust && cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cd rust && cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       # the apps show error text in alerts, so it must not carry Rust Debug dumps
       - name: Check error text for Debug formatting
         run: cd rust && cargo run --locked -q -p xtask -- check-error-text
+
+      # Swift and Kotlin poll async exports off the Tokio runtime, so Tokio work must hop onto it
+      - name: Check async exports run on the app runtime
+        run: cd rust && cargo run --locked -q -p xtask -- check-async-exports

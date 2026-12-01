@@ -4,6 +4,8 @@
 //! Prints one JSON line with the three URLs once every port listens, then
 //! serves until SIGINT or SIGTERM
 
+#![allow(clippy::disallowed_methods, reason = "the fake node binary runs its own runtime")]
+
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use bitcoin::Network;
