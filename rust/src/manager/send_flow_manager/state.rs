@@ -4,6 +4,7 @@ use parking_lot::Mutex;
 
 use cove_types::{
     Network, WalletId,
+    address::PayJoinParams,
     amount::Amount,
     fees::{FeeRate, FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee},
     unit::BitcoinUnit,
@@ -69,7 +70,8 @@ pub struct SendFlowManagerState {
 
     pub fee_selection: Option<FeeSelection>,
 
-    pub payjoin_endpoint: Option<String>,
+    /// The Payjoin endpoint of the payment request the address came from, if it had one
+    pub payjoin: Option<PayJoinParams>,
 }
 
 /// The wallet a send flow spends from, fixed for the flow's lifetime
@@ -236,7 +238,7 @@ impl SendFlowManagerState {
             amount_check_awaiting_fee: None,
             transfer_recipient: None,
             address_generation: 0,
-            payjoin_endpoint: None,
+            payjoin: None,
         }
     }
 
@@ -329,14 +331,14 @@ impl SendFlowManagerState {
     pub(crate) fn set_address(
         &mut self,
         address: Option<Arc<Address>>,
-        payjoin_endpoint: Option<String>,
+        payjoin: Option<PayJoinParams>,
     ) -> RecipientDropped {
         if self.address != address {
             self.clear_warning_acknowledgements();
         }
 
         self.address = address;
-        self.payjoin_endpoint = payjoin_endpoint;
+        self.payjoin = payjoin;
 
         let still_paid = self
             .transfer_recipient

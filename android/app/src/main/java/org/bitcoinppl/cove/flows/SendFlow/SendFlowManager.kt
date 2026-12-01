@@ -276,11 +276,16 @@ class SendFlowManager internal constructor(
             validateAmount(displayAlert)
         }
 
-    fun updateAddress(address: Address) {
+    /** Pay the address or BIP 21 payment request Send opened with, with its amount and Payjoin endpoint */
+    fun setPaymentRequest(request: AddressWithNetwork) {
         if (isClosed.get()) return
-        _enteringAddress = address.unformatted()
-        this.address = address
-        dispatch(SendFlowManagerAction.NotifyAddressChanged(address))
+        dispatch(SendFlowManagerAction.SetPaymentRequest(request))
+    }
+
+    /** Pay an address or BIP 21 payment request scanned in the send screen, with its amount and Payjoin endpoint */
+    fun setScannedPaymentRequest(request: AddressWithNetwork) {
+        if (isClosed.get()) return
+        dispatch(SendFlowManagerAction.SetScannedPaymentRequest(request))
     }
 
     /**
@@ -305,12 +310,6 @@ class SendFlowManager internal constructor(
         withRustOr(null) {
             transferRecipientPaying(address)
         }
-
-    fun updateAmount(amount: Amount) {
-        if (isClosed.get()) return
-        this.amount = amount
-        dispatch(SendFlowManagerAction.NotifyAmountChanged(amount))
-    }
 
     /** Commits the released slider amount and returns the authoritative Rust amount */
     fun commitCoinControlAmount(amount: Amount): Amount {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use cove_types::address::{Address, AddressWithNetwork};
+use cove_types::address::{Address, AddressWithNetwork, PayJoinParams};
 use tracing::{debug, warn};
 
 use super::{
@@ -8,11 +8,33 @@ use super::{
     validation::AmountAlert,
 };
 use crate::{
+    manager::deferred_sender::DeferredSender,
     transfer_destination::{
         ReservedTransferAddress, TransferAddressError, TransferRecipient, reserve_transfer_address,
     },
     wallet::metadata::WalletId,
 };
+
+/// Where a payment request reached the send screen from, which decides how its amount is checked
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaymentRequestOrigin {
+    /// The request Send opened with: the balance may still be loading, so its amount is checked
+    /// quietly here and the screen checks it once it shows
+    Opened,
+
+    /// Scanned in the send screen: an amount it carries alerts once the fee total lands, so an
+    /// amount that fits the balance alone but not with the fee still alerts
+    Scanned,
+}
+
+impl PaymentRequestOrigin {
+    const fn amount_alert(self, took_amount: bool) -> AmountAlert {
+        match self {
+            Self::Opened => AmountAlert::Silent,
+            Self::Scanned => AmountAlert::shown_once_fee_loads_if(took_amount),
+        }
+    }
+}
 
 impl RustSendFlowManager {
     /// Point the send at `address`; every change to the send's address goes through here
@@ -23,12 +45,12 @@ impl RustSendFlowManager {
     pub(crate) fn replace_address(
         self: &Arc<Self>,
         address: Option<Arc<Address>>,
-        payjoin_endpoint: Option<String>,
+        payjoin: Option<PayJoinParams>,
     ) -> RecipientDropped {
         let (needs_check, dropped) = {
             let mut state = self.state.lock();
             let changed = state.address != address;
-            let dropped = state.set_address(address.clone(), payjoin_endpoint);
+            let dropped = state.set_address(address.clone(), payjoin);
 
             // a wallet picked from Send between wallets shows on its own card, which already names
             // it, so the apps hide its note and there is nothing to look up
@@ -78,12 +100,10 @@ impl RustSendFlowManager {
             self.handle_amount_changed(amount);
         }
 
-        let payjoin_endpoint = parsed
-            .as_ref()
-            .and_then(|address_with_network| address_with_network.payjoin.as_ref())
-            .map(|payjoin| payjoin.endpoint.clone());
+        let payjoin =
+            parsed.as_ref().and_then(|address_with_network| address_with_network.payjoin.clone());
         let address = parsed.map(|address_with_network| Arc::new(address_with_network.address));
-        let dropped = self.replace_address(address.clone(), payjoin_endpoint);
+        let dropped = self.replace_address(address.clone(), payjoin);
         sender.queue(Message::UpdateAddress(address));
         if dropped == RecipientDropped::Yes {
             sender.queue(Message::UpdateTransferRecipient(None));
@@ -125,85 +145,33 @@ impl RustSendFlowManager {
         sender.queue(Message::UpdateEnteringAddress(String::new()));
     }
 
-    pub(crate) fn handle_scan_code_changed(
+    /// Pay a payment request scanned in the send screen or passed in when it opened
+    pub(crate) fn handle_payment_request(
         self: &Arc<Self>,
-        _old_value: String,
-        new_value: String,
+        request: &AddressWithNetwork,
+        origin: PaymentRequestOrigin,
     ) {
-        debug!("handle_scan_code_changed: {} chars", new_value.len());
-        let mut sender = self.reconciler.deferred_sender();
-
-        let network = self.state.lock().wallet.network;
-        let address_with_network = {
-            let new_value_moved = new_value;
-            match AddressWithNetwork::try_new(&new_value_moved) {
-                Ok(address_with_network) => address_with_network,
-                Err(err) => {
-                    let error = SendFlowError::from_address_error(err, new_value_moved);
-                    return self.send_alert(error);
-                }
-            }
-        };
-
-        if !address_with_network.is_valid_for_network(network) {
-            let error = SendFlowError::WrongNetwork {
-                address: address_with_network.address.to_string(),
-                valid_for: address_with_network.network,
-                current: network,
-            };
+        if let Err(error) = self.check_request_network(request) {
             return self.send_alert(error);
         }
 
-        // set address
-        let payjoin_endpoint =
-            address_with_network.payjoin.as_ref().map(|payjoin| payjoin.endpoint.clone());
-        let address = Arc::new(address_with_network.address);
+        let mut sender = self.reconciler.deferred_sender();
+        let took_amount = self.apply_payment_request(request, &mut sender);
+        let amount_alert = origin.amount_alert(took_amount);
 
-        let dropped = self.replace_address(Some(address.clone()), payjoin_endpoint);
-        sender.queue(Message::UpdateAddress(Some(address.clone())));
-        if dropped == RecipientDropped::Yes {
-            sender.queue(Message::UpdateTransferRecipient(None));
+        // go to the amount field while it still needs one, and leave the fields once both are set
+        if self.validate_address_internal(false) {
+            let focus_field = if self.validate_amount_internal(amount_alert) {
+                None
+            } else {
+                Some(SetAmountFocusField::Amount)
+            };
+
+            self.state.lock().focus_field = focus_field;
+            sender.queue(Message::UpdateFocusField(focus_field));
         }
 
-        self.state.lock().entering_address = address.to_string();
-        sender.queue(Message::UpdateEnteringAddress(address.to_string()));
-
-        // handle amount if its present
-        let mut should_show_amount_error = false;
-
-        // set amount if its valid
-        let is_coin_control = self.state.lock().mode.is_coin_control();
-        if let Some(amount) = address_with_network.amount
-            && !is_coin_control
-        {
-            let max_was_selected = self.state.lock().max_selected.take().is_some();
-            if max_was_selected {
-                sender.queue(Message::UnsetMaxSelected);
-            }
-
-            should_show_amount_error = true;
-            self.handle_amount_changed(amount);
-        }
-
-        // if amount is invalid, go to amount field; a scan doesn't ask to send, so a fee still
-        // loading isn't alerted
-        let amount_alert = AmountAlert::shown_once_fee_loads_if(should_show_amount_error);
-        if !self.validate_amount_internal(amount_alert) {
-            let focus_field = SetAmountFocusField::Amount;
-            self.state.lock().focus_field = Some(focus_field);
-            sender.queue(Message::UpdateFocusField(Some(focus_field)));
-        }
-
-        // if both address and amount are valid, then clear the focus field
-        if self.validate_amount_internal(AmountAlert::Silent)
-            && self.validate_address_internal(false)
-        {
-            self.state.lock().focus_field = None;
-            sender.queue(Message::UpdateFocusField(None));
-        }
-
-        // the address or amount might have changed
-        // lets update the fee rate options if its needed
+        // a new address changes the fee, and a new amount can change a Max send
         let me = self.clone();
         let is_max_selected = self.state.lock().max_selected.is_some();
         cove_tokio::task::spawn(async move {
@@ -290,6 +258,50 @@ impl RustSendFlowManager {
         self.reconciler.send(Message::UpdateEnteringAddress(address.clone()));
         self.handle_entering_address_changed(address);
     }
+
+    fn check_request_network(&self, request: &AddressWithNetwork) -> Result<(), SendFlowError> {
+        let network = self.state.lock().wallet.network;
+        if request.is_valid_for_network(network) {
+            return Ok(());
+        }
+
+        Err(SendFlowError::WrongNetwork {
+            address: request.address.to_string(),
+            valid_for: request.network,
+            current: network,
+        })
+    }
+
+    /// Take the request's address and Payjoin endpoint, and its amount unless coin control fixes
+    /// the amount, returning whether the amount was taken
+    fn apply_payment_request(
+        self: &Arc<Self>,
+        request: &AddressWithNetwork,
+        sender: &mut DeferredSender<Message>,
+    ) -> bool {
+        let address = Arc::new(request.address.clone());
+        let dropped = self.replace_address(Some(address.clone()), request.payjoin.clone());
+        sender.queue(Message::UpdateAddress(Some(address.clone())));
+        if dropped == RecipientDropped::Yes {
+            sender.queue(Message::UpdateTransferRecipient(None));
+        }
+
+        self.state.lock().entering_address = address.to_string();
+        sender.queue(Message::UpdateEnteringAddress(address.to_string()));
+
+        let is_coin_control = self.state.lock().mode.is_coin_control();
+        let Some(amount) = request.amount.filter(|_| !is_coin_control) else {
+            return false;
+        };
+
+        let max_was_selected = self.state.lock().max_selected.take().is_some();
+        if max_was_selected {
+            sender.queue(Message::UnsetMaxSelected);
+        }
+
+        self.handle_amount_changed(amount);
+        true
+    }
 }
 
 #[cfg(test)]
@@ -298,7 +310,7 @@ mod tests {
 
     use bdk_wallet::KeychainKind;
     use cove_tokio::FutureTimeoutExt as _;
-    use cove_types::{address::AddressWithNetwork, fees::FeeRateOptions};
+    use cove_types::address::AddressWithNetwork;
 
     use crate::{
         app::{App, AppAction},
@@ -327,11 +339,12 @@ mod tests {
     };
 
     use super::super::{
-        Action, Message, RustSendFlowManager, address_ownership::SendFlowAddressOwnership,
-        test_support::drain_reconcile_messages,
+        Action, Message, RustSendFlowManager, SetAmountFocusField,
+        address_ownership::SendFlowAddressOwnership, test_support::drain_reconcile_messages,
     };
 
     const MAINNET_ADDRESS: &str = "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm";
+    const P2PKH_MAINNET_ADDRESS: &str = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
     const AMOUNT_SATS: u64 = 50_000;
 
     // a BIP 77 v2 endpoint from the payjoin crate's own session test vectors
@@ -349,13 +362,9 @@ mod tests {
     fn funded_send_flow_for(metadata: WalletMetadata) -> Arc<RustSendFlowManager> {
         let wallet_manager =
             Arc::new(funded_preview_wallet_manager_with_metadata(metadata, &[100_000]));
-        let manager = RustSendFlowManager::with_wallet(wallet_manager, Arc::default());
 
-        {
-            let mut state = manager.state.lock();
-            state.fee_rate_options_base = Some(Arc::new(FeeRateOptions::_ffi_preview_new()));
-            state.unlocked_spendable_sats = Some(100_000);
-        }
+        let manager = RustSendFlowManager::with_preview_fees(wallet_manager);
+        manager.state.lock().unlocked_spendable_sats = Some(100_000);
 
         manager
     }
@@ -461,9 +470,16 @@ mod tests {
             "the apps did not hear of the pick after its address: {messages:?}"
         );
 
-        // going back and forth in the picker keeps the same address
+        // going back and forth in the picker keeps the same address, and picking again after
+        // Edit moves on from the address field as the first pick did
+        manager.state.lock().focus_field = Some(SetAmountFocusField::Address);
         manager.clone().dispatch(Action::SelectTransferDestination(destination.id.clone()));
         assert_eq!(entered().1.as_deref(), Some(first.as_str()));
+        assert_eq!(
+            manager.state.lock().focus_field,
+            Some(SetAmountFocusField::Amount),
+            "picking the same wallet again left the address field focused"
+        );
         let wallet = Wallet::try_load_persisted(destination.id.clone()).unwrap();
         assert_eq!(wallet.bdk.derivation_index(KeychainKind::External), Some(0));
 
@@ -579,11 +595,12 @@ mod tests {
         );
     }
 
-    /// Payjoin URIs pasted into the address field become an ordinary one-recipient send: the
-    /// field shows the bare address, the amount comes from the URI, and the confirm screen
-    /// gets no payjoin endpoint, so both apps sign and broadcast it as a normal payment
+    /// Payjoin URIs pasted into the address field become a one-recipient send: the field shows
+    /// the bare address, even after the app writes it back, and the amount comes from the URI.
+    /// Only a v2 endpoint reaches the confirm screen as a Payjoin; a BIP 78 endpoint or a stray
+    /// pjos is paid as a normal payment
     #[tokio::test(flavor = "current_thread")]
-    async fn payjoin_uris_entered_as_the_address_become_an_ordinary_draft() {
+    async fn payjoin_uris_entered_as_the_address_confirm_only_v2_as_a_payjoin() {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         crate::test_support::ensure_tokio_runtime();
         crate::test_support::init_test_keychain();
@@ -623,6 +640,10 @@ mod tests {
                 let manager = funded_send_flow(network);
 
                 manager.clone().dispatch(Action::NotifyEnteringAddressChanged(uri.clone()));
+
+                // iOS writes the bare address rust shows back through the field's binding, and
+                // that echo must not drop the request
+                manager.clone().dispatch(Action::NotifyEnteringAddressChanged(address.clone()));
 
                 {
                     let state = manager.state.lock();
@@ -679,11 +700,18 @@ mod tests {
                 wait_for("the confirm screen", || pushed_confirm_route().is_some()).await;
 
                 let confirm = pushed_confirm_route().expect("confirm route was pushed");
-                assert_eq!(
-                    confirm.input,
-                    SendConfirmationInput::Unsigned { mode: UnsignedPaymentMode::Standard },
-                    "{label}: no payjoin session starts"
-                );
+                let SendConfirmationInput::Unsigned { mode } = &confirm.input else {
+                    panic!("{label}: a hot wallet confirms an unsigned payment");
+                };
+
+                match (mode, &parsed.payjoin) {
+                    (UnsignedPaymentMode::Payjoin { intent }, Some(payjoin)) => {
+                        assert_eq!(intent.endpoint, payjoin.endpoint, "{label}");
+                    }
+                    (UnsignedPaymentMode::Standard, None) => {}
+                    (mode, _) => panic!("{label}: confirmed as {mode:?}"),
+                }
+
                 assert_eq!(confirm.details.sending_to.to_string(), address, "{label}");
                 assert_eq!(confirm.details.sending_amount.as_sats(), AMOUNT_SATS, "{label}");
 
@@ -735,9 +763,8 @@ mod tests {
         // reads the screen; a note for an address that was already replaced is never sent
         let manager = funded_send_flow_for(sending);
         manager.clone().dispatch(Action::NotifyEnteringAddressChanged(MAINNET_ADDRESS.into()));
-        manager
-            .clone()
-            .dispatch(Action::NotifyScanCodeChanged { old: String::new(), new: own.to_string() });
+        let scanned = AddressWithNetwork::try_new(&own.to_string()).unwrap();
+        manager.clone().dispatch(Action::SetScannedPaymentRequest(Arc::new(scanned)));
 
         // a note for the address no wallet owns would arrive here first
         assert_eq!(
@@ -745,7 +772,8 @@ mod tests {
             (own.to_string(), format!("This address belongs to this wallet, “{sending_name}”"))
         );
 
-        manager.clone().dispatch(Action::NotifyAddressChanged(Arc::new(other.clone())));
+        let request = AddressWithNetwork::try_new(&other.to_string()).unwrap();
+        manager.clone().dispatch(Action::SetPaymentRequest(Arc::new(request)));
         assert_eq!(
             next_ownership_note(&manager).await,
             (other.to_string(), format!("This address belongs to your wallet “{}”", savings.name))
@@ -797,5 +825,64 @@ mod tests {
 
         let sent = drain_reconcile_messages(&manager);
         assert_eq!(sent, vec![Message::UpdateAddressOwnership(note(&current))]);
+    }
+
+    /// A payment request scanned after an amount and address were typed keeps that amount,
+    /// replaces the fee total for the typed address with one for its own, and confirms with its
+    /// Payjoin endpoint
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_scanned_request_without_an_amount_refreshes_the_fee_and_keeps_its_payjoin() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::test_support::init_test_keychain();
+        crate::database::test_support::init_test_database();
+        crate::app::reconcile::test_support::init_noop_updater();
+
+        App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+
+        let manager = funded_send_flow(Network::Bitcoin);
+        // set directly, since typing an amount schedules its own delayed fee refresh, which
+        // would refresh the fee for the scanned address on the request's behalf
+        manager.state.lock().amount_sats = Some(AMOUNT_SATS);
+        manager.clone().dispatch(Action::NotifyEnteringAddressChanged(MAINNET_ADDRESS.into()));
+
+        let mut fee_before = None;
+        wait_for("the fee total for the typed address", || {
+            fee_before = manager.selected_fee_rate().and_then(|fee| fee.total_fee);
+            fee_before.is_some()
+        })
+        .await;
+
+        // a P2PKH output is larger than the typed P2WPKH one, so its fee total differs
+        let uri = format!("bitcoin:{P2PKH_MAINNET_ADDRESS}?pj={PJ_V2_ENDPOINT}");
+        let request = AddressWithNetwork::try_new(&uri).expect("URI parses");
+        let endpoint = request.payjoin.clone().expect("the URI carries a v2 endpoint").endpoint;
+        manager.clone().dispatch(Action::SetPaymentRequest(Arc::new(request)));
+
+        wait_for("the fee total for the scanned address", || {
+            manager
+                .selected_fee_rate()
+                .and_then(|fee| fee.total_fee)
+                .is_some_and(|fee| Some(fee) != fee_before)
+        })
+        .await;
+
+        assert_eq!(manager.state.lock().entering_address, P2PKH_MAINNET_ADDRESS);
+        assert_eq!(manager.state.lock().amount_sats, Some(AMOUNT_SATS), "the typed amount stays");
+
+        manager.clone().dispatch(Action::FinalizeAndGoToNextScreen);
+        wait_for("the confirm screen", || pushed_confirm_route().is_some()).await;
+
+        let confirm = pushed_confirm_route().expect("confirm route was pushed");
+        App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+
+        let SendConfirmationInput::Unsigned { mode } = confirm.input else {
+            panic!("a hot wallet confirms an unsigned payment");
+        };
+        let UnsignedPaymentMode::Payjoin { intent } = mode else {
+            panic!("the scanned request confirms as a Payjoin, got {mode:?}");
+        };
+        assert_eq!(intent.endpoint, endpoint);
+        assert_eq!(confirm.details.sending_amount.as_sats(), AMOUNT_SATS);
     }
 }

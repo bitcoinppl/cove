@@ -40,12 +40,14 @@ use crate::{
     },
 };
 use act_zero::WeakAddr;
+use address_input::PaymentRequestOrigin;
 use alert_state::{SendFlowAlertState, SendFlowWarningKind};
 use amount_or_max::AmountOrMax;
 use backon::{ExponentialBuilder, Retryable};
 use btc_on_change::BtcOnChangeHandler;
 use cove_common::consts::LOW_SEND_WARNING_SATS;
 use cove_types::{
+    address::AddressWithNetwork,
     amount::Amount,
     fees::{FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee},
     unit::BitcoinUnit,
@@ -55,8 +57,8 @@ use error::SendFlowError;
 use fiat_on_change::FiatOnChangeHandler;
 use parking_lot::Mutex;
 use state::{
-    AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, RecipientDropped,
-    SendFlowManagerState, SendFlowWallet, State,
+    AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, SendFlowManagerState,
+    SendFlowWallet, State,
 };
 use tracing::{debug, error, trace, warn};
 use validation::AmountAlert;
@@ -191,19 +193,19 @@ pub enum SendFlowManagerAction {
     NotifyEnteringAddressChanged(String),
 
     // front end lets the one of the values were changed
-    NotifyScanCodeChanged {
-        old: String,
-        new: String,
-    },
     NotifyPricesChanged(Arc<PriceResponse>),
     NotifyFocusFieldChanged {
         old: Option<SetAmountFocusField>,
         new: Option<SetAmountFocusField>,
     },
 
-    // starting with an amount and address from scan
-    NotifyAddressChanged(Arc<Address>),
-    NotifyAmountChanged(Arc<Amount>),
+    /// Pay the address or BIP 21 payment request the send screen opened with, taking its amount
+    /// and Payjoin endpoint
+    SetPaymentRequest(Arc<AddressWithNetwork>),
+
+    /// Pay an address or BIP 21 payment request scanned in the send screen, taking its amount and
+    /// Payjoin endpoint
+    SetScannedPaymentRequest(Arc<AddressWithNetwork>),
 
     // notify coin control custom amount changed
     NotifyCoinControlAmountChanged(Arc<Amount>),
@@ -229,8 +231,8 @@ impl SendFlowManagerAction {
             Self::ChangeEnteringAddress(_)
                 | Self::SelectTransferDestination(_)
                 | Self::NotifyEnteringAddressChanged(_)
-                | Self::NotifyAddressChanged(_)
-                | Self::NotifyScanCodeChanged { .. }
+                | Self::SetPaymentRequest(_)
+                | Self::SetScannedPaymentRequest(_)
                 | Self::ClearAddress
         )
     }
@@ -622,7 +624,12 @@ impl RustSendFlowManager {
             Action::NotifyEnteringFiatAmountChanged(text) => self.handle_fiat_field_changed(text),
 
             Action::NotifyEnteringAddressChanged(address) => {
-                self.handle_entering_address_changed(address);
+                // a platform echoing back the text rust set, such as the bare address it shows for
+                // a payment request, is not an edit, and re-parsing it would drop the request's
+                // Payjoin endpoint
+                if self.state.lock().entering_address != address {
+                    self.handle_entering_address_changed(address);
+                }
             }
 
             Action::ChangeSetAmountFocusField(set_amount_focus_field) => {
@@ -648,10 +655,6 @@ impl RustSendFlowManager {
                 });
             }
 
-            Action::NotifyScanCodeChanged { old, new } => {
-                self.handle_scan_code_changed(old, new);
-            }
-
             Action::NotifyPricesChanged(prices) => self.handle_prices_changed(prices),
 
             Action::FinalizeAndGoToNextScreen => self.finalize_and_go_to_next_screen(),
@@ -659,14 +662,13 @@ impl RustSendFlowManager {
                 self.acknowledge_warning_and_finalize(kind);
             }
 
-            Action::NotifyAddressChanged(address) => {
-                self.state.lock().entering_address = address.to_string();
-                if self.replace_address(Some(address), None) == RecipientDropped::Yes {
-                    self.reconciler.send(Message::UpdateTransferRecipient(None));
-                }
+            Action::SetPaymentRequest(request) => {
+                self.handle_payment_request(&request, PaymentRequestOrigin::Opened);
             }
 
-            Action::NotifyAmountChanged(amount) => self.handle_amount_changed(*amount),
+            Action::SetScannedPaymentRequest(request) => {
+                self.handle_payment_request(&request, PaymentRequestOrigin::Scanned);
+            }
 
             Action::NotifyFocusFieldChanged { old, new } => {
                 self.handle_focus_field_changed(old, new);
@@ -869,6 +871,7 @@ mod tests {
     use std::sync::Arc;
 
     use cove_types::{
+        address::AddressWithNetwork,
         fees::{
             FeeRate, FeeRateOption, FeeRateOptionWithTotalFee, FeeRateOptions,
             FeeRateOptionsWithTotalFee, FeeSpeed,
@@ -1522,9 +1525,7 @@ mod tests {
             super::SendFlowWarningKind::HighFee
         )));
 
-        manager
-            .clone()
-            .dispatch(super::Action::NotifyAmountChanged(Arc::new(super::Amount::from_sat(2_000))));
+        manager.handle_amount_changed(super::Amount::from_sat(2_000));
 
         assert_eq!(pending_warning_kind(&manager), Some(super::SendFlowWarningKind::SmallAmount));
     }
@@ -1559,9 +1560,9 @@ mod tests {
         let manager = manager_for_validation();
         manager.state.lock().acknowledge_warning(super::SendFlowWarningKind::SmallAmount);
 
-        manager
-            .clone()
-            .dispatch(super::Action::NotifyAddressChanged(Arc::new(Address::preview_new())));
+        let request = AddressWithNetwork::try_new(&Address::preview_new().to_string())
+            .expect("the preview address parses");
+        manager.clone().dispatch(super::Action::SetPaymentRequest(Arc::new(request)));
 
         assert!(
             !manager.state.lock().has_acknowledged_warning(super::SendFlowWarningKind::SmallAmount)
@@ -1820,6 +1821,54 @@ mod tests {
                 excess_sats: 100
             })]
         );
+    }
+
+    /// A send flow with 50,000 sats spendable and a fee rate chosen but no fee total yet, paying
+    /// a BIP 21 request for `amount_sats` that `action` delivers
+    fn request_paid_before_the_fee_total_loads(
+        amount_sats: u64,
+        action: fn(Arc<AddressWithNetwork>) -> super::Action,
+    ) -> Arc<super::RustSendFlowManager> {
+        let manager = manager_for_validation();
+        manager.state.lock().unlocked_spendable_sats = Some(50_000);
+        set_selected_fee_without_total(&manager);
+        drain_reconcile_messages(&manager);
+
+        let btc = super::Amount::from_sat(amount_sats).as_btc();
+        let uri = format!("bitcoin:{}?amount={btc}", Address::preview_new());
+        let request = AddressWithNetwork::try_new(&uri).expect("the BIP 21 request parses");
+        manager.clone().dispatch(action(Arc::new(request)));
+        manager
+    }
+
+    #[test]
+    fn scanned_request_alerts_once_the_fee_total_shows_the_spend_is_over_balance() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager = request_paid_before_the_fee_total_loads(
+            49_900,
+            super::Action::SetScannedPaymentRequest,
+        );
+
+        assert_eq!(manager.amount_sats(), 49_900);
+        assert_eq!(alerts(&manager), vec![]);
+
+        // 49,900 sats fits the 50,000 spendable alone, but not with a 156 sat fee
+        let expected =
+            super::SendFlowAlertState::Error(super::SendFlowError::SpendExceedsBalance {
+                shortfall_sats: 56,
+            });
+        assert_eq!(land_fee_total(&manager, 156), vec![expected]);
+    }
+
+    #[test]
+    fn opened_request_leaves_its_amount_check_to_the_screen() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager =
+            request_paid_before_the_fee_total_loads(49_900, super::Action::SetPaymentRequest);
+
+        assert_eq!(manager.amount_sats(), 49_900);
+        assert_eq!(alerts(&manager), vec![]);
+        assert_eq!(land_fee_total(&manager, 156), vec![]);
     }
 
     #[test]
@@ -2121,9 +2170,7 @@ mod tests {
         let fee = selected_total_fee_sats(&manager).expect("fee total is estimated");
         assert!(fee < dust_limit, "the fee alone must not be what blocks the send");
 
-        manager.clone().dispatch(super::Action::NotifyAmountChanged(Arc::new(
-            super::Amount::from_sat(dust_limit - 1),
-        )));
+        manager.handle_amount_changed(super::Amount::from_sat(dust_limit - 1));
 
         let outcome = next_past_warnings(&manager).await;
         assert!(
@@ -2138,9 +2185,7 @@ mod tests {
 
         assert!(pushed_confirm_details().is_none(), "a below-dust send reached confirm");
 
-        manager.clone().dispatch(super::Action::NotifyAmountChanged(Arc::new(
-            super::Amount::from_sat(dust_limit),
-        )));
+        manager.handle_amount_changed(super::Amount::from_sat(dust_limit));
 
         let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
             panic!("an amount at the dust limit must reach confirm");

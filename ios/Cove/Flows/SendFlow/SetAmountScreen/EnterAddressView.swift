@@ -67,7 +67,9 @@ struct EnterAddressView: View {
                 in: .whitespaces
             )
 
-            if noSpaces != new { address = noSpaces }
+            // writing back unchanged text would send rust its own address as a new entry
+            guard noSpaces != new else { return }
+            address = noSpaces
         }
         .padding(.vertical, 14)
     }
