@@ -249,8 +249,8 @@ impl RustTorManager {
     /// Tor. The request only ever goes over the Tor route
     pub async fn check_connection(&self) -> Result<TorConnectionCheck, TorManagerError> {
         // the app's executor polls this future, so the request runs on the Tokio runtime that
-        // reqwest needs
-        cove_tokio::task::spawn(check_tor_connection())
+        // reqwest needs, and a caller that gives up, like a screen that closes, stops it
+        cove_tokio::AbortableTask::spawn(check_tor_connection())
             .await
             .map_err_prefix("the Tor check stopped", TorManagerError::CheckFailed)?
     }

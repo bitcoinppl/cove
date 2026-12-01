@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,18 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -36,7 +32,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +41,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
@@ -61,7 +54,6 @@ import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.TorManagerAction
 import org.bitcoinppl.cove_core.TorManagerException
 import org.bitcoinppl.cove_core.TorMode
-import org.bitcoinppl.cove_core.TorStatus
 
 /**
  * The option the mode picker shows
@@ -100,21 +92,58 @@ private enum class TorChoiceState {
     /** The picked option went to Rust, which is still applying it */
     SWITCHING,
 
-    /** Tor proxy is picked but its address isn't saved, so the saved mode stays in use */
+    /** Tor proxy is picked but the form's address isn't the one saved, so the saved mode stays in use */
     PROXY_NOT_SAVED,
     ;
 
     companion object {
         fun of(
-            selected: TorModeOption?,
+            draft: TorDraft,
             savedMode: TorMode?,
         ): TorChoiceState =
-            when (selected) {
-                TorModeOption.of(savedMode) -> SAVED
-                TorModeOption.PROXY -> PROXY_NOT_SAVED
+            when {
+                // a saved proxy describes its own address, not one the user is still typing
+                draft.option == TorModeOption.PROXY &&
+                    savedProxyAddress(savedMode) != draft.proxyAddress -> PROXY_NOT_SAVED
+                draft.option == TorModeOption.of(savedMode) -> SAVED
                 else -> SWITCHING
             }
     }
+}
+
+/** What the screen shows ahead of the saved mode: the picked option and the proxy form's address */
+private class TorDraft(
+    option: TorModeOption?,
+    proxyAddress: String,
+) {
+    var option by mutableStateOf(option)
+    var proxyAddress by mutableStateOf(proxyAddress)
+}
+
+@Composable
+private fun rememberTorDraft(
+    manager: TorManager,
+    savedMode: TorMode?,
+    rejection: TaggedItem<TorManagerException>?,
+): TorDraft {
+    val draft =
+        remember {
+            TorDraft(TorModeOption.of(savedMode), savedProxyAddress(savedMode) ?: manager.defaultProxyAddress())
+        }
+
+    // an open proxy form holds the user's unsaved address, so a mode saved for an earlier pick
+    // leaves it open, and a saved proxy shows in the form as Rust normalized it
+    LaunchedEffect(savedMode) {
+        if (draft.option != TorModeOption.PROXY) draft.option = TorModeOption.of(savedMode)
+        savedProxyAddress(savedMode)?.let { draft.proxyAddress = it }
+    }
+
+    // a refused change leaves the saved mode as it was, so the picker goes back to it
+    LaunchedEffect(rejection) {
+        if (rejection != null) draft.option = TorModeOption.of(savedMode)
+    }
+
+    return draft
 }
 
 @Composable
@@ -135,15 +164,10 @@ fun TorSettingsScreen(
 ) {
     val savedMode = manager.mode
     val rejection = manager.modeRejection
-    var selectedOption by remember { mutableStateOf(TorModeOption.of(savedMode)) }
-
-    // the picker follows the saved mode, so a refused change snaps it back to the mode still saved
-    LaunchedEffect(savedMode, rejection) {
-        selectedOption = TorModeOption.of(savedMode)
-    }
+    val draft = rememberTorDraft(manager, savedMode, rejection)
 
     fun selectOption(option: TorModeOption) {
-        selectedOption = option
+        draft.option = option
 
         // the proxy option only opens the form; Use Proxy saves it
         val mode = option.mode ?: return
@@ -172,14 +196,15 @@ fun TorSettingsScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(paddingValues),
             ) {
-                val choiceState = TorChoiceState.of(selectedOption, savedMode)
+                val choiceState = TorChoiceState.of(draft, savedMode)
 
-                TorModeSection(selectedOption = selectedOption, onSelect = ::selectOption)
+                TorModeSection(selectedOption = draft.option, onSelect = ::selectOption)
 
-                if (selectedOption == TorModeOption.PROXY) {
+                if (draft.option == TorModeOption.PROXY) {
                     TorProxySection(
                         manager = manager,
                         savedMode = savedMode,
+                        draft = draft,
                         isSaved = choiceState != TorChoiceState.PROXY_NOT_SAVED,
                     )
                 }
@@ -230,7 +255,8 @@ private fun proxyNotSavedNote(savedMode: TorMode?): Int =
     when (savedMode) {
         is TorMode.Off -> R.string.tor_proxy_not_saved_off
         is TorMode.BuiltIn -> R.string.tor_proxy_not_saved_built_in
-        is TorMode.Proxy, null -> R.string.tor_proxy_not_saved_unknown
+        is TorMode.Proxy -> R.string.tor_proxy_not_saved_proxy
+        null -> R.string.tor_proxy_not_saved_unknown
     }
 
 @Composable
@@ -294,27 +320,22 @@ private fun TorModeRow(
 private fun TorProxySection(
     manager: TorManager,
     savedMode: TorMode?,
+    draft: TorDraft,
     isSaved: Boolean,
 ) {
-    var address by remember { mutableStateOf(savedProxyAddress(savedMode) ?: manager.defaultProxyAddress()) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    // a saved proxy shows in the form as Rust normalized it
-    LaunchedEffect(savedMode) {
-        savedProxyAddress(savedMode)?.let { address = it }
-    }
 
     fun useProxy() {
         val normalized =
             try {
-                manager.validateProxyAddress(address)
+                manager.validateProxyAddress(draft.proxyAddress)
             } catch (e: TorManagerException) {
                 error = e.displayMessage()
                 return
             }
 
         error = null
-        address = normalized
+        draft.proxyAddress = normalized
         manager.dispatch(TorManagerAction.SelectMode(TorMode.Proxy(normalized)))
     }
 
@@ -328,10 +349,10 @@ private fun TorProxySection(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TorProxyAddressField(
-                address = address,
+                address = draft.proxyAddress,
                 error = error,
                 onAddressChange = {
-                    address = it
+                    draft.proxyAddress = it
                     error = null
                 },
             )

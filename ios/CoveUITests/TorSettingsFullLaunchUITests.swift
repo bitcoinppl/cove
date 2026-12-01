@@ -67,6 +67,28 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         XCTAssertFalse(error.exists, "a valid proxy address showed an error")
         XCTAssertFalse(notSaved.exists, "the screen still says the proxy isn't saved after Use Proxy")
 
+        // a new address in the form isn't saved until Use Proxy, so Status, which describes the
+        // saved proxy, steps aside until the form matches it again
+        // one more digit makes the address differ from the saved one wherever the tap puts the
+        // caret, which a tap in a focused field doesn't reliably put at the end
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        field.typeTextOnceFocused("0")
+        waitUntil(field, matches: NSPredicate(format: "value != %@", "127.0.0.1:9"), timeout: 5, "the proxy field didn't take the extra digit")
+        XCTAssertTrue(notSaved.waitForExistence(timeout: 5), "an edited proxy address didn't say the saved proxy stays in use")
+        waitForLabel(notSaved, equalTo: "Cove keeps using your saved proxy until you tap Use Proxy.", timeout: 5)
+        XCTAssertFalse(status.exists, "Status described the saved proxy next to a different unsaved address")
+
+        // the caret is still after the typed digit, so one delete gives back the saved address
+        field.typeTextOnceFocused(XCUIKeyboardKey.delete.rawValue)
+        waitUntil(field, matches: NSPredicate(format: "value == %@", "127.0.0.1:9"), timeout: 5, "the proxy field didn't drop the typed digit")
+        XCTAssertTrue(status.waitForExistence(timeout: 5), "Status didn't come back once the form matched the saved proxy")
+        waitForLabel(status, equalTo: "Using proxy", timeout: 5)
+        XCTAssertFalse(notSaved.exists, "the screen still says the proxy isn't saved once the form matches it")
+
+        // Use Proxy on the saved address changes nothing and puts the keyboard away
+        app.tapButton(named: "tor.proxy.use")
+        waitForLabel(status, equalTo: "Using proxy", timeout: 5)
+
         // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
         // the check service rather than showing a Rust crash
         app.tapButton(named: "tor.checkConnection")

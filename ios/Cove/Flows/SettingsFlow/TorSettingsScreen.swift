@@ -62,14 +62,26 @@ enum TorChoiceState: Equatable {
     /// The picked option went to Rust, which is still applying it
     case switching
 
-    /// Tor proxy is picked but its address isn't saved, so the saved mode stays in use
+    /// Tor proxy is picked but the address in its form isn't the one saved, so the saved mode
+    /// stays in use
     case proxyNotSaved
 
-    init(choice: TorModeChoice?, saved: TorMode?) {
+    init(choice: TorModeChoice?, saved: TorMode?, proxyDraft: String) {
         self = switch choice {
+        // a saved proxy describes its own address, not one the user is still typing
+        case .some(.proxy) where saved?.proxyAddress != proxyDraft: .proxyNotSaved
         case saved.map(TorModeChoice.init): .saved
-        case .some(.proxy): .proxyNotSaved
         default: .switching
+        }
+    }
+}
+
+extension TorStatus {
+    /// Whether traffic has a working route, which is what a Check Connection result describes
+    var carriesTraffic: Bool {
+        switch self {
+        case .ready, .usingProxy: true
+        case .off, .starting, .failed: false
         }
     }
 }
@@ -80,13 +92,14 @@ extension TorMode? {
         switch self {
         case .some(.off): "Tor stays off until you tap Use Proxy."
         case .some(.builtIn): "Cove keeps using Built-in Tor until you tap Use Proxy."
-        case .some(.proxy), nil: "Nothing changes until you tap Use Proxy."
+        case .some(.proxy): "Cove keeps using your saved proxy until you tap Use Proxy."
+        case nil: "Nothing changes until you tap Use Proxy."
         }
     }
 }
 
-/// Where the Check Connection button stands, reset whenever the saved mode changes since a result
-/// only describes the route it was checked on
+/// Where the Check Connection button stands, reset whenever the saved mode changes or its route
+/// drops, since a result only describes the route it was checked on
 enum TorConnectionCheckState: Equatable {
     case idle
     case checking
@@ -114,7 +127,7 @@ struct TorSettingsScreen: View {
     }
 
     private var choiceState: TorChoiceState {
-        TorChoiceState(choice: choice, saved: tor.mode)
+        TorChoiceState(choice: choice, saved: tor.mode, proxyDraft: proxyInput)
     }
 
     /// Checking needs a Tor route, which only a saved mode other than Off has, and a result
@@ -154,6 +167,7 @@ struct TorSettingsScreen: View {
         .navigationTitle("Tor")
         .onChange(of: tor.mode, modeChanged)
         .onChange(of: tor.modeRejection, modeRejectionChanged)
+        .onChange(of: tor.status.carriesTraffic, routeChanged)
         .onDisappear(perform: disappear)
         .modifier(TorModeRejectionAlert(rejection: tor.modeRejection, onDismiss: tor.dismissModeRejection))
     }
@@ -229,6 +243,14 @@ struct TorSettingsScreen: View {
         if choice == .proxy { return }
 
         choice = mode.map(TorModeChoice.init)
+    }
+
+    /// A restart, like the one after iOS closes built-in Tor's proxy, keeps the saved mode but
+    /// replaces the route an earlier check went through
+    private func routeChanged(_: Bool, _ carriesTraffic: Bool) {
+        guard !carriesTraffic else { return }
+
+        resetCheck()
     }
 
     /// A refused change leaves the saved mode as it was, so the picker goes back to it
@@ -540,7 +562,7 @@ private struct TorAboutSection: View {
     var body: some View {
         Section("About") {
             Text(
-                "Tor hides your IP address from the servers Cove talks to, like your node and price services. Cove never connects without it.\n\nWith Tor on, the only traffic that doesn't go through it is iCloud backups and passkeys, which iOS handles, and links you open in Safari."
+                "Tor hides your IP address from the servers Cove talks to, like your node and price services.\n\nWhen Tor is on, Cove never connects without it. The only traffic that doesn't go through it is iCloud backups and passkeys, which iOS handles, and links you open in Safari."
             )
             .font(.footnote)
             .foregroundStyle(.secondary)

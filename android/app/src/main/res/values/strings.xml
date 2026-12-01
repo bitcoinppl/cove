@@ -270,6 +270,7 @@
     <string name="tor_use_proxy">Use Proxy</string>
     <string name="tor_proxy_not_saved_off">Tor stays off until you tap Use Proxy.</string>
     <string name="tor_proxy_not_saved_built_in">Cove keeps using Built-in Tor until you tap Use Proxy.</string>
+    <string name="tor_proxy_not_saved_proxy">Cove keeps using your saved proxy until you tap Use Proxy.</string>
     <string name="tor_proxy_not_saved_unknown">Nothing changes until you tap Use Proxy.</string>
     <string name="tor_section_status">Status</string>
     <string name="tor_status_off">Off</string>
@@ -283,7 +284,7 @@
     <string name="tor_check_is_tor">Traffic is going through Tor</string>
     <string name="tor_check_not_tor">This proxy isn\'t sending traffic through Tor</string>
     <string name="tor_section_about">About</string>
-    <string name="tor_about">Tor hides your IP address from the servers Cove talks to, like your node and price services. Cove never connects without it.\n\nWith Tor on, the only traffic that doesn\'t go through it is Google Drive backups and passkeys, which Android handles, and links you open in your browser.</string>
+    <string name="tor_about">Tor hides your IP address from the servers Cove talks to, like your node and price services.\n\nWhen Tor is on, Cove never connects without it. The only traffic that doesn\'t go through it is Google Drive backups and passkeys, which Android handles, and links you open in your browser.</string>
     <string name="tor_mode_rejected_title">Couldn\'t Change Tor</string>
 
     <!-- More Options Menu -->

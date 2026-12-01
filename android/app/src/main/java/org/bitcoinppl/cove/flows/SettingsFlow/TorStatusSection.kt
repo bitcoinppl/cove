@@ -39,7 +39,7 @@ import org.bitcoinppl.cove_core.TorManagerException
 import org.bitcoinppl.cove_core.TorMode
 import org.bitcoinppl.cove_core.TorStatus
 
-/** What Check Connection last found, while the saved mode stays the one it checked */
+/** What Check Connection last found, while the saved mode and its route stay the ones it checked */
 private sealed interface TorCheckState {
     data object Idle : TorCheckState
 
@@ -70,6 +70,17 @@ internal fun TorStatusSection(
         checkJob?.cancel()
         checkJob = null
         check = TorCheckState.Idle
+    }
+
+    // a restart, like the one after a closed local proxy, keeps the saved mode but replaces the
+    // route an earlier check went through
+    val carriesTraffic = manager.status.let { it is TorStatus.Ready || it is TorStatus.UsingProxy }
+    LaunchedEffect(carriesTraffic) {
+        if (!carriesTraffic) {
+            checkJob?.cancel()
+            checkJob = null
+            check = TorCheckState.Idle
+        }
     }
 
     fun checkConnection() {

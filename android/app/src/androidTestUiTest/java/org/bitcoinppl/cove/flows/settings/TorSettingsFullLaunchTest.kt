@@ -111,6 +111,25 @@ class TorSettingsFullLaunchTest {
             !device.hasObject(By.res(PROXY_NOT_SAVED)),
         )
 
+        // a new address in the form isn't saved until Use Proxy, so Status, which describes the
+        // saved proxy, steps aside until the form matches it again
+        enterProxyAddress("127.0.0.1:10")
+        device.scrollTo(By.res(PROXY_NOT_SAVED))
+        wallet.waitUntil("expected the screen to say the saved proxy stays in use", timeoutMs = UI_TIMEOUT_MS) {
+            device.findText(By.res(PROXY_NOT_SAVED)) == "Cove keeps using your saved proxy until you tap Use Proxy."
+        }
+        assertTrue(
+            "Status described the saved proxy next to a different unsaved address\n${device.hierarchy()}",
+            !device.hasObject(By.res(STATUS)),
+        )
+
+        enterProxyAddress("127.0.0.1:9")
+        waitForStatus("Using proxy")
+        assertTrue(
+            "the screen still says the proxy isn't saved once the form matches it\n${device.hierarchy()}",
+            !device.hasObject(By.res(PROXY_NOT_SAVED)),
+        )
+
         // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
         // the check service rather than showing a Rust crash
         device.scrollTo(By.res(CHECK_CONNECTION))
