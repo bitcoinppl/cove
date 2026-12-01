@@ -83,6 +83,24 @@ final class NodeOnionTorFullLaunchUITests: XCTestCase {
         XCTAssertFalse(app.staticText(containing: "Cove will turn on built-in Tor").exists, "with a proxy on, the form still says it turns on built-in Tor")
     }
 
+    func testLeavingAnOnionUrlWithTorOffKeepsTorOff() {
+        app.launch(expecting: app.staticTexts["Welcome to Cove"])
+        app.importTestMnemonic()
+        openCustomElectrumForm()
+
+        let url = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Enter URL")).firstMatch
+        replaceText(in: url, with: Self.onionUrl)
+        XCTAssertTrue(app.buttons["Connect through Tor"].waitForExistence(timeout: 5), "a .onion URL with Tor off didn't offer to connect through Tor")
+
+        // leaving saves an edited form, but turning on Tor takes the button's tap, as on Android
+        app.goBack()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10), "Back never returned to Settings")
+        XCTAssertFalse(
+            app.staticText(containing: "Turning on Tor").waitForExistence(timeout: 5),
+            "leaving the form with a .onion URL turned on Tor without a tap on Connect through Tor"
+        )
+    }
+
     // MARK: - Steps
 
     /// Opens Settings, then the node screen, and picks the custom Electrum form

@@ -248,6 +248,10 @@ struct NodeSelectionView: View {
         // found server whose check is still running
         guard !isCheckingSelection else { return }
 
+        // turning on Tor takes a tap on Connect through Tor, so leaving keeps the draft unsaved
+        // and Tor off, as on Android
+        guard customNodeSave != .turnOnTor else { return }
+
         // an unchanged saved node is not re-checked
         if customFormHasUnsavedChanges { checkAndSaveNode() }
     }
