@@ -219,6 +219,14 @@ suites = ["CoveCloudBackupUITests/CloudBackupTurnOffFullAppUITests"]
 paths = ["ios/CoveUITests/PrivateKeyExportFullAppUITests.swift"]
 suites = ["CoveCloudBackupUITests/PrivateKeyExportFullAppUITests"]
 
+[[rule]]
+paths = ["ios/CoveUITests/CloudBackupExistingBackupPromptFullAppUITests.swift"]
+suites = ["CoveCloudBackupUITests/CloudBackupExistingBackupPromptFullAppUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/SecuritySettingsFullAppUITests.swift"]
+suites = ["CoveCloudBackupUITests/SecuritySettingsFullAppUITests"]
+
 # compiled into CoveCloudBackupUITests but left out of IOS_UI_SUITES, so a full run only builds
 # it; the shortest suite in that target does the same
 [[rule]]

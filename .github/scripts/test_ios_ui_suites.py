@@ -22,12 +22,6 @@ MAPPING: Final = REPO / ".github/ios-ui-suites.toml"
 WORKFLOW: Final = REPO / ".github/workflows/ui-tests.yml"
 CLASS_FILES: Final = "ios/CoveUITests/*UITests.swift"
 
-# Classes already missing from IOS_UI_SUITES when the full-run check was added, each waiting on a
-# decision to list it or map its file to another suite
-UNLISTED_ON_MASTER: Final = frozenset(
-    {"CloudBackupExistingBackupPromptFullAppUITests", "SecuritySettingsFullAppUITests"}
-)
-
 type Suites = Literal["all"] | tuple[str, ...]
 
 
@@ -145,7 +139,7 @@ class MappingTests(unittest.TestCase):
             mapped_elsewhere = rule is not None and rule.suites != "all" and not any(
                 s.endswith(f"/{Path(path).stem}") for s in rule.suites
             )
-            if not mapped_elsewhere and Path(path).stem not in UNLISTED_ON_MASTER:
+            if not mapped_elsewhere:
                 missing.append(path)
 
         self.assertEqual(missing, [])
