@@ -82,7 +82,7 @@ These stay on the regular connection, and the Tor screen says so:
 - **Passkeys**, which the OS handles.
 - **Links opened in the browser**, such as block explorer links.
 
-Nodes on the local network connect directly while Tor is on, since a Tor exit can't reach a private address and Arti refuses to connect to one. `HostKind::of` (`rust/crates/cove-http/src/route.rs`) treats a host as local when it's a private, loopback, or link-local IP address (IPv4 or IPv6), `localhost`, or a `.local` name, which multicast DNS resolves on the local network. Any other name still goes through Tor, even one that resolves to a private address, since looking it up outside Tor would hand it to the DNS server; use the node's IP address or `.local` name instead. Carrier-grade NAT addresses (`100.64.0.0/10`, which Tailscale also uses) aren't treated as local.
+Nodes on the local network connect directly while Tor is on, since a Tor exit can't reach a private address and Arti refuses to connect to one. `HostKind::of` (`rust/crates/cove-http/src/route.rs`) treats a host as local when it's a private, loopback, or link-local IP address (IPv4 or IPv6), `localhost`, or a `.local` name, which multicast DNS resolves on the local network. Any other name still goes through Tor, even one that resolves to a private address, since looking it up outside Tor would hand it to the DNS server; use the node's IP address or `.local` name instead. Carrier-grade NAT addresses (`100.64.0.0/10`, which Tailscale also uses) aren't treated as local. `NodeSelector::connects_through_tor` answers whether a node goes through Tor, so the node screen's Tor footer says when the selected node connects directly and its save confirmations say "through Tor" only for a node that does.
 
 ## Built-in Tor
 

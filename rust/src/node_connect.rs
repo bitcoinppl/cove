@@ -195,6 +195,13 @@ impl NodeSelector {
             .map_or(CustomNodeSave::Save, |node| CustomNodeSave::for_node(&node))
     }
 
+    /// Whether connections to `node` go through Tor, which a node on the local network never
+    /// does, so the node screen can say how Cove reaches it
+    #[uniffi::method]
+    pub fn connects_through_tor(&self, node: Node) -> bool {
+        node.connects_through_tor()
+    }
+
     #[uniffi::method]
     /// Check the node url and set it as selected node if it is valid
     ///

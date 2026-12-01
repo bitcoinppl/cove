@@ -53,6 +53,11 @@ struct NodeSelectionView: View {
         customNodeApiType != nil
     }
 
+    /// Whether the saved node is on the local network, which connects directly even with Tor on
+    private var selectedNodeConnectsDirectly: Bool {
+        !nodeSelector.connectsThroughTor(node: nodeSelector.selectedNode().toNode())
+    }
+
     /// The saved custom node's url, which a server found on the network is saved as once picked
     private var selectedCustomUrl: String? {
         guard case let .custom(node) = nodeSelector.selectedNode() else { return nil }
@@ -158,7 +163,7 @@ struct NodeSelectionView: View {
                 switch result {
                 case .success:
                     refreshNodeState()
-                    completeLoading(.success(customNodeSavedMessage(turnedOnTor: turnsOnTor)))
+                    completeLoading(.success(customNodeSavedMessage(node, turnedOnTor: turnsOnTor)))
                 case let .failure(error):
                     let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
                     let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
@@ -181,16 +186,16 @@ struct NodeSelectionView: View {
                 customUrl = found.node.url
                 customNodeName = found.node.name
                 refreshNodeState()
-                completeLoading(.success(customNodeSavedMessage(turnedOnTor: false)))
+                completeLoading(.success(customNodeSavedMessage(found.node, turnedOnTor: false)))
             } catch {
                 completeLoading(.failure("Failed to connect to node\n\(error.localizedDescription)"))
             }
         }
     }
 
-    private func customNodeSavedMessage(turnedOnTor: Bool) -> String {
+    private func customNodeSavedMessage(_ node: Node, turnedOnTor: Bool) -> String {
         if turnedOnTor { return "Tor is on and connected to your node" }
-        return tor.connectsThroughTor ? "Connected to your node through Tor" : "Connected to node successfully"
+        return nodeSelector.connectsThroughTor(node: node) ? "Connected to your node through Tor" : "Connected to node successfully"
     }
 
     var body: some View {
@@ -209,6 +214,7 @@ struct NodeSelectionView: View {
             customNodeSave: customNodeSave,
             saveCustomNode: checkAndSaveNode,
             torMode: tor.mode,
+            nodeConnectsDirectly: selectedNodeConnectsDirectly,
             openTor: openTor
         )
         // one selection is checked at a time, so an older check can't save over a newer choice
@@ -266,7 +272,7 @@ struct NodeSelectionView: View {
                 try await nodeSelector.checkSelectedNode(node: node)
                 refreshNodeState()
                 // a clearnet node leaves Tor on, so the confirmation says how Cove reached it
-                let route = tor.connectsThroughTor ? " through Tor" : ""
+                let route = nodeSelector.connectsThroughTor(node: node) ? " through Tor" : ""
                 completeLoading(.success("Connected to \(node.url)\(route)"))
             } catch {
                 completeLoading(.failure("Failed to connect to \(node.url), reason: \(error.localizedDescription)"))
@@ -301,6 +307,7 @@ private struct NodeSelectionForm: View {
     let customNodeSave: CustomNodeSave
     let saveCustomNode: () -> Void
     let torMode: TorMode?
+    let nodeConnectsDirectly: Bool
     let openTor: (SettingsRoute) -> Void
 
     var body: some View {
@@ -318,16 +325,27 @@ private struct NodeSelectionForm: View {
                 save: saveCustomNode,
                 openProxy: { openTor(.torProxy) }
             )
-            NodeSelectionTorSection(mode: torMode, openTor: { openTor(.tor) })
+            NodeSelectionTorSection(
+                mode: torMode,
+                nodeConnectsDirectly: nodeConnectsDirectly,
+                openTor: { openTor(.tor) }
+            )
         }
     }
 }
 
 /// How Cove's connections leave the device: a quiet link to Tor while it's off, and the Tor mode
-/// while it's on
+/// while it's on, saying when the node itself connects directly
 private struct NodeSelectionTorSection: View {
     let mode: TorMode?
+    let nodeConnectsDirectly: Bool
     let openTor: () -> Void
+
+    private var footer: String {
+        nodeConnectsDirectly
+            ? "Your node is on your local network, so Cove connects to it directly. Fee estimates and prices go through Tor."
+            : "Your node, fee estimates and prices go through Tor."
+    }
 
     var body: some View {
         if mode == .off {
@@ -347,7 +365,8 @@ private struct NodeSelectionTorSection: View {
                     onTapGesture: openTor
                 )
             } footer: {
-                Text("Your node, fee estimates and prices go through Tor.")
+                Text(footer)
+                    .accessibilityIdentifier("node.tor.footer")
             }
         }
     }

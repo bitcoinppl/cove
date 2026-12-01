@@ -15,11 +15,6 @@ final class TorManager: TorManagerReconciler {
     private(set) var mode: TorMode?
     private(set) var status: TorStatus = .off
 
-    /// Whether Cove's connections go through Tor, which every saved mode but Off does
-    var connectsThroughTor: Bool {
-        mode.map { $0 != .off } ?? false
-    }
-
     /// Whether Settings lists Tor, which it does from the first time Tor is on
     private(set) var showsInSettings = false
 

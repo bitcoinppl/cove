@@ -226,6 +226,7 @@
     <string name="node_tor_proxy_link">Use Orbot or another proxy instead</string>
     <string name="node_tor_link">Hide your IP with Tor</string>
     <string name="node_tor_footer">Your node, fee estimates and prices go through Tor.</string>
+    <string name="node_tor_footer_local">Your node is on your local network, so Cove connects to it directly. Fee estimates and prices go through Tor.</string>
     <string name="node_success_saved_through_tor">Tor is on and connected to your node</string>
     <string name="node_error_tor_title">Couldn\'t Turn On Tor</string>
     <string name="node_success_title">Success</string>

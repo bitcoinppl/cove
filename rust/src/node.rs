@@ -107,6 +107,12 @@ impl Node {
         crate::tor::TorService::global().route_for(self.host_kind())
     }
 
+    /// Whether connections to this node go through Tor: Tor isn't off and the node isn't on the
+    /// local network, which connects directly
+    pub(crate) fn connects_through_tor(&self) -> bool {
+        self.host_kind() != HostKind::Local && !crate::tor::TorService::global().is_off()
+    }
+
     /// Where the node's host is, which decides whether it connects through Tor
     pub(crate) fn host_kind(&self) -> HostKind {
         let host =

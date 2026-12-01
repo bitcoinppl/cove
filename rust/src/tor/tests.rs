@@ -113,8 +113,12 @@ async fn a_local_node_connects_directly_while_tor_is_on() {
 
     for local in [node.esplora_node("esplora"), node.electrum_node("electrum")] {
         assert_eq!(local.route(), Ok(NetworkRoute::Direct), "{} isn't routed directly", local.name);
+        assert!(!local.connects_through_tor(), "{} says it goes through Tor", local.name);
         assert!(local.check_url().await.is_ok(), "{} didn't connect while Tor was on", local.name);
     }
+
+    let public = behind_proxy(node.esplora_node("public"));
+    assert!(public.connects_through_tor(), "a node off the local network skips Tor");
 }
 
 #[tokio::test]

@@ -139,6 +139,12 @@ fun NodeSettingsScreen(
     // a .onion URL while Tor is off saves by turning on Tor first, which the form says up front;
     // reading the Tor mode here asks again once the user picks a mode on the Tor screen
     val torMode = torManager.mode
+
+    // a node on the local network connects directly even with Tor on, so the footer says so
+    val nodeConnectsDirectly =
+        remember(selectedNodeSelection, torMode) {
+            !nodeSelector.connectsThroughTor(selectedNodeSelection.toNode())
+        }
     val customNodeSave =
         if (customApiType == null || customUrl.isEmpty()) {
             CustomNodeSave.SAVE
@@ -208,7 +214,8 @@ fun NodeSettingsScreen(
                 // launch snackbar in separate coroutine so it doesn't block finally
                 scope.launch {
                     // a clearnet node leaves Tor on, so the confirmation says how Cove reached it
-                    val message = if (torManager.connectsThroughTor) successConnectedThroughTor else successConnected
+                    val message =
+                        if (nodeSelector.connectsThroughTor(node)) successConnectedThroughTor else successConnected
                     snackbarHostState.showSnackbar(message.format(node.url))
                 }
             } catch (e: NodeSelectorException.NodeNotFound) {
@@ -253,7 +260,7 @@ fun NodeSettingsScreen(
                 customNodeName = found.node.name
 
                 scope.launch {
-                    val message = if (torManager.connectsThroughTor) successSavedTorOn else successSaved
+                    val message = if (nodeSelector.connectsThroughTor(found.node)) successSavedTorOn else successSaved
                     snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.NodeAccessException) {
@@ -309,7 +316,7 @@ fun NodeSettingsScreen(
                     val message =
                         when {
                             turnsOnTor -> successSavedThroughTor
-                            torManager.connectsThroughTor -> successSavedTorOn
+                            nodeSelector.connectsThroughTor(node) -> successSavedTorOn
                             else -> successSaved
                         }
                     snackbarHostState.showSnackbar(message)
@@ -501,7 +508,7 @@ fun NodeSettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(MaterialSpacing.medium))
-                NodeTorSection(mode = torMode, onOpenTor = ::openTor)
+                NodeTorSection(mode = torMode, nodeConnectsDirectly = nodeConnectsDirectly, onOpenTor = ::openTor)
             }
         },
     )
@@ -692,11 +699,12 @@ private sealed interface NodeRowSelection {
 
 /**
  * How Cove's connections leave the device: a quiet link to Tor while it's off, and the Tor mode
- * while it's on
+ * while it's on, saying when the node itself connects directly
  */
 @Composable
 private fun NodeTorSection(
     mode: TorMode?,
+    nodeConnectsDirectly: Boolean,
     onOpenTor: () -> Unit,
 ) {
     if (mode is TorMode.Off) {
@@ -718,11 +726,15 @@ private fun NodeTorSection(
             modifier = Modifier.testTag("node.tor"),
         )
     }
+    val footer = if (nodeConnectsDirectly) R.string.node_tor_footer_local else R.string.node_tor_footer
     Text(
-        text = stringResource(R.string.node_tor_footer),
+        text = stringResource(footer),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = MaterialSpacing.medium, vertical = MaterialSpacing.small),
+        modifier =
+            Modifier
+                .padding(horizontal = MaterialSpacing.medium, vertical = MaterialSpacing.small)
+                .testTag("node.tor.footer"),
     )
 }
 

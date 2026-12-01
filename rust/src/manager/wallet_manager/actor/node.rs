@@ -3,7 +3,6 @@ use std::{fmt, time::Duration};
 use act_zero::*;
 use act_zero_ext::into_actor_result;
 use bdk_wallet::chain::BlockId;
-use cove_http::HostKind;
 use cove_tokio::FutureTimeoutExt as _;
 use cove_util::result_ext::ResultExt as _;
 use eyre::Result;
@@ -325,9 +324,7 @@ impl WalletActor {
     /// or this one if Tor fails or doesn't connect in time. A node on the local network connects
     /// directly, so its failure shows at once
     pub(crate) fn report_node_connection_failed(&mut self, error: String) {
-        let through_tor =
-            Database::global().global_config.selected_node().host_kind() != HostKind::Local;
-
+        let through_tor = Database::global().global_config.selected_node().connects_through_tor();
         if !through_tor || !TorService::global().is_connecting() {
             self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
             return;

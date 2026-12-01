@@ -97,8 +97,8 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
     }
 
     /// Tor can't reach a node on the local network, so a local node connects directly while Tor
-    /// is on. Nothing listens on the test proxy, so a refresh sent through it would fail and ask
-    /// to change node instead of finding the new coin
+    /// is on, and the node screen says so. Nothing listens on the test proxy, so a refresh sent
+    /// through it would fail and ask to change node instead of finding the new coin
     func testALocalNodeStillConnectsWhileTorIsOn() throws {
         let node = FakeNodeControl()
         try app.launchFundedWallet(node: node)
@@ -117,8 +117,19 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         _ = try node.fundWallet(mnemonic: XCUIApplication.testMnemonic, sats: [50000])
         try node.mine()
 
-        // back through the node screen and Settings to the wallet
+        // the node screen says the local node skips Tor while everything else goes through it
         app.goBack()
+        let footer = app.staticTexts.matching(identifier: "node.tor.footer")
+        ScreenReachability(app: app).scrollDown(untilExists: footer)
+        XCTAssertTrue(footer.firstMatch.waitForExistence(timeout: 10), "the node screen has no Tor footer")
+        waitUntil(
+            footer.firstMatch,
+            matches: NSPredicate(format: "label BEGINSWITH %@", "Your node is on your local network"),
+            timeout: 5,
+            "the node screen didn't say the local node connects directly"
+        )
+
+        // back through Settings to the wallet
         app.goBack()
         app.goBack()
 

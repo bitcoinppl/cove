@@ -1899,6 +1899,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_nodeselector_check_selected_node(
     ): Short
+    external fun uniffi_cove_checksum_method_nodeselector_connects_through_tor(
+    ): Short
     external fun uniffi_cove_checksum_method_nodeselector_custom_node_save(
     ): Short
     external fun uniffi_cove_checksum_method_nodeselector_parse_custom_node(
@@ -3213,6 +3215,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_method_nodeselector_check_selected_node(`ptr`: Long,`node`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_cove_fn_method_nodeselector_connects_through_tor(`ptr`: Long,`node`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_cove_fn_method_nodeselector_custom_node_save(`ptr`: Long,`url`: RustBuffer.ByValue,`apiType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_nodeselector_parse_custom_node(`ptr`: Long,`url`: RustBuffer.ByValue,`apiType`: RustBuffer.ByValue,`enteredName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -5281,6 +5285,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_nodeselector_connects_through_tor() != 47616.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_nodeselector_custom_node_save() != 65469.toShort()) {
@@ -18368,6 +18375,12 @@ public interface NodeSelectorInterface {
     suspend fun `checkSelectedNode`(`node`: Node)
 
     /**
+     * Whether connections to `node` go through Tor, which a node on the local network never
+     * does, so the node screen can say how Cove reaches it
+     */
+    fun `connectsThroughTor`(`node`: Node): kotlin.Boolean
+
+    /**
      * What saving the custom node form does with `url`, which is a plain save unless the url is
      * a .onion address while Tor is off
      */
@@ -18553,6 +18566,24 @@ open class NodeSelector: Disposable, AutoCloseable, NodeSelectorInterface
         NodeSelectorException.ErrorHandler,
     )
     }
+
+
+    /**
+     * Whether connections to `node` go through Tor, which a node on the local network never
+     * does, so the node screen can say how Cove reaches it
+     */override fun `connectsThroughTor`(`node`: Node): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_nodeselector_connects_through_tor(
+        it,
+
+        FfiConverterTypeNode.lower(`node`),_status)
+}
+    }
+    )
+    }
+
 
 
     /**

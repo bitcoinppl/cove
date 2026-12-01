@@ -6926,6 +6926,12 @@ public protocol NodeSelectorProtocol: AnyObject, Sendable {
     func checkSelectedNode(node: Node) async throws
 
     /**
+     * Whether connections to `node` go through Tor, which a node on the local network never
+     * does, so the node screen can say how Cove reaches it
+     */
+    func connectsThroughTor(node: Node)  -> Bool
+
+    /**
      * What saving the custom node form does with `url`, which is a plain save unless the url is
      * a .onion address while Tor is off
      */
@@ -7048,6 +7054,20 @@ open func checkSelectedNode(node: Node)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeNodeSelectorError_lift
         )
+}
+
+    /**
+     * Whether connections to `node` go through Tor, which a node on the local network never
+     * does, so the node screen can say how Cove reaches it
+     */
+open func connectsThroughTor(node: Node) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_nodeselector_connects_through_tor(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeNode_lower(node),uniffiCallStatus
+    )
+})
 }
 
     /**
@@ -59917,6 +59937,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_nodeselector_connects_through_tor() != 47616) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_custom_node_save() != 65469) {
