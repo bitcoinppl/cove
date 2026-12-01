@@ -83,6 +83,7 @@ env:
     CoveUITests/SendToMyWalletFullLaunchUITests,
     CoveUITests/NodeLanDiscoveryFullLaunchUITests,
     CoveUITests/AddressOwnershipSendFullLaunchUITests,
+    CoveUITests/AddressOwnershipScanFullLaunchUITests,
     CoveCloudBackupUITests/CloudBackupRestoreAllFullAppUITests,
     CoveCloudBackupUITests/CloudBackupOnboardingLateOfferFullAppUITests,
     CoveCloudBackupUITests/PrivateKeyExportFullAppUITests,

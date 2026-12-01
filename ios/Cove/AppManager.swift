@@ -70,7 +70,13 @@ struct CorruptedWalletDeletionRetry: Equatable {
 
     var asyncRuntimeReady = false
 
-    var alertState: TaggedItem<AppAlertState>? = .none
+    var alertState: TaggedItem<AppAlertState>? = .none {
+        didSet { alertChanges &+= 1 }
+    }
+
+    /// Counts every alert change, dismissals included, so async work can tell an alert came and went
+    @ObservationIgnored private(set) var alertChanges = 0
+
     var sheetState: TaggedItem<AppSheetState>? = .none
     var corruptedWalletDeletionRetry: CorruptedWalletDeletionRetry?
 
@@ -273,70 +279,9 @@ struct CorruptedWalletDeletionRetry: Equatable {
         // a mode switch must not leave the previous mode's NFC session running
         tapSignerNfc?.cancel()
         tapSignerNfc = nil
-    }
 
-    func deleteCorruptedWallet(id: WalletId, databaseError: String) {
-        performCorruptedWalletDeletion(.initial(walletId: id, databaseError: databaseError))
-    }
-
-    func retryCorruptedWalletDeletion(_ retry: CorruptedWalletDeletionRetry) {
-        performCorruptedWalletDeletion(.retry(retry))
-    }
-
-    func cancelCorruptedWalletDeletion(_ retry: CorruptedWalletDeletionRetry) {
-        rust.cancelWalletDeletionAttempt(attemptId: retry.attemptId)
-        if corruptedWalletDeletionRetry == retry {
-            corruptedWalletDeletionRetry = nil
-        }
-
-        alertState = nil
-        trySelectLatestOrNewWallet()
-    }
-
-    func cancelWalletDeletionAttempt(_ attemptId: ShutdownAttemptId) {
-        rust.cancelWalletDeletionAttempt(attemptId: attemptId)
-    }
-
-    private func performCorruptedWalletDeletion(_ call: CorruptedWalletDeletionCall) {
-        Task { @MainActor in
-            do {
-                switch call {
-                case let .initial(walletId, _):
-                    try await rust.deleteCorruptedWallet(id: walletId)
-                case let .retry(retry):
-                    try await rust.retryDeleteCorruptedWallet(
-                        id: retry.walletId,
-                        attemptId: retry.attemptId
-                    )
-                }
-
-                corruptedWalletDeletionRetry = nil
-            } catch is CancellationError {
-                return
-            } catch let AppError.WalletLifecycle(.shutdownBlocked(attemptId, _, _)) {
-                let context = call.context
-                corruptedWalletDeletionRetry = CorruptedWalletDeletionRetry(
-                    walletId: context.walletId,
-                    databaseError: context.databaseError,
-                    attemptId: attemptId
-                )
-                alertState = .init(
-                    .walletDatabaseCorrupted(
-                        walletId: context.walletId,
-                        error: "Cove could not stop all wallet work. Retry or cancel the deletion."
-                    )
-                )
-            } catch {
-                corruptedWalletDeletionRetry = nil
-                logger.error("Unable to delete corrupted wallet: \(error)")
-                alertState = .init(
-                    .general(
-                        title: "Unable to Delete Wallet",
-                        message: "Cove could not delete this wallet. Try again."
-                    )
-                )
-            }
-        }
+        // an open alert can name the previous mode's wallets
+        alertState = .none
     }
 
     /// Reload wallets from database (e.g. after cloud restore)
@@ -936,6 +881,74 @@ extension AppManager {
         routeId = UUID()
 
         await PopupStack.dismissAllPopups()
+    }
+}
+
+/// Corrupted wallet deletion, kept out of the class body because that body is at the SwiftLint
+/// length limit
+extension AppManager {
+    func deleteCorruptedWallet(id: WalletId, databaseError: String) {
+        performCorruptedWalletDeletion(.initial(walletId: id, databaseError: databaseError))
+    }
+
+    func retryCorruptedWalletDeletion(_ retry: CorruptedWalletDeletionRetry) {
+        performCorruptedWalletDeletion(.retry(retry))
+    }
+
+    func cancelCorruptedWalletDeletion(_ retry: CorruptedWalletDeletionRetry) {
+        rust.cancelWalletDeletionAttempt(attemptId: retry.attemptId)
+        if corruptedWalletDeletionRetry == retry {
+            corruptedWalletDeletionRetry = nil
+        }
+
+        alertState = nil
+        trySelectLatestOrNewWallet()
+    }
+
+    func cancelWalletDeletionAttempt(_ attemptId: ShutdownAttemptId) {
+        rust.cancelWalletDeletionAttempt(attemptId: attemptId)
+    }
+
+    private func performCorruptedWalletDeletion(_ call: CorruptedWalletDeletionCall) {
+        Task { @MainActor in
+            do {
+                switch call {
+                case let .initial(walletId, _):
+                    try await rust.deleteCorruptedWallet(id: walletId)
+                case let .retry(retry):
+                    try await rust.retryDeleteCorruptedWallet(
+                        id: retry.walletId,
+                        attemptId: retry.attemptId
+                    )
+                }
+
+                corruptedWalletDeletionRetry = nil
+            } catch is CancellationError {
+                return
+            } catch let AppError.WalletLifecycle(.shutdownBlocked(attemptId, _, _)) {
+                let context = call.context
+                corruptedWalletDeletionRetry = CorruptedWalletDeletionRetry(
+                    walletId: context.walletId,
+                    databaseError: context.databaseError,
+                    attemptId: attemptId
+                )
+                alertState = .init(
+                    .walletDatabaseCorrupted(
+                        walletId: context.walletId,
+                        error: "Cove could not stop all wallet work. Retry or cancel the deletion."
+                    )
+                )
+            } catch {
+                corruptedWalletDeletionRetry = nil
+                logger.error("Unable to delete corrupted wallet: \(error)")
+                alertState = .init(
+                    .general(
+                        title: "Unable to Delete Wallet",
+                        message: "Cove could not delete this wallet. Try again."
+                    )
+                )
+            }
+        }
     }
 }
 
