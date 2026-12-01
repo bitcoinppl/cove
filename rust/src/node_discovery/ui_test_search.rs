@@ -15,6 +15,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 
+use futures::{StreamExt as _, stream};
 use parking_lot::Mutex;
 use serde::Deserialize;
 
@@ -113,9 +114,9 @@ pub fn loopback_search(
             let node = Node::new_electrum(host.clone(), format!("tcp://{address}"), network);
             let found = DiscoveredNode { node, host, address: address.to_string(), software: None };
 
-            Candidate { found, address, route: Route::UiTestLoopback }
+            Candidate { found, address, route: Route::UiTestLoopback, known_distribution: false }
         })
-        .collect();
+        .collect::<Vec<_>>();
 
-    Search { network, candidates }
+    Search { network, candidates: stream::iter(candidates).boxed() }
 }

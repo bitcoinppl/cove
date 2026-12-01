@@ -105,7 +105,14 @@ impl MdnsClient {
 
             match socket.recv_from(&mut buffer).with_deadline(wake_at).await {
                 Ok(Ok((length, from))) => {
-                    read_reply(&buffer[..length], from, id, hostnames, addresses, &mut answers)
+                    read_reply(&buffer[..length], from, id, hostnames, addresses, &mut answers);
+
+                    // a host may answer for a hostname from several addresses, but an address
+                    // has one name, so a reverse lookup ends once each address has its name
+                    let all_named = addresses.iter().all(|a| answers.names.contains_key(a));
+                    if hostnames.is_empty() && all_named {
+                        break;
+                    }
                 }
                 Ok(Err(error)) => debug!("mDNS receive failed: {error}"),
                 Err(_) if resent => break,
@@ -355,6 +362,28 @@ mod tests {
         };
 
         assert_eq!(answers, expected);
+    }
+
+    // a found server waits for its name before it is listed, so an answered reverse lookup
+    // must not sit out the rest of the wait
+    #[tokio::test]
+    async fn a_reverse_lookup_ends_once_every_address_is_named() {
+        let destination = responder(|question| match question.qname.to_string().as_str() {
+            "10.1.168.192.in-addr.arpa" => {
+                vec![RData::PTR(rdata::PTR(Name::new_unchecked("bitcoin.local")))]
+            }
+            _ => vec![],
+        });
+
+        let slow = MdnsClient { wait: Duration::from_secs(10), ..client(destination) };
+        let started = Instant::now();
+        let answers = slow.lookup(&[], &[Ipv4Addr::new(192, 168, 1, 10)]).await;
+
+        assert_eq!(
+            answers.names,
+            BTreeMap::from([(Ipv4Addr::new(192, 168, 1, 10), "bitcoin.local".to_string())])
+        );
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
     }
 
     #[tokio::test]

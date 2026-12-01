@@ -2,10 +2,12 @@
 //!
 //! Discovery runs only when the person asks for it, and only on the Wi-Fi or Ethernet networks
 //! the app reports. It looks up well-known node hostnames over mDNS and probes the device's own
-//! subnet for the network's Electrum ports with bare TCP connections, then asks each open port
-//! which chain it serves, so only Electrum servers for the selected network are listed. Every
-//! address it probes or returns is a private or link-local one, and every socket is bound to the
-//! network being searched, so a VPN can't carry the search off the local network
+//! subnet for the network's Electrum ports with bare TCP connections. Each open port is named
+//! and asked which chain it serves as soon as it answers, while the sweep goes on, so a server
+//! is listed within moments of being found and only Electrum servers for the selected network
+//! are listed. Every address it probes or returns is a private or link-local one, and every
+//! socket is bound to the network being searched, so a VPN can't carry the search off the local
+//! network
 
 mod catalog;
 mod lan_binding;
@@ -18,12 +20,17 @@ pub(crate) mod verify;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
+    fmt, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
-use futures::{Stream, StreamExt as _, future::join_all, stream};
+use futures::{
+    FutureExt as _, Stream, StreamExt as _,
+    future::{BoxFuture, Shared, join, join_all, ready},
+    stream::{self, BoxStream},
+};
 use tokio::net::TcpSocket;
 use tracing::{debug, info, warn};
 
@@ -32,7 +39,7 @@ use crate::{network::Network, node::Node};
 use catalog::{Catalog, ServicePort};
 use lan_binding::LanBinding;
 use lan_subnet::LanSubnet;
-use mdns::{MdnsAnswers, MdnsClient};
+use mdns::MdnsClient;
 use probe::Prober;
 use verify::ServerIdentity;
 
@@ -47,6 +54,10 @@ pub const MAX_SEARCHED_SUBNETS: usize = 2;
 
 /// How many open ports are checked at once, few since a search rarely finds more than a handful
 const MAX_CONCURRENT_CHECKS: usize = 4;
+
+/// How many open ports wait for their names at once, each holding one mDNS socket for up to
+/// the mDNS wait, enough that a network full of open ports still names them in a few rounds
+const MAX_CONCURRENT_NAMINGS: usize = 16;
 
 /// A server found on the local network, which the person can pick as their node
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
@@ -96,15 +107,39 @@ impl Route {
     }
 }
 
-/// An open port that may be a server, waiting for its check
+/// An open port that may be a server, named and waiting for its check
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
     found: DiscoveredNode,
     address: SocketAddr,
     route: Route,
+    /// Whether a known node distribution runs the port, which lists it first
+    known_distribution: bool,
 }
 
 impl Candidate {
+    /// The port as a server to check, or `None` when nothing the search looks for runs on it
+    fn new(
+        network: Network,
+        catalog: &Catalog,
+        address: SocketAddr,
+        hostname: Option<&str>,
+        route: Route,
+    ) -> Option<Self> {
+        let service = catalog.service_for(hostname, address.port())?;
+        let found = discovered_node(network, address, hostname, service);
+
+        Some(Self { found, address, route, known_distribution: service.is_known_distribution() })
+    }
+
+    fn rank(&self) -> Rank {
+        Rank {
+            unknown_distribution: !self.known_distribution,
+            host: self.found.host.clone(),
+            address: self.found.address.clone(),
+        }
+    }
+
     /// The listed server once its check passed, named by its own software when nothing better
     /// is known about it
     fn verified(self, identity: ServerIdentity) -> DiscoveredNode {
@@ -120,25 +155,38 @@ impl Candidate {
     }
 }
 
+/// A server's place among the search's servers: known node distributions first, then by
+/// hostname and address, so the list keeps one order whatever order servers are found in
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Rank {
+    unknown_distribution: bool,
+    host: String,
+    address: String,
+}
+
 /// A server that passed its check, with its place among the search's servers
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
-    /// The server's place in the search's order, well-known hosts first, which stays the same
-    /// whatever order the checks finish in
-    pub rank: usize,
+    pub rank: Rank,
     pub found: DiscoveredNode,
 }
 
-/// The open ports one search found, before each is checked
-#[derive(Debug)]
+/// One search's open ports, each handed on to its check as soon as it answers and is named
 pub struct Search {
     network: Network,
-    candidates: Vec<Candidate>,
+    candidates: BoxStream<'static, Candidate>,
+}
+
+impl fmt::Debug for Search {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Search").field("network", &self.network).finish_non_exhaustive()
+    }
 }
 
 impl Search {
-    /// Sweeps the given Wi-Fi or Ethernet interfaces for the network's Electrum ports
-    pub async fn sweep(
+    /// Starts sweeping the given Wi-Fi or Ethernet interfaces for the network's Electrum ports,
+    /// or says why they can't be searched
+    pub fn sweep(
         network: Network,
         interfaces: &[LanInterface],
     ) -> Result<Self, NodeDiscoveryError> {
@@ -152,14 +200,24 @@ impl Search {
             return Err(NodeDiscoveryError::LocalNetworkBlocked);
         }
 
-        // every subnet is searched at once, drawing on one allowance of open sockets
         let catalog = Catalog::for_network(network);
         let prober = Prober::default();
-        let found =
-            join_all(subnets.iter().map(|subnet| discover_on(subnet, &catalog, &prober))).await;
-        let candidates = merge(network, &catalog, found);
+        let known = KnownHosts::look_up(&subnets, catalog.known_hostnames());
 
-        info!("Found {} open Electrum ports on the local network", candidates.len());
+        // every subnet is searched at once, drawing on one allowance of open sockets
+        let open = stream::select_all(subnets.iter().enumerate().map(|(index, subnet)| {
+            open_ports_on(index, subnet, catalog, &prober, known.clone()).boxed()
+        }));
+
+        // an address open on two networks is checked over the first that answered
+        let mut seen = BTreeSet::new();
+        let candidates = open
+            .filter(move |port| ready(seen.insert(port.address)))
+            .map(move |port| port.named(network, catalog, known.clone()))
+            .buffer_unordered(MAX_CONCURRENT_NAMINGS)
+            .filter_map(ready)
+            .boxed();
+
         Ok(Self { network, candidates })
     }
 
@@ -168,8 +226,8 @@ impl Search {
     pub fn verified(self) -> impl Stream<Item = Verified> {
         let network = self.network;
 
-        stream::iter(self.candidates.into_iter().enumerate())
-            .map(move |(rank, candidate)| async move {
+        self.candidates
+            .map(move |candidate| async move {
                 let socket = candidate
                     .route
                     .tcp_socket()
@@ -177,7 +235,10 @@ impl Search {
                     .ok()?;
 
                 match verify::verify(socket, candidate.address, network).await {
-                    Ok(identity) => Some(Verified { rank, found: candidate.verified(identity) }),
+                    Ok(identity) => {
+                        let rank = candidate.rank();
+                        Some(Verified { rank, found: candidate.verified(identity) })
+                    }
                     Err(error) => {
                         info!("Not listing {}: {error}", candidate.address);
                         None
@@ -185,16 +246,89 @@ impl Search {
                 }
             })
             .buffer_unordered(MAX_CONCURRENT_CHECKS)
-            .filter_map(std::future::ready)
+            .filter_map(ready)
     }
 }
 
-/// What one subnet's lookups and probes found
-#[derive(Debug)]
-struct SubnetFindings {
+/// The well-known node hostnames mDNS answered on each subnet, looked up once per search while
+/// the sweep runs
+#[derive(Debug, Default)]
+struct KnownHosts {
+    /// Each subnet's answers, in the order the subnets are searched
+    by_subnet: Vec<BTreeMap<String, BTreeSet<Ipv4Addr>>>,
+}
+
+type SharedKnownHosts = Shared<BoxFuture<'static, Arc<KnownHosts>>>;
+
+impl KnownHosts {
+    fn look_up(subnets: &[LanSubnet], hostnames: Vec<String>) -> SharedKnownHosts {
+        let clients: Vec<MdnsClient> = subnets.iter().map(MdnsClient::on_subnet).collect();
+
+        async move {
+            let answers =
+                join_all(clients.iter().map(|client| client.lookup(&hostnames, &[]))).await;
+            let by_subnet: Vec<_> = answers.into_iter().map(|answers| answers.addresses).collect();
+
+            debug!(
+                "mDNS resolved {} well-known node hostnames",
+                by_subnet.iter().flatten().count()
+            );
+            Arc::new(Self { by_subnet })
+        }
+        .boxed()
+        .shared()
+    }
+
+    /// The address's name: the well-known hostname it answered to on any subnet, which wins
+    /// over the name its own reverse lookup gave
+    fn name_for(&self, address: Ipv4Addr, reverse: Option<String>) -> Option<String> {
+        self.by_subnet
+            .iter()
+            .flatten()
+            .find(|(_, addresses)| addresses.contains(&address))
+            .map(|(hostname, _)| hostname.clone())
+            .or(reverse)
+    }
+
+    /// The addresses a subnet's well-known hosts answered from
+    fn on_subnet(&self, index: usize) -> impl Iterator<Item = (&str, &BTreeSet<Ipv4Addr>)> {
+        self.by_subnet
+            .get(index)
+            .into_iter()
+            .flatten()
+            .map(|(hostname, addresses)| (hostname.as_str(), addresses))
+    }
+}
+
+/// A port that accepted a probe, and the network it answered on
+#[derive(Debug, Clone, Copy)]
+struct OpenPort {
+    address: SocketAddr,
     binding: LanBinding,
-    open: BTreeSet<SocketAddr>,
-    mdns: MdnsAnswers,
+    mdns: MdnsClient,
+}
+
+impl OpenPort {
+    /// The port as a server to check, named by the well-known hostname its address answered
+    /// to or else by its own reverse lookup, which runs while the hostname lookups finish
+    async fn named(
+        self,
+        network: Network,
+        catalog: Catalog,
+        known: SharedKnownHosts,
+    ) -> Option<Candidate> {
+        let IpAddr::V4(ip) = self.address.ip() else { return None };
+        let (known, mut reverse) = join(known, self.mdns.lookup(&[], &[ip])).await;
+
+        let hostname = known.name_for(ip, reverse.names.remove(&ip));
+        Candidate::new(
+            network,
+            &catalog,
+            self.address,
+            hostname.as_deref(),
+            Route::Lan(self.binding),
+        )
+    }
 }
 
 /// Whether sockets can be bound to the subnet's network, checked once before searching it so a
@@ -207,52 +341,39 @@ fn can_bind_to(subnet: &LanSubnet) -> bool {
         .is_ok()
 }
 
-async fn discover_on(subnet: &LanSubnet, catalog: &Catalog, prober: &Prober) -> SubnetFindings {
+/// The subnet's open ports as each answers: the sweep of every host, then the well-known hosts'
+/// own ports once mDNS has found them
+fn open_ports_on(
+    index: usize,
+    subnet: &LanSubnet,
+    catalog: Catalog,
+    prober: &Prober,
+    known: SharedKnownHosts,
+) -> impl Stream<Item = OpenPort> + use<> {
+    let binding = subnet.binding();
     let mdns = MdnsClient::on_subnet(subnet);
-    let hostnames = catalog.known_hostnames();
 
-    // the subnet sweep runs while mDNS waits for answers about the well-known hostnames
     let sweep_hosts: Vec<IpAddr> = subnet.hosts().map(IpAddr::V4).collect();
-    let sweep = prober.open_ports(
-        subnet.binding(),
-        probe::targets(&sweep_hosts, &catalog.generic_port_numbers()),
-        probe::CONNECT_TIMEOUT,
-    );
-
-    let (known, swept) = tokio::join!(mdns.lookup(&hostnames, &[]), sweep);
-    debug!("mDNS resolved {} well-known node hostnames", known.addresses.len());
+    let sweep_targets = probe::targets(&sweep_hosts, &catalog.generic_port_numbers());
+    let swept: BTreeSet<SocketAddr> = sweep_targets.iter().copied().collect();
+    let sweep = prober.open_ports(binding, sweep_targets, probe::CONNECT_TIMEOUT);
 
     // known hosts may sit outside the swept /24, and their own ports are probed either way
-    let known_targets: Vec<SocketAddr> = known
-        .addresses
-        .iter()
-        .flat_map(|(hostname, addresses)| {
-            let hosts: Vec<IpAddr> = addresses.iter().copied().map(IpAddr::V4).collect();
-            probe::targets(&hosts, &catalog.port_numbers_for(hostname))
-        })
-        .filter(|target| !swept.contains(target))
-        .collect();
+    let prober = prober.clone();
+    let known_ports = known.into_stream().flat_map(move |known| {
+        let targets: Vec<SocketAddr> = known
+            .on_subnet(index)
+            .flat_map(|(hostname, addresses)| {
+                let hosts: Vec<IpAddr> = addresses.iter().copied().map(IpAddr::V4).collect();
+                probe::targets(&hosts, &catalog.port_numbers_for(hostname))
+            })
+            .filter(|target| !swept.contains(target))
+            .collect();
 
-    let known_open =
-        prober.open_ports(subnet.binding(), known_targets, probe::CONNECT_TIMEOUT).await;
-    let open: BTreeSet<SocketAddr> = swept.into_iter().chain(known_open).collect();
+        prober.open_ports(binding, targets, probe::CONNECT_TIMEOUT)
+    });
 
-    // servers no well-known hostname covers are named by a reverse lookup of their address
-    let known_addresses: BTreeSet<Ipv4Addr> = known.addresses.values().flatten().copied().collect();
-    let unnamed: Vec<Ipv4Addr> = open
-        .iter()
-        .filter_map(|address| match address.ip() {
-            IpAddr::V4(ip) if !known_addresses.contains(&ip) => Some(ip),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-
-    let reverse = mdns.lookup(&[], &unnamed).await;
-    let mdns = MdnsAnswers { addresses: known.addresses, names: reverse.names };
-
-    SubnetFindings { binding: subnet.binding(), open, mdns }
+    stream::select(sweep, known_ports).map(move |address| OpenPort { address, binding, mdns })
 }
 
 /// The subnets to sweep, in the order the platform reported their interfaces
@@ -282,52 +403,6 @@ fn lan_subnets(interfaces: &[LanInterface]) -> Vec<LanSubnet> {
     }
 
     subnets
-}
-
-/// Turns what every subnet found into one list of servers to check, well-known hosts first
-fn merge(network: Network, catalog: &Catalog, found: Vec<SubnetFindings>) -> Vec<Candidate> {
-    let mut hostname_of: BTreeMap<Ipv4Addr, String> = BTreeMap::new();
-    let mut open: BTreeMap<SocketAddr, LanBinding> = BTreeMap::new();
-
-    for findings in found {
-        // a well-known hostname wins over a reverse lookup's name for the same address
-        for (address, name) in findings.mdns.names {
-            hostname_of.entry(address).or_insert(name);
-        }
-
-        for (hostname, addresses) in findings.mdns.addresses {
-            for address in addresses {
-                hostname_of.insert(address, hostname.clone());
-            }
-        }
-
-        // an address open on two networks is checked over the first that found it
-        for address in findings.open {
-            open.entry(address).or_insert(findings.binding);
-        }
-    }
-
-    let mut candidates: Vec<(bool, Candidate)> = open
-        .into_iter()
-        .filter_map(|(address, binding)| {
-            let IpAddr::V4(ip) = address.ip() else { return None };
-            let hostname = hostname_of.get(&ip).map(String::as_str);
-            let service = catalog.service_for(hostname, address.port())?;
-            let found = discovered_node(network, address, hostname, service);
-
-            let candidate = Candidate { found, address, route: Route::Lan(binding) };
-            Some((service.is_known_distribution(), candidate))
-        })
-        .collect();
-
-    candidates.sort_by(|(a_known, a), (b_known, b)| {
-        b_known
-            .cmp(a_known)
-            .then_with(|| a.found.host.cmp(&b.found.host))
-            .then_with(|| a.found.address.cmp(&b.found.address))
-    });
-
-    candidates.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
 fn discovered_node(

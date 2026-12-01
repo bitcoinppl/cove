@@ -11,7 +11,7 @@ use super::{Message, NodeDiscoveryState};
 use crate::{
     manager::reconcile_channel::ReconcileChannel,
     network::Network,
-    node_discovery::{LanInterface, NodeDiscoveryError, SEARCH_TIME_LIMIT, Search, Verified},
+    node_discovery::{LanInterface, NodeDiscoveryError, Rank, SEARCH_TIME_LIMIT, Search, Verified},
 };
 
 /// The only writer of the search state, so a stopped or replaced search can't change it
@@ -30,7 +30,7 @@ struct RunningSearch {
     generation: u64,
     cancel: CancellationToken,
     /// The rank of each found server, in the order they are listed
-    ranks: Vec<usize>,
+    ranks: Vec<Rank>,
 }
 
 /// What a search looks through
@@ -184,7 +184,7 @@ impl NodeDiscoveryActor {
     }
 }
 
-/// Sweeps, then reports each server to the actor as its check passes
+/// Sweeps, reporting each server to the actor as soon as its check passes
 async fn search(
     network: Network,
     plan: SearchPlan,
@@ -193,7 +193,7 @@ async fn search(
 ) -> Result<(), NodeDiscoveryError> {
     match plan {
         SearchPlan::Sweep(interfaces) => {
-            let search = Search::sweep(network, &interfaces).await?;
+            let search = Search::sweep(network, &interfaces)?;
             report_verified(search, generation, &addr).await;
         }
 

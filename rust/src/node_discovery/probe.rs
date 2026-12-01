@@ -1,10 +1,11 @@
 use std::{
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
 use cove_tokio::FutureTimeoutExt as _;
-use futures::{StreamExt as _, stream};
+use futures::{Stream, StreamExt as _, future::ready, stream};
 use tokio::sync::Semaphore;
 use tracing::debug;
 
@@ -14,44 +15,48 @@ use super::lan_binding::LanBinding;
 /// and short enough that hosts that don't exist don't hold up the sweep
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 
-/// How many probes run at once across a whole search, kept well under iOS's default limit of
-/// 256 open files
-pub const MAX_CONCURRENT_PROBES: usize = 64;
+/// How many probes run at once across a whole search, so a /24 takes two rounds of the timeout,
+/// kept well under iOS's default limit of 256 open files
+pub const MAX_CONCURRENT_PROBES: usize = 128;
 
 /// Sends probes, holding every one it sends to a single allowance of open sockets, so a search
 /// covering several networks at once still stays under the open file limit
-#[derive(Debug)]
-pub struct Prober(Semaphore);
+#[derive(Debug, Clone)]
+pub struct Prober(Arc<Semaphore>);
 
 impl Default for Prober {
     fn default() -> Self {
-        Self(Semaphore::new(MAX_CONCURRENT_PROBES))
+        Self(Arc::new(Semaphore::new(MAX_CONCURRENT_PROBES)))
     }
 }
 
 impl Prober {
-    /// Finds which of the addresses accept a TCP connection, returning them in no particular
-    /// order
+    /// Finds which of the addresses accept a TCP connection, yielding each as soon as it
+    /// accepts
     ///
     /// A probe only completes the TCP handshake and closes the connection without writing, and
     /// only the ports that accept get the Electrum check that follows. Every probe is bound to
     /// `binding`'s network, and one that can't be bound isn't sent
-    pub async fn open_ports(
+    pub fn open_ports(
         &self,
         binding: LanBinding,
-        targets: impl IntoIterator<Item = SocketAddr>,
+        targets: Vec<SocketAddr>,
         timeout: Duration,
-    ) -> Vec<SocketAddr> {
+    ) -> impl Stream<Item = SocketAddr> + use<> {
+        let permits = Arc::clone(&self.0);
+
         stream::iter(targets)
-            .map(|target| async move {
-                // the semaphore is never closed, so waiting always ends with a permit
-                let _permit = self.0.acquire().await.ok()?;
-                accepts(binding, target, timeout).await.then_some(target)
+            .map(move |target| {
+                let permits = Arc::clone(&permits);
+
+                async move {
+                    // the semaphore is never closed, so waiting always ends with a permit
+                    let _permit = permits.acquire().await.ok()?;
+                    accepts(binding, target, timeout).await.then_some(target)
+                }
             })
             .buffer_unordered(MAX_CONCURRENT_PROBES)
-            .filter_map(std::future::ready)
-            .collect()
-            .await
+            .filter_map(ready)
     }
 }
 
@@ -88,7 +93,10 @@ mod tests {
         // binding then dropping a listener leaves a port nothing listens on
         let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap();
 
-        let found = Prober::default().open_ports(loopback(), [open, closed], CONNECT_TIMEOUT).await;
+        let found: Vec<SocketAddr> = Prober::default()
+            .open_ports(loopback(), vec![open, closed], CONNECT_TIMEOUT)
+            .collect()
+            .await;
 
         assert_eq!(found, vec![open]);
     }
@@ -100,10 +108,10 @@ mod tests {
         let open = listener.local_addr().unwrap();
         let missing = LanBinding::InterfaceIndex { index: u32::MAX };
 
-        assert_eq!(
-            Prober::default().open_ports(missing, [open], CONNECT_TIMEOUT).await,
-            Vec::new()
-        );
+        let found: Vec<SocketAddr> =
+            Prober::default().open_ports(missing, vec![open], CONNECT_TIMEOUT).collect().await;
+
+        assert_eq!(found, Vec::new());
     }
 
     // a probe must not send anything, so the server reads end of stream right after accepting
@@ -123,10 +131,12 @@ mod tests {
             received
         });
 
-        assert_eq!(
-            Prober::default().open_ports(loopback(), [address], CONNECT_TIMEOUT).await,
-            vec![address]
-        );
+        let found: Vec<SocketAddr> = Prober::default()
+            .open_ports(loopback(), vec![address], CONNECT_TIMEOUT)
+            .collect()
+            .await;
+
+        assert_eq!(found, vec![address]);
         assert_eq!(server.join().unwrap(), Vec::<u8>::new());
     }
 

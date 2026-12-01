@@ -91,7 +91,7 @@ const KNOWN_HOSTS: &[KnownHost] = &[
 ];
 
 /// What discovery looks for on one network
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct Catalog {
     generic: &'static [ServicePort],
     known_hosts: &'static [KnownHost],

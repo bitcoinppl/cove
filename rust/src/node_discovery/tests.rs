@@ -11,34 +11,57 @@ fn ip(text: &str) -> Ipv4Addr {
     text.parse().unwrap()
 }
 
-fn findings(open: &[&str], names: &[(&str, &str)], known: &[(&str, &str)]) -> SubnetFindings {
-    let mut addresses: BTreeMap<String, BTreeSet<Ipv4Addr>> = BTreeMap::new();
-    for (hostname, address) in known {
-        addresses.entry((*hostname).to_string()).or_default().insert(ip(address));
-    }
+/// The servers a search lists for the given open ports, in its order, each named by the
+/// well-known hostname its address answered to on any subnet or else by its reverse lookup
+fn listed(
+    network: Network,
+    open: &[&str],
+    reverse: &[(&str, &str)],
+    known: &[&[(&str, &str)]],
+) -> Vec<DiscoveredNode> {
+    let catalog = Catalog::for_network(network);
+    let by_subnet = known
+        .iter()
+        .map(|subnet| {
+            let mut addresses: BTreeMap<String, BTreeSet<Ipv4Addr>> = BTreeMap::new();
+            for (hostname, address) in *subnet {
+                addresses.entry((*hostname).to_string()).or_default().insert(ip(address));
+            }
 
-    SubnetFindings {
-        binding: LanBinding::InterfaceIndex { index: 1 },
-        open: open.iter().map(|text| address(text)).collect(),
-        mdns: MdnsAnswers {
-            addresses,
-            names: names.iter().map(|(address, name)| (ip(address), (*name).to_string())).collect(),
-        },
-    }
-}
+            addresses
+        })
+        .collect();
 
-fn merge_mainnet(found: Vec<SubnetFindings>) -> Vec<DiscoveredNode> {
-    let candidates = merge(Network::Bitcoin, &Catalog::for_network(Network::Bitcoin), found);
+    let known = KnownHosts { by_subnet };
+    let route = Route::Lan(LanBinding::InterfaceIndex { index: 1 });
+
+    let mut candidates: Vec<Candidate> = open
+        .iter()
+        .filter_map(|text| {
+            let address = address(text);
+            let IpAddr::V4(host) = address.ip() else { return None };
+            let reverse = reverse
+                .iter()
+                .find(|(named, _)| ip(named) == host)
+                .map(|(_, name)| (*name).to_string());
+
+            let hostname = known.name_for(host, reverse);
+            Candidate::new(network, &catalog, address, hostname.as_deref(), route)
+        })
+        .collect();
+
+    candidates.sort_by_key(Candidate::rank);
     candidates.into_iter().map(|candidate| candidate.found).collect()
 }
 
 #[test]
 fn a_swept_electrum_port_becomes_a_node_named_by_its_reverse_lookup() {
-    let nodes = merge_mainnet(vec![findings(
+    let nodes = listed(
+        Network::Bitcoin,
         &["192.168.1.10:50001"],
         &[("192.168.1.10", "bitcoin.local")],
         &[],
-    )]);
+    );
 
     let expected = DiscoveredNode {
         node: Node::new_electrum(
@@ -58,8 +81,7 @@ fn a_swept_electrum_port_becomes_a_node_named_by_its_reverse_lookup() {
 // authority, so an open TLS port on an unknown host is not offered
 #[test]
 fn an_unnamed_server_is_shown_by_address_and_tls_ports_are_not_offered() {
-    let nodes =
-        merge_mainnet(vec![findings(&["192.168.1.30:50001", "192.168.1.31:50002"], &[], &[])]);
+    let nodes = listed(Network::Bitcoin, &["192.168.1.30:50001", "192.168.1.31:50002"], &[], &[]);
 
     assert_eq!(nodes.len(), 1, "{nodes:?}");
     assert_eq!(nodes[0].host, "192.168.1.30");
@@ -69,11 +91,12 @@ fn an_unnamed_server_is_shown_by_address_and_tls_ports_are_not_offered() {
 
 #[test]
 fn a_known_distribution_uses_its_own_port_meanings_and_lists_first() {
-    let nodes = merge_mainnet(vec![findings(
+    let nodes = listed(
+        Network::Bitcoin,
         &["192.168.1.5:50001", "192.168.1.20:50002", "192.168.1.20:50001"],
         &[],
-        &[("umbrel.local", "192.168.1.20")],
-    )]);
+        &[&[("umbrel.local", "192.168.1.20")]],
+    );
 
     let summary: Vec<_> =
         nodes.iter().map(|found| (found.node.name.as_str(), found.node.url.as_str())).collect();
@@ -93,10 +116,12 @@ fn a_known_distribution_uses_its_own_port_meanings_and_lists_first() {
 
 #[test]
 fn a_well_known_hostname_wins_over_a_reverse_lookup_from_another_subnet() {
-    let nodes = merge_mainnet(vec![
-        findings(&["192.168.1.20:50001"], &[("192.168.1.20", "node.local")], &[]),
-        findings(&[], &[], &[("umbrel.local", "192.168.1.20")]),
-    ]);
+    let nodes = listed(
+        Network::Bitcoin,
+        &["192.168.1.20:50001"],
+        &[("192.168.1.20", "node.local")],
+        &[&[], &[("umbrel.local", "192.168.1.20")]],
+    );
 
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0].host, "umbrel.local");
@@ -110,14 +135,7 @@ fn other_networks_use_their_own_electrum_ports_and_no_distribution_ports() {
     assert_eq!(catalog.generic_port_numbers(), vec![60601]);
     assert!(catalog.known_hostnames().is_empty());
 
-    let nodes: Vec<DiscoveredNode> = merge(
-        Network::Signet,
-        &catalog,
-        vec![findings(&["192.168.1.10:60601", "192.168.1.10:50001"], &[], &[])],
-    )
-    .into_iter()
-    .map(|candidate| candidate.found)
-    .collect();
+    let nodes = listed(Network::Signet, &["192.168.1.10:60601", "192.168.1.10:50001"], &[], &[]);
 
     assert_eq!(nodes.len(), 1, "a mainnet port is not a signet server: {nodes:?}");
     assert_eq!(nodes[0].node.url, "tcp://192.168.1.10:60601");
@@ -128,11 +146,12 @@ fn other_networks_use_their_own_electrum_ports_and_no_distribution_ports() {
 // picked discovered node must parse back to itself
 #[test]
 fn a_discovered_node_parses_back_to_itself_as_a_custom_node() {
-    let nodes = merge_mainnet(vec![findings(
+    let nodes = listed(
+        Network::Bitcoin,
         &["192.168.1.10:50001", "192.168.1.20:50002", "192.168.1.30:50001"],
         &[("192.168.1.10", "bitcoin.local")],
-        &[("umbrel.local", "192.168.1.20")],
-    )]);
+        &[&[("umbrel.local", "192.168.1.20")]],
+    );
 
     let selector = crate::node_connect::tests::selector(Network::Bitcoin);
     for found in nodes {
@@ -153,7 +172,7 @@ async fn no_local_interface_means_no_local_network() {
     };
 
     assert_eq!(
-        Search::sweep(Network::Bitcoin, &[cellular]).await.unwrap_err(),
+        Search::sweep(Network::Bitcoin, &[cellular]).unwrap_err(),
         NodeDiscoveryError::NoLocalNetwork
     );
 }
@@ -169,7 +188,7 @@ async fn a_network_sockets_cannot_be_bound_to_is_reported_as_blocked() {
     };
 
     assert_eq!(
-        Search::sweep(Network::Bitcoin, &[behind_vpn]).await.unwrap_err(),
+        Search::sweep(Network::Bitcoin, &[behind_vpn]).unwrap_err(),
         NodeDiscoveryError::LocalNetworkBlocked
     );
 }
@@ -236,34 +255,31 @@ async fn only_servers_for_the_selected_network_are_listed() {
             software: None,
         };
 
-        Candidate { found, address, route: Route::Lan(lan_binding::tests::loopback()) }
+        let route = Route::Lan(lan_binding::tests::loopback());
+        Candidate { found, address, route, known_distribution: false }
     };
 
-    let search = Search {
-        network: Network::Signet,
-        candidates: vec![
-            candidate("signet.local", signet),
-            candidate("mainnet.local", mainnet),
-            candidate("web.local", web),
-            candidate("second.local", second_signet),
-        ],
-    };
+    let candidates = vec![
+        candidate("signet.local", signet),
+        candidate("mainnet.local", mainnet),
+        candidate("web.local", web),
+        candidate("second.local", second_signet),
+    ];
 
+    let search = Search { network: Network::Signet, candidates: stream::iter(candidates).boxed() };
     let mut listed: Vec<Verified> = search.verified().collect().await;
-    listed.sort_by_key(|verified| verified.rank);
+    listed.sort_by(|a, b| a.rank.cmp(&b.rank));
 
-    let summary: Vec<(usize, &str, &str)> = listed
+    let summary: Vec<(&str, &str)> = listed
         .iter()
-        .map(|verified| {
-            (verified.rank, verified.found.host.as_str(), verified.found.node.name.as_str())
-        })
+        .map(|verified| (verified.found.host.as_str(), verified.found.node.name.as_str()))
         .collect();
 
     assert_eq!(
         summary,
         vec![
-            (0, "signet.local", "Fulcrum (signet.local)"),
-            (3, "second.local", "Fulcrum (second.local)"),
+            ("second.local", "Fulcrum (second.local)"),
+            ("signet.local", "Fulcrum (signet.local)"),
         ]
     );
 }
@@ -296,9 +312,16 @@ async fn live_lan_discovery_finds_and_connects_to_the_node() {
     };
 
     let started = std::time::Instant::now();
-    let search = Search::sweep(Network::Bitcoin, &[interface]).await.expect("a local network");
-    let nodes: Vec<DiscoveredNode> =
-        search.verified().map(|verified| verified.found).collect().await;
+    let search = Search::sweep(Network::Bitcoin, &[interface]).expect("a local network");
+    let nodes: Vec<DiscoveredNode> = search
+        .verified()
+        .map(|verified| {
+            println!("listed {} after {:?}", verified.found.address, started.elapsed());
+            verified.found
+        })
+        .collect()
+        .await;
+
     println!("discovery took {:?} and found {nodes:#?}", started.elapsed());
 
     let found = nodes
