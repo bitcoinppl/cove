@@ -125,6 +125,10 @@ paths = ["ios/CoveUITests/UtxoLockFullLaunchUITests.swift"]
 suites = ["CoveUITests/UtxoLockFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/TransferLabelsFullLaunchUITests.swift"]
+suites = ["CoveUITests/TransferLabelsFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/VerifyWordsFullLaunchUITests.swift"]
 suites = ["CoveUITests/VerifyWordsFullLaunchUITests"]
 
@@ -239,6 +243,7 @@ suites = [
     "CoveUITests/SendToMyWalletFullLaunchUITests",
     "CoveUITests/AddressOwnershipSendFullLaunchUITests",
     "CoveUITests/AddressOwnershipScanFullLaunchUITests",
+    "CoveUITests/TransferLabelsFullLaunchUITests",
     "CoveUITests/TapSignerLayoutFullLaunchUITests",
 ]
 
