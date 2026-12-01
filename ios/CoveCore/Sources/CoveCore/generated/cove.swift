@@ -22840,15 +22840,23 @@ public struct TorManagerState: Equatable, Hashable {
      */
     public var mode: TorMode?
     public var status: TorStatus
+    /**
+     * Whether Settings lists Tor, which it does from the first time Tor is on
+     */
+    public var showsInSettings: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * The saved mode, `None` when the saved setting can't be read
-         */mode: TorMode?, status: TorStatus) {
+         */mode: TorMode?, status: TorStatus,
+        /**
+         * Whether Settings lists Tor, which it does from the first time Tor is on
+         */showsInSettings: Bool) {
         self.mode = mode
         self.status = status
+        self.showsInSettings = showsInSettings
     }
 
 
@@ -22868,13 +22876,15 @@ public struct FfiConverterTypeTorManagerState: FfiConverterRustBuffer {
         return
             try TorManagerState(
                 mode: FfiConverterOptionTypeTorMode.read(from: &buf),
-                status: FfiConverterTypeTorStatus.read(from: &buf)
+                status: FfiConverterTypeTorStatus.read(from: &buf),
+                showsInSettings: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: TorManagerState, into buf: inout [UInt8]) {
         FfiConverterOptionTypeTorMode.write(value.mode, into: &buf)
         FfiConverterTypeTorStatus.write(value.status, into: &buf)
+        FfiConverterBool.write(value.showsInSettings, into: &buf)
     }
 }
 
@@ -37912,6 +37922,10 @@ public enum GlobalFlagKey: Equatable, Hashable {
     case completedOnboarding
     case betaFeaturesEnabled
     case betaImportExportEnabled
+    /**
+     * Tor has been turned on at least once, so Settings lists it from then on
+     */
+    case torHasBeenOn
 
 
 
@@ -37939,6 +37953,8 @@ public struct FfiConverterTypeGlobalFlagKey: FfiConverterRustBuffer {
 
         case 3: return .betaImportExportEnabled
 
+        case 4: return .torHasBeenOn
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -37957,6 +37973,10 @@ public struct FfiConverterTypeGlobalFlagKey: FfiConverterRustBuffer {
 
         case .betaImportExportEnabled:
             writeInt(&buf, Int32(3))
+
+
+        case .torHasBeenOn:
+            writeInt(&buf, Int32(4))
 
         }
     }
@@ -48429,6 +48449,8 @@ public enum TorManagerReconcileMessage: Equatable, Hashable {
     )
     case status(TorStatus
     )
+    case showsInSettings(Bool
+    )
     /**
      * A mode change was refused, and the saved mode is unchanged
      */
@@ -48461,7 +48483,10 @@ public struct FfiConverterTypeTorManagerReconcileMessage: FfiConverterRustBuffer
         case 2: return .status(try FfiConverterTypeTorStatus.read(from: &buf)
         )
 
-        case 3: return .modeRejected(try FfiConverterTypeTorManagerError.read(from: &buf)
+        case 3: return .showsInSettings(try FfiConverterBool.read(from: &buf)
+        )
+
+        case 4: return .modeRejected(try FfiConverterTypeTorManagerError.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -48482,8 +48507,13 @@ public struct FfiConverterTypeTorManagerReconcileMessage: FfiConverterRustBuffer
             FfiConverterTypeTorStatus.write(v1, into: &buf)
 
 
-        case let .modeRejected(v1):
+        case let .showsInSettings(v1):
             writeInt(&buf, Int32(3))
+            FfiConverterBool.write(v1, into: &buf)
+
+
+        case let .modeRejected(v1):
+            writeInt(&buf, Int32(4))
             FfiConverterTypeTorManagerError.write(v1, into: &buf)
 
         }

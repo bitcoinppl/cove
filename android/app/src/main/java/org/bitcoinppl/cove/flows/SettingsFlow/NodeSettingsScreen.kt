@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,10 +38,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,9 +56,11 @@ import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.NodeDiscoveryManager
 import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.ui.theme.MaterialSpacing
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
+import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.SectionHeader
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.ApiType
@@ -65,6 +71,9 @@ import org.bitcoinppl.cove_core.NodeDiscoveryState
 import org.bitcoinppl.cove_core.NodeSelection
 import org.bitcoinppl.cove_core.NodeSelector
 import org.bitcoinppl.cove_core.NodeSelectorException
+import org.bitcoinppl.cove_core.Route
+import org.bitcoinppl.cove_core.SettingsRoute
+import org.bitcoinppl.cove_core.TorMode
 import org.bitcoinppl.cove.displayMessage
 import java.util.Locale
 
@@ -83,15 +92,19 @@ fun NodeSettingsScreen(
     }
 
     val nodeSelector = remember { NodeSelector() }
+    val torManager = remember { TorManager.getInstance() }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var presetNodes by remember { mutableStateOf(nodeSelector.presetNodes()) }
     var selectedNodeSelection by remember { mutableStateOf(nodeSelector.selectedNode()) }
-    var selectedRow by remember { mutableStateOf(NodeRowSelection.of(selectedNodeSelection)) }
 
-    var customUrl by remember { mutableStateOf("") }
-    var customNodeName by remember { mutableStateOf("") }
+    // the form is saved with the screen, so it's still filled in after a trip to the Tor screen
+    var selectedRow by rememberSaveable(stateSaver = NodeRowSelection.Saver) {
+        mutableStateOf(NodeRowSelection.of(selectedNodeSelection))
+    }
+    var customUrl by rememberSaveable { mutableStateOf("") }
+    var customNodeName by rememberSaveable { mutableStateOf("") }
 
     var isLoading by remember { mutableStateOf(false) }
     var isTurningOnTor by remember { mutableStateOf(false) }
@@ -121,13 +134,19 @@ fun NodeSettingsScreen(
     val customApiType: ApiType? = (selectedRow as? NodeRowSelection.Custom)?.apiType
     val showCustomFields = customApiType != null
 
-    // a .onion URL while Tor is off saves by turning on Tor first, which the form says up front
+    // a .onion URL while Tor is off saves by turning on Tor first, which the form says up front;
+    // reading the Tor mode here asks again once the user picks a mode on the Tor screen
+    val torMode = torManager.mode
     val customNodeSave =
         if (customApiType == null || customUrl.isEmpty()) {
             CustomNodeSave.SAVE
         } else {
             nodeSelector.customNodeSave(customUrl, customApiType)
         }
+
+    fun openTor() {
+        app.pushRoute(Route.Settings(SettingsRoute.Tor))
+    }
 
     // pull a fresh snapshot because NodeSelector mutates persisted node settings directly
     fun refreshNodeState() {
@@ -450,15 +469,26 @@ fun NodeSettingsScreen(
                                     )
 
                                 customNodeSave == CustomNodeSave.TURN_ON_TOR ->
-                                    Text(
-                                        text = stringResource(R.string.node_tor_note),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.node_tor_note),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        TextButton(
+                                            onClick = ::openTor,
+                                            modifier = Modifier.testTag("node.tor.proxyLink"),
+                                        ) {
+                                            Text(stringResource(R.string.node_tor_proxy_link))
+                                        }
+                                    }
                             }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(MaterialSpacing.medium))
+                NodeTorSection(mode = torMode, onOpenTor = ::openTor)
             }
         },
     )
@@ -625,7 +655,62 @@ private sealed interface NodeRowSelection {
                 is NodeSelection.Preset -> Preset(selection.v1.name)
                 is NodeSelection.Custom -> Custom(selection.v1.apiType)
             }
+
+        private const val PRESET_PREFIX = "preset:"
+        private const val CUSTOM_PREFIX = "custom:"
+
+        val Saver: Saver<NodeRowSelection, String> =
+            Saver(
+                save = { row ->
+                    when (row) {
+                        is Preset -> PRESET_PREFIX + row.name
+                        is Custom -> CUSTOM_PREFIX + row.apiType.name
+                    }
+                },
+                restore = { saved ->
+                    when {
+                        saved.startsWith(PRESET_PREFIX) -> Preset(saved.removePrefix(PRESET_PREFIX))
+                        else -> Custom(ApiType.valueOf(saved.removePrefix(CUSTOM_PREFIX)))
+                    }
+                },
+            )
     }
+}
+
+/**
+ * How Cove's connections leave the device: a quiet link to Tor while it's off, and the Tor mode
+ * while it's on
+ */
+@Composable
+private fun NodeTorSection(
+    mode: TorMode?,
+    onOpenTor: () -> Unit,
+) {
+    if (mode is TorMode.Off) {
+        TextButton(
+            onClick = onOpenTor,
+            modifier = Modifier.padding(horizontal = MaterialSpacing.small).testTag("node.tor.link"),
+        ) {
+            Text(stringResource(R.string.node_tor_link))
+        }
+        return
+    }
+
+    MaterialSection {
+        MaterialSettingsItem(
+            title = stringResource(R.string.title_settings_tor),
+            subtitle = torModeRowValue(mode),
+            icon = Icons.Default.VpnLock,
+            onClick = onOpenTor,
+            modifier = Modifier.testTag("node.tor"),
+        )
+    }
+    Text(
+        text = stringResource(R.string.node_tor_footer),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = MaterialSpacing.medium, vertical = MaterialSpacing.small),
+    )
 }
 
 @Composable

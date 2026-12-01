@@ -1,7 +1,8 @@
 import XCTest
 
-/// The Tor screen's proxy form: Rust refuses an address that isn't host:port, which shows under
-/// the field, saves a valid one, and turning Tor off goes back to direct connections
+/// Tor stays out of Settings until it has been on: the node screen links to the Tor screen while
+/// Tor is off and shows the mode while it's on, the proxy form refuses an address that isn't
+/// host:port and saves a valid one, and once Tor has been on Settings keeps its Tor row
 ///
 /// Nothing listens on the test proxy's port, so the test checks only what the screen shows, which
 /// doesn't need the proxy to carry traffic. Needs the fake node, which `xtask ios-ui`
@@ -19,10 +20,21 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         app.launchEnvironment["COVE_UI_TEST_ESPLORA_URL"] = Self.esploraUrl
     }
 
-    func testProxyFormRefusesAnInvalidAddressThenSavesAndTurnsOff() {
+    func testTorOpensFromTheNodeScreenAndStaysInSettingsOnceUsed() {
         app.launch(expecting: app.staticTexts["Welcome to Cove"])
         app.importTestMnemonic()
-        openTorSettings()
+        openSettings()
+
+        // a fresh install has never used Tor, so Settings doesn't list it
+        let settingsTorValue = app.staticTexts["settings.tor.value"]
+        XCTAssertTrue(app.staticTexts["Node"].waitForExistence(timeout: 10), "Settings has no Node row")
+        XCTAssertFalse(settingsTorValue.exists, "Settings lists Tor before it was ever turned on")
+
+        openNode()
+        let torLink = app.buttons["node.tor.link"]
+        XCTAssertTrue(torLink.waitForExistence(timeout: 10), "the node screen has no link to Tor while it's off")
+        torLink.tap()
+        XCTAssertTrue(app.navigationBars["Tor"].waitForExistence(timeout: 10), "the node screen's link never opened the Tor screen")
 
         let status = app.staticTexts["tor.status"]
         XCTAssertTrue(status.waitForExistence(timeout: 10), "the Tor screen never showed its status")
@@ -49,26 +61,42 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         waitForLabel(status, equalTo: "Using proxy", timeout: 15)
         XCTAssertFalse(error.exists, "a valid proxy address showed an error")
 
+        // with Tor on, the node screen shows how it connects instead of the link
+        app.goBack()
+        let nodeTorValue = app.staticTexts["node.tor.value"]
+        XCTAssertTrue(nodeTorValue.waitForExistence(timeout: 10), "the node screen doesn't show Tor while it's on")
+        waitForLabel(nodeTorValue, equalTo: "Proxy", timeout: 5)
+        XCTAssertFalse(torLink.exists, "the node screen still offers to turn Tor on while it's on")
+
+        nodeTorValue.tap()
+        XCTAssertTrue(app.navigationBars["Tor"].waitForExistence(timeout: 10), "the node screen's Tor row never opened the Tor screen")
         app.tapButton(named: "tor.mode.off")
         waitForLabel(status, equalTo: "Off", timeout: 15)
         XCTAssertTrue(field.waitForNonExistence(timeout: 5), "turning Tor off left the proxy form open")
+
+        app.goBack()
+        XCTAssertTrue(torLink.waitForExistence(timeout: 10), "the node screen lost its link to Tor once Tor was off")
+
+        // Tor has been on, so Settings keeps its row even with Tor off
+        app.goBack()
+        XCTAssertTrue(settingsTorValue.waitForExistence(timeout: 10), "Settings dropped Tor after it had been on")
+        waitForLabel(settingsTorValue, equalTo: "Off", timeout: 5)
     }
 
     // MARK: - Steps
 
-    /// Opens Settings, checks its Tor row shows Tor off, and opens the Tor screen
-    private func openTorSettings() {
+    /// Opens Settings from the wallet's sidebar
+    private func openSettings() {
         app.tapButton(named: "app.sidebar.open")
         app.tapButton(named: "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+    }
 
-        let rowValue = app.staticTexts["settings.tor.value"]
-        XCTAssertTrue(rowValue.waitForExistence(timeout: 10), "Settings has no Tor row value")
-        waitForLabel(rowValue, equalTo: "Off", timeout: 5)
-
+    /// Opens the node screen from Settings
+    private func openNode() {
         // the row is a title with a tap gesture, not a button
-        app.staticTexts["Tor"].tap()
-        XCTAssertTrue(app.navigationBars["Tor"].waitForExistence(timeout: 10), "the Tor row never opened the Tor screen")
+        app.staticTexts["Node"].tap()
+        XCTAssertTrue(app.staticTexts["Custom Electrum"].waitForExistence(timeout: 10), "the Node row never opened the node screen")
     }
 
     /// Clears the field and types the text, as a user editing the prefilled address would

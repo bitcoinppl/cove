@@ -119,6 +119,16 @@ pub struct TorState {
     pub settings: Option<TorSettings>,
     pub route: Result<NetworkRoute, RouteError>,
     pub status: TorStatus,
+    /// Tor has been on at least once, which keeps it listed in Settings after it's turned off
+    pub has_been_on: bool,
+}
+
+impl TorState {
+    /// Whether Settings lists Tor: once it has been on, while it's on, and while its saved
+    /// setting can't be read, so the user can always reach the screen that fixes or turns it off
+    pub fn shows_in_settings(&self) -> bool {
+        self.has_been_on || self.settings != Some(TorSettings::Off)
+    }
 }
 
 #[derive(Debug)]
@@ -147,6 +157,7 @@ impl TorService {
             settings: None,
             route: Err(RouteError::TorUnavailable("loading".into())),
             status: TorStatus::Off,
+            has_been_on: read_has_been_on(),
         };
 
         let service = Self {
@@ -244,14 +255,40 @@ impl TorService {
             return Err(SetTorError::Save(error.to_string()));
         }
 
+        if settings != TorSettings::Off {
+            self.mark_has_been_on();
+        }
+
         self.apply(built_in, Ok(Some(settings)));
         Ok(())
     }
 
     /// Restarts Tor with the saved settings, such as after the built-in client failed
+    ///
+    /// Also reloads whether Tor has been on, which a full wipe clears
     pub fn restart(&self) {
         let mut built_in = self.built_in.lock();
+        let has_been_on = read_has_been_on();
+        self.state.send_if_modified(|state| {
+            let changed = state.has_been_on != has_been_on;
+            state.has_been_on = has_been_on;
+            changed
+        });
+
         self.apply(&mut built_in, read_saved_settings());
+    }
+
+    /// Saves that Tor has been on, keeping it listed in Settings even if saving that fails
+    fn mark_has_been_on(&self) {
+        if self.state.borrow().has_been_on {
+            return;
+        }
+
+        if let Err(error) = Database::global().global_flag.mark_tor_has_been_on() {
+            warn!("couldn't save that Tor has been on: {error}");
+        }
+
+        self.state.send_modify(|state| state.has_been_on = true);
     }
 
     /// Stops Tor and removes its files ahead of a full wipe
@@ -327,7 +364,11 @@ impl TorService {
         route: Result<NetworkRoute, RouteError>,
         status: TorStatus,
     ) {
-        self.state.send_replace(TorState { settings, route, status });
+        self.state.send_modify(|state| {
+            state.settings = settings;
+            state.route = route;
+            state.status = status;
+        });
     }
 
     fn forward_bootstrap_state(&self, built_in: &BuiltInTor, generation: u64) {
@@ -373,6 +414,10 @@ impl TorService {
 
 fn read_saved_settings() -> Result<Option<TorSettings>, String> {
     Database::global().global_config.tor_settings().map_err(|error| error.to_string())
+}
+
+fn read_has_been_on() -> bool {
+    Database::global().global_flag.has_tor_been_on()
 }
 
 fn start_built_in() -> Result<BuiltInTor, String> {

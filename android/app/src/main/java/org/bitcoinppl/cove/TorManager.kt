@@ -19,7 +19,7 @@ import org.bitcoinppl.cove_core.TorStatus
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Tor settings state for the Tor screen and the Settings row
+ * Tor settings state for the Tor screen, the node screen and the Settings row
  *
  * Wraps the process-singleton `RustTorManager`, so there is one instance for the whole process,
  * reached through [getInstance] and never closed
@@ -46,6 +46,10 @@ class TorManager internal constructor(
     var status by mutableStateOf<TorStatus>(TorStatus.Off)
         private set
 
+    /** Whether Settings lists Tor, which it does from the first time Tor is on */
+    var showsInSettings by mutableStateOf(false)
+        private set
+
     /** The last refused mode change, until the screen showing it calls [consumeModeRejection] */
     var modeRejection by mutableStateOf<TaggedItem<TorManagerException>?>(null)
         private set
@@ -58,6 +62,7 @@ class TorManager internal constructor(
         val state = rust.state()
         mode = state.mode
         status = state.status
+        showsInSettings = state.showsInSettings
     }
 
     private fun <T> withRust(
@@ -104,6 +109,7 @@ class TorManager internal constructor(
         when (message) {
             is TorManagerReconcileMessage.Mode -> mode = message.v1
             is TorManagerReconcileMessage.Status -> status = message.v1
+            is TorManagerReconcileMessage.ShowsInSettings -> showsInSettings = message.v1
             is TorManagerReconcileMessage.ModeRejected -> modeRejection = TaggedItem(message.v1)
         }
     }

@@ -226,14 +226,17 @@ fun MainSettingsScreen(
                                 )
                             },
                         )
-                        MaterialDivider()
-                        MaterialSettingsItem(
-                            title = stringResource(R.string.title_settings_tor),
-                            subtitle = torModeRowValue(torManager.mode),
-                            icon = Icons.Default.VpnLock,
-                            onClick = { app.pushRoute(Route.Settings(SettingsRoute.Tor)) },
-                            modifier = Modifier.testTag("settings.tor"),
-                        )
+                        // Tor is listed once it has been on; until then the node screen links to it
+                        if (torManager.showsInSettings) {
+                            MaterialDivider()
+                            MaterialSettingsItem(
+                                title = stringResource(R.string.title_settings_tor),
+                                subtitle = torModeRowValue(torManager.mode),
+                                icon = Icons.Default.VpnLock,
+                                onClick = { app.pushRoute(Route.Settings(SettingsRoute.Tor)) },
+                                modifier = Modifier.testTag("settings.tor"),
+                            )
+                        }
                         MaterialDivider()
                         MaterialSettingsItem(
                             title = stringResource(R.string.title_settings_block_explorer),

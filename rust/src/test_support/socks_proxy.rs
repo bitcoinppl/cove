@@ -25,7 +25,7 @@ use tokio::{net::TcpStream, sync::MutexGuard};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    database::Database,
+    database::{Database, global_flag::GlobalFlagKey},
     network::Network,
     node::Node,
     test_support::{ensure_tokio_runtime, global_state_test_lock},
@@ -201,4 +201,9 @@ fn reset_tor() {
     let config = &Database::global().global_config;
     config.set_selected_node(&Node::default(Network::Bitcoin)).expect("default node is saved");
     TorService::global().set_settings(TorSettings::Off).expect("Tor turns off");
+
+    // each test starts as a fresh install, which has never had Tor on
+    let flags = &Database::global().global_flag;
+    flags.set(GlobalFlagKey::TorHasBeenOn, false).expect("the Tor flag is cleared");
+    TorService::global().restart();
 }

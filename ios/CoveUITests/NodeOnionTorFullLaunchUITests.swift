@@ -2,10 +2,11 @@ import XCTest
 
 /// The node screen turns on Tor for a .onion node: with Tor off, a .onion URL changes the save
 /// button to connect through Tor and says so, a clearnet URL keeps the plain save, and tapping
-/// it starts Tor instead of failing with a pointer to the Tor screen
+/// it starts Tor instead of failing with a pointer to the Tor screen. Someone who runs their own
+/// Tor proxy can pick it instead, and comes back to the form they were filling in
 ///
-/// The test stops at the loading popup, since finishing needs built-in Tor to reach the real
-/// Tor network. Needs the fake node, which `xtask ios-ui` (`just ios-ui-background`) starts
+/// The built-in test stops at the loading popup, since finishing needs built-in Tor to reach the
+/// real Tor network. Needs the fake node, which `xtask ios-ui` (`just ios-ui-background`) starts
 /// for every run
 final class NodeOnionTorFullLaunchUITests: XCTestCase {
     private static let esploraUrl = UITestHostPorts.esploraUrl
@@ -46,6 +47,38 @@ final class NodeOnionTorFullLaunchUITests: XCTestCase {
             app.staticText(containing: "Turning on Tor").waitForExistence(timeout: 10),
             "saving a .onion node didn't start Tor"
         )
+    }
+
+    func testAnOnionUrlCanUseAProxyInsteadOfBuiltInTor() {
+        app.launch(expecting: app.staticTexts["Welcome to Cove"])
+        app.importTestMnemonic()
+        openCustomElectrumForm()
+
+        let url = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Enter URL")).firstMatch
+        replaceText(in: url, with: Self.onionUrl)
+
+        let proxyLink = app.buttons["node.tor.proxyLink"]
+        XCTAssertTrue(proxyLink.waitForExistence(timeout: 5), "a .onion URL with Tor off didn't offer a proxy instead")
+        proxyLink.tap()
+        XCTAssertTrue(app.navigationBars["Tor"].waitForExistence(timeout: 10), "the proxy link never opened the Tor screen")
+
+        // leaving the form for the Tor screen doesn't save the node, which would turn on built-in Tor
+        let status = app.staticTexts["tor.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10), "the Tor screen never showed its status")
+        waitForLabel(status, equalTo: "Off", timeout: 5)
+
+        // the proxy form starts with Orbot's address, so Use Proxy saves it as is
+        app.tapButton(named: "tor.mode.proxy")
+        app.tapButton(named: "tor.proxy.use")
+        waitForLabel(status, equalTo: "Using proxy", timeout: 15)
+
+        app.goBack()
+        XCTAssertTrue(
+            app.buttons["Save Custom Node"].waitForExistence(timeout: 10),
+            "with a proxy on, the .onion URL still turns on built-in Tor"
+        )
+        waitUntil(url, matches: NSPredicate(format: "value == %@", Self.onionUrl), timeout: 5, "the form lost the .onion URL while the Tor screen was open")
+        XCTAssertFalse(app.staticText(containing: "Cove will turn on built-in Tor").exists, "with a proxy on, the form still says it turns on built-in Tor")
     }
 
     // MARK: - Steps

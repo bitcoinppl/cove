@@ -38968,6 +38968,11 @@ data class TorManagerState (
     var `mode`: TorMode?
     ,
     var `status`: TorStatus
+    ,
+    /**
+     * Whether Settings lists Tor, which it does from the first time Tor is on
+     */
+    var `showsInSettings`: kotlin.Boolean
 
 ){
 
@@ -38986,17 +38991,20 @@ public object FfiConverterTypeTorManagerState: FfiConverterRustBuffer<TorManager
         return TorManagerState(
             FfiConverterOptionalTypeTorMode.read(buf),
             FfiConverterTypeTorStatus.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: TorManagerState) = (
             FfiConverterOptionalTypeTorMode.allocationSize(value.`mode`) +
-            FfiConverterTypeTorStatus.allocationSize(value.`status`)
+            FfiConverterTypeTorStatus.allocationSize(value.`status`) +
+            FfiConverterBoolean.allocationSize(value.`showsInSettings`)
     )
 
     override fun write(value: TorManagerState, buf: ByteBuffer) {
             FfiConverterOptionalTypeTorMode.write(value.`mode`, buf)
             FfiConverterTypeTorStatus.write(value.`status`, buf)
+            FfiConverterBoolean.write(value.`showsInSettings`, buf)
     }
 }
 
@@ -56382,7 +56390,11 @@ enum class GlobalFlagKey {
 
     COMPLETED_ONBOARDING,
     BETA_FEATURES_ENABLED,
-    BETA_IMPORT_EXPORT_ENABLED;
+    BETA_IMPORT_EXPORT_ENABLED,
+    /**
+     * Tor has been turned on at least once, so Settings lists it from then on
+     */
+    TOR_HAS_BEEN_ON;
 
 
 
@@ -69866,6 +69878,15 @@ sealed class TorManagerReconcileMessage {
         companion object
     }
 
+    data class ShowsInSettings(
+        val v1: kotlin.Boolean) : TorManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
     /**
      * A mode change was refused, and the saved mode is unchanged
      */
@@ -69900,7 +69921,10 @@ public object FfiConverterTypeTorManagerReconcileMessage : FfiConverterRustBuffe
             2 -> TorManagerReconcileMessage.Status(
                 FfiConverterTypeTorStatus.read(buf),
                 )
-            3 -> TorManagerReconcileMessage.ModeRejected(
+            3 -> TorManagerReconcileMessage.ShowsInSettings(
+                FfiConverterBoolean.read(buf),
+                )
+            4 -> TorManagerReconcileMessage.ModeRejected(
                 FfiConverterTypeTorManagerError.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -69920,6 +69944,13 @@ public object FfiConverterTypeTorManagerReconcileMessage : FfiConverterRustBuffe
             (
                 4UL
                 + FfiConverterTypeTorStatus.allocationSize(value.v1)
+            )
+        }
+        is TorManagerReconcileMessage.ShowsInSettings -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
             )
         }
         is TorManagerReconcileMessage.ModeRejected -> {
@@ -69943,8 +69974,13 @@ public object FfiConverterTypeTorManagerReconcileMessage : FfiConverterRustBuffe
                 FfiConverterTypeTorStatus.write(value.v1, buf)
                 Unit
             }
-            is TorManagerReconcileMessage.ModeRejected -> {
+            is TorManagerReconcileMessage.ShowsInSettings -> {
                 buf.putInt(3)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is TorManagerReconcileMessage.ModeRejected -> {
+                buf.putInt(4)
                 FfiConverterTypeTorManagerError.write(value.v1, buf)
                 Unit
             }

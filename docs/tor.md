@@ -4,7 +4,17 @@ Cove can send its network traffic through Tor so the servers it talks to never s
 
 ## Modes
 
-The user picks one mode in Settings → Tor. `TorSettings` (`rust/src/tor/settings.rs`) is the saved value and `TorMode` is its UniFFI shape.
+The user picks one mode on the Tor screen. `TorSettings` (`rust/src/tor/settings.rs`) is the saved value and `TorMode` is its UniFFI shape.
+
+## Where the Tor screen is
+
+Most users never need Tor, so Settings doesn't list it until it has been on. The node screen is the way in:
+
+- While Tor is off, the node screen ends with a **Hide your IP with Tor** link to the Tor screen.
+- While Tor is on, the node screen shows a Tor row with the mode instead.
+- A `.onion` URL with Tor off offers **Connect through Tor**, which turns on built-in Tor, and a **Use Orbot or another proxy instead** link to the Tor screen. The form is kept while the Tor screen is open, and leaving for it doesn't save the form, so picking a proxy and coming back saves the node through that proxy.
+
+From the first time Tor is on, in any mode, Settings lists Tor and keeps listing it after Tor is off again. `TorService` saves that as the `TorHasBeenOn` global flag and publishes it in `TorState::has_been_on`. `TorState::shows_in_settings` also lists Tor while it's on or while its saved setting can't be read, so the user can always reach the screen that fixes or turns it off. `RustTorManager` passes it to the apps as `TorManagerState::shows_in_settings`. A full wipe clears the flag.
 
 - **Off**: connections go directly to their servers.
 - **Built-in**: Cove runs [Arti](https://gitlab.torproject.org/tpo/core/arti), the Rust Tor client, in process. Arti only starts in this mode, so Off and Proxy pay no startup or memory cost for it.
@@ -61,7 +71,7 @@ While Tor is on, these go through it:
 - current and historical fiat prices
 - Payjoin (OHTTP relay requests and the fallback broadcast)
 - diagnostics report uploads
-- the Tor check in Settings → Tor, which asks `check.torproject.org` whether traffic leaves through a Tor exit
+- the Tor check on the Tor screen, which asks `check.torproject.org` whether traffic leaves through a Tor exit
 
 These stay on the regular connection, and the Tor screen says so:
 

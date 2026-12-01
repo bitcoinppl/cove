@@ -25,8 +25,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Settings → Tor: a bad proxy address shows its error under the field, a good one saves and Tor
- * reports it is using the proxy, and Off turns Tor off again
+ * Tor stays out of Settings until it has been on: the node screen links to the Tor screen while
+ * Tor is off and shows the mode while it's on, a bad proxy address shows its error under the
+ * field, a good one saves, and once Tor has been on Settings keeps its Tor row
  *
  * Nothing listens on 127.0.0.1:9, which doesn't matter here: saving a proxy publishes its status
  * without connecting. Runs in the uiTest flavour against the real app; needs the fake node up and
@@ -63,16 +64,19 @@ class TorSettingsFullLaunchTest {
     }
 
     @Test
-    fun proxyAddressIsValidatedSavedAndTurnedOff() {
+    fun torOpensFromTheNodeScreenAndStaysInSettingsOnceUsed() {
         launchPastOnboarding()
         openSettings()
 
-        val torRow = device.scrollTo(By.res(TOR_ROW))
+        // a fresh install has never used Tor, so Settings doesn't list it
+        device.waitFor(By.text("Node"))
         assertTrue(
-            "expected the Tor row to show Off\n${device.hierarchy()}",
-            torRow.hasObject(By.text("Off")),
+            "Settings lists Tor before it was ever turned on\n${device.hierarchy()}",
+            !device.hasObject(By.res(SETTINGS_TOR_ROW)),
         )
-        device.clickSettled(By.res(TOR_ROW), "the Tor row")
+
+        device.clickText("Node")
+        device.clickSettled(By.res(NODE_TOR_LINK), "the node screen's link to Tor")
         waitForStatus("Off")
 
         device.clickSettled(By.res(MODE_PROXY), "the Tor proxy option")
@@ -88,8 +92,32 @@ class TorSettingsFullLaunchTest {
             device.wait(Until.gone(By.res(PROXY_ERROR)), UI_TIMEOUT_MS),
         )
 
+        // with Tor on, the node screen shows how it connects instead of the link
+        device.pressBack()
+        val nodeTorRow = device.scrollTo(By.res(NODE_TOR_ROW))
+        assertTrue(
+            "expected the node screen's Tor row to show Proxy\n${device.hierarchy()}",
+            nodeTorRow.hasObject(By.text("Proxy")),
+        )
+        assertTrue(
+            "the node screen still offers to turn Tor on while it's on\n${device.hierarchy()}",
+            !device.hasObject(By.res(NODE_TOR_LINK)),
+        )
+
+        device.clickSettled(By.res(NODE_TOR_ROW), "the node screen's Tor row")
         device.clickSettled(By.res(MODE_OFF), "the Off option")
         waitForStatus("Off")
+
+        device.pressBack()
+        device.scrollTo(By.res(NODE_TOR_LINK))
+
+        // Tor has been on, so Settings keeps its row even with Tor off
+        device.pressBack()
+        val settingsTorRow = device.scrollTo(By.res(SETTINGS_TOR_ROW))
+        assertTrue(
+            "expected Settings' Tor row to show Off\n${device.hierarchy()}",
+            settingsTorRow.hasObject(By.text("Off")),
+        )
     }
 
     private fun waitForStatus(expected: String) {
@@ -140,7 +168,9 @@ class TorSettingsFullLaunchTest {
     }
 
     private companion object {
-        const val TOR_ROW = "settings.tor"
+        const val SETTINGS_TOR_ROW = "settings.tor"
+        const val NODE_TOR_LINK = "node.tor.link"
+        const val NODE_TOR_ROW = "node.tor"
         const val MODE_OFF = "tor.mode.off"
         const val MODE_PROXY = "tor.mode.proxy"
         const val PROXY_FIELD = "tor.proxy.address"

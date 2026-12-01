@@ -11,6 +11,7 @@ import org.bitcoinppl.cove.test.FakeNodeControl
 import org.bitcoinppl.cove.test.FullLaunchOnboardingRobot
 import org.bitcoinppl.cove.test.FullLaunchStartupRobot
 import org.bitcoinppl.cove.test.FullLaunchWalletRobot
+import org.bitcoinppl.cove.test.findText
 import org.bitcoinppl.cove.test.fullLaunchDevice
 import org.bitcoinppl.cove.test.hierarchy
 import org.bitcoinppl.cove.test.launchFullApp
@@ -26,10 +27,11 @@ import org.junit.runner.RunWith
 /**
  * Settings → Node turns on Tor for a .onion node: with Tor off, a .onion URL changes the save
  * button to connect through Tor and says so, a clearnet URL keeps the plain save, and tapping it
- * starts Tor instead of failing with a pointer to the Tor screen
+ * starts Tor instead of failing with a pointer to the Tor screen. Someone who runs their own Tor
+ * proxy can pick it instead, and comes back to the form they were filling in
  *
- * The test stops once Tor is starting, since finishing needs built-in Tor to reach the real Tor
- * network. Runs in the uiTest flavour against the real app; needs the fake node up and forwarded,
+ * The built-in test stops once Tor is starting, since finishing needs built-in Tor to reach the
+ * real Tor network. Runs in the uiTest flavour against the real app; needs the fake node up and forwarded,
  * which `just android-instrumented-ci` does
  */
 @LargeTest
@@ -83,6 +85,42 @@ class NodeOnionTorFullLaunchTest {
         enterUrl(ONION_URL)
         device.clickSettled(By.text(CONNECT_THROUGH_TOR), "Connect through Tor")
         assertShows(By.textContains(TURNING_ON_TOR), "saving a .onion node didn't start Tor")
+    }
+
+    @Test
+    fun anOnionUrlCanUseAProxyInsteadOfBuiltInTor() {
+        launchPastOnboarding()
+        openSettings()
+        device.clickText("Node")
+        device.clickText("Custom Electrum")
+
+        enterUrl(ONION_URL)
+        device.scrollTo(By.res(PROXY_LINK))
+        device.clickSettled(By.res(PROXY_LINK), "the link to use a proxy instead")
+        waitForTorStatus("Off")
+
+        // the proxy form starts with Orbot's address, so Use Proxy saves it as is
+        device.clickSettled(By.res(MODE_PROXY), "the Tor proxy option")
+        device.clickSettled(By.res(USE_PROXY), "Use Proxy")
+        waitForTorStatus("Using proxy")
+
+        device.pressBack()
+        assertShows(By.text(SAVE_CUSTOM_NODE), "with a proxy on, the .onion URL still turns on built-in Tor")
+        assertTrue(
+            "the form lost the .onion URL while the Tor screen was open\n${device.hierarchy()}",
+            device.hasObject(By.text(ONION_URL)),
+        )
+        assertTrue(
+            "with a proxy on, the form still says it turns on built-in Tor\n${device.hierarchy()}",
+            !device.hasObject(By.textContains(TOR_NOTE)),
+        )
+    }
+
+    private fun waitForTorStatus(expected: String) {
+        device.scrollTo(By.res(TOR_STATUS))
+        wallet.waitUntil("expected the Tor status to read \"$expected\"", timeoutMs = UI_TIMEOUT_MS) {
+            device.findText(By.res(TOR_STATUS)) == expected
+        }
     }
 
     private fun assertShows(
@@ -141,6 +179,10 @@ class NodeOnionTorFullLaunchTest {
         const val SAVE_CUSTOM_NODE = "Save Custom Node"
         const val TOR_NOTE = "Cove will turn on built-in Tor"
         const val TURNING_ON_TOR = "Turning on Tor"
+        const val PROXY_LINK = "node.tor.proxyLink"
+        const val MODE_PROXY = "tor.mode.proxy"
+        const val USE_PROXY = "tor.proxy.use"
+        const val TOR_STATUS = "tor.status"
         const val UI_TIMEOUT_MS = 10_000L
         const val SHOW_IME_SETTING = "show_ime_with_hard_keyboard"
     }

@@ -15,6 +15,9 @@ final class TorManager: TorManagerReconciler {
     private(set) var mode: TorMode?
     private(set) var status: TorStatus = .off
 
+    /// Whether Settings lists Tor, which it does from the first time Tor is on
+    private(set) var showsInSettings = false
+
     /// The last mode change Rust refused, which the Tor screen shows until the user dismisses it
     private(set) var modeRejection: TaggedItem<TorManagerError>?
 
@@ -27,6 +30,7 @@ final class TorManager: TorManagerReconciler {
         let state = rust.state()
         mode = state.mode
         status = state.status
+        showsInSettings = state.showsInSettings
     }
 
     /// Rust calls this from its own threads; the main queue applies messages in the order Rust
@@ -43,6 +47,8 @@ final class TorManager: TorManagerReconciler {
             self.mode = mode
         case let .status(status):
             self.status = status
+        case let .showsInSettings(shows):
+            showsInSettings = shows
         case let .modeRejected(error):
             modeRejection = TaggedItem(error)
         }

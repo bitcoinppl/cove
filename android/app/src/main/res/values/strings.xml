@@ -223,6 +223,9 @@
     <string name="node_connect_through_tor_button">Connect through Tor</string>
     <string name="node_tor_note">This is a .onion address, so Cove will turn on built-in Tor to connect to it.</string>
     <string name="node_turning_on_tor">Turning on Tor to reach this node…</string>
+    <string name="node_tor_proxy_link">Use Orbot or another proxy instead</string>
+    <string name="node_tor_link">Hide your IP with Tor</string>
+    <string name="node_tor_footer">Your node, fee estimates and prices go through Tor.</string>
     <string name="node_success_saved_through_tor">Tor is on and connected to your node</string>
     <string name="node_error_tor_title">Couldn\'t Turn On Tor</string>
     <string name="node_success_title">Success</string>

@@ -9,8 +9,11 @@ import MijickPopups
 import SwiftUI
 
 struct NodeSelectionView: View {
+    @Environment(AppManager.self) private var app
+
     /// private
     private let nodeSelector = NodeSelector()
+    @State private var tor = TorManager.shared
 
     @State private var selectedRow: NodeRowSelection
     @State private var presetNodes: [Node]
@@ -24,6 +27,9 @@ struct NodeSelectionView: View {
     @State private var checkUrlTask: Task<Void, Never>?
 
     @State private var discovery = NodeDiscoveryManager()
+
+    /// Set while the Tor screen is open on top, so leaving for it doesn't save the form
+    @State private var isShowingTor = false
 
     init() {
         let savedNode = nodeSelector.selectedNode()
@@ -54,6 +60,8 @@ struct NodeSelectionView: View {
     }
 
     /// What saving the custom form does, which turns on Tor first for a .onion URL while Tor is off
+    ///
+    /// Asked again each time the body runs, which a Tor mode change triggers since the body shows it
     private var customNodeSave: CustomNodeSave {
         guard let apiType = customNodeApiType, !customUrl.isEmpty else { return .save }
         return nodeSelector.customNodeSave(url: customUrl, apiType: apiType)
@@ -71,6 +79,12 @@ struct NodeSelectionView: View {
     /// closing the loading popup cancels only the Swift task, never the Rust check and save
     private var isCheckingSelection: Bool {
         checkUrlTask != nil
+    }
+
+    /// Opens the Tor screen over this one, keeping the form as it is for the trip back
+    private func openTor() {
+        isShowingTor = true
+        app.pushRoute(.settings(.tor))
     }
 
     func cancelCheckUrlTask() {
@@ -188,7 +202,9 @@ struct NodeSelectionView: View {
             customUrl: $customUrl,
             customNodeName: $customNodeName,
             customNodeSave: customNodeSave,
-            saveCustomNode: checkAndSaveNode
+            saveCustomNode: checkAndSaveNode,
+            torMode: tor.mode,
+            openTor: openTor
         )
         // one selection is checked at a time, so an older check can't save over a newer choice
         .disabled(isCheckingSelection)
@@ -196,6 +212,7 @@ struct NodeSelectionView: View {
         .onChange(of: selectedRow) { _, newSelectedRow in
             nodeSelectionChanged(to: newSelectedRow)
         }
+        .onAppear { isShowingTor = false }
         .onDisappear(perform: saveCustomFormOnLeaving)
         .alert(isPresented: $showParseUrlAlert) {
             Alert(
@@ -212,6 +229,10 @@ struct NodeSelectionView: View {
 
     /// Saves what was typed into the custom form when the screen goes away
     private func saveCustomFormOnLeaving() {
+        // the Tor screen opens on top and comes back here, so the form isn't left yet; saving
+        // a .onion URL now would turn on built-in Tor while the user is picking a proxy
+        if isShowingTor { return }
+
         // one selection is checked at a time: older form values must not replace a preset or a
         // found server whose check is still running
         guard !isCheckingSelection else { return }
@@ -272,6 +293,8 @@ private struct NodeSelectionForm: View {
     @Binding var customNodeName: String
     let customNodeSave: CustomNodeSave
     let saveCustomNode: () -> Void
+    let torMode: TorMode?
+    let openTor: () -> Void
 
     var body: some View {
         Form {
@@ -285,8 +308,40 @@ private struct NodeSelectionForm: View {
                 customUrl: $customUrl,
                 customNodeName: $customNodeName,
                 customNodeSave: customNodeSave,
-                save: saveCustomNode
+                save: saveCustomNode,
+                openTor: openTor
             )
+            NodeSelectionTorSection(mode: torMode, openTor: openTor)
+        }
+    }
+}
+
+/// How Cove's connections leave the device: a quiet link to Tor while it's off, and the Tor mode
+/// while it's on
+private struct NodeSelectionTorSection: View {
+    let mode: TorMode?
+    let openTor: () -> Void
+
+    var body: some View {
+        if mode == .off {
+            Section {} footer: {
+                Button("Hide your IP with Tor", action: openTor)
+                    .font(.footnote)
+                    .accessibilityIdentifier("node.tor.link")
+            }
+        } else {
+            Section {
+                SettingsRow(
+                    title: "Tor",
+                    value: mode?.settingsSummary,
+                    valueIdentifier: "node.tor.value",
+                    route: .tor,
+                    symbol: "network.badge.shield.half.filled",
+                    onTapGesture: openTor
+                )
+            } footer: {
+                Text("Your node, fee estimates and prices go through Tor.")
+            }
         }
     }
 }
@@ -514,6 +569,7 @@ private struct NodeSelectionCustomFields: View {
     @Binding var customNodeName: String
     let customNodeSave: CustomNodeSave
     let save: () -> Void
+    let openTor: () -> Void
 
     var body: some View {
         if let customRow {
@@ -536,7 +592,12 @@ private struct NodeSelectionCustomFields: View {
                 Text(customRow.rawValue)
             } footer: {
                 if customNodeSave == .turnOnTor {
-                    Text("This is a .onion address, so Cove will turn on built-in Tor to connect to it.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("This is a .onion address, so Cove will turn on built-in Tor to connect to it.")
+                        Button("Use Orbot or another proxy instead", action: openTor)
+                            .font(.footnote)
+                            .accessibilityIdentifier("node.tor.proxyLink")
+                    }
                 }
             }
         }

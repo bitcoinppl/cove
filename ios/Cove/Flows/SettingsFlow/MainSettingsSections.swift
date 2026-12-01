@@ -19,13 +19,16 @@ struct MainSettingsGeneralSection: View {
                 route: .node,
                 symbol: "point.3.filled.connected.trianglepath.dotted"
             )
-            SettingsRow(
-                title: "Tor",
-                value: tor.mode?.settingsSummary,
-                valueIdentifier: "settings.tor.value",
-                route: .tor,
-                symbol: "network.badge.shield.half.filled"
-            )
+            // Tor is listed once it has been on; until then the node screen links to it
+            if tor.showsInSettings {
+                SettingsRow(
+                    title: "Tor",
+                    value: tor.mode?.settingsSummary,
+                    valueIdentifier: "settings.tor.value",
+                    route: .tor,
+                    symbol: "network.badge.shield.half.filled"
+                )
+            }
             SettingsRow(
                 title: "Block Explorer",
                 route: .blockExplorer,

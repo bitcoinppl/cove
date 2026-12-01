@@ -28,6 +28,8 @@ pub struct TorManagerState {
     /// The saved mode, `None` when the saved setting can't be read
     pub mode: Option<TorMode>,
     pub status: TorStatus,
+    /// Whether Settings lists Tor, which it does from the first time Tor is on
+    pub shows_in_settings: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -42,6 +44,7 @@ pub enum TorManagerAction {
 pub enum TorManagerReconcileMessage {
     Mode(Option<TorMode>),
     Status(TorStatus),
+    ShowsInSettings(bool),
     /// A mode change was refused, and the saved mode is unchanged
     ModeRejected(TorManagerError),
 }
@@ -128,27 +131,26 @@ impl RustTorManager {
 
         // the baseline is read here, before the listener's own snapshot, so a change between
         // the two is still sent
-        let (mut mode, mut status) = {
-            let current = state.borrow_and_update();
-            (current.settings.as_ref().map(TorMode::from), current.status.clone())
-        };
+        let mut sent = TorManagerState::from(state.borrow_and_update().clone());
 
         cove_tokio::task::spawn(async move {
             while state.changed().await.is_ok() {
-                let (next_mode, next_status) = {
-                    let current = state.borrow_and_update();
-                    (current.settings.as_ref().map(TorMode::from), current.status.clone())
-                };
+                let next = TorManagerState::from(state.borrow_and_update().clone());
 
-                if next_mode != mode {
-                    mode = next_mode;
-                    reconciler.send(TorManagerReconcileMessage::Mode(mode.clone()));
+                if next.mode != sent.mode {
+                    reconciler.send(TorManagerReconcileMessage::Mode(next.mode.clone()));
                 }
 
-                if next_status != status {
-                    status = next_status;
-                    reconciler.send(TorManagerReconcileMessage::Status(status.clone()));
+                if next.status != sent.status {
+                    reconciler.send(TorManagerReconcileMessage::Status(next.status.clone()));
                 }
+
+                if next.shows_in_settings != sent.shows_in_settings {
+                    let shows = next.shows_in_settings;
+                    reconciler.send(TorManagerReconcileMessage::ShowsInSettings(shows));
+                }
+
+                sent = next;
             }
         });
     }
@@ -264,8 +266,10 @@ impl RustTorManager {
 }
 
 impl From<TorState> for TorManagerState {
-    fn from(TorState { settings, status, .. }: TorState) -> Self {
-        Self { mode: settings.as_ref().map(TorMode::from), status }
+    fn from(state: TorState) -> Self {
+        let shows_in_settings = state.shows_in_settings();
+        let TorState { settings, status, .. } = state;
+        Self { mode: settings.as_ref().map(TorMode::from), status, shows_in_settings }
     }
 }
 
@@ -337,5 +341,28 @@ mod tests {
         Database::global().global_config.set_tor_settings(&TorSettings::Off).unwrap();
         TorService::global().restart();
         wait_for(&messages, &TorManagerReconcileMessage::Mode(Some(TorMode::Off))).await;
+    }
+
+    // Settings hides Tor on a fresh install, lists it from the first time it's on, and keeps
+    // listing it after it's off again, including after the next launch
+    #[tokio::test]
+    async fn settings_lists_tor_once_it_has_been_on() {
+        let tor = TorTest::start().await;
+        let manager = RustTorManager::new();
+        assert!(!manager.state().shows_in_settings, "a fresh install lists Tor in Settings");
+
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        manager.listen_for_updates(Box::new(Recorder(messages.clone())));
+
+        tor.use_proxy(closed_proxy_address());
+        wait_for(&messages, &TorManagerReconcileMessage::ShowsInSettings(true)).await;
+
+        TorService::global().set_settings(TorSettings::Off).unwrap();
+        wait_for(&messages, &TorManagerReconcileMessage::Mode(Some(TorMode::Off))).await;
+        assert!(manager.state().shows_in_settings, "turning Tor off dropped it from Settings");
+
+        // a restart reads the saved flag again, as the next launch does
+        TorService::global().restart();
+        assert!(manager.state().shows_in_settings, "Tor left Settings after a restart");
     }
 }
