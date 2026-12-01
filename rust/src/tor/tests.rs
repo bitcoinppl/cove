@@ -6,7 +6,7 @@
 use bdk_wallet::KeychainKind;
 use bdk_wallet::chain::{TxGraph, spk_client::SyncRequest};
 use bitcoin::Network;
-use cove_http::NetworkRoute;
+use cove_http::{HostKind, NetworkRoute};
 
 use super::{RouteError, SetTorError, TorService, TorSettings, TorStatus, current_route};
 use crate::{
@@ -170,8 +170,14 @@ async fn unreadable_settings_block_every_connection() {
         format!("http://{}/api", server.address()),
         CoveNetwork::Bitcoin,
     );
-    assert!(behind_proxy(node).check_url().await.is_err());
+    assert!(behind_proxy(node.clone()).check_url().await.is_err());
     assert_eq!(server.count(), 0, "a client connected while the Tor setting was unreadable");
+
+    // a node on the local network connects directly in every mode, but not while it's unknown
+    let local = TorService::global().subscribe().borrow().route_for(HostKind::Local);
+    assert!(matches!(local, Err(RouteError::TorUnavailable(_))), "{local:?}");
+    assert!(node.check_url().await.is_err());
+    assert_eq!(server.count(), 0, "a local node connected while the Tor setting was unreadable");
 }
 
 #[tokio::test]

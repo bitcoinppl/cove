@@ -118,8 +118,13 @@ pub struct TorState {
 
 impl TorState {
     /// The route a new connection to a host of this kind takes
+    ///
+    /// A local host connects directly in every mode, but not while the settings are unknown,
+    /// such as while they load, during a full wipe, or when they can't be read, since those
+    /// states block every connection
     pub fn route_for(&self, host: HostKind) -> Result<NetworkRoute, RouteError> {
         match host {
+            HostKind::Local if self.settings.is_none() => self.route.clone(),
             HostKind::Local => Ok(NetworkRoute::Direct),
             HostKind::Public => self.route.clone(),
             HostKind::Onion => match &self.route {
