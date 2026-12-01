@@ -67,9 +67,9 @@ final class NodeOnionTorFullLaunchUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 10), "the Tor screen never showed its status")
         waitForLabel(status, equalTo: "Off", timeout: 5)
 
-        // the proxy waits under Advanced, and its form starts with Orbot's address, so Use Proxy
-        // saves it as is
-        app.tapButton(named: "tor.mode.advanced")
+        // the link opens Advanced, where the proxy waits, and its form starts with Orbot's
+        // address, so Use Proxy saves it as is
+        XCTAssertTrue(app.buttons["tor.mode.proxy"].waitForExistence(timeout: 5), "the proxy link left the proxy option hidden under Advanced")
         app.tapButton(named: "tor.mode.proxy")
         app.tapButton(named: "tor.proxy.use")
         waitForLabel(status, equalTo: "Using proxy", timeout: 15)

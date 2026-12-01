@@ -28,7 +28,7 @@ enum TorModeChoice: CaseIterable, Hashable {
         case .off:
             "Cove connects to your node and to price and fee servers directly."
         case .builtIn:
-            "Cove runs Tor itself. The first start takes a few seconds while Tor joins the network."
+            "The first start takes a few seconds while Tor joins the network."
         case .proxy:
             "Use a Tor app you already run, like Orbot."
         }
@@ -125,7 +125,11 @@ struct TorSettingsScreen: View {
     @State private var checkTask: Task<Void, Never>?
     @FocusState private var isProxyFocused: Bool
 
-    init() {
+    private let opensAdvanced: Bool
+
+    /// Opens with the advanced options showing when `opensAdvanced`, for a link that offers a proxy
+    init(opensAdvanced: Bool = false) {
+        self.opensAdvanced = opensAdvanced
         let tor = TorManager.shared
         _choice = State(initialValue: tor.mode.map(TorModeChoice.init))
         _proxyInput = State(initialValue: tor.mode?.proxyAddress ?? tor.defaultProxyAddress())
@@ -143,7 +147,7 @@ struct TorSettingsScreen: View {
 
     var body: some View {
         Form {
-            TorModeSection(choice: choice, onSelect: select)
+            TorModeSection(choice: choice, opensAdvanced: opensAdvanced, onSelect: select)
             TorProxySection(
                 isVisible: choice == .proxy,
                 notSavedNote: choiceState == .proxyNotSaved ? tor.mode.proxyNotSavedNote : nil,
@@ -296,6 +300,7 @@ private struct TorModeRejectionAlert: ViewModifier {
 
 private struct TorModeSection: View {
     let choice: TorModeChoice?
+    let opensAdvanced: Bool
     let onSelect: (TorModeChoice) -> Void
 
     var body: some View {
@@ -304,7 +309,7 @@ private struct TorModeSection: View {
                 TorModeRow(option: option, isSelected: option == choice, onSelect: onSelect)
             }
 
-            TorAdvancedModes(choice: choice, onSelect: onSelect)
+            TorAdvancedModes(choice: choice, isOpen: opensAdvanced, onSelect: onSelect)
         } header: {
             Text("Mode")
         } footer: {
@@ -320,7 +325,13 @@ private struct TorAdvancedModes: View {
     let choice: TorModeChoice?
     let onSelect: (TorModeChoice) -> Void
 
-    @State private var isOpen = false
+    @State private var isOpen: Bool
+
+    init(choice: TorModeChoice?, isOpen: Bool, onSelect: @escaping (TorModeChoice) -> Void) {
+        self.choice = choice
+        self.onSelect = onSelect
+        _isOpen = State(initialValue: isOpen)
+    }
 
     /// A picked advanced option keeps Advanced open, so its checkmark never hides
     private var isPicked: Bool {

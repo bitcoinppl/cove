@@ -24,7 +24,7 @@ import org.bitcoinppl.cove.ui.theme.CoveColor
 import org.bitcoinppl.cove_core.TorStatus
 
 /**
- * A one-line Tor status at the bottom of Settings and the sidebar while Tor is on, which opens
+ * A one-line Tor status at the bottom of the sidebar while Tor is on, which opens
  * the Tor screen when tapped; it shows nothing while Tor is off
  */
 @Composable

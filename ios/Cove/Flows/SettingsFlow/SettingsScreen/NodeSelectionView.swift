@@ -81,10 +81,10 @@ struct NodeSelectionView: View {
         checkUrlTask != nil
     }
 
-    /// Opens the Tor screen over this one, keeping the form as it is for the trip back
-    private func openTor() {
+    /// Opens a Tor screen over this one, keeping the form as it is for the trip back
+    private func openTor(_ route: SettingsRoute) {
         isShowingTor = true
-        app.pushRoute(.settings(.tor))
+        app.pushRoute(.settings(route))
     }
 
     func cancelCheckUrlTask() {
@@ -301,7 +301,7 @@ private struct NodeSelectionForm: View {
     let customNodeSave: CustomNodeSave
     let saveCustomNode: () -> Void
     let torMode: TorMode?
-    let openTor: () -> Void
+    let openTor: (SettingsRoute) -> Void
 
     var body: some View {
         Form {
@@ -316,9 +316,9 @@ private struct NodeSelectionForm: View {
                 customNodeName: $customNodeName,
                 customNodeSave: customNodeSave,
                 save: saveCustomNode,
-                openTor: openTor
+                openProxy: { openTor(.torProxy) }
             )
-            NodeSelectionTorSection(mode: torMode, openTor: openTor)
+            NodeSelectionTorSection(mode: torMode, openTor: { openTor(.tor) })
         }
     }
 }
@@ -576,7 +576,7 @@ private struct NodeSelectionCustomFields: View {
     @Binding var customNodeName: String
     let customNodeSave: CustomNodeSave
     let save: () -> Void
-    let openTor: () -> Void
+    let openProxy: () -> Void
 
     var body: some View {
         if let customRow {
@@ -601,7 +601,7 @@ private struct NodeSelectionCustomFields: View {
                 if customNodeSave == .turnOnTor {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("This is a .onion address, so Cove will turn on built-in Tor to connect to it.")
-                        Button("Use Orbot or another proxy instead", action: openTor)
+                        Button("Use Orbot or another proxy instead", action: openProxy)
                             .font(.footnote)
                             .accessibilityIdentifier("node.tor.proxyLink")
                     }

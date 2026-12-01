@@ -46672,6 +46672,11 @@ public enum SettingsRoute: Equatable, Hashable {
     case appearance
     case node
     case tor
+    /**
+     * The Tor screen with its advanced options open, for a link offering a proxy instead of
+     * built-in Tor
+     */
+    case torProxy
     case blockExplorer
     case fiatCurrency
     case wallet(id: WalletId, route: WalletSettingsRoute
@@ -46710,18 +46715,20 @@ public struct FfiConverterTypeSettingsRoute: FfiConverterRustBuffer {
 
         case 5: return .tor
 
-        case 6: return .blockExplorer
+        case 6: return .torProxy
 
-        case 7: return .fiatCurrency
+        case 7: return .blockExplorer
 
-        case 8: return .wallet(id: try FfiConverterTypeWalletId.read(from: &buf), route: try FfiConverterTypeWalletSettingsRoute.read(from: &buf)
+        case 8: return .fiatCurrency
+
+        case 9: return .wallet(id: try FfiConverterTypeWalletId.read(from: &buf), route: try FfiConverterTypeWalletSettingsRoute.read(from: &buf)
         )
 
-        case 9: return .allWallets
+        case 10: return .allWallets
 
-        case 10: return .about
+        case 11: return .about
 
-        case 11: return .cloudBackup
+        case 12: return .cloudBackup
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -46751,30 +46758,34 @@ public struct FfiConverterTypeSettingsRoute: FfiConverterRustBuffer {
             writeInt(&buf, Int32(5))
 
 
-        case .blockExplorer:
+        case .torProxy:
             writeInt(&buf, Int32(6))
 
 
-        case .fiatCurrency:
+        case .blockExplorer:
             writeInt(&buf, Int32(7))
 
 
-        case let .wallet(id,route):
+        case .fiatCurrency:
             writeInt(&buf, Int32(8))
+
+
+        case let .wallet(id,route):
+            writeInt(&buf, Int32(9))
             FfiConverterTypeWalletId.write(id, into: &buf)
             FfiConverterTypeWalletSettingsRoute.write(route, into: &buf)
 
 
         case .allWallets:
-            writeInt(&buf, Int32(9))
-
-
-        case .about:
             writeInt(&buf, Int32(10))
 
 
-        case .cloudBackup:
+        case .about:
             writeInt(&buf, Int32(11))
+
+
+        case .cloudBackup:
+            writeInt(&buf, Int32(12))
 
         }
     }

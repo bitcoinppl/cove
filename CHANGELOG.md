@@ -4,7 +4,7 @@
 
 - Added Send between wallets, which pays another of your wallets at its next receive address and names that wallet when you confirm the send
 - Added a search for Electrum servers on your local network, such as an Umbrel or a self-hosted electrs, in node settings
-- Added Tor support: route node, fee, price, Payjoin, and diagnostics traffic through built-in Tor or your own Tor proxy such as Orbot, and connect to .onion nodes, which turns on built-in Tor for you when it's off. Turn Tor on from Settings → Node; Settings lists Tor once it has been on, and while Tor is on the bottom of Settings and the sidebar shows whether it's connected
+- Added Tor support: route node, fee, price, Payjoin, and diagnostics traffic through built-in Tor or your own Tor proxy such as Orbot, and connect to .onion nodes, which turns on built-in Tor for you when it's off. Turn Tor on from Settings → Node; Settings lists Tor once it has been on, and while Tor is on the sidebar and Settings' Tor row show whether it's connected
 - Fixed a cloud restore or Use Existing on iPhone trusting an old copy of a backup that was deleted from iCloud, which could leave a backup in iCloud that other devices couldn't restore because its key was missing
 - Fixed cloud restore skipping a wallet's seed when a watch-only or hardware copy of that wallet was already on the device
 - Fixed Recover Other Backups deleting the old backup before the cloud had the recovered wallets

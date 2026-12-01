@@ -165,6 +165,7 @@ fun TorSettingsScreen(
     app: AppManager,
     manager: TorManager,
     modifier: Modifier = Modifier,
+    opensAdvanced: Boolean = false,
 ) {
     val savedMode = manager.mode
     val rejection = manager.modeRejection
@@ -202,7 +203,11 @@ fun TorSettingsScreen(
             ) {
                 val choiceState = TorChoiceState.of(draft, savedMode)
 
-                TorModeSection(selectedOption = draft.option, onSelect = ::selectOption)
+                TorModeSection(
+                    selectedOption = draft.option,
+                    opensAdvanced = opensAdvanced,
+                    onSelect = ::selectOption,
+                )
 
                 if (draft.option == TorModeOption.PROXY) {
                     TorProxySection(
@@ -266,9 +271,10 @@ private fun proxyNotSavedNote(savedMode: TorMode?): Int =
 @Composable
 private fun TorModeSection(
     selectedOption: TorModeOption?,
+    opensAdvanced: Boolean,
     onSelect: (TorModeOption) -> Unit,
 ) {
-    var isAdvancedOpen by rememberSaveable { mutableStateOf(false) }
+    var isAdvancedOpen by rememberSaveable { mutableStateOf(opensAdvanced) }
 
     // a picked advanced option keeps Advanced open, so its checkmark never hides
     val isAdvancedPicked = selectedOption?.isAdvanced == true

@@ -79,7 +79,6 @@ import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.NumberPadPinView
 import org.bitcoinppl.cove.views.SectionHeader
-import org.bitcoinppl.cove.views.TorConnectionStatusLine
 import org.bitcoinppl.cove.views.TorStatusBadge
 import org.bitcoinppl.cove.views.WalletIcon
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
@@ -355,14 +354,6 @@ fun MainSettingsScreen(
                         )
                     }
                 }
-
-                TorConnectionStatusLine(
-                    status = torManager.status,
-                    textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    testTag = "settings.torStatus",
-                    onOpenTor = { app.pushRoute(Route.Settings(SettingsRoute.Tor)) },
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp),
-                )
 
                 Spacer(modifier = Modifier.height(24.dp))
             }

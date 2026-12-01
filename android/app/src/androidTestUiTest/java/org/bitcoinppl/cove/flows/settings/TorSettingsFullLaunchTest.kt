@@ -27,8 +27,8 @@ import org.junit.runner.RunWith
 /**
  * Tor stays out of Settings until it has been on: the node screen links to the Tor screen while
  * Tor is off and shows the mode while it's on, a bad proxy address shows its error under the
- * field, a good one saves, Settings and the sidebar end with a Tor line while it's on, and once
- * Tor has been on Settings keeps its Tor row
+ * field, a good one saves, the sidebar ends with a Tor line while it's on, and once Tor has been
+ * on Settings keeps its Tor row
  *
  * Nothing listens on 127.0.0.1:9, which doesn't matter here: saving a proxy publishes its status
  * without connecting. Runs in the uiTest flavour against the real app; needs the fake node up and
@@ -166,7 +166,8 @@ class TorSettingsFullLaunchTest {
         device.pressBack()
         device.scrollTo(By.res(NODE_TOR_ROW))
 
-        // Settings and the sidebar end with a line saying how Cove connects while Tor is on
+        // the sidebar ends with a line saying how Cove connects while Tor is on, and Settings
+        // leaves that to its Tor row
         device.pressBack()
         device.scrollTo(By.res(SETTINGS_TOR_ROW))
 
@@ -175,8 +176,11 @@ class TorSettingsFullLaunchTest {
             "Settings' Tor row shows a badge for a proxy\n${device.hierarchy()}",
             !device.hasObject(By.res(SETTINGS_TOR_BADGE)),
         )
-        device.scrollTo(By.res(SETTINGS_TOR_LINE))
-        waitForText(SETTINGS_TOR_LINE, "Using your Tor proxy")
+        device.scrollTo(By.text("About"))
+        assertTrue(
+            "Settings shows a Tor line under About\n${device.hierarchy()}",
+            !device.hasObject(By.res(SETTINGS_TOR_LINE)),
+        )
 
         device.pressBack()
         dismissNodeConnectionFailed()
@@ -208,14 +212,6 @@ class TorSettingsFullLaunchTest {
 
         device.clickText("Node")
         device.scrollTo(By.res(NODE_TOR_LINK))
-
-        // with Tor off, Settings ends at About with no Tor line
-        device.pressBack()
-        device.scrollTo(By.text("About"))
-        assertTrue(
-            "Settings still shows the Tor line with Tor off\n${device.hierarchy()}",
-            !device.hasObject(By.res(SETTINGS_TOR_LINE)),
-        )
     }
 
     // nothing listens on the test proxy, so the wallet's scan through it fails and the wallet

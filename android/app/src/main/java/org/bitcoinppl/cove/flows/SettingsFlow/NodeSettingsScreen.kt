@@ -150,6 +150,10 @@ fun NodeSettingsScreen(
         app.pushRoute(Route.Settings(SettingsRoute.Tor))
     }
 
+    fun openTorProxy() {
+        app.pushRoute(Route.Settings(SettingsRoute.TorProxy))
+    }
+
     // pull a fresh snapshot because NodeSelector mutates persisted node settings directly
     fun refreshNodeState() {
         NodeSelector().use { refreshedNodeSelector ->
@@ -485,7 +489,7 @@ fun NodeSettingsScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         TextButton(
-                                            onClick = ::openTor,
+                                            onClick = ::openTorProxy,
                                             modifier = Modifier.testTag("node.tor.proxyLink"),
                                         ) {
                                             Text(stringResource(R.string.node_tor_proxy_link))

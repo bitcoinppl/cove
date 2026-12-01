@@ -84,6 +84,14 @@ fun SettingsContainer(
                         modifier = modifier,
                     )
                 }
+                is SettingsRoute.TorProxy -> {
+                    TorSettingsScreen(
+                        app = app,
+                        manager = remember { TorManager.getInstance() },
+                        modifier = modifier,
+                        opensAdvanced = true,
+                    )
+                }
                 is SettingsRoute.BlockExplorer -> {
                     BlockExplorerSettingsScreen(
                         app = app,

@@ -303,21 +303,9 @@ private struct MainSettingsForm: View {
 }
 
 private struct MainSettingsAboutSection: View {
-    @Environment(AppManager.self) private var app
-    @State private var tor = TorManager.shared
-
     var body: some View {
         Section {
             SettingsRow(title: "About", route: .about, symbol: "info.circle")
-        } footer: {
-            TorConnectionStatusLine(
-                status: tor.status,
-                textColor: .secondary,
-                identifier: "settings.torStatus",
-                openTor: { app.pushRoute(.settings(.tor)) }
-            )
-            .frame(maxWidth: .infinity)
-            .padding(.top, 16)
         }
     }
 }

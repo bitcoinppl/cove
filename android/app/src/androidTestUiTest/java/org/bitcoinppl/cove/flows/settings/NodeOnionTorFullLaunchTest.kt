@@ -99,9 +99,8 @@ class NodeOnionTorFullLaunchTest {
         device.clickSettled(By.res(PROXY_LINK), "the link to use a proxy instead")
         waitForTorStatus("Off")
 
-        // the proxy waits under Advanced, and its form starts with Orbot's address, so Use Proxy
-        // saves it as is
-        device.clickSettled(By.res(MODE_ADVANCED), "Advanced")
+        // the link opens Advanced, where the proxy waits, and its form starts with Orbot's
+        // address, so Use Proxy saves it as is
         device.clickSettled(By.res(MODE_PROXY), "the Tor proxy option")
         device.clickSettled(By.res(USE_PROXY), "Use Proxy")
         waitForTorStatus("Using proxy")
@@ -182,7 +181,6 @@ class NodeOnionTorFullLaunchTest {
         const val TOR_NOTE = "Cove will turn on built-in Tor"
         const val TURNING_ON_TOR = "Turning on Tor"
         const val PROXY_LINK = "node.tor.proxyLink"
-        const val MODE_ADVANCED = "tor.mode.advanced"
         const val MODE_PROXY = "tor.mode.proxy"
         const val USE_PROXY = "tor.proxy.use"
         const val TOR_STATUS = "tor.status"

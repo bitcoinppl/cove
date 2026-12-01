@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A one-line Tor status at the bottom of Settings and the sidebar while Tor is on, which opens
+/// A one-line Tor status at the bottom of the sidebar while Tor is on, which opens
 /// the Tor screen when tapped
 struct TorConnectionStatusLine: View {
     let status: TorStatus

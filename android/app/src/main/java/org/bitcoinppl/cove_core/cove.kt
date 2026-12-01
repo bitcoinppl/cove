@@ -67520,6 +67520,13 @@ sealed class SettingsRoute {
     object Tor : SettingsRoute()
 
 
+    /**
+     * The Tor screen with its advanced options open, for a link offering a proxy instead of
+     * built-in Tor
+     */
+    object TorProxy : SettingsRoute()
+
+
     object BlockExplorer : SettingsRoute()
 
 
@@ -67566,15 +67573,16 @@ public object FfiConverterTypeSettingsRoute : FfiConverterRustBuffer<SettingsRou
             3 -> SettingsRoute.Appearance
             4 -> SettingsRoute.Node
             5 -> SettingsRoute.Tor
-            6 -> SettingsRoute.BlockExplorer
-            7 -> SettingsRoute.FiatCurrency
-            8 -> SettingsRoute.Wallet(
+            6 -> SettingsRoute.TorProxy
+            7 -> SettingsRoute.BlockExplorer
+            8 -> SettingsRoute.FiatCurrency
+            9 -> SettingsRoute.Wallet(
                 FfiConverterTypeWalletId.read(buf),
                 FfiConverterTypeWalletSettingsRoute.read(buf),
                 )
-            9 -> SettingsRoute.AllWallets
-            10 -> SettingsRoute.About
-            11 -> SettingsRoute.CloudBackup
+            10 -> SettingsRoute.AllWallets
+            11 -> SettingsRoute.About
+            12 -> SettingsRoute.CloudBackup
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -67605,6 +67613,12 @@ public object FfiConverterTypeSettingsRoute : FfiConverterRustBuffer<SettingsRou
             )
         }
         is SettingsRoute.Tor -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SettingsRoute.TorProxy -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -67672,30 +67686,34 @@ public object FfiConverterTypeSettingsRoute : FfiConverterRustBuffer<SettingsRou
                 buf.putInt(5)
                 Unit
             }
-            is SettingsRoute.BlockExplorer -> {
+            is SettingsRoute.TorProxy -> {
                 buf.putInt(6)
                 Unit
             }
-            is SettingsRoute.FiatCurrency -> {
+            is SettingsRoute.BlockExplorer -> {
                 buf.putInt(7)
                 Unit
             }
-            is SettingsRoute.Wallet -> {
+            is SettingsRoute.FiatCurrency -> {
                 buf.putInt(8)
+                Unit
+            }
+            is SettingsRoute.Wallet -> {
+                buf.putInt(9)
                 FfiConverterTypeWalletId.write(value.`id`, buf)
                 FfiConverterTypeWalletSettingsRoute.write(value.`route`, buf)
                 Unit
             }
             is SettingsRoute.AllWallets -> {
-                buf.putInt(9)
-                Unit
-            }
-            is SettingsRoute.About -> {
                 buf.putInt(10)
                 Unit
             }
-            is SettingsRoute.CloudBackup -> {
+            is SettingsRoute.About -> {
                 buf.putInt(11)
+                Unit
+            }
+            is SettingsRoute.CloudBackup -> {
+                buf.putInt(12)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
