@@ -261,7 +261,7 @@ fi
 # clippy job, its async exports step
 if [ "$run_rustfmt" = true ]; then
     run_check async-exports needs_cargo_and_just \
-        "run the exports it lists through cove_tokio::task::run, see ARCHITECTURE.md (Async runtime)" \
+        "add async_runtime = \"tokio\" to the exports it lists, see ARCHITECTURE.md (Async runtime)" \
         just async-exports-check
 fi
 

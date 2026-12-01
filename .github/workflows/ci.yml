@@ -567,7 +567,7 @@ jobs:
           prefix-key: v1-rust
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
-      - run: cd rust && cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cd rust && cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       # the apps show error text in alerts, so it must not carry Rust Debug dumps
       - name: Check error text for Debug formatting

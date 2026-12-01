@@ -15,6 +15,7 @@ disallowed-methods = [
     { path = "tokio::task::spawn_local", reason = "spawn on the app runtime with cove_tokio::task::spawn" },
     { path = "tokio::task::block_in_place", allow-invalid = true, reason = "run blocking work with cove_tokio::task::spawn_blocking or cove_tokio::unblock::run_blocking" },
     { path = "tokio::task::JoinSet::spawn", reason = "JoinSet spawns on the caller's runtime; spawn on the app runtime with cove_tokio::task::spawn" },
+    { path = "tokio::task::JoinSet::spawn_local", reason = "JoinSet spawns on the caller's runtime; spawn on the app runtime with cove_tokio::task::spawn" },
     { path = "tokio::task::JoinSet::spawn_blocking", reason = "JoinSet spawns on the caller's runtime; use cove_tokio::task::spawn_blocking" },
     { path = "tokio::runtime::Handle::current", reason = "the caller may be on a foreign thread with no runtime; use cove_tokio::task" },
     { path = "tokio::runtime::Handle::try_current", reason = "the caller may be on a foreign thread with no runtime; use cove_tokio::task" },

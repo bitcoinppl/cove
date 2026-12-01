@@ -422,7 +422,7 @@ alias wtest := watch-test
 [group('lint')]
 [working-directory('rust')]
 lint-rust *flags="":
-    cargo clippy --locked --all-targets --all-features -- -D warnings {{ flags }}
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings {{ flags }}
 
 # [bounded] Lint Android code
 [group('lint')]

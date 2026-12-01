@@ -1216,7 +1216,8 @@ mod manager_test_support {
     }
 }
 
-#[uniffi::export]
+// the integrity check's passkey retries need the app runtime's timers
+#[uniffi::export(async_runtime = "tokio")]
 impl RustCloudBackupManager {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
@@ -1356,8 +1357,8 @@ impl RustCloudBackupManager {
     }
 
     /// Background startup health check for cloud backup integrity
-    pub async fn verify_backup_integrity(self: Arc<Self>) -> Option<String> {
-        cove_tokio::task::run(async move { self.verify_backup_integrity_impl().await }).await
+    pub async fn verify_backup_integrity(&self) -> Option<String> {
+        self.verify_backup_integrity_impl().await
     }
 
     /// Back up a newly created wallet, fire-and-forget

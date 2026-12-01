@@ -1,14 +1,22 @@
 //! `cargo xtask check-async-exports`: fails when an async UniFFI export can poll Tokio-dependent
-//! work on the foreign executor
+//! work with no Tokio runtime
 //!
 //! Without `async_runtime = "tokio"`, Swift or Kotlin polls an exported future on a thread that
 //! has no Tokio runtime, so reqwest, Tokio timers, `FutureTimeoutExt` or backon retries in it
-//! panic with "there is no reactor running". Each such export must await only work handed to the
-//! app runtime (`cove_tokio::task::{run, spawn, spawn_blocking}` or
-//! `cove_tokio::unblock::run_blocking`) or another export of the same impl that passes, or say
-//! why it is safe with a `// runtime-free: <why>` comment right above it
+//! panic with "there is no reactor running". An export passes when it sets `async_runtime`, when
+//! every `.await` in its body awaits a `cove_tokio::task::spawn` or `spawn_blocking`, or a
+//! `cove_tokio::unblock::run_blocking`, given an async block or closure, or another export of the
+//! same impl that passes, or when a `// runtime-free: <why>` comment sits right above it
+//!
+//! It reads source, not types: hop paths count only when written in full or imported by a `use`
+//! of the same file, a join handle awaited through a variable doesn't count, and `select!`,
+//! `join!` or any macro holding `.await` outside an async block counts as polling in place
 
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 use clap::Args;
 use color_eyre::{
@@ -16,19 +24,25 @@ use color_eyre::{
     Result,
 };
 use syn::{
+    punctuated::Punctuated,
     spanned::Spanned,
     visit::{self, Visit},
-    Attribute, Block, Expr, ImplItem, Item, Meta, Signature,
+    Attribute, Block, Expr, ImplItem, Item, ItemUse, Meta, Signature, Token, UseTree,
 };
 
 use crate::common::print_success;
 
 const MARKER: &str = "// runtime-free:";
 
-/// Calls whose awaited handle runs the work on the app runtime, as path suffixes. Clippy rejects
-/// `tokio::task::spawn` and `spawn_blocking`, so a `task::spawn` path is `cove_tokio`'s
-const RUNTIME_HOPS: [[&str; 2]; 4] =
-    [["task", "run"], ["task", "spawn"], ["task", "spawn_blocking"], ["unblock", "run_blocking"]];
+/// Calls whose awaited handle runs their async block or closure on the app runtime
+const RUNTIME_HOPS: [&[&str]; 3] = [
+    &["cove_tokio", "task", "spawn"],
+    &["cove_tokio", "task", "spawn_blocking"],
+    &["cove_tokio", "unblock", "run_blocking"],
+];
+
+/// Macros that poll futures where they are written
+const POLLING_MACROS: [&str; 3] = ["select", "join", "try_join"];
 
 #[derive(Debug, Args)]
 pub struct CheckAsyncExports {}
@@ -64,22 +78,25 @@ pub fn run(_args: CheckAsyncExports) -> Result<()> {
         failures.sort();
         eprintln!("{}", failures.join("\n"));
         bail!(
-            "{} async UniFFI export(s) without async_runtime await work on the foreign executor; \
-             run it with cove_tokio::task::run(..), or add `{MARKER} <why>` above the fn when \
+            "{} async UniFFI export(s) poll Tokio-dependent work with no Tokio runtime; add \
+             async_runtime = \"tokio\" to the export, or add `{MARKER} <why>` above the fn when \
              nothing it awaits needs Tokio (see ARCHITECTURE.md, Async runtime)",
             failures.len()
         );
     }
 
-    print_success("Every async UniFFI export runs on the app runtime or says why it needn't");
+    print_success("Every async UniFFI export has a Tokio runtime or says why it needn't");
     Ok(())
 }
 
-/// The line and name of each async export in `source` that awaits work on the foreign executor
-/// without the marker
+/// The line and name of each async export in `source` that can poll Tokio-dependent work with
+/// no runtime and has no marker
 fn unchecked_exports(source: &str) -> syn::Result<Vec<(usize, String)>> {
     let file = syn::parse_file(source)?;
-    let mut visitor = AsyncExports::default();
+    let mut imports = Imports::default();
+    imports.visit_file(&file);
+
+    let mut visitor = AsyncExports { imports: &imports, groups: Vec::new() };
     visitor.visit_file(&file);
 
     let lines: Vec<&str> = source.lines().collect();
@@ -91,12 +108,8 @@ fn unchecked_exports(source: &str) -> syn::Result<Vec<(usize, String)>> {
             let before = passing.len();
             for export in &group {
                 let passes = has_marker(&lines, export.line)
-                    || (!export.awaits.foreign
-                        && export
-                            .awaits
-                            .self_calls
-                            .iter()
-                            .all(|name| passing.contains(name.as_str())));
+                    || (!export.polls_in_place
+                        && export.self_calls.iter().all(|name| passing.contains(name.as_str())));
 
                 if passes {
                     passing.insert(&export.name);
@@ -119,38 +132,104 @@ fn unchecked_exports(source: &str) -> syn::Result<Vec<(usize, String)>> {
     Ok(unchecked)
 }
 
+/// The full path behind each name a file's `use` items bring in
+#[derive(Default)]
+struct Imports(HashMap<String, Vec<String>>);
+
+impl Imports {
+    fn add(&mut self, mut prefix: Vec<String>, tree: &UseTree) {
+        match tree {
+            UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.add(prefix, &path.tree);
+            }
+
+            UseTree::Name(name) if name.ident == "self" => {
+                if let Some(last) = prefix.last().cloned() {
+                    self.0.insert(last, prefix);
+                }
+            }
+
+            UseTree::Name(name) => {
+                prefix.push(name.ident.to_string());
+                self.0.insert(name.ident.to_string(), prefix);
+            }
+
+            UseTree::Rename(rename) => {
+                prefix.push(rename.ident.to_string());
+                self.0.insert(rename.rename.to_string(), prefix);
+            }
+
+            UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.add(prefix.clone(), tree);
+                }
+            }
+
+            UseTree::Glob(_) => {}
+        }
+    }
+
+    /// The path with its first segment replaced by what that name was imported as
+    fn resolve(&self, segments: &[String]) -> Vec<String> {
+        let Some((first, rest)) = segments.split_first() else {
+            return Vec::new();
+        };
+
+        match self.0.get(first) {
+            Some(full) => full.iter().chain(rest).cloned().collect(),
+            None => segments.to_vec(),
+        }
+    }
+}
+
+impl Visit<'_> for Imports {
+    fn visit_item_use(&mut self, item: &ItemUse) {
+        self.add(Vec::new(), &item.tree);
+    }
+}
+
 struct AsyncExport {
     /// The 1-based line of the `fn` signature
     line: usize,
     name: String,
-    awaits: Awaits,
+    /// Whether it awaits something other than a runtime hop or a `self` method, or polls
+    /// through a macro
+    polls_in_place: bool,
+    /// The `self` methods it awaits
+    self_calls: Vec<String>,
 }
 
-/// Async fns exported by a `#[uniffi::export]` without `async_runtime`, grouped by the impl
-/// block or free fn that exports them
-#[derive(Default)]
-struct AsyncExports {
+/// Async fns that UniFFI exports without `async_runtime`, grouped by the impl block or free fn
+/// that exports them
+struct AsyncExports<'a> {
+    imports: &'a Imports,
     groups: Vec<Vec<AsyncExport>>,
 }
 
-fn async_export(sig: &Signature, block: &Block) -> Option<AsyncExport> {
-    sig.asyncness?;
+impl AsyncExports<'_> {
+    fn export(&self, sig: &Signature, block: &Block) -> Option<AsyncExport> {
+        sig.asyncness?;
 
-    let mut awaits = Awaits::default();
-    awaits.visit_block(block);
-    Some(AsyncExport {
-        line: sig.fn_token.span().start().line,
-        name: sig.ident.to_string(),
-        awaits,
-    })
+        let mut awaits =
+            Awaits { imports: self.imports, polls_in_place: false, self_calls: Vec::new() };
+        awaits.visit_block(block);
+
+        Some(AsyncExport {
+            line: sig.fn_token.span().start().line,
+            name: sig.ident.to_string(),
+            polls_in_place: awaits.polls_in_place,
+            self_calls: awaits.self_calls,
+        })
+    }
 }
 
-impl Visit<'_> for AsyncExports {
+impl Visit<'_> for AsyncExports<'_> {
     fn visit_item(&mut self, item: &Item) {
         match item {
             Item::Fn(function) if foreign_polled(&function.attrs) => {
-                self.groups
-                    .push(async_export(&function.sig, &function.block).into_iter().collect());
+                let group = self.export(&function.sig, &function.block).into_iter().collect();
+                self.groups.push(group);
             }
 
             Item::Impl(implementation) if foreign_polled(&implementation.attrs) => {
@@ -158,7 +237,7 @@ impl Visit<'_> for AsyncExports {
                     .items
                     .iter()
                     .filter_map(|item| match item {
-                        ImplItem::Fn(method) => async_export(&method.sig, &method.block),
+                        ImplItem::Fn(method) => self.export(&method.sig, &method.block),
                         _ => None,
                     })
                     .collect();
@@ -173,64 +252,109 @@ impl Visit<'_> for AsyncExports {
     }
 }
 
-/// Whether the attributes export to UniFFI without `async_runtime`, so the foreign side polls
+/// Whether the attributes export to UniFFI without `async_runtime`, so Swift or Kotlin polls
+/// with no Tokio runtime
 fn foreign_polled(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        let path = attr.path();
-        let is_export = path.segments.len() == 2
-            && path.segments[0].ident == "uniffi"
-            && path.segments[1].ident == "export";
+    attrs.iter().filter_map(|attr| export_without_runtime(&attr.meta)).any(|polled| polled)
+}
 
-        let on_compat = matches!(
-            &attr.meta,
-            Meta::List(list) if list.tokens.to_string().contains("async_runtime")
-        );
+/// For a `uniffi::export`, directly or under `cfg_attr`, whether it leaves out `async_runtime`
+fn export_without_runtime(meta: &Meta) -> Option<bool> {
+    let path = meta.path();
+    if path.is_ident("cfg_attr") {
+        let Meta::List(list) = meta else {
+            return None;
+        };
 
-        is_export && !on_compat
-    })
+        let nested = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated).ok()?;
+
+        // the first argument is the condition
+        return nested.iter().skip(1).find_map(export_without_runtime);
+    }
+
+    let is_export = path.segments.len() == 2
+        && path.segments[0].ident == "uniffi"
+        && path.segments[1].ident == "export";
+
+    if !is_export {
+        return None;
+    }
+
+    let Meta::List(list) = meta else {
+        return Some(true);
+    };
+
+    // an argument list this can't read counts as leaving the runtime out, so it is checked
+    let has_runtime = list
+        .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .is_ok_and(|args| args.iter().any(|arg| arg.path().is_ident("async_runtime")));
+
+    Some(!has_runtime)
 }
 
 /// What a body awaits outside closures and async blocks, which only run where something else
 /// polls them, such as inside a spawned task
-#[derive(Default)]
-struct Awaits {
-    /// Something other than a runtime hop or a `self` method
-    foreign: bool,
-    /// The `self` methods it awaits
+struct Awaits<'a> {
+    imports: &'a Imports,
+    polls_in_place: bool,
     self_calls: Vec<String>,
 }
 
-impl Visit<'_> for Awaits {
+impl Awaits<'_> {
+    /// Whether `expr` is a hop onto the app runtime given an async block or closure, so the
+    /// work, including any future it builds, starts there
+    fn is_runtime_hop(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Paren(paren) => self.is_runtime_hop(&paren.expr),
+            Expr::Call(call) => {
+                let Expr::Path(path) = call.func.as_ref() else {
+                    return false;
+                };
+
+                let segments: Vec<String> =
+                    path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+                let resolved = self.imports.resolve(&segments);
+
+                let is_hop = RUNTIME_HOPS.iter().any(|hop| resolved == *hop);
+                let runs_there = call.args.len() == 1
+                    && matches!(call.args[0], Expr::Async(_) | Expr::Closure(_));
+
+                is_hop && runs_there
+            }
+
+            _ => false,
+        }
+    }
+}
+
+impl Visit<'_> for Awaits<'_> {
     fn visit_expr_await(&mut self, await_expr: &syn::ExprAwait) {
         if let Some(name) = self_method(&await_expr.base) {
             self.self_calls.push(name);
-        } else if !is_runtime_hop(&await_expr.base) {
-            self.foreign = true;
+        } else if !self.is_runtime_hop(&await_expr.base) {
+            self.polls_in_place = true;
         }
 
         visit::visit_expr_await(self, await_expr);
     }
 
+    fn visit_macro(&mut self, mac: &syn::Macro) {
+        let polling = mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| POLLING_MACROS.iter().any(|name| segment.ident == name));
+
+        // syn leaves macro bodies as tokens, so an `.await` inside one is found by text
+        let awaits = mac.tokens.to_string().contains(". await");
+        if polling || awaits {
+            self.polls_in_place = true;
+        }
+    }
+
     fn visit_expr_async(&mut self, _: &syn::ExprAsync) {}
 
     fn visit_expr_closure(&mut self, _: &syn::ExprClosure) {}
-}
-
-fn is_runtime_hop(expr: &Expr) -> bool {
-    match expr {
-        Expr::Paren(paren) => is_runtime_hop(&paren.expr),
-        Expr::Call(call) => {
-            let Expr::Path(path) = call.func.as_ref() else {
-                return false;
-            };
-
-            let segments: Vec<String> =
-                path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
-            RUNTIME_HOPS.iter().any(|hop| segments.ends_with(&hop.map(String::from)))
-        }
-
-        _ => false,
-    }
 }
 
 /// The method name when `expr` is `self.method(..)`
@@ -262,8 +386,11 @@ mod tests {
     use super::unchecked_exports;
 
     #[test]
-    fn flags_async_exports_polled_on_the_foreign_executor() {
+    fn flags_async_exports_polled_with_no_runtime() {
         let source = r#"
+use cove_tokio::task;
+use crate::local::runner;
+
 #[uniffi::export]
 impl Manager {
     pub async fn fetch(&self) -> String {
@@ -277,14 +404,37 @@ impl Manager {
             .map_err(Error::from)?
     }
 
-    pub async fn hops_then_formats(&self) -> String {
-        let fiat = task::run(price()).await;
+    pub async fn hops_through_import(&self) -> String {
+        let fiat = task::spawn(async move { price().await }).await.unwrap();
         format(fiat)
+    }
+
+    pub async fn hops_off_blocking(&self) -> String {
+        cove_tokio::unblock::run_blocking(move || read_file()).await
+    }
+
+    pub async fn lookalike_hop(&self) -> String {
+        runner::spawn(async move { price().await }).await.unwrap()
+    }
+
+    pub async fn timer_built_before_hop(&self) {
+        cove_tokio::task::spawn(tokio::time::sleep(DELAY)).await.unwrap();
     }
 
     pub async fn awaits_before_hop(&self) -> String {
         warm_up().await;
-        cove_tokio::task::spawn(work()).await.unwrap()
+        cove_tokio::task::spawn(async { work().await }).await.unwrap()
+    }
+
+    pub async fn polls_in_select(&self) {
+        tokio::select! {
+            _ = first() => {}
+            _ = second() => {}
+        }
+    }
+
+    pub async fn awaits_in_macro(&self) {
+        log_result!(fetch().await);
     }
 
     /// Reads a value
@@ -314,8 +464,25 @@ impl Manager {
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-impl Other {
-    pub async fn on_compat(&self) {}
+impl OnRuntime {
+    pub async fn on_compat(&self) {
+        reqwest_get().await;
+    }
+}
+
+#[uniffi::export(name = "fetch_async_runtime")]
+pub async fn renamed() {
+    reqwest_get().await;
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub async fn conditional() {
+    reqwest_get().await;
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+pub async fn conditional_on_runtime() {
+    reqwest_get().await;
 }
 
 #[uniffi::export]
@@ -324,25 +491,31 @@ pub async fn free_fn() {
 }
 
 impl NotExported {
-    pub async fn private(&self) {}
+    pub async fn private(&self) {
+        reqwest_get().await;
+    }
 }
 "#;
 
-        let unchecked: Vec<String> = unchecked_exports(source)
-            .unwrap()
-            .into_iter()
-            .map(|(line, name)| format!("{line} {name}"))
-            .collect();
+        let mut unchecked: Vec<String> =
+            unchecked_exports(source).unwrap().into_iter().map(|(_, name)| name).collect();
+        unchecked.sort();
 
         assert_eq!(
             unchecked,
             [
-                "4 fetch",
-                "20 awaits_before_hop",
-                "32 empty_reason",
-                "40 calls_failing_sibling",
-                "44 calls_private_helper",
-                "57 free_fn",
+                "awaits_before_hop",
+                "awaits_in_macro",
+                "calls_failing_sibling",
+                "calls_private_helper",
+                "conditional",
+                "empty_reason",
+                "fetch",
+                "free_fn",
+                "lookalike_hop",
+                "polls_in_select",
+                "renamed",
+                "timer_built_before_hop",
             ]
         );
     }

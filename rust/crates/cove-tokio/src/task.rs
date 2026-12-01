@@ -4,7 +4,6 @@ use act_zero::{Actor, Addr};
 use core::future::Future;
 use futures::task::{Spawn, SpawnError};
 use tokio::task::{JoinError, JoinHandle};
-use tracing::instrument::WithSubscriber as _;
 
 struct CustomRuntime;
 
@@ -21,24 +20,6 @@ where
     T::Output: Send + 'static,
 {
     TOKIO.get().expect("tokio runtime not initialized").spawn(task)
-}
-
-/// Run `task` on the app runtime and wait for its output
-///
-/// An async UniFFI export without `async_runtime = "tokio"` is polled by Swift or Kotlin on a
-/// thread with no Tokio runtime, so it awaits its work through this to reach a reactor and timers.
-/// The task logs to the caller's tracing subscriber, and a panic in it resumes in the caller
-pub async fn run<T>(task: T) -> T::Output
-where
-    T: Future + Send + 'static,
-    T::Output: Send + 'static,
-{
-    // a test's thread-local log capture still sees what the task logs
-    match spawn(task.with_current_subscriber()).await {
-        Ok(output) => output,
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        Err(_) => panic!("the app runtime shut down while running a task"),
-    }
 }
 
 pub fn block_on<T>(task: T) -> T::Output

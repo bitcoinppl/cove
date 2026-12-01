@@ -73,7 +73,9 @@ pub struct BackupImportApproval {
 #[derive(Debug, Clone, uniffi::Object)]
 pub struct BackupManager;
 
-#[uniffi::export]
+// keeps the backup crypto on the caller's thread, off the single app runtime thread, while
+// the work still has the app runtime's reactor and timers
+#[uniffi::export(async_runtime = "tokio")]
 impl BackupManager {
     #[uniffi::constructor]
     pub fn new() -> Self {
@@ -81,9 +83,7 @@ impl BackupManager {
     }
 
     pub async fn export(&self, password: String) -> Result<BackupResult, BackupError> {
-        cove_tokio::task::run(async move { export::export_all(password).await })
-            .await
-            .map_err(|error| error.logged("export"))
+        export::export_all(password).await.map_err(|error| error.logged("export"))
     }
 
     /// Decrypt and preflight a backup without changing local wallet state
@@ -93,7 +93,7 @@ impl BackupManager {
         data: Vec<u8>,
         password: String,
     ) -> Result<Arc<BackupImportPreparation>, BackupError> {
-        let state = cove_tokio::task::run(import::prepare_import(data, password))
+        let state = import::prepare_import(data, password)
             .await
             .map_err(|error| error.logged("prepare import"))?;
 
@@ -106,7 +106,7 @@ impl BackupManager {
         &self,
         preparation: Arc<BackupImportPreparation>,
     ) -> Result<Arc<BackupImportApproval>, BackupError> {
-        cove_tokio::task::run(async move {
+        async move {
             let (payload_digest, requested_snapshots) = {
                 let guard = preparation.state.lock();
                 let state = guard.as_ref().ok_or(BackupError::ImportApprovalUsed)?;
@@ -145,7 +145,7 @@ impl BackupManager {
                     snapshots,
                 }))),
             }))
-        })
+        }
         .await
         .map_err(|error: BackupError| error.logged("approve import"))
     }
@@ -157,7 +157,7 @@ impl BackupManager {
         preparation: Arc<BackupImportPreparation>,
         approval: Option<Arc<BackupImportApproval>>,
     ) -> Result<BackupImportReport, BackupError> {
-        cove_tokio::task::run(async move {
+        async move {
             let (state, approval) = match approval {
                 Some(approval) => {
                     let mut preparation_guard = preparation.state.lock();
@@ -195,7 +195,7 @@ impl BackupManager {
             };
 
             import::import_prepared(state, approval).await
-        })
+        }
         .await
         .map_err(|error: BackupError| error.logged("import"))
     }
@@ -206,9 +206,7 @@ impl BackupManager {
         data: Vec<u8>,
         password: String,
     ) -> Result<BackupVerifyReport, BackupError> {
-        cove_tokio::task::run(verify::verify_backup(data, password))
-            .await
-            .map_err(|error| error.logged("verify"))
+        verify::verify_backup(data, password).await.map_err(|error| error.logged("verify"))
     }
 
     /// Validate the file format without decrypting
@@ -329,8 +327,6 @@ mod tests {
     }
 
     fn init_import_test_state() {
-        // the manager runs its work on the shared app runtime
-        crate::test_support::ensure_tokio_runtime();
         crate::database::test_support::delete_database();
         crate::app::reconcile::test_support::init_noop_updater();
         crate::test_support::init_test_keychain();

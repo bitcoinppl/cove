@@ -551,7 +551,7 @@ A check whose tool is missing is skipped with a one-line warning rather than fai
 
 `just error-text-check` runs `cargo xtask check-error-text`, which fails on Rust Debug formatting (`{:?}`) in a `#[error("...")]` message. The apps show an error's Display text in alerts, so Debug output there reaches the user as a dump like `NodeConnectionFailed("...")`. Format such values with Display, adding a `Display` impl or a name function when the type has none. The check reads only `#[error]` attributes, so it doesn't catch Debug text built elsewhere, such as a `format!("{e:?}")` passed to an error constructor; review those by hand.
 
-`just async-exports-check` runs `cargo xtask check-async-exports`, which fails on an async `#[uniffi::export]` fn without `async_runtime` that awaits work on the Swift or Kotlin executor rather than the app runtime; ARCHITECTURE.md (Async runtime) says how to fix one.
+`just async-exports-check` runs `cargo xtask check-async-exports`, which fails on an async `#[uniffi::export]` fn without `async_runtime` that can poll Tokio-dependent work on a Swift or Kotlin thread with no Tokio runtime; ARCHITECTURE.md (Async runtime) says how to fix one.
 
 To push without the hook's checks once, use `git push --no-verify`. To skip some of them, list them in `COVE_PRE_PUSH_SKIP`, as in `COVE_PRE_PUSH_SKIP=bindings git push` or `COVE_PRE_PUSH_SKIP=bindings just pre-push`, or use `COVE_PRE_PUSH_SKIP=all`.
 
