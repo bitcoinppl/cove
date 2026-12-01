@@ -93,7 +93,7 @@ mod test {
                 .map(ToString::to_string)
                 .collect::<Vec<String>>();
 
-        for word in expected.clone() {
+        for word in &expected {
             let mut words: Vec<String> =
                 words.split_ascii_whitespace().map(ToString::to_string).collect();
 
@@ -150,7 +150,7 @@ mod test {
                 .map(ToString::to_string)
                 .collect::<Vec<String>>();
 
-        for word in expected.clone() {
+        for word in &expected {
             let mut words: Vec<String> =
                 words.split_ascii_whitespace().map(ToString::to_string).collect();
 
