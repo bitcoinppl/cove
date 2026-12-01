@@ -61,6 +61,19 @@ final class TorSettingsFullLaunchUITests: XCTestCase {
         waitForLabel(status, equalTo: "Using proxy", timeout: 15)
         XCTAssertFalse(error.exists, "a valid proxy address showed an error")
 
+        // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
+        // the check service rather than showing a Rust crash
+        app.tapButton(named: "tor.checkConnection")
+        let checkResult = app.staticTexts["tor.checkConnection.result"]
+        XCTAssertTrue(checkResult.waitForExistence(timeout: 20), "Check Connection showed no result")
+        waitUntil(
+            checkResult,
+            matches: NSPredicate(format: "label BEGINSWITH %@", "could not reach the Tor check service"),
+            timeout: 20,
+            "Check Connection through a closed proxy didn't say it couldn't reach the check service"
+        )
+        XCTAssertFalse(checkResult.label.contains("Panic"), "Check Connection crashed in Rust: \(checkResult.label)")
+
         // with Tor on, the node screen shows how it connects instead of the link
         app.goBack()
         let nodeTorValue = app.staticTexts["node.tor.value"]

@@ -234,35 +234,43 @@ impl RustTorManager {
     /// Useful for a proxy, which Cove can't otherwise tell apart from a SOCKS proxy that isn't
     /// Tor. The request only ever goes over the Tor route
     pub async fn check_connection(&self) -> Result<TorConnectionCheck, TorManagerError> {
-        let route = crate::tor::current_route().map_err_str(TorManagerError::CheckFailed)?;
-        if !route.is_tor() {
-            return Err(TorManagerError::TorOff);
-        }
-
-        let client = cove_http::new_client(&route).map_err_str(TorManagerError::CheckFailed)?;
-        let response = client
-            .get(TOR_CHECK_URL)
-            .send()
+        // the app's executor polls this future, so the request runs on the Tokio runtime that
+        // reqwest needs
+        cove_tokio::task::spawn(check_tor_connection())
             .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|error| {
-                warn!("Tor check failed: {error}");
-                TorManagerError::CheckFailed(error.without_url().to_string())
-            })?;
-
-        #[derive(Deserialize)]
-        struct CheckResponse {
-            #[serde(rename = "IsTor")]
-            is_tor: bool,
-        }
-
-        let check: CheckResponse = response
-            .json()
-            .await
-            .map_err(|error| TorManagerError::CheckFailed(error.without_url().to_string()))?;
-
-        Ok(TorConnectionCheck { is_tor: check.is_tor })
+            .map_err_prefix("the Tor check stopped", TorManagerError::CheckFailed)?
     }
+}
+
+async fn check_tor_connection() -> Result<TorConnectionCheck, TorManagerError> {
+    let route = crate::tor::current_route().map_err_str(TorManagerError::CheckFailed)?;
+    if !route.is_tor() {
+        return Err(TorManagerError::TorOff);
+    }
+
+    let client = cove_http::new_client(&route).map_err_str(TorManagerError::CheckFailed)?;
+    let response = client
+        .get(TOR_CHECK_URL)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| {
+            warn!("Tor check failed: {error}");
+            TorManagerError::CheckFailed(error.without_url().to_string())
+        })?;
+
+    #[derive(Deserialize)]
+    struct CheckResponse {
+        #[serde(rename = "IsTor")]
+        is_tor: bool,
+    }
+
+    let check: CheckResponse = response
+        .json()
+        .await
+        .map_err(|error| TorManagerError::CheckFailed(error.without_url().to_string()))?;
+
+    Ok(TorConnectionCheck { is_tor: check.is_tor })
 }
 
 impl From<TorState> for TorManagerState {
@@ -294,7 +302,9 @@ mod tests {
 
     use parking_lot::Mutex;
 
-    use super::{RustTorManager, TorManagerReconcileMessage, TorManagerReconciler, TorMode};
+    use super::{
+        RustTorManager, TorManagerError, TorManagerReconcileMessage, TorManagerReconciler, TorMode,
+    };
     use crate::{
         database::Database,
         test_support::socks_proxy::{TorTest, closed_proxy_address},
@@ -341,6 +351,23 @@ mod tests {
         Database::global().global_config.set_tor_settings(&TorSettings::Off).unwrap();
         TorService::global().restart();
         wait_for(&messages, &TorManagerReconcileMessage::Mode(Some(TorMode::Off))).await;
+    }
+
+    // the apps poll exported futures on their own executors, outside Tokio, where reqwest panics
+    // unless the request runs on the app runtime; nothing listens on the proxy, so the check
+    // fails with the connection error
+    #[test]
+    fn checking_the_connection_works_from_an_app_executor() {
+        let tor = futures::executor::block_on(TorTest::start());
+        tor.use_proxy(closed_proxy_address());
+
+        let result = futures::executor::block_on(RustTorManager::new().check_connection());
+        let Err(TorManagerError::CheckFailed(message)) = result else {
+            panic!(
+                "a check through a closed proxy should fail to reach the service, got {result:?}"
+            );
+        };
+        assert!(!message.contains("panic"), "the check panicked: {message}");
     }
 
     // Settings hides Tor on a fresh install, lists it from the first time it's on, and keeps

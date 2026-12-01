@@ -372,8 +372,6 @@ impl TorService {
     }
 
     fn forward_bootstrap_state(&self, built_in: &BuiltInTor, generation: u64) {
-        let Some(runtime) = cove_tokio::handle() else { return };
-
         let mut state = built_in.state();
         let published = self.state.clone();
         let current_generation = self.generation.clone();
@@ -381,7 +379,8 @@ impl TorService {
         // the first pass reads the state the client already reached
         state.mark_changed();
 
-        runtime.spawn(async move {
+        // built-in Tor only starts on the app runtime, so it's there to forward its state
+        cove_tokio::task::spawn(async move {
             // ends when the client stops and drops its sender
             while state.changed().await.is_ok() {
                 let next = match &*state.borrow_and_update() {

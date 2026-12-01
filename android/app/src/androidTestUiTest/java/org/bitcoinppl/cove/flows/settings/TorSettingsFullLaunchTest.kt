@@ -92,6 +92,17 @@ class TorSettingsFullLaunchTest {
             device.wait(Until.gone(By.res(PROXY_ERROR)), UI_TIMEOUT_MS),
         )
 
+        // nothing listens on the proxy's port, so the check fails, and it says it couldn't reach
+        // the check service rather than showing a Rust crash
+        device.scrollTo(By.res(CHECK_CONNECTION))
+        device.clickSettled(By.res(CHECK_CONNECTION), "Check Connection")
+        device.scrollTo(By.res(CHECK_RESULT))
+        wallet.waitUntil("expected Check Connection to say it couldn't reach the check service", timeoutMs = 20_000L) {
+            device.findText(By.res(CHECK_RESULT))?.startsWith(CHECK_UNREACHABLE) == true
+        }
+        val checkResult = device.findText(By.res(CHECK_RESULT)).orEmpty()
+        assertTrue("Check Connection crashed in Rust: $checkResult", !checkResult.contains("Panic"))
+
         // with Tor on, the node screen shows how it connects instead of the link
         device.pressBack()
         val nodeTorRow = device.scrollTo(By.res(NODE_TOR_ROW))
@@ -177,6 +188,9 @@ class TorSettingsFullLaunchTest {
         const val PROXY_ERROR = "tor.proxy.error"
         const val USE_PROXY = "tor.proxy.use"
         const val STATUS = "tor.status"
+        const val CHECK_CONNECTION = "tor.checkConnection"
+        const val CHECK_RESULT = "tor.checkConnection.result"
+        const val CHECK_UNREACHABLE = "could not reach the Tor check service"
         const val UI_TIMEOUT_MS = 10_000L
         const val SHOW_IME_SETTING = "show_ime_with_hard_keyboard"
     }
