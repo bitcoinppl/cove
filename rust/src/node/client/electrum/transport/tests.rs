@@ -240,6 +240,12 @@ fn pinned_connections_and_certificate_reads_go_through_tor() {
 #[test]
 fn a_pinned_certificate_needs_an_ssl_url() {
     assert!(matches!(Target::parse("tcp://localhost:50001"), Err(ConnectError::NotSsl)));
+
+    for url in
+        ["ssl://localhost:50002/api", "ssl://localhost:50002/?a=b", "ssl://localhost:50002#x"]
+    {
+        assert!(matches!(Target::parse(url), Err(ConnectError::InvalidHost)), "{url}");
+    }
 }
 
 #[test]

@@ -131,7 +131,7 @@ pub enum ConnectError {
     #[error("a pinned certificate needs an ssl:// url")]
     NotSsl,
 
-    #[error("the node url has no valid host")]
+    #[error("the node url isn't a valid host and port")]
     InvalidHost,
 
     #[error("the server's certificate isn't the one pinned for this node: {0}")]
@@ -172,6 +172,12 @@ impl Target {
         let parsed = Url::parse(url).map_err(|_| ConnectError::InvalidHost)?;
         if parsed.scheme() != "ssl" {
             return Err(ConnectError::NotSsl);
+        }
+
+        // an Electrum server is only a host and port, so anything more names something else
+        let extra = !matches!(parsed.path(), "" | "/") || parsed.query().is_some();
+        if extra || parsed.fragment().is_some() {
+            return Err(ConnectError::InvalidHost);
         }
 
         let port = parsed.port().unwrap_or(DEFAULT_SSL_PORT);
