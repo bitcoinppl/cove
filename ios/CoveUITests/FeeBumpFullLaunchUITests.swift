@@ -138,8 +138,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         // confirms the tap landed
         let delayedIcon = row.buttons["transactionRow.delayedIcon"]
         XCTAssertTrue(delayedIcon.waitForExistence(timeout: 15))
-        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: delayedIcon)
-        _ = XCTWaiter.wait(for: [settled], timeout: 10)
+        XCTAssertTrue(waitUntilSettledOnScreen(delayedIcon, timeout: 15), "the delayed icon never settled on screen")
         center(of: delayedIcon).tap()
 
         XCTAssertTrue(app.element("speedUpPopup").waitForExistence(timeout: 15), "the delayed icon should open the popup")
@@ -438,6 +437,25 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
     /// step after each tap checks what it opened
     private func center(of row: XCUIElement) -> XCUICoordinate {
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
+    /// Waits for an element to hold the same frame inside the window on two reads in a row;
+    /// asking `isHittable` while a push or pop still animates fails the test outright when
+    /// XCUITest finds no activation point, so this reads only the frame
+    private func waitUntilSettledOnScreen(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var previous: CGRect?
+
+        while Date() < deadline {
+            let frame = element.frame
+            let window = app.windows.firstMatch.frame
+            if !frame.isEmpty, window.contains(frame), frame == previous { return true }
+
+            previous = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+
+        return false
     }
 
     private func openDetails(of txid: String) {
