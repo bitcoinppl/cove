@@ -1,7 +1,10 @@
 //! Speeding up a pending payment by replacing it with one that pays a higher fee, against a fake
 //! node that enforces Bitcoin Core's replacement rules
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use act_zero::call;
 use bdk_wallet::{KeychainKind, SignOptions, Wallet as BdkWallet};
@@ -25,7 +28,7 @@ use crate::{
     mnemonic::MnemonicExt as _,
     network::Network,
     transaction::{
-        FeeRate, TxId,
+        FeeRate, Transaction, TxId,
         fee_bump::{FeeBumpBlocker, FeeBumpError},
         ffi::BitcoinTransaction,
     },
@@ -128,6 +131,26 @@ async fn refresh(manager: &RustWalletManager, screen: &mut ScreenUpdates) {
     screen.seen.clear();
     manager.force_wallet_scan().await.expect("the refresh starts");
     wait_for_refresh_to_settle(screen).await;
+}
+
+/// Waits for the wall clock to pass the second the wallet last saw `txid` in: it counts seen times
+/// in whole seconds and keeps whichever of two double spends it saw last, so a replacement a sync
+/// finds within that same second ties with `txid` and only the txids decide which one it lists
+async fn wait_past_last_seen(manager: &RustWalletManager, txid: Txid) {
+    let last_seen = transaction_list(manager)
+        .await
+        .into_iter()
+        .find_map(|listed| match listed {
+            Transaction::Unconfirmed(pending) if pending.txid.0 == txid => Some(pending.last_seen),
+            _ => None,
+        })
+        .expect("the transaction is pending");
+
+    while SystemTime::now().duration_since(UNIX_EPOCH).expect("the clock is past 1970").as_secs()
+        <= last_seen
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn blocker(manager: &RustWalletManager, txid: Txid) -> FeeBumpBlocker {
@@ -333,7 +356,9 @@ async fn a_replacement_a_sync_finds_first_still_takes_over_from_the_original() {
         .expect("the replacement builds");
 
     // the node takes the replacement and a sync finds it before the broadcast result arrives,
-    // so the wallet already shows it in the original's place
+    // so the wallet already shows it in the original's place. A real replacement comes seconds
+    // after the original was last seen, so the sync happens after that second here too
+    wait_past_last_seen(&manager, sent).await;
     let replacement = sign(&signer, confirm.psbt().0);
     let replacement_txid = fx.node.chain().broadcast(replacement.clone()).unwrap();
     refresh(&manager, &mut screen).await;
