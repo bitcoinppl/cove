@@ -341,6 +341,19 @@ fun NodeSettingsScreen(
         }
     }
 
+    // the form's node, or null after showing why its url doesn't parse
+    suspend fun parseCustomNode(apiType: ApiType): Node? =
+        try {
+            withContext(Dispatchers.IO) {
+                nodeSelector.parseCustomNode(customUrl, apiType, customNodeName)
+            }
+        } catch (e: NodeSelectorException.ParseNodeUrlException) {
+            errorTitle = errorParseTitle
+            errorMessage = e.v1
+            showErrorDialog = true
+            null
+        }
+
     fun checkAndSaveCustomNode() {
         // nothing to save without a custom row, or while another selection is being checked
         val apiType = customApiType?.takeUnless { isLoading } ?: return
@@ -358,17 +371,7 @@ fun NodeSettingsScreen(
         isTurningOnTor = turnsOnTor
         scope.launch {
             try {
-                val node =
-                    try {
-                        withContext(Dispatchers.IO) {
-                            nodeSelector.parseCustomNode(customUrl, apiType, customNodeName)
-                        }
-                    } catch (e: NodeSelectorException.ParseNodeUrlException) {
-                        errorTitle = errorParseTitle
-                        errorMessage = e.v1
-                        showErrorDialog = true
-                        return@launch
-                    }
+                val node = parseCustomNode(apiType) ?: return@launch
 
                 // update fields with parsed values
                 customUrl = node.url
