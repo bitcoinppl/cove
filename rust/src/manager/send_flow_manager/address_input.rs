@@ -313,10 +313,7 @@ mod tests {
             hardware_signing::external_address,
             wallet_target::WalletTargetGuard,
         },
-        transfer_destination::{
-            RecipientAddressCheck,
-            test_support::{import, mark_scanned},
-        },
+        transfer_destination::test_support::{import, mark_scanned},
         wallet::{
             Address, Wallet,
             metadata::{WalletMetadata, WalletMode},
@@ -433,7 +430,6 @@ mod tests {
         assert_eq!(picked.wallet_id, destination.id);
         assert_eq!(picked.name, destination.name);
         assert_eq!(picked.address.to_string(), first);
-        assert_eq!(picked.address_check, RecipientAddressCheck::NotNeeded, "a hot wallet");
         assert_eq!(paying(&first), Some(picked.clone()), "Confirm finds the picked wallet");
 
         // the pick's message follows the address on the reservation's runtime, so it can land

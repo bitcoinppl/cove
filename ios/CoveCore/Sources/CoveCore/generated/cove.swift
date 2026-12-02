@@ -23073,16 +23073,14 @@ public struct TransferRecipient {
     public var name: String
     public var color: WalletColor
     public var address: Address
-    public var addressCheck: RecipientAddressCheck
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(walletId: WalletId, name: String, color: WalletColor, address: Address, addressCheck: RecipientAddressCheck) {
+    public init(walletId: WalletId, name: String, color: WalletColor, address: Address) {
         self.walletId = walletId
         self.name = name
         self.color = color
         self.address = address
-        self.addressCheck = addressCheck
     }
 
 
@@ -23104,8 +23102,7 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
                 walletId: FfiConverterTypeWalletId.read(from: &buf),
                 name: FfiConverterString.read(from: &buf),
                 color: FfiConverterTypeWalletColor.read(from: &buf),
-                address: FfiConverterTypeAddress.read(from: &buf),
-                addressCheck: FfiConverterTypeRecipientAddressCheck.read(from: &buf)
+                address: FfiConverterTypeAddress.read(from: &buf)
         )
     }
 
@@ -23114,7 +23111,6 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeWalletColor.write(value.color, into: &buf)
         FfiConverterTypeAddress.write(value.address, into: &buf)
-        FfiConverterTypeRecipientAddressCheck.write(value.addressCheck, into: &buf)
     }
 }
 
@@ -43750,82 +43746,6 @@ public func FfiConverterTypeReceiveAddressStatus_lift(_ buf: RustBuffer) throws 
 #endif
 public func FfiConverterTypeReceiveAddressStatus_lower(_ value: ReceiveAddressStatus) -> RustBuffer {
     return FfiConverterTypeReceiveAddressStatus.lower(value)
-}
-
-
-
-/**
- * Whether the user should check the recipient's address on its device before sending
- */
-
-public enum RecipientAddressCheck: Equatable, Hashable {
-
-    /**
-     * Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-     */
-    case notNeeded
-    /**
-     * Cove derived the address from a hardware wallet's public key, and that device can show
-     * the address to compare
-     */
-    case onDevice
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension RecipientAddressCheck: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeRecipientAddressCheck: FfiConverterRustBuffer {
-    typealias SwiftType = RecipientAddressCheck
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RecipientAddressCheck {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-
-        case 1: return .notNeeded
-
-        case 2: return .onDevice
-
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: RecipientAddressCheck, into buf: inout [UInt8]) {
-        switch value {
-
-
-        case .notNeeded:
-            writeInt(&buf, Int32(1))
-
-
-        case .onDevice:
-            writeInt(&buf, Int32(2))
-
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lift(_ buf: RustBuffer) throws -> RecipientAddressCheck {
-    return try FfiConverterTypeRecipientAddressCheck.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lower(_ value: RecipientAddressCheck) -> RustBuffer {
-    return FfiConverterTypeRecipientAddressCheck.lower(value)
 }
 
 

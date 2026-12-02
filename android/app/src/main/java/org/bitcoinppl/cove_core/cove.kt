@@ -39180,8 +39180,6 @@ data class TransferRecipient (
     var `color`: WalletColor
     ,
     var `address`: Address
-    ,
-    var `addressCheck`: RecipientAddressCheck
 
 ): Disposable{
 
@@ -39196,8 +39194,7 @@ data class TransferRecipient (
         this.`walletId`,
         this.`name`,
         this.`color`,
-        this.`address`,
-        this.`addressCheck`
+        this.`address`
     )
     }
 
@@ -39214,7 +39211,6 @@ public object FfiConverterTypeTransferRecipient: FfiConverterRustBuffer<Transfer
             FfiConverterString.read(buf),
             FfiConverterTypeWalletColor.read(buf),
             FfiConverterTypeAddress.read(buf),
-            FfiConverterTypeRecipientAddressCheck.read(buf),
         )
     }
 
@@ -39222,8 +39218,7 @@ public object FfiConverterTypeTransferRecipient: FfiConverterRustBuffer<Transfer
             FfiConverterTypeWalletId.allocationSize(value.`walletId`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeWalletColor.allocationSize(value.`color`) +
-            FfiConverterTypeAddress.allocationSize(value.`address`) +
-            FfiConverterTypeRecipientAddressCheck.allocationSize(value.`addressCheck`)
+            FfiConverterTypeAddress.allocationSize(value.`address`)
     )
 
     override fun write(value: TransferRecipient, buf: ByteBuffer) {
@@ -39231,7 +39226,6 @@ public object FfiConverterTypeTransferRecipient: FfiConverterRustBuffer<Transfer
             FfiConverterString.write(value.`name`, buf)
             FfiConverterTypeWalletColor.write(value.`color`, buf)
             FfiConverterTypeAddress.write(value.`address`, buf)
-            FfiConverterTypeRecipientAddressCheck.write(value.`addressCheck`, buf)
     }
 }
 
@@ -63361,50 +63355,6 @@ public object FfiConverterTypeReceiveAddressStatus: FfiConverterRustBuffer<Recei
     override fun allocationSize(value: ReceiveAddressStatus) = 4UL
 
     override fun write(value: ReceiveAddressStatus, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
-
-
-
-/**
- * Whether the user should check the recipient's address on its device before sending
- */
-
-enum class RecipientAddressCheck {
-
-    /**
-     * Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-     */
-    NOT_NEEDED,
-    /**
-     * Cove derived the address from a hardware wallet's public key, and that device can show
-     * the address to compare
-     */
-    ON_DEVICE;
-
-
-
-
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeRecipientAddressCheck: FfiConverterRustBuffer<RecipientAddressCheck> {
-    override fun read(buf: ByteBuffer) = try {
-        RecipientAddressCheck.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: RecipientAddressCheck) = 4UL
-
-    override fun write(value: RecipientAddressCheck, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
