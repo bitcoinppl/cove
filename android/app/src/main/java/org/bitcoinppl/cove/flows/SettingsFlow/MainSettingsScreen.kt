@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Auth
 import org.bitcoinppl.cove.BiometricPolicy
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.cloudbackup.CloudBackupManager
 import org.bitcoinppl.cove.cloudbackup.CloudBackupPresentationBlocker
 import org.bitcoinppl.cove.cloudbackup.LocalCloudBackupPresentationCoordinator
@@ -76,6 +79,7 @@ import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.NumberPadPinView
 import org.bitcoinppl.cove.views.SectionHeader
+import org.bitcoinppl.cove.views.TorStatusBadge
 import org.bitcoinppl.cove.views.WalletIcon
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.lockaware.Dialog
@@ -129,6 +133,7 @@ fun MainSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val cloudBackupManager = remember { app.cloudBackupManager }
+    val torManager = remember { TorManager.getInstance() }
     val cloudBackupPresentationCoordinator = LocalCloudBackupPresentationCoordinator.current
     val showCloudBackupSettings = shouldShowCloudBackupSettings(Auth.isInDecoyMode())
     var isBetaEnabled by remember { mutableStateOf(
@@ -222,6 +227,18 @@ fun MainSettingsScreen(
                                 )
                             },
                         )
+                        // Tor is listed once it has been on; until then the node screen links to it
+                        if (torManager.showsInSettings) {
+                            MaterialDivider()
+                            MaterialSettingsItem(
+                                title = stringResource(R.string.title_settings_tor),
+                                subtitle = torModeRowValue(torManager.mode),
+                                icon = Icons.Default.VpnLock,
+                                titleBadge = { TorStatusBadge(torManager.status) },
+                                onClick = { app.pushRoute(Route.Settings(SettingsRoute.Tor)) },
+                                modifier = Modifier.testTag("settings.tor"),
+                            )
+                        }
                         MaterialDivider()
                         MaterialSettingsItem(
                             title = stringResource(R.string.title_settings_block_explorer),
@@ -294,6 +311,7 @@ fun MainSettingsScreen(
                                 onClick = {
                                     app.pushRoute(Route.Settings(SettingsRoute.CloudBackup))
                                 },
+                                modifier = Modifier.testTag("settings.cloud_backup"),
                             )
                         }
                     }

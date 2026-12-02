@@ -18,8 +18,13 @@ use crate::{
         actor::{WalletActor, WalletScanGeneration},
     },
     node::{Node, NodeConnectionIdentity, client::NodeClient},
+    node_connect::TOR_START_TIMEOUT,
+    tor::{RouteError, TorService},
     wallet::metadata::BlockSizeLast,
 };
+
+/// How long the wallet's connection check waits for a node on a direct route
+const DIRECT_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 const HEIGHT_CACHE_FRESH_SECS: u64 = 25;
 const HEIGHT_CACHE_BACKGROUND_REFRESH_SECS: u64 = 120;
@@ -285,10 +290,10 @@ impl WalletActor {
         }
     }
 
-    fn report_node_refresh_error(&self, error: &Error) {
+    fn report_node_refresh_error(&mut self, error: &Error) {
         match error {
             Error::NodeConnectionFailed(error) => {
-                self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error.clone()));
+                self.report_node_connection_failed(error.clone());
             }
 
             error => {
@@ -305,10 +310,52 @@ impl WalletActor {
         if self.is_selected_node(&node)
             && let Err(error) = result
         {
-            self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
+            self.report_node_connection_failed(error);
         }
 
         Produces::ok(())
+    }
+
+    /// Tells the user the node couldn't be reached, unless built-in Tor is still joining the
+    /// network and the node goes through it, when the failure only means Tor isn't up yet
+    ///
+    /// Tor's proxy takes connections before Tor is up, and node clients give up on them sooner.
+    /// The wallet then waits for Tor and scans again, so only a failure once Tor is up shows,
+    /// or this one if Tor fails or doesn't connect in time. A node on the local network connects
+    /// directly, so its failure shows at once
+    pub(crate) fn report_node_connection_failed(&mut self, error: String) {
+        let through_tor = Database::global().global_config.selected_node().connects_through_tor();
+        if !through_tor || !TorService::global().is_connecting() {
+            self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
+            return;
+        }
+
+        // the scan, height and connection checks can all fail while Tor connects, and one wait
+        // covers them, so the wallet tries again once
+        if self.node_failure_awaits_tor {
+            return;
+        }
+
+        self.node_failure_awaits_tor = true;
+        self.addr.send_fut_with(|addr| async move {
+            let connected =
+                TorService::global().wait_until_connected().with_timeout(TOR_START_TIMEOUT).await;
+
+            match connected {
+                Ok(Ok(())) => send!(addr.retry_once_tor_connected()),
+                Ok(Err(_)) | Err(_) => send!(addr.report_node_failure_after_tor(error)),
+            }
+        });
+    }
+
+    pub async fn retry_once_tor_connected(&mut self) -> ActorResult<()> {
+        self.node_failure_awaits_tor = false;
+        self.wallet_scan_and_notify(false).await
+    }
+
+    pub async fn report_node_failure_after_tor(&mut self, error: String) {
+        self.node_failure_awaits_tor = false;
+        self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
     }
 
     fn is_selected_node(&self, node: &Node) -> bool {
@@ -449,7 +496,42 @@ async fn node_client_or_new(
         .map_err_prefix("failed to create node client", Error::NodeConnectionFailed)
 }
 
+/// Checks that `node` answers, checking again on the new route when a route change stops it
+///
+/// Turning Tor on while a wallet opens would otherwise fail the check that starts its scan
 async fn check_node_connection_inner(node: &Node) -> Result<(), String> {
+    match check_node_connection_once(node).await {
+        Err(NodeCheckFailure::RouteChanged) => {
+            crate::tor::usable_route()
+                .with_timeout(crate::node::TOR_CHECK_URL_TIMEOUT)
+                .await
+                .map_err(|_| "unable to connect to node, Tor is not ready".to_string())?;
+
+            check_node_connection_once(node).await.map_err(String::from)
+        }
+
+        result => result.map_err(String::from),
+    }
+}
+
+/// Why one node check failed
+enum NodeCheckFailure {
+    /// The route changed while the check ran
+    RouteChanged,
+    /// A message the user can read
+    Failed(String),
+}
+
+impl From<NodeCheckFailure> for String {
+    fn from(failure: NodeCheckFailure) -> Self {
+        match failure {
+            NodeCheckFailure::RouteChanged => RouteError::Changed.to_string(),
+            NodeCheckFailure::Failed(message) => message,
+        }
+    }
+}
+
+async fn check_node_connection_once(node: &Node) -> Result<(), NodeCheckFailure> {
     // create a fresh client with its own TCP connection for connection probes
     // because the actor may continue processing messages with its cached client
     // while a background check is running. the underlying rust-electrum-client
@@ -463,15 +545,87 @@ async fn check_node_connection_inner(node: &Node) -> Result<(), String> {
     let node_client = NodeClient::new(node).await.map_err(|error| {
         let kind = error.kind();
         warn!("failed to create node client for connection check: {kind}");
-        "unable to create a connection to the node".to_string()
+        NodeCheckFailure::Failed("unable to create a connection to the node".to_string())
     })?;
 
-    node_client
-        .check_url()
-        .with_timeout(Duration::from_secs(5))
-        .await
-        .map_err(|_| "unable to connect to node, timeout".to_string())?
-        .map_err(|err| err.to_string())?;
+    // Tor's first request can take far longer than a direct one while Tor joins the network
+    let timeout = node_client.check_timeout(DIRECT_CHECK_TIMEOUT);
+    let checked =
+        node_client.check_url().with_timeout(timeout).await.map_err(|_| {
+            NodeCheckFailure::Failed("unable to connect to node, timeout".to_string())
+        })?;
 
-    Ok(())
+    match checked {
+        Ok(()) => Ok(()),
+        Err(error) if error.is_route_changed() => Err(NodeCheckFailure::RouteChanged),
+        Err(error) => Err(NodeCheckFailure::Failed(error.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use cove_http::ProxyAddress;
+
+    use crate::{
+        network::Network,
+        node::Node,
+        test_support::{
+            fake_node::{FakeNode, wait_until},
+            socks_proxy::{RecordingSocksProxy, TorTest},
+        },
+    };
+
+    // the check that starts a wallet's scan failed when Tor turned on while it ran, so a wallet
+    // opened just then never scanned
+    //
+    // the check starts on one proxy rather than the direct route, since only the test proxy
+    // resolves a host that isn't on the local network, and a new route interrupts it the same way
+    #[tokio::test]
+    async fn a_node_check_that_a_route_change_interrupts_checks_again_on_the_new_route() {
+        let tor = TorTest::start().await;
+        let first = RecordingSocksProxy::start();
+        tor.use_proxy(first.proxy_address());
+
+        let node = FakeNode::start(bitcoin::Network::Bitcoin);
+        let esplora = node.esplora_node_behind_proxy("esplora");
+
+        let (gate, rule) = node.on("/blocks/tip/height").hold();
+        let check = tokio::spawn(async move { super::check_node_connection_inner(&esplora).await });
+        wait_until("the check to reach the node", || gate.waiting() > 0).await;
+
+        let proxy = RecordingSocksProxy::start();
+        tor.use_proxy(proxy.proxy_address());
+        wait_until("the check to reach the node on the new route", || !proxy.targets().is_empty())
+            .await;
+        drop(rule);
+        gate.open();
+
+        let result = check.await.unwrap();
+        assert_eq!(result, Ok(()), "the check gave up when the route changed");
+    }
+
+    // the check gave up after five seconds even over Tor, so a wallet opened while Tor was still
+    // joining the network never started its scan; paused time lets the wait run without delay
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_wallet_check_waits_longer_over_tor() {
+        let tor = TorTest::start().await;
+
+        // takes connections and never answers, like a Tor that's still joining the network
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = silent.local_addr().unwrap();
+        tor.use_proxy(ProxyAddress::new_ip(address.ip(), address.port()));
+
+        let node =
+            Node::new_esplora("esplora".into(), "http://node.invalid/api".into(), Network::Bitcoin);
+
+        let started = tokio::time::Instant::now();
+        let result = super::check_node_connection_inner(&node).await;
+        let waited = started.elapsed();
+
+        assert!(result.is_err(), "a proxy that never answers can't pass the check");
+        assert!(waited >= Duration::from_secs(30), "the check gave up over Tor after {waited:?}");
+        drop(silent);
+    }
 }

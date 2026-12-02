@@ -149,6 +149,14 @@ paths = ["ios/CoveUITests/AddressOwnershipScanFullLaunchUITests.swift"]
 suites = ["CoveUITests/AddressOwnershipScanFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/TorSettingsFullLaunchUITests.swift"]
+suites = ["CoveUITests/TorSettingsFullLaunchUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/NodeOnionTorFullLaunchUITests.swift"]
+suites = ["CoveUITests/NodeOnionTorFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/WatchOnlyUpgradeFullLaunchUITests.swift"]
 suites = ["CoveUITests/WatchOnlyUpgradeFullLaunchUITests"]
 
@@ -210,6 +218,14 @@ suites = ["CoveCloudBackupUITests/CloudBackupTurnOffFullAppUITests"]
 [[rule]]
 paths = ["ios/CoveUITests/PrivateKeyExportFullAppUITests.swift"]
 suites = ["CoveCloudBackupUITests/PrivateKeyExportFullAppUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/CloudBackupExistingBackupPromptFullAppUITests.swift"]
+suites = ["CoveCloudBackupUITests/CloudBackupExistingBackupPromptFullAppUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/SecuritySettingsFullAppUITests.swift"]
+suites = ["CoveCloudBackupUITests/SecuritySettingsFullAppUITests"]
 
 # compiled into CoveCloudBackupUITests but left out of IOS_UI_SUITES, so a full run only builds
 # it; the shortest suite in that target does the same

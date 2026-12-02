@@ -71,6 +71,12 @@ pub enum SettingsRoute {
     Network,
     Appearance,
     Node,
+    Tor,
+
+    /// The Tor screen with its advanced options open, for a link offering a proxy instead of
+    /// built-in Tor
+    TorProxy,
+
     BlockExplorer,
     FiatCurrency,
 

@@ -119,6 +119,10 @@ private struct SettingsRouteContent: View {
             ))
         case .node:
             AnyView(NodeSelectionView())
+        case .tor:
+            AnyView(TorSettingsScreen())
+        case .torProxy:
+            AnyView(TorSettingsScreen(opensAdvanced: true))
         case .blockExplorer:
             AnyView(BlockExplorerSettingsView())
         case .fiatCurrency:

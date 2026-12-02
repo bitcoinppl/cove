@@ -47,10 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.performWalletReorderHaptic
 import org.bitcoinppl.cove.ui.theme.CoveColor
 import org.bitcoinppl.cove.utils.moved
 import org.bitcoinppl.cove.views.AutoSizeText
+import org.bitcoinppl.cove.views.TorConnectionStatusLine
+import org.bitcoinppl.cove_core.SettingsRoute
 import org.bitcoinppl.cove_core.WalletColor
 import org.bitcoinppl.cove_core.WalletMetadata
 import sh.calvin.reorderable.ReorderableItem
@@ -62,6 +65,7 @@ fun SidebarView(
     modifier: Modifier = Modifier,
 ) {
     var localWallets by remember { mutableStateOf(app.wallets) }
+    val torManager = remember { TorManager.getInstance() }
     val hapticFeedback = LocalHapticFeedback.current
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState =
@@ -198,7 +202,7 @@ fun SidebarView(
                 Modifier
                     .fillMaxWidth()
                     .clickable {
-                        app.closeSidebarAndOpenSettings()
+                        app.closeSidebarAndOpenSettings(SettingsRoute.Main)
                     }.padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -215,6 +219,16 @@ fun SidebarView(
                 fontSize = 16.sp,
             )
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        TorConnectionStatusLine(
+            status = torManager.status,
+            textColor = Color.White.copy(alpha = 0.7f),
+            testTag = "sidebar.torStatus",
+            onOpenTor = { app.closeSidebarAndOpenSettings(SettingsRoute.Tor) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

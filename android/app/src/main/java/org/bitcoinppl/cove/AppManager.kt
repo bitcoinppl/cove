@@ -562,9 +562,9 @@ class AppManager private constructor() : FfiReconcile {
         }
     }
 
-    fun closeSidebarAndOpenSettings() {
+    fun closeSidebarAndOpenSettings(route: SettingsRoute) {
         closeSidebarThenNavigate {
-            pushRouteWithoutNavigationGeneration(Route.Settings(SettingsRoute.Main))
+            pushRouteWithoutNavigationGeneration(Route.Settings(route))
         }
     }
 

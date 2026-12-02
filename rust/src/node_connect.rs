@@ -1,12 +1,17 @@
-use tracing::error;
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+use tracing::{error, warn};
 use url::Url;
 
 use crate::{
     database::Database,
     network::Network,
     node::{ApiType, Node},
+    tor::{TorService, TorSettings},
 };
 use cove_macros::impl_default_for;
+use cove_tokio::FutureTimeoutExt as _;
 use cove_util::result_ext::ResultExt as _;
 use eyre::{Context, eyre};
 
@@ -38,6 +43,9 @@ pub const TESTNET4_ELECTRUM: [(&str, &str); 1] =
 
 pub const SIGNET_ESPLORA: [(&str, &str); 1] = [("mutinynet", "https://mutinynet.com/api")];
 
+/// How long saving an onion node waits for Tor it turned on to join the network
+pub(crate) const TOR_START_TIMEOUT: Duration = Duration::from_secs(120);
+
 #[derive(Debug, Clone, uniffi::Object)]
 pub struct NodeSelector {
     network: Network,
@@ -47,6 +55,22 @@ pub struct NodeSelector {
 pub enum NodeSelection {
     Preset(Node),
     Custom(Node),
+}
+
+/// What saving a custom node does, so the node screen can say so before the save
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum CustomNodeSave {
+    /// Checks the node and saves it
+    Save,
+    /// The node is a .onion address and Tor is off, so saving turns on built-in Tor first, and
+    /// turns it back off if the node isn't saved
+    TurnOnTor,
+}
+
+impl CustomNodeSave {
+    fn for_node(node: &Node) -> Self {
+        if node.is_onion() && TorService::global().is_off() { Self::TurnOnTor } else { Self::Save }
+    }
 }
 
 type Error = NodeSelectorError;
@@ -65,6 +89,9 @@ pub enum NodeSelectorError {
 
     #[error("unable to parse node url: {0}")]
     ParseNodeUrlError(String),
+
+    #[error("couldn't turn on Tor: {0}")]
+    TorUnavailable(String),
 }
 
 impl_default_for!(NodeSelector);
@@ -160,24 +187,105 @@ impl NodeSelector {
         Ok(node)
     }
 
+    /// What saving the custom node form does with `url`, which is a plain save unless the url is
+    /// a .onion address while Tor is off
+    #[uniffi::method]
+    pub fn custom_node_save(&self, url: String, api_type: ApiType) -> CustomNodeSave {
+        self.parse_custom_node(url, api_type, String::new())
+            .map_or(CustomNodeSave::Save, |node| CustomNodeSave::for_node(&node))
+    }
+
+    /// Whether connections to `node` go through Tor, which a node on the local network never
+    /// does, so the node screen can say how Cove reaches it
+    #[uniffi::method]
+    pub fn connects_through_tor(&self, node: Node) -> bool {
+        node.connects_through_tor()
+    }
+
     #[uniffi::method]
     /// Check the node url and set it as selected node if it is valid
+    ///
+    /// A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+    /// describes
     pub async fn check_and_save_node(&self, node: Node) -> Result<(), Error> {
-        // node errors leave out the URL, which can carry an access token, so the alert names
-        // the node the user entered here. Neither app logs this error, and the log here keeps
-        // only the node error
-        node.check_url().await.map_err(|error| {
-            tracing::warn!("error checking node: {error:?}");
-            Error::NodeAccessError(format!("{}: {error}", node.url))
-        })?;
-
-        Database::global()
-            .global_config
-            .set_selected_node(&node)
-            .map_err_str(Error::SetSelectedNodeError)?;
-
-        Ok(())
+        match CustomNodeSave::for_node(&node) {
+            CustomNodeSave::Save => check_and_save(node).await,
+            CustomNodeSave::TurnOnTor => save_turning_on_tor(node, TorSettings::BuiltIn).await,
+        }
     }
+}
+
+async fn check_and_save(node: Node) -> Result<(), Error> {
+    // node errors leave out the URL, which can carry an access token, so the alert names
+    // the node the user entered here. Neither app logs this error, and the log here keeps
+    // only the node error
+    node.check_url().await.map_err(|error| {
+        warn!("error checking node: {error:?}");
+        Error::NodeAccessError(format!("{}: {error}", node.url))
+    })?;
+
+    Database::global()
+        .global_config
+        .set_selected_node(&node)
+        .map_err_str(Error::SetSelectedNodeError)?;
+
+    Ok(())
+}
+
+/// Turns on `tor` to reach an onion node, then checks and saves the node, turning Tor back off
+/// when the node isn't saved
+///
+/// The work runs as its own task, so closing the loading popup, which drops the caller's future,
+/// stops the check and still turns Tor back off
+async fn save_turning_on_tor(node: Node, tor: TorSettings) -> Result<(), Error> {
+    let cancel = CancellationToken::new();
+    let _cancel_when_dropped = cancel.clone().drop_guard();
+
+    let task = cove_tokio::task::spawn(async move {
+        // turning Tor on isn't cancelled midway, so a turn-off never races a turn-on
+        let turned_on = {
+            let tor = tor.clone();
+            cove_tokio::task::spawn_blocking(move || TorService::global().set_settings(tor)).await
+        };
+
+        turned_on.map_err_str(Error::TorUnavailable)?.map_err_str(Error::TorUnavailable)?;
+
+        let saved = tokio::select! {
+            saved = connect_and_save(node) => saved,
+            () = cancel.cancelled() => Err(Error::NodeAccessError("cancelled".to_string())),
+        };
+
+        if saved.is_err() {
+            let turned_off = cove_tokio::task::spawn_blocking(move || {
+                TorService::global().turn_off_if_still(&tor)
+            })
+            .await;
+
+            match turned_off {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => warn!("couldn't turn Tor back off: {error}"),
+                Err(error) => warn!("couldn't turn Tor back off: {error}"),
+            }
+        }
+
+        saved
+    });
+
+    task.await.map_err_str(Error::NodeAccessError)?
+}
+
+async fn connect_and_save(node: Node) -> Result<(), Error> {
+    TorService::global()
+        .wait_until_connected()
+        .with_timeout(TOR_START_TIMEOUT)
+        .await
+        .map_err(|_| {
+            let seconds = TOR_START_TIMEOUT.as_secs();
+            Error::TorUnavailable(format!("Tor didn't connect within {seconds} seconds"))
+        })?
+        .map_err(Error::TorUnavailable)?;
+
+    check_and_save(node).await
 }
 
 fn node_list(network: Network) -> Vec<Node> {
@@ -517,5 +625,111 @@ pub(crate) mod tests {
             "unexpected alert text: {message}"
         );
         crate::test_support::assert_no_debug_dump(&message);
+    }
+
+    mod onion {
+        use std::time::Duration;
+
+        use super::*;
+        use crate::test_support::socks_proxy::{
+            PROXY_ONLY_ONION_HOST, ProxiedTarget, RecordingSocksProxy, TorTest,
+        };
+
+        /// The fake node's Electrum server, reached as an onion service through the test proxy
+        fn onion_node(node: &FakeNode) -> Node {
+            let node = node.electrum_node("my onion node");
+            Node { url: node.url.replace("127.0.0.1", PROXY_ONLY_ONION_HOST), ..node }
+        }
+
+        fn selected_node() -> Node {
+            Database::global().global_config.selected_node()
+        }
+
+        #[tokio::test]
+        async fn saving_an_onion_node_with_tor_off_turns_tor_on_and_saves_it() {
+            let _tor = TorTest::start().await;
+            let proxy = RecordingSocksProxy::start();
+            let fake = FakeNode::start(BitcoinNetwork::Bitcoin);
+            let node = onion_node(&fake);
+
+            let url = node.url.clone();
+            let save = selector(Network::Bitcoin).custom_node_save(url, ApiType::Electrum);
+            assert_eq!(
+                save,
+                CustomNodeSave::TurnOnTor,
+                "the screen should say saving turns on Tor"
+            );
+
+            save_turning_on_tor(node.clone(), TorSettings::Proxy(proxy.proxy_address()))
+                .await
+                .unwrap();
+
+            assert_eq!(selected_node(), node);
+            assert!(!TorService::global().is_off(), "Tor should stay on for the saved onion node");
+
+            let port = url::Url::parse(&node.url).unwrap().port().unwrap();
+            let target = ProxiedTarget::Name(PROXY_ONLY_ONION_HOST.to_string(), port);
+            assert!(proxy.targets().contains(&target), "the node check skipped Tor");
+
+            let save = selector(Network::Bitcoin).custom_node_save(node.url, ApiType::Electrum);
+            assert_eq!(save, CustomNodeSave::Save, "with Tor on, an onion node saves as usual");
+        }
+
+        #[tokio::test]
+        async fn an_onion_node_that_cant_be_reached_turns_tor_back_off() {
+            let _tor = TorTest::start().await;
+            let proxy = RecordingSocksProxy::start();
+            let mut fake = FakeNode::start(BitcoinNetwork::Bitcoin);
+            let node = onion_node(&fake);
+            fake.go_offline();
+            let before = selected_node();
+
+            let error = save_turning_on_tor(node, TorSettings::Proxy(proxy.proxy_address()))
+                .await
+                .unwrap_err();
+
+            assert!(matches!(error, Error::NodeAccessError(_)), "{error:?}");
+            assert!(TorService::global().is_off(), "Tor stayed on for a node that wasn't saved");
+            assert_eq!(selected_node(), before);
+        }
+
+        // closing the loading popup drops the save, which must still put Tor back the way it was
+        #[tokio::test]
+        async fn closing_an_onion_save_midway_turns_tor_back_off() {
+            let _tor = TorTest::start().await;
+            let proxy = RecordingSocksProxy::start();
+
+            // takes connections and never answers, so the node check is still running when the
+            // save is dropped
+            let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = silent.local_addr().unwrap().port();
+            let url = format!("tcp://{PROXY_ONLY_ONION_HOST}:{port}");
+            let node = Node::new_electrum("silent onion".into(), url, Network::Bitcoin);
+            let before = selected_node();
+
+            let mut state = TorService::global().subscribe();
+            let save =
+                tokio::spawn(save_turning_on_tor(node, TorSettings::Proxy(proxy.proxy_address())));
+
+            state
+                .wait_for(|state| {
+                    state.settings.as_ref().is_some_and(|tor| *tor != TorSettings::Off)
+                })
+                .await
+                .unwrap();
+
+            save.abort();
+
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                state.wait_for(|state| state.settings == Some(TorSettings::Off)),
+            )
+            .await
+            .expect("Tor stayed on after the onion save was closed")
+            .unwrap();
+
+            assert_eq!(selected_node(), before);
+            drop(silent);
+        }
     }
 }

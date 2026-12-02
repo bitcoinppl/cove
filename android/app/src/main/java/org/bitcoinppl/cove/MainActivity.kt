@@ -143,8 +143,13 @@ class MainActivity : FragmentActivity() {
         // refresh fees and prices in background (30-sec throttle protects against excessive requests)
         // only dispatch if async runtime is ready (initialized in LaunchedEffect)
         if (app.asyncRuntimeReady) {
-            app.dispatch(AppAction.UpdateFees)
-            app.dispatch(AppAction.UpdateFiatPrices)
+            // the OS can close built-in Tor's local proxy while the app is in the background, so
+            // Tor reopens before the refreshes go through it
+            lifecycleScope.launch {
+                TorManager.getInstance().reopenIfClosed()
+                app.dispatch(AppAction.UpdateFees)
+                app.dispatch(AppAction.UpdateFiatPrices)
+            }
         }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,10 +38,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,18 +56,24 @@ import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.NodeDiscoveryManager
 import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.ui.theme.MaterialSpacing
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
+import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.SectionHeader
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.ApiType
+import org.bitcoinppl.cove_core.CustomNodeSave
 import org.bitcoinppl.cove_core.DiscoveredNode
 import org.bitcoinppl.cove_core.NodeDiscoveryException
 import org.bitcoinppl.cove_core.NodeDiscoveryState
 import org.bitcoinppl.cove_core.NodeSelection
 import org.bitcoinppl.cove_core.NodeSelector
 import org.bitcoinppl.cove_core.NodeSelectorException
+import org.bitcoinppl.cove_core.Route
+import org.bitcoinppl.cove_core.SettingsRoute
+import org.bitcoinppl.cove_core.TorMode
 import org.bitcoinppl.cove.displayMessage
 import java.util.Locale
 
@@ -82,17 +92,22 @@ fun NodeSettingsScreen(
     }
 
     val nodeSelector = remember { NodeSelector() }
+    val torManager = remember { TorManager.getInstance() }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var presetNodes by remember { mutableStateOf(nodeSelector.presetNodes()) }
     var selectedNodeSelection by remember { mutableStateOf(nodeSelector.selectedNode()) }
-    var selectedRow by remember { mutableStateOf(NodeRowSelection.of(selectedNodeSelection)) }
 
-    var customUrl by remember { mutableStateOf("") }
-    var customNodeName by remember { mutableStateOf("") }
+    // the form is saved with the screen, so it's still filled in after a trip to the Tor screen
+    var selectedRow by rememberSaveable(stateSaver = NodeRowSelection.Saver) {
+        mutableStateOf(NodeRowSelection.of(selectedNodeSelection))
+    }
+    var customUrl by rememberSaveable { mutableStateOf("") }
+    var customNodeName by rememberSaveable { mutableStateOf("") }
 
     var isLoading by remember { mutableStateOf(false) }
+    var isTurningOnTor by remember { mutableStateOf(false) }
     var showErrorDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     var errorTitle by remember { mutableStateOf("") }
@@ -101,7 +116,11 @@ fun NodeSettingsScreen(
     val customElectrum = stringResource(R.string.node_custom_electrum)
     val customEsplora = stringResource(R.string.node_custom_esplora)
     val successConnected = stringResource(R.string.node_success_connected)
+    val successConnectedThroughTor = stringResource(R.string.node_success_connected_through_tor)
     val successSaved = stringResource(R.string.node_success_saved)
+    val successSavedThroughTor = stringResource(R.string.node_success_saved_through_tor)
+    val successSavedTorOn = stringResource(R.string.node_success_saved_tor_on)
+    val errorTorTitle = stringResource(R.string.node_error_tor_title)
     val errorTitleDefault = stringResource(R.string.node_error_title)
     val errorNotFound = stringResource(R.string.node_error_not_found)
     val errorConnectionFailed = stringResource(R.string.node_error_connection_failed)
@@ -116,6 +135,30 @@ fun NodeSettingsScreen(
     // the api the custom form saves as, which only a custom row decides
     val customApiType: ApiType? = (selectedRow as? NodeRowSelection.Custom)?.apiType
     val showCustomFields = customApiType != null
+
+    // a .onion URL while Tor is off saves by turning on Tor first, which the form says up front;
+    // reading the Tor mode here asks again once the user picks a mode on the Tor screen
+    val torMode = torManager.mode
+
+    // a node on the local network connects directly even with Tor on, so the footer says so
+    val nodeConnectsDirectly =
+        remember(selectedNodeSelection, torMode) {
+            !nodeSelector.connectsThroughTor(selectedNodeSelection.toNode())
+        }
+    val customNodeSave =
+        if (customApiType == null || customUrl.isEmpty()) {
+            CustomNodeSave.SAVE
+        } else {
+            nodeSelector.customNodeSave(customUrl, customApiType)
+        }
+
+    fun openTor() {
+        app.pushRoute(Route.Settings(SettingsRoute.Tor))
+    }
+
+    fun openTorProxy() {
+        app.pushRoute(Route.Settings(SettingsRoute.TorProxy))
+    }
 
     // pull a fresh snapshot because NodeSelector mutates persisted node settings directly
     fun refreshNodeState() {
@@ -170,9 +213,10 @@ fun NodeSettingsScreen(
 
                 // launch snackbar in separate coroutine so it doesn't block finally
                 scope.launch {
-                    snackbarHostState.showSnackbar(
-                        successConnected.format(node.url),
-                    )
+                    // a clearnet node leaves Tor on, so the confirmation says how Cove reached it
+                    val message =
+                        if (nodeSelector.connectsThroughTor(node)) successConnectedThroughTor else successConnected
+                    snackbarHostState.showSnackbar(message.format(node.url))
                 }
             } catch (e: NodeSelectorException.NodeNotFound) {
                 errorTitle = errorTitleDefault
@@ -216,7 +260,8 @@ fun NodeSettingsScreen(
                 customNodeName = found.node.name
 
                 scope.launch {
-                    snackbarHostState.showSnackbar(successSaved)
+                    val message = if (nodeSelector.connectsThroughTor(found.node)) successSavedTorOn else successSaved
+                    snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.NodeAccessException) {
                 errorTitle = errorConnectionFailed
@@ -246,7 +291,10 @@ fun NodeSettingsScreen(
             return
         }
 
+        val turnsOnTor = customNodeSave == CustomNodeSave.TURN_ON_TOR
+
         isLoading = true
+        isTurningOnTor = turnsOnTor
         scope.launch {
             try {
                 val node =
@@ -265,7 +313,13 @@ fun NodeSettingsScreen(
 
                 // launch snackbar in separate coroutine so it doesn't block finally
                 scope.launch {
-                    snackbarHostState.showSnackbar(successSaved)
+                    val message =
+                        when {
+                            turnsOnTor -> successSavedThroughTor
+                            nodeSelector.connectsThroughTor(node) -> successSavedTorOn
+                            else -> successSaved
+                        }
+                    snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.ParseNodeUrlException) {
                 errorTitle = errorParseTitle
@@ -275,12 +329,19 @@ fun NodeSettingsScreen(
                 errorTitle = errorConnectionFailed
                 errorMessage = errorConnectionMessage.format(e.v1)
                 showErrorDialog = true
+            } catch (e: NodeSelectorException.TorUnavailable) {
+                errorTitle = errorTorTitle
+                errorMessage = e.v1
+                showErrorDialog = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 errorTitle = errorTitleDefault
                 errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
                 showErrorDialog = true
             } finally {
                 isLoading = false
+                isTurningOnTor = false
             }
         }
     }
@@ -412,11 +473,42 @@ fun NodeSettingsScreen(
                                 enabled = customUrl.isNotEmpty() && !isLoading,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(stringResource(R.string.node_save_button))
+                                val saveTitle =
+                                    when (customNodeSave) {
+                                        CustomNodeSave.SAVE -> R.string.node_save_button
+                                        CustomNodeSave.TURN_ON_TOR -> R.string.node_connect_through_tor_button
+                                    }
+                                Text(stringResource(saveTitle))
+                            }
+
+                            when {
+                                isTurningOnTor ->
+                                    Text(
+                                        text = stringResource(R.string.node_turning_on_tor),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+
+                                customNodeSave == CustomNodeSave.TURN_ON_TOR ->
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.node_tor_note),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        TextButton(
+                                            onClick = ::openTorProxy,
+                                            modifier = Modifier.testTag("node.tor.proxyLink"),
+                                        ) {
+                                            Text(stringResource(R.string.node_tor_proxy_link))
+                                        }
+                                    }
                             }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(MaterialSpacing.medium))
+                NodeTorSection(mode = torMode, nodeConnectsDirectly = nodeConnectsDirectly, onOpenTor = ::openTor)
             }
         },
     )
@@ -583,7 +675,67 @@ private sealed interface NodeRowSelection {
                 is NodeSelection.Preset -> Preset(selection.v1.name)
                 is NodeSelection.Custom -> Custom(selection.v1.apiType)
             }
+
+        private const val PRESET_PREFIX = "preset:"
+        private const val CUSTOM_PREFIX = "custom:"
+
+        val Saver: Saver<NodeRowSelection, String> =
+            Saver(
+                save = { row ->
+                    when (row) {
+                        is Preset -> PRESET_PREFIX + row.name
+                        is Custom -> CUSTOM_PREFIX + row.apiType.name
+                    }
+                },
+                restore = { saved ->
+                    when {
+                        saved.startsWith(PRESET_PREFIX) -> Preset(saved.removePrefix(PRESET_PREFIX))
+                        else -> Custom(ApiType.valueOf(saved.removePrefix(CUSTOM_PREFIX)))
+                    }
+                },
+            )
     }
+}
+
+/**
+ * How Cove's connections leave the device: a quiet link to Tor while it's off, and the Tor mode
+ * while it's on, saying when the node itself connects directly
+ */
+@Composable
+private fun NodeTorSection(
+    mode: TorMode?,
+    nodeConnectsDirectly: Boolean,
+    onOpenTor: () -> Unit,
+) {
+    if (mode is TorMode.Off) {
+        TextButton(
+            onClick = onOpenTor,
+            modifier = Modifier.padding(horizontal = MaterialSpacing.small).testTag("node.tor.link"),
+        ) {
+            Text(stringResource(R.string.node_tor_link))
+        }
+        return
+    }
+
+    MaterialSection {
+        MaterialSettingsItem(
+            title = stringResource(R.string.title_settings_tor),
+            subtitle = torModeRowValue(mode),
+            icon = Icons.Default.VpnLock,
+            onClick = onOpenTor,
+            modifier = Modifier.testTag("node.tor"),
+        )
+    }
+    val footer = if (nodeConnectsDirectly) R.string.node_tor_footer_local else R.string.node_tor_footer
+    Text(
+        text = stringResource(footer),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            Modifier
+                .padding(horizontal = MaterialSpacing.medium, vertical = MaterialSpacing.small)
+                .testTag("node.tor.footer"),
+    )
 }
 
 @Composable

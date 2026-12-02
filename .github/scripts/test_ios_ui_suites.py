@@ -20,6 +20,7 @@ from typing import ClassVar, Final, Literal, override
 REPO: Final = Path(__file__).resolve().parents[2]
 MAPPING: Final = REPO / ".github/ios-ui-suites.toml"
 WORKFLOW: Final = REPO / ".github/workflows/ui-tests.yml"
+CLASS_FILES: Final = "ios/CoveUITests/*UITests.swift"
 
 type Suites = Literal["all"] | tuple[str, ...]
 
@@ -124,6 +125,24 @@ class MappingTests(unittest.TestCase):
         # rule can't name it without this list knowing it
         named = {s for rule in self.rules if rule.suites != "all" for s in rule.suites}
         self.assertEqual([s for s in self.suites if s not in named], [])
+
+    def test_every_test_class_runs_in_a_full_run_or_is_mapped_elsewhere(self) -> None:
+        # a class left out of the list never runs in CI, so one stays out only through a rule
+        # that maps its file to other suites, as CloudBackupInventoryFullAppUITests does
+        listed = {s.split("/", 1)[1] for s in self.suites}
+        missing = []
+        for path in self.files:
+            if not fnmatch.fnmatchcase(path, CLASS_FILES) or Path(path).stem in listed:
+                continue
+
+            rule = next((r for r in self.rules if r.matches(path)), None)
+            mapped_elsewhere = rule is not None and rule.suites != "all" and not any(
+                s.endswith(f"/{Path(path).stem}") for s in rule.suites
+            )
+            if not mapped_elsewhere:
+                missing.append(path)
+
+        self.assertEqual(missing, [])
 
     def test_no_glob_has_a_character_class(self) -> None:
         # cove-local-ci rejects `[` and `]` rather than treat them as fnmatch classes

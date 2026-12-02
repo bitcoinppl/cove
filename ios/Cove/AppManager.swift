@@ -511,10 +511,10 @@ struct CorruptedWalletDeletionRetry: Equatable {
         }
     }
 
-    func closeSidebarAndOpenSettings() {
+    func closeSidebarAndOpenSettings(_ route: SettingsRoute) {
         closeSidebarThenNavigate {
             self.navigationCoordinator.pushRoute(
-                .settings(.main),
+                .settings(route),
                 router: &self.router,
                 isSidebarVisible: &self.isSidebarVisible,
                 advancesGeneration: false

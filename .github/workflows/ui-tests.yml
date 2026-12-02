@@ -85,6 +85,8 @@ env:
     CoveUITests/NodeLanDiscoveryFullLaunchUITests,
     CoveUITests/AddressOwnershipSendFullLaunchUITests,
     CoveUITests/AddressOwnershipScanFullLaunchUITests,
+    CoveUITests/TorSettingsFullLaunchUITests,
+    CoveUITests/NodeOnionTorFullLaunchUITests,
     CoveCloudBackupUITests/CloudBackupRestoreAllFullAppUITests,
     CoveCloudBackupUITests/CloudBackupOnboardingLateOfferFullAppUITests,
     CoveCloudBackupUITests/PrivateKeyExportFullAppUITests,
@@ -97,6 +99,8 @@ env:
     CoveCloudBackupUITests/CloudBackupSyncNowFullAppUITests,
     CoveCloudBackupUITests/CloudBackupEnableRecoveryFullAppUITests,
     CoveCloudBackupUITests/CloudBackupDisableFullAppUITests,
+    CoveCloudBackupUITests/CloudBackupExistingBackupPromptFullAppUITests,
+    CoveCloudBackupUITests/SecuritySettingsFullAppUITests,
     CoveCloudBackupUITests/CloudBackupTurnOffFullAppUITests
   ANDROID_FLAVOURS: Dev UiTest
   # tests a manual run names, read by tools/ui-test-plan.sh; empty on every other trigger

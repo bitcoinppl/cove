@@ -8,6 +8,8 @@
 import SwiftUI
 
 struct MainSettingsGeneralSection: View {
+    @State private var tor = TorManager.shared
+
     var body: some View {
         Section(header: Text("General")) {
             SettingsRow(title: "Network", route: .network, symbol: "network")
@@ -17,6 +19,17 @@ struct MainSettingsGeneralSection: View {
                 route: .node,
                 symbol: "point.3.filled.connected.trianglepath.dotted"
             )
+            // Tor is listed once it has been on; until then the node screen links to it
+            if tor.showsInSettings {
+                SettingsRow(
+                    title: "Tor",
+                    badge: tor.status.settingsBadge,
+                    value: tor.mode?.settingsSummary,
+                    valueIdentifier: "settings.tor.value",
+                    route: .tor,
+                    symbol: "network.badge.shield.half.filled"
+                )
+            }
             SettingsRow(
                 title: "Block Explorer",
                 route: .blockExplorer,
