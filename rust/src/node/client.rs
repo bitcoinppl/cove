@@ -75,6 +75,12 @@ pub enum Error {
     #[error("failed to create node client: {0}")]
     CreateElectrumClient(electrum_client::Error),
 
+    #[error("failed to create node client: {0}")]
+    CreatePinnedElectrumClient(electrum::transport::ConnectError),
+
+    #[error("{0} nodes don't support pinned certificates")]
+    PinnedCertificateUnsupported(ApiType),
+
     #[error("failed to connect to node: {0}")]
     EsploraConnect(EsploraError),
 
@@ -142,6 +148,8 @@ impl Error {
         match self {
             Self::CreateEsploraClient(_) => "create_esplora_client",
             Self::CreateElectrumClient(_) => "create_electrum_client",
+            Self::CreatePinnedElectrumClient(_) => "create_pinned_electrum_client",
+            Self::PinnedCertificateUnsupported(_) => "pinned_certificate_unsupported",
             Self::EsploraConnect(_) => "esplora_connect",
             Self::ElectrumConnect(_) => "electrum_connect",
             Self::ElectrumScan(_) => "electrum_scan",
@@ -164,6 +172,35 @@ impl Error {
     pub(crate) const fn is_route_changed(&self) -> bool {
         matches!(self, Self::Route(RouteError::Changed))
     }
+
+    /// Whether the node answered but its certificate wasn't trusted, the one failure the user can
+    /// resolve by trusting the certificate
+    pub(crate) fn is_certificate_rejected(&self) -> bool {
+        match self {
+            Self::CreatePinnedElectrumClient(error) => error.is_certificate_rejected(),
+            Self::CreateElectrumClient(error) | Self::ElectrumConnect(error) => {
+                electrum_rejected_certificate(error)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Whether electrum-client failed because rustls rejected the server's certificate
+fn electrum_rejected_certificate(error: &electrum_client::Error) -> bool {
+    let io_error = match error {
+        electrum_client::Error::IOError(error) => error,
+        electrum_client::Error::SharedIOError(error) => error.as_ref(),
+        electrum_client::Error::AllAttemptsErrored(errors) => {
+            return errors.iter().any(electrum_rejected_certificate);
+        }
+        _ => return false,
+    };
+
+    io_error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+        .is_some_and(|error| matches!(error, rustls::Error::InvalidCertificate(_)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
