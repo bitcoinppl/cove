@@ -4,9 +4,11 @@ use crate::{
     app::AppAction,
     manager::deferred_dispatch::DeferredDispatch,
     router::RouteFactory,
+    transaction::TxId,
     wallet::{Address, metadata::WalletType},
 };
-use cove_types::{amount::Amount, fees::FeeRateOptionWithTotalFee};
+use cove_types::{amount::Amount, confirm::ConfirmDetails, fees::FeeRateOptionWithTotalFee};
+use tracing::{debug, warn};
 
 use super::{
     EnterMode, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
@@ -177,6 +179,13 @@ impl RustSendFlowManager {
             return self.reconciler.send(Message::SetAlert(warning));
         }
 
+        // one build at a time, so a second tap on Next while this one builds can't save another
+        // draft of the send
+        let Ok(mut saved_draft) = self.saved_draft.clone().try_lock_owned() else {
+            debug!("ignoring Next while the send is still being built");
+            return;
+        };
+
         self.reconciler.send(Message::UpdateFocusField(None));
 
         let (wallet_type, wallet_id) = {
@@ -218,12 +227,8 @@ impl RustSendFlowManager {
 
             let details = Arc::new(details);
 
-            // save the unsigned transaction if its a cold wallet
-            if matches!(wallet_type, WalletType::Cold | WalletType::XpubOnly)
-                && let Err(e) = manager.save_unsigned_transaction(details.clone())
-            {
-                let error = SendFlowError::unable_to_save_unsigned_transaction(e);
-                me.send_alert_async(error).await;
+            if matches!(wallet_type, WalletType::Cold | WalletType::XpubOnly) {
+                me.save_hardware_draft(&mut saved_draft, details.clone()).await;
             }
 
             // update the route send the frontend to the proper next screen
@@ -242,6 +247,30 @@ impl RustSendFlowManager {
             let mut deferred = DeferredDispatch::<AppAction>::new();
             deferred.queue(AppAction::PushRoute(next_route));
         });
+    }
+
+    /// Saves the send for a hardware wallet to sign, replacing the draft an earlier Next saved,
+    /// so going back and building again leaves one draft rather than one per build
+    async fn save_hardware_draft(
+        self: &Arc<Self>,
+        saved_draft: &mut Option<TxId>,
+        details: Arc<ConfirmDetails>,
+    ) {
+        let tx_id = details.psbt.tx_id();
+        if let Err(error) = self.wallet_manager.save_unsigned_transaction(details) {
+            let error = SendFlowError::unable_to_save_unsigned_transaction(error);
+            return self.send_alert_async(error).await;
+        }
+
+        // a rebuild with the same coins and no change, such as Max, makes the same draft again
+        let Some(replaced) = saved_draft.replace(tx_id).filter(|replaced| *replaced != tx_id)
+        else {
+            return;
+        };
+
+        if let Err(error) = self.wallet_manager.delete_replaced_unsigned_transaction(replaced) {
+            warn!("failed to delete the draft a rebuilt send replaced: {error}");
+        }
     }
 
     fn finalize_snapshot_matches(&self, snapshot: &FinalizeSnapshot) -> bool {

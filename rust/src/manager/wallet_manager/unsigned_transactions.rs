@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use act_zero::send;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::{
     database::{
@@ -68,6 +68,26 @@ impl RustWalletManager {
         }
 
         unsigned_transactions_for_wallet(&self.id)
+    }
+
+    /// Delete a draft that a newer build of the same send replaced, unless it is already gone,
+    /// such as after the user deleted it from the hardware screen before building again
+    pub(crate) fn delete_replaced_unsigned_transaction(&self, tx_id: TxId) -> Result<(), Error> {
+        if self.unsigned_transactions.is_in_memory() {
+            return Ok(());
+        }
+
+        let saved = Database::global()
+            .unsigned_transactions()
+            .get_tx(&tx_id)
+            .map_err(Error::DeleteUnsignedTransactionError)?;
+
+        if saved.is_none() {
+            return Ok(());
+        }
+
+        info!("deleting a draft its send replaced: {tx_id}");
+        self.delete_unsigned_transaction_internal(Arc::new(tx_id))
     }
 
     pub(crate) fn delete_unsigned_transaction_internal(
