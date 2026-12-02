@@ -31,6 +31,7 @@ import org.bitcoinppl.cove.test.clipboardText
 import org.bitcoinppl.cove.test.fullLaunchDevice
 import org.bitcoinppl.cove.test.hierarchy
 import org.bitcoinppl.cove.test.launchFullApp
+import org.bitcoinppl.cove.test.pressBackInApp
 import org.bitcoinppl.cove.test.scrollTo
 import org.bitcoinppl.cove.test.stateDescriptionOf
 import org.bitcoinppl.cove.test.visibleQrCode
@@ -166,6 +167,35 @@ class HardwareSigningFullLaunchTest {
         val broadcast = node.broadcasts().single()
         assertEquals("a Max send spends every UTXO", funded.map { it.outpoint }.toSet(), broadcast.inputs.toSet())
         assertEquals(listOf(EXTERNAL_ADDRESS), broadcast.outputs.map { it.address })
+    }
+
+    /**
+     * Going back from the hardware screen and tapping Next again rebuilt the send as a second
+     * draft with a new change address, and the first one stayed in the wallet's transactions as
+     * "Pending Signature" beside the broadcast send
+     */
+    @Test
+    fun rebuiltDraftLeavesNoPendingSignatureAfterBroadcast() {
+        fundTestWallet()
+        importWatchOnlyWallet()
+
+        // less than the balance, so the send has change and each build takes its own change address
+        startDraftOfHalfTheBalance()
+        device.pressBackInApp()
+        wallet.clickNext(expecting = By.text("Import Signature"))
+
+        val signed = signer.sign(exportUnsignedPsbt("UR"), 1)
+        openSignatureScanner()
+        qr.show(signed.ur)
+
+        assertConfirmationScreen()
+        wallet.swipeToSend()
+
+        val broadcast = node.broadcasts().single()
+        assertTrue(EXTERNAL_ADDRESS in broadcast.outputs.map { it.address })
+        check(device.wait(Until.gone(By.text("Pending Signature")), 15_000L)) {
+            "a draft of the broadcast send still shows Pending Signature\n${device.hierarchy()}"
+        }
     }
 
     @Test
