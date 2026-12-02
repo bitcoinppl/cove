@@ -9,6 +9,7 @@ use crate::{
     network::Network,
     node::{
         ApiType, Node,
+        client::electrum::transport::Target,
         tls::{CertificateFingerprint, TlsTrust},
     },
     tor::{TorService, TorSettings},
@@ -268,8 +269,14 @@ fn saved_trust(node: &Node) -> Option<TlsTrust> {
 }
 
 fn trust_for(saved: &Node, node: &Node) -> Option<TlsTrust> {
-    let same_node = saved.api_type == node.api_type && saved.url == node.url;
-    saved.tls.filter(|_| same_node)
+    // a pin belongs to the server, so another spelling of the same url keeps it, while a url
+    // that isn't a valid ssl:// one matches nothing
+    let same_server = match (Target::parse(&saved.url), Target::parse(&node.url)) {
+        (Ok(saved_target), Ok(target)) => saved_target == target,
+        _ => false,
+    };
+
+    saved.tls.filter(|_| same_server && saved.api_type == node.api_type)
 }
 
 async fn save(node: Node) -> Result<(), Error> {
@@ -733,21 +740,32 @@ pub(crate) mod tests {
             crate::database::test_support::init_test_database();
             reset_selected_node();
 
-            let server = TlsElectrumServer::start("fulcrum.local");
-            let node = custom_electrum(&format!("ssl://127.0.0.1:{}", server.port));
-            let selector = NodeSelector::new();
+            // an IPv6 address fails the default trust before any certificate check, by name
+            let servers = [
+                Some((TlsElectrumServer::start("fulcrum.local"), "127.0.0.1")),
+                TlsElectrumServer::start_ipv6("fulcrum.local").map(|server| (server, "[::1]")),
+            ];
 
-            let error = selector.check_and_save_node(node.clone()).await.unwrap_err();
-            let Error::CertificateNotTrusted { fingerprint } = error else {
-                panic!("expected the certificate to be offered, got {error:?}");
-            };
-            assert_eq!(fingerprint, server.fingerprint(), "offered a different certificate");
-            assert_eq!(selected_node(), Node::default(Network::Bitcoin), "saved an untrusted node");
+            for (server, host) in servers.into_iter().flatten() {
+                let node = custom_electrum(&format!("ssl://{host}:{}", server.port));
+                let selector = NodeSelector::new();
 
-            selector.trust_certificate_and_save_node(node.clone(), fingerprint).await.unwrap();
-            assert_eq!(selected_node(), node.pinned_to(server.fingerprint()));
+                let error = selector.check_and_save_node(node.clone()).await.unwrap_err();
+                let Error::CertificateNotTrusted { fingerprint } = error else {
+                    panic!("expected the certificate of {host} to be offered, got {error:?}");
+                };
+                assert_eq!(fingerprint, server.fingerprint(), "offered a different certificate");
+                assert_eq!(
+                    selected_node(),
+                    Node::default(Network::Bitcoin),
+                    "saved an untrusted node"
+                );
 
-            reset_selected_node();
+                selector.trust_certificate_and_save_node(node.clone(), fingerprint).await.unwrap();
+                assert_eq!(selected_node(), node.pinned_to(server.fingerprint()));
+
+                reset_selected_node();
+            }
         }
 
         // re-saving the form feeds the node back in without its trust, which must not ask about
@@ -838,6 +856,13 @@ pub(crate) mod tests {
 
             assert_eq!(trust_for(&saved, &same), saved.tls);
             assert_eq!(trust_for(&saved, &other_url), None);
+
+            // the parser writes some urls with a trailing slash and others without a port
+            for spelling in ["ssl://node.example.com:50002/", "ssl://NODE.example.com"] {
+                let respelled = Node { url: spelling.to_string(), ..same.clone() };
+                assert_eq!(trust_for(&saved, &respelled), saved.tls, "{spelling}");
+            }
+
             assert_eq!(trust_for(&saved, &esplora), None);
             assert_eq!(trust_for(&Node::default(Network::Bitcoin), &same), None);
         }

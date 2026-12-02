@@ -208,7 +208,10 @@ struct NodeSelectionView: View {
     private func trustCertificate(_ untrusted: UntrustedCertificate) {
         untrustedCertificate = nil
 
+        // the form stays editable while the prompt is on its way, so it shows the node being saved
         let node = untrusted.node
+        customUrl = node.url
+        customNodeName = node.name
         let turnsOnTor = nodeSelector.customNodeSave(url: node.url, apiType: node.apiType) == .turnOnTor
         saveCustomNode(node, turnsOnTor: turnsOnTor, action: .trust(untrusted.fingerprint))
     }
@@ -290,7 +293,7 @@ struct NodeSelectionView: View {
             Button("Trust Certificate") { trustCertificate(untrusted) }
             Button("Cancel", role: .cancel) { untrustedCertificate = nil }
         } message: { untrusted in
-            Text("Cove can't verify this server's certificate. Only trust it if this SHA-256 fingerprint matches the one your server reports.\n\n\(untrusted.fingerprint)")
+            Text("Cove can't verify the certificate of \(untrusted.node.url). Only trust it if this SHA-256 fingerprint matches the one your server reports.\n\n\(untrusted.fingerprint)")
         }
     }
 

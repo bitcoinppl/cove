@@ -1,5 +1,6 @@
 use cove_http::NetworkRoute;
 use cove_types::network::Network;
+use parking_lot::RwLockReadGuard;
 
 use super::*;
 use crate::{
@@ -91,6 +92,33 @@ async fn the_default_trust_still_rejects_a_self_signed_server() {
     assert!(matches!(error, ClientError::CreateElectrumClient(_)), "{error:?}");
     assert!(error.is_certificate_rejected(), "{error}");
     assert!(error.to_string().contains("UnknownIssuer"), "{error}");
+}
+
+// the default trust verifies by name, so a node reached by an address it can't name is one only
+// a pin can trust, and the user is offered its certificate
+#[tokio::test]
+async fn the_default_trust_rejects_an_address_it_cant_name() {
+    if let Some(server) = TlsElectrumServer::start_ipv6("fulcrum.local") {
+        let error = height(&node("[::1]", server.port, None)).await.unwrap_err();
+        assert!(error.is_certificate_rejected(), "{error}");
+    }
+
+    // through Tor, electrum-client wants a name even for an IPv4 address
+    let proxy = RecordingSocksProxy::start();
+    let server = TlsElectrumServer::start("fulcrum.local");
+    let route = NetworkRoute::Tor(proxy.socks_proxy());
+    let node = node("127.0.0.1", server.port, None);
+
+    ensure_tokio_runtime();
+    let error = ElectrumClient::new_from_node(&node, ElectrumClient::default_options(), &route)
+        .await
+        .unwrap_err();
+
+    assert!(error.is_certificate_rejected(), "{error}");
+    assert_eq!(
+        peer_certificate(&node.url, &route).map(|c| CertificateFingerprint::of(&c)).unwrap(),
+        server.fingerprint()
+    );
 }
 
 // the trust prompt is only for a rejected certificate, never for a node that's just down
@@ -224,6 +252,7 @@ fn targets_default_to_the_electrum_ssl_port() {
         target("node.example.com", 993)
     );
     assert_eq!(Target::parse("ssl://[::1]:50002").unwrap(), target("::1", 50002));
+    assert_eq!(Target::parse("ssl://Node.Example.com").unwrap(), target("node.example.com", 50002));
 }
 
 #[test]

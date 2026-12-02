@@ -173,8 +173,8 @@ impl Error {
         matches!(self, Self::Route(RouteError::Changed))
     }
 
-    /// Whether the node answered but its certificate wasn't trusted, the one failure the user can
-    /// resolve by trusting the certificate
+    /// Whether the default trust couldn't verify the node's certificate, the one failure the user
+    /// can resolve by trusting the certificate
     pub(crate) fn is_certificate_rejected(&self) -> bool {
         match self {
             Self::CreatePinnedElectrumClient(error) => error.is_certificate_rejected(),
@@ -186,9 +186,14 @@ impl Error {
     }
 }
 
-/// Whether electrum-client failed because rustls rejected the server's certificate
+/// Whether electrum-client failed because the default trust couldn't verify the server: rustls
+/// rejected its certificate, or the url has no name to verify it by, such as an IPv6 address
+/// directly or any IP address through Tor
 fn electrum_rejected_certificate(error: &electrum_client::Error) -> bool {
     let io_error = match error {
+        electrum_client::Error::InvalidDNSNameError(_) | electrum_client::Error::MissingDomain => {
+            return true;
+        }
         electrum_client::Error::IOError(error) => error,
         electrum_client::Error::SharedIOError(error) => error.as_ref(),
         electrum_client::Error::AllAttemptsErrored(errors) => {

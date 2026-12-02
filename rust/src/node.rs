@@ -81,7 +81,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether the node answered but its certificate wasn't trusted
+    /// Whether the default trust couldn't verify the node's certificate
     pub(crate) fn is_certificate_rejected(&self) -> bool {
         match self {
             Self::CheckUrlError(error) => error.is_certificate_rejected(),

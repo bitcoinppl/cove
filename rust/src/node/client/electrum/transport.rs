@@ -1,12 +1,7 @@
 //! The Electrum connection behind [`super::ElectrumClient`], which is electrum-client's own
 //! [`Client`] unless the node pins its certificate
 
-use std::{
-    borrow::Borrow,
-    net::TcpStream,
-    sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
-    time::Duration,
-};
+use std::{borrow::Borrow, net::TcpStream, sync::Arc, time::Duration};
 
 use bdk_electrum::electrum_client::{
     Batch, BroadcastPackageRes, Client, ElectrumApi, Error, EstimationMode, GetBalanceRes,
@@ -19,6 +14,7 @@ use bdk_electrum::electrum_client::{
 };
 use bitcoin::{Script, Txid, consensus::deserialize, hex::FromHex as _};
 use cove_http::NetworkRoute;
+use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rustls::{
     CertificateError, ClientConnection, StreamOwned,
     pki_types::{CertificateDer, ServerName},
@@ -118,14 +114,12 @@ impl Pinned {
         call(&self.read())
     }
 
-    // a panic in one call must not wedge the node for the rest of the session, so poisoning is
-    // ignored
     fn read(&self) -> RwLockReadGuard<'_, Connection> {
-        self.connection.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.connection.read()
     }
 
     fn write(&self) -> RwLockWriteGuard<'_, Connection> {
-        self.connection.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.connection.write()
     }
 }
 
@@ -164,14 +158,17 @@ impl ConnectError {
 }
 
 /// An `ssl://` node url, split into the host rustls and the resolver or proxy accept
+///
+/// Every spelling of the same server parses to the same target, with or without the default port
+/// or a trailing slash
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Target {
+pub(crate) struct Target {
     host: String,
     port: u16,
 }
 
 impl Target {
-    fn parse(url: &str) -> Result<Self, ConnectError> {
+    pub(crate) fn parse(url: &str) -> Result<Self, ConnectError> {
         let parsed = Url::parse(url).map_err(|_| ConnectError::InvalidHost)?;
         if parsed.scheme() != "ssl" {
             return Err(ConnectError::NotSsl);
@@ -181,6 +178,8 @@ impl Target {
         let host = match parsed.host().ok_or(ConnectError::InvalidHost)? {
             // an IPv6 host displays with brackets, which neither rustls nor the resolver accepts
             Host::Ipv6(ip) => ip.to_string(),
+            // url leaves the case of an ssl:// host as typed, and names are case-insensitive
+            Host::Domain(name) => name.to_ascii_lowercase(),
             host => host.to_string(),
         };
 

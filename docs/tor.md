@@ -61,7 +61,7 @@ Clients built on the old route stop using it:
 
 ### Known limits
 
-- Electrum work runs on a blocking thread that dropping it can't stop. A running Electrum scan stops before its next request, but an Electrum request already in flight, or a running Electrum sync, which covers a handful of addresses, finishes on the connection it already has to the same server. If that connection drops meanwhile, electrum-client reconnects once on its original route. The results are discarded.
+- Electrum work runs on a blocking thread that dropping it can't stop. A running Electrum scan stops before its next request, but an Electrum request already in flight, or a running Electrum sync, which covers a handful of addresses, finishes on the connection it already has to the same server. If that connection drops meanwhile, electrum-client, or the pinned-certificate transport for a node with a pinned certificate, reconnects once on its original route. The results are discarded.
 - The wallet's connection check limits the node check to 60 seconds over Tor, but an Electrum connection that stalls while it's being opened waits for Electrum's own 90-second SOCKS timeout.
 - With Tor off, an Esplora server that redirects to a `.onion` address makes the HTTP client look that name up with the system resolver, as it would any redirect target.
 

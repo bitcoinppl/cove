@@ -387,7 +387,10 @@ fun NodeSettingsScreen(
         untrustedCertificate = null
         if (isLoading) return
 
+        // the form may have changed while the prompt was open, so it shows the node being saved
         val node = untrusted.node
+        customUrl = node.url
+        customNodeName = node.name
         val turnsOnTor = nodeSelector.customNodeSave(node.url, node.apiType) == CustomNodeSave.TURN_ON_TOR
 
         isLoading = true
@@ -577,7 +580,7 @@ fun NodeSettingsScreen(
             title = { Text(stringResource(R.string.node_certificate_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(MaterialSpacing.small)) {
-                    Text(stringResource(R.string.node_certificate_message))
+                    Text(stringResource(R.string.node_certificate_message, untrusted.node.url))
                     Text(
                         text = untrusted.fingerprint,
                         style = MaterialTheme.typography.bodySmall,
