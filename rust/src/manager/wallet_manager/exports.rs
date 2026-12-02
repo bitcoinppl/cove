@@ -14,9 +14,25 @@ use crate::{
 
 use cove_types::confirm::QrDensity;
 
-use super::{
-    Error, LabelExportResult, RustWalletManager, TransactionExportResult, XpubExportResult,
-};
+use super::{Error, RustWalletManager};
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LabelExportResult {
+    pub content: String,
+    pub filename: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TransactionExportResult {
+    pub content: String,
+    pub filename: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct XpubExportResult {
+    pub content: String,
+    pub filename: String,
+}
 
 #[uniffi::export(async_runtime = "tokio")]
 impl RustWalletManager {
