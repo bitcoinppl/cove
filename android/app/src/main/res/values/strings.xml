@@ -241,6 +241,12 @@
     <string name="node_error_unknown">Unknown error: %1$s</string>
     <string name="node_error_url_empty">URL cannot be empty</string>
     <string name="node_error_parse_title">Unable to parse URL</string>
+    <string name="node_certificate_title">Unrecognized Certificate</string>
+    <string name="node_certificate_message">Cove can\'t verify this server\'s certificate. Only trust it if this SHA-256 fingerprint matches the one your server reports.</string>
+    <string name="node_certificate_trust">Trust Certificate</string>
+    <string name="node_certificate_changed_title">Certificate Changed</string>
+    <string name="node_certificate_changed_message">This server presented a different certificate than the one you trusted. It may have been reissued, or something may be intercepting the connection. Cove won\'t connect until the server presents the certificate you trusted.</string>
+    <string name="node_error_certificate_read">Couldn\'t read the server\'s certificate\n%1$s</string>
     <string name="node_lan_section">On This Network</string>
     <string name="node_lan_find">Find Nodes on This Network</string>
     <string name="node_lan_search_again">Search Again</string>

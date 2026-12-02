@@ -8,6 +8,20 @@
 import MijickPopups
 import SwiftUI
 
+/// A node whose certificate Cove couldn't verify, waiting for the user to compare its fingerprint
+private struct UntrustedCertificate {
+    let node: Node
+    let fingerprint: CertificateFingerprint
+}
+
+/// How saving a custom node treats its certificate
+private enum CustomNodeSaveAction {
+    /// Keeps the certificate already trusted for the url, or asks when the node can't be verified
+    case check
+    /// Pins the certificate the user compared with their server's
+    case trust(CertificateFingerprint)
+}
+
 struct NodeSelectionView: View {
     @Environment(AppManager.self) private var app
 
@@ -25,6 +39,8 @@ struct NodeSelectionView: View {
     @State private var parseUrlMessage = ""
 
     @State private var checkUrlTask: Task<Void, Never>?
+
+    @State private var untrustedCertificate: UntrustedCertificate?
 
     @State private var discovery = NodeDiscoveryManager()
 
@@ -154,24 +170,54 @@ struct NodeSelectionView: View {
         }
 
         if let node {
-            let turnsOnTor = customNodeSave == .turnOnTor
+            saveCustomNode(node, turnsOnTor: customNodeSave == .turnOnTor, action: .check)
+        }
+    }
 
-            showLoadingPopup(message: turnsOnTor ? "Turning on Tor to reach this node…" : nil)
-            checkUrlTask = Task {
-                let result = await Result { try await nodeSelector.checkAndSaveNode(node: node) }
-
-                switch result {
-                case .success:
-                    refreshNodeState()
-                    completeLoading(.success(customNodeSavedMessage(node, turnedOnTor: turnsOnTor)))
-                case let .failure(error):
-                    let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
-                    let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
-
-                    completeLoading(.failure(formattedMessage))
+    /// Checks and saves a custom node, offering to trust a certificate Cove can't verify
+    private func saveCustomNode(_ node: Node, turnsOnTor: Bool, action: CustomNodeSaveAction) {
+        showLoadingPopup(message: turnsOnTor ? "Turning on Tor to reach this node…" : nil)
+        checkUrlTask = Task {
+            do {
+                switch action {
+                case .check:
+                    try await nodeSelector.checkAndSaveNode(node: node)
+                case let .trust(fingerprint):
+                    try await nodeSelector.trustCertificateAndSaveNode(node: node, fingerprint: fingerprint)
                 }
+
+                refreshNodeState()
+                completeLoading(.success(customNodeSavedMessage(node, turnedOnTor: turnsOnTor)))
+            } catch let NodeSelectorError.CertificateNotTrusted(fingerprint) {
+                checkUrlTask = nil
+                await dismissAllPopups()
+
+                // the popup dismissal is animated, so it finishes before the alert is presented
+                try? await Task.sleep(for: .seconds(1))
+                untrustedCertificate = UntrustedCertificate(node: node, fingerprint: fingerprint)
+            } catch {
+                let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
+                let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
+
+                completeLoading(.failure(formattedMessage))
             }
         }
+    }
+
+    /// The user compared the fingerprint with their server's and chose to trust it
+    private func trustCertificate(_ untrusted: UntrustedCertificate) {
+        untrustedCertificate = nil
+
+        let node = untrusted.node
+        let turnsOnTor = nodeSelector.customNodeSave(url: node.url, apiType: node.apiType) == .turnOnTor
+        saveCustomNode(node, turnsOnTor: turnsOnTor, action: .trust(untrusted.fingerprint))
+    }
+
+    private var showUntrustedCertificate: Binding<Bool> {
+        Binding(
+            get: { untrustedCertificate != nil },
+            set: { isPresented in if !isPresented { untrustedCertificate = nil } }
+        )
     }
 
     /// A found server already proved it serves this network, and picking it runs the same check
@@ -235,6 +281,16 @@ struct NodeSelectionView: View {
                     Task { await dismissAllPopups() }
                 }
             )
+        }
+        .alert(
+            "Unrecognized Certificate",
+            isPresented: showUntrustedCertificate,
+            presenting: untrustedCertificate
+        ) { untrusted in
+            Button("Trust Certificate") { trustCertificate(untrusted) }
+            Button("Cancel", role: .cancel) { untrustedCertificate = nil }
+        } message: { untrusted in
+            Text("Cove can't verify this server's certificate. Only trust it if this SHA-256 fingerprint matches the one your server reports.\n\n\(untrusted.fingerprint)")
         }
     }
 
