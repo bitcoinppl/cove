@@ -1637,13 +1637,19 @@ pub(crate) fn reset_cloud_backup_test_state_with_hook(
     before_reconnect: impl FnOnce(),
 ) {
     ensure_cloud_backup_test_tokio_runtime();
-    wait_for_cleanup_idle_for_test(manager);
+    register_test_supervisor(manager.supervisor.downgrade());
+    // Earlier managers in this process can still run cleanup / sync-health / upload
+    // workers against the shared fakes; wait them out before resetting counters.
+    wait_for_registered_supervisors_cleanup_idle_for_test();
 
     // a previous test can end with its operation still running on its own manager's
     // supervisor, such as an Enable it started last; ending it first, after any passkey
     // registration it began answers, keeps its late calls from counting against the shared
     // fakes this test is about to reset
     end_leftover_operations_for_test(manager);
+    // Quiesce every registered supervisor so a later rebase / seed can't start a
+    // background listing on a leftover manager inside the next test's window (#1160).
+    quiesce_registered_supervisors_for_test();
     crate::database::cloud_backup::restore_activation::test_support::reset();
     globals.reset();
     clear_local_wallets();
@@ -1669,6 +1675,9 @@ pub(crate) fn reset_cloud_backup_test_state_with_hook(
         .recv()
         .expect("receive clear upload runtime state result")
         .expect("clear upload runtime state");
+    // Other supervisors still hold workers; checkpoint them again after the shared
+    // fakes were cleared so they can't list into the new test's counters.
+    quiesce_registered_supervisors_for_test();
     before_reconnect();
     CONNECTIVITY_MANAGER.set_connection_state(true);
 }
@@ -1685,6 +1694,54 @@ pub(crate) fn register_test_supervisor(supervisor: WeakAddr<CloudBackupSuperviso
     if !supervisors.contains(&supervisor) {
         supervisors.push(supervisor);
     }
+}
+
+/// Clears upload runtime and checkpoints workers on every registered supervisor
+///
+/// Shared-process `cargo test` keeps earlier managers alive. Their sync-health / upload
+/// workers can list the process-global fake cloud after the next test resets counters
+/// (#1159, #1160). Checkpointing every registered supervisor drains those messages.
+fn quiesce_registered_supervisors_for_test() {
+    let supervisors = TEST_SUPERVISORS.lock().expect("test supervisors lock").clone();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let _task = cove_tokio::task::spawn(async move {
+        for supervisor in supervisors {
+            let _ = call!(supervisor.clear_upload_runtime_state()).await;
+            let _ = call!(supervisor.workers_checkpoint_for_test()).await;
+        }
+        let _ = sender.send(());
+    });
+    receiver.recv().expect("receive registered supervisor quiesce");
+}
+
+/// Waits until every registered supervisor's cleanup worker is idle (or dropped)
+fn wait_for_registered_supervisors_cleanup_idle_for_test() {
+    let deadline = LoadedHostDeadline::after(Duration::from_secs(1));
+    while !deadline.has_passed() {
+        let supervisors = TEST_SUPERVISORS.lock().expect("test supervisors lock").clone();
+        if supervisors.is_empty() {
+            return;
+        }
+
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let _task = cove_tokio::task::spawn(async move {
+            let mut all_idle = true;
+            for supervisor in supervisors {
+                match call!(supervisor.cleanup_idle_for_test()).await {
+                    Ok(true) | Err(_) => {}
+                    Ok(false) => all_idle = false,
+                }
+            }
+            sender.send(all_idle).expect("send registered cleanup idle");
+        });
+
+        if receiver.recv().expect("receive registered cleanup idle") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    panic!("cleanup workers should become idle before resetting cloud backup test state");
 }
 
 /// Tells every registered supervisor that a test seeded the record without the owner
@@ -1754,28 +1811,6 @@ async fn end_leftover_operation(
             Err(_) => return None,
         }
     }
-}
-
-fn wait_for_cleanup_idle_for_test(manager: &RustCloudBackupManager) {
-    let deadline = LoadedHostDeadline::after(Duration::from_secs(1));
-    while !deadline.has_passed() {
-        let supervisor = manager.supervisor.clone();
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let _task = cove_tokio::task::spawn(async move {
-            let result = call!(supervisor.cleanup_idle_for_test()).await;
-            sender.send(result).expect("send cleanup idle result");
-        });
-
-        let idle =
-            receiver.recv().expect("receive cleanup idle result").expect("check cleanup idle");
-        if idle {
-            return;
-        }
-
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
-    panic!("cleanup worker should become idle before resetting cloud backup test state");
 }
 
 /// Restores from the cloud the way onboarding does on a new device, returning the final report
