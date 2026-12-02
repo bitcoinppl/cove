@@ -11,7 +11,7 @@ use crate::{
     mnemonic::NumberOfBip39Words,
     psbt::Psbt,
     tap_card::tap_signer_reader::{DeriveInfo, SetupCmdResponse, TapSignerSetupComplete},
-    transaction::{Amount, TxId, ffi::BitcoinTransaction},
+    transaction::{Amount, TxId, fee_bump::FeeBumpConfirmContext, ffi::BitcoinTransaction},
     wallet::Address,
 };
 
@@ -168,6 +168,10 @@ pub struct SendRouteConfirmArgs {
     pub details: Arc<ConfirmDetails>,
     pub input: SendConfirmationInput,
     pub payjoin_endpoint: Option<String>,
+
+    /// The pending send the transaction replaces when it is a fee bump, known before the
+    /// screen opens so it shows as Speed Up from its first frame
+    pub fee_bump: Option<FeeBumpConfirmContext>,
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
@@ -480,46 +484,54 @@ impl RouteFactory {
         id: WalletId,
         details: Arc<ConfirmDetails>,
         payjoin_endpoint: Option<String>,
+        fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Route {
         let args = SendRouteConfirmArgs {
             id,
             details,
             input: SendConfirmationInput::Unsigned,
             payjoin_endpoint,
+            fee_bump,
         };
 
         let send = SendRoute::Confirm(args);
         Route::Send(send)
     }
 
+    /// `fee_bump` comes from the signed draft's saved record
     pub const fn send_confirm_signed_transaction(
         &self,
         id: WalletId,
         details: Arc<ConfirmDetails>,
         transaction: Arc<BitcoinTransaction>,
+        fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Route {
         let args = SendRouteConfirmArgs {
             id,
             details,
             input: SendConfirmationInput::SignedTransaction(transaction),
             payjoin_endpoint: None,
+            fee_bump,
         };
 
         let send = SendRoute::Confirm(args);
         Route::Send(send)
     }
 
+    /// `fee_bump` comes from the signed draft's saved record
     pub const fn send_confirm_signed_psbt(
         &self,
         id: WalletId,
         details: Arc<ConfirmDetails>,
         psbt: Arc<Psbt>,
+        fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Route {
         let args = SendRouteConfirmArgs {
             id,
             details,
             input: SendConfirmationInput::SignedPsbt(psbt),
             payjoin_endpoint: None,
+            fee_bump,
         };
 
         let send = SendRoute::Confirm(args);

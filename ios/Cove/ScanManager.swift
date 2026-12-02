@@ -307,7 +307,8 @@ import SwiftUI
         let route = RouteFactory().sendConfirmSignedTransaction(
             id: txnRecord.walletId(),
             details: txnRecord.confirmDetails(),
-            transaction: transaction
+            transaction: transaction,
+            feeBump: txnRecord.feeBump()
         )
 
         app.pushRoute(route)
@@ -329,7 +330,8 @@ import SwiftUI
         let route = RouteFactory().sendConfirmSignedPsbt(
             id: txnRecord.walletId(),
             details: txnRecord.confirmDetails(),
-            psbt: psbt
+            psbt: psbt,
+            feeBump: txnRecord.feeBump()
         )
 
         app.pushRoute(route)

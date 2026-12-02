@@ -241,7 +241,8 @@ itertools = "0.14.0"
 jiff = { workspace = true, features = [] }
 
 # ser/de
-serde = { workspace = true, features = ["derive"] }
+# rc lets a fee bump context, whose amounts are shared, be saved with its hardware draft
+serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true }
 minicbor = { workspace = true }
 serde_urlencoded = { workspace = true }

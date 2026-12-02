@@ -253,6 +253,7 @@ class ScanManager private constructor() {
                 id = txnRecord.walletId(),
                 details = txnRecord.confirmDetails(),
                 transaction = transaction,
+                feeBump = txnRecord.feeBump(),
             )
 
         app.pushRoute(route)
@@ -275,6 +276,7 @@ class ScanManager private constructor() {
                 id = txnRecord.walletId(),
                 details = txnRecord.confirmDetails(),
                 psbt = psbt,
+                feeBump = txnRecord.feeBump(),
             )
 
         app.pushRoute(route)

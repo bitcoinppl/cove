@@ -6,7 +6,7 @@ use cove_util::result_ext::ResultExt as _;
 
 use super::Error;
 
-use crate::transaction::TxId;
+use crate::transaction::{TxId, fee_bump::FeeBumpConfirmContext};
 use cove_types::WalletId;
 use cove_types::confirm::ConfirmDetails;
 use cove_types::redb::Json;
@@ -45,6 +45,11 @@ pub struct UnsignedTransactionRecord {
     pub tx_id: TxId,
     pub confirm_details: ConfirmDetails,
     pub created_at: u64,
+
+    /// The pending send this draft replaces when it is a fee bump; records saved before fee
+    /// bumps existed have none
+    #[serde(default)]
+    pub fee_bump: Option<FeeBumpConfirmContext>,
 }
 
 impl UnsignedTransactionsTable {
@@ -264,6 +269,13 @@ impl UnsignedTransactionRecord {
     pub const fn created_at(&self) -> u64 {
         self.created_at
     }
+
+    /// What the draft replaces when it is a fee bump, for the confirm route its signed
+    /// transaction returns to
+    #[uniffi::method]
+    pub fn fee_bump(&self) -> Option<FeeBumpConfirmContext> {
+        self.fee_bump.clone()
+    }
 }
 
 #[cfg(test)]
@@ -288,7 +300,20 @@ mod tests {
             tx_id: TxId::preview_new(),
             confirm_details: cove_types::confirm::confirm_details_preview_new(),
             created_at: 0,
+            fee_bump: None,
         }
+    }
+
+    #[test]
+    fn a_draft_saved_before_fee_bumps_existed_loads_as_no_fee_bump() {
+        let saved = record(&WalletId::preview_new_random());
+        let mut json = serde_json::to_value(&saved).unwrap();
+        json.as_object_mut().unwrap().remove("fee_bump").expect("the field is written");
+
+        let loaded: UnsignedTransactionRecord = serde_json::from_value(json).unwrap();
+
+        assert_eq!(loaded.fee_bump, None);
+        assert_eq!(loaded.confirm_details, saved.confirm_details);
     }
 
     #[test]

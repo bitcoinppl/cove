@@ -463,6 +463,15 @@ class WalletManager :
             },
         )
 
+    /** A manager that speeds up the pending send [txId], for the sheet or popup that opens it to own */
+    fun newFeeBumpManager(txId: TxId): FeeBumpManager =
+        FeeBumpManager(
+            withRust {
+                newFeeBumpManager(txId)
+            },
+            txId,
+        )
+
     suspend fun refreshTransactions() {
         withRustSuspend {
             getTransactions()

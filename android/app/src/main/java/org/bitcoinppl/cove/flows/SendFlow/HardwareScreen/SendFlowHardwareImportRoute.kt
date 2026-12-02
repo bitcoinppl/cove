@@ -133,11 +133,13 @@ private fun signedImportRoute(
                 id = txnRecord.walletId(),
                 details = txnRecord.confirmDetails(),
                 transaction = parsed.v1,
+                feeBump = txnRecord.feeBump(),
             )
         is SignedTransactionOrPsbt.SignedPsbt ->
             RouteFactory().sendConfirmSignedPsbt(
                 id = txnRecord.walletId(),
                 details = txnRecord.confirmDetails(),
                 psbt = parsed.v1,
+                feeBump = txnRecord.feeBump(),
             )
     }

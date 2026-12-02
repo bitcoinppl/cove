@@ -128,7 +128,8 @@ struct TapSignerEnterPin: View {
                         .sendConfirmSignedPsbt(
                             id: record.walletId(),
                             details: record.confirmDetails(),
-                            psbt: signedPsbt
+                            psbt: signedPsbt,
+                            feeBump: record.feeBump()
                         )
 
                     await MainActor.run {

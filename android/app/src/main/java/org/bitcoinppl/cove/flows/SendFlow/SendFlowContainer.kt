@@ -27,6 +27,7 @@ import org.bitcoinppl.cove.QrCodeScanView
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.shouldShowNoBalanceAlertOnEntry
+import org.bitcoinppl.cove.flows.FeeBumpFlow.SpedUpScreen
 import org.bitcoinppl.cove.flows.SendFlow.ConfirmScreen.SendFlowConfirmScreen
 import org.bitcoinppl.cove.flows.SendFlow.HardwareScreen.SendFlowHardwareScreen
 import org.bitcoinppl.cove.flows.SendFlow.SetAmountScreen.CoinControlSetAmountScreen
@@ -455,11 +456,18 @@ private fun SendFlowRouteToScreen(
             val input = sendRoute.v1.input
             val payjoinEndpoint = sendRoute.v1.payjoinEndpoint
 
+            // the pending send this transaction replaces when it is a fee bump, which the route
+            // carries so the screen shows Speed Up from its first frame
+            val feeBump = sendRoute.v1.feeBump
+
             var sendState by remember { mutableStateOf<SendState>(SendState.Idle) }
             var finalizedTransaction by remember { mutableStateOf<BitcoinTransaction?>(null) }
             var showSuccessAlert by remember { mutableStateOf(false) }
             var showErrorAlert by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
+
+            // a fee bump's replacement once broadcast, which this screen then shows as Sped Up
+            var spedUp by remember { mutableStateOf<FeeBumpBroadcast?>(null) }
 
             var sendConfirmationLock by remember { mutableStateOf<SendConfirmationLock?>(null) }
 
@@ -529,6 +537,22 @@ private fun SendFlowRouteToScreen(
                 }
             }
 
+            // a fee bump goes on to Sped Up in place, any other send shows the sent alert
+            fun sent(txId: TxId) {
+                sendState = SendState.Sent
+                if (feeBump == null) {
+                    showSuccessAlert = true
+                    return
+                }
+
+                spedUp = feeBumpBroadcast(txId, details)
+            }
+
+            spedUp?.let {
+                SpedUpScreen(app = app, walletManager = walletManager, broadcast = it)
+                return@SendFlowRouteToScreen
+            }
+
             // show loading while PSBT is being finalized (matches iOS pattern)
             // this prevents user from swiping before finalization completes
             val needsFinalization =
@@ -548,6 +572,7 @@ private fun SendFlowRouteToScreen(
                 walletManager = walletManager,
                 sendFlowManager = sendFlowManager,
                 details = details,
+                feeBump = feeBump,
                 sendState = sendState,
                 onBack = { app.popRoute() },
                 onSwipeToSend = {
@@ -557,21 +582,22 @@ private fun SendFlowRouteToScreen(
                             when (input) {
                                 is SendConfirmationInput.SignedTransaction -> {
                                     walletManager.broadcastTransaction(input.v1)
+                                    sent(input.v1.txId())
                                 }
                                 is SendConfirmationInput.SignedPsbt -> {
                                     val txnToBroadcast =
                                         finalizedTransaction
                                             ?: error("Unable to finalize transaction")
                                     walletManager.broadcastTransaction(txnToBroadcast)
+                                    sent(txnToBroadcast.txId())
                                 }
                                 SendConfirmationInput.Unsigned -> {
                                     walletManager.initiatePayment(details.psbt(), payjoinEndpoint)
                                     // for payjoin, stay in Sending — PayjoinTxBroadcast reconcile triggers success UI
                                     if (payjoinEndpoint != null) return@launch
+                                    sent(details.id())
                                 }
                             }
-                            sendState = SendState.Sent
-                            showSuccessAlert = true
                         } catch (e: WalletManagerException) {
                             sendState = SendState.Error(e.displayMessage("Unknown error"))
                             showErrorAlert = true
@@ -697,3 +723,4 @@ private fun SendFlowRouteToScreen(
         )
     }
 }
+

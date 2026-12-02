@@ -10,7 +10,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -44,8 +43,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -59,14 +58,11 @@ import org.bitcoinppl.cove.flows.SendFlow.SendState
 import org.bitcoinppl.cove.ui.theme.CoveColor
 import org.bitcoinppl.cove.ui.theme.ForceLightStatusBarIcons
 import org.bitcoinppl.cove.ui.theme.coveColors
-import org.bitcoinppl.cove.utils.toComposeColor
-import org.bitcoinppl.cove.views.AddressText
 import org.bitcoinppl.cove.views.AutoSizeText
 import org.bitcoinppl.cove.views.KeyValueRow
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove.views.FlexibleSpacer
-import org.bitcoinppl.cove_core.RecipientAddressCheck
-import org.bitcoinppl.cove_core.TransferRecipient
+import org.bitcoinppl.cove_core.FeeBumpConfirmContext
 import org.bitcoinppl.cove_core.WalletManagerAction
 import org.bitcoinppl.cove_core.WalletMetadata
 import org.bitcoinppl.cove_core.types.ConfirmDetails
@@ -84,6 +80,12 @@ private const val SWIPE_COMPLETE_THRESHOLD = 0.9f
 // Target text color (white) that text animates to during swipe gesture.
 private val SWIPE_BUTTON_TEXT_COLOR_TARGET = CoveColor.SwipeButtonText
 
+/**
+ * Confirms a send before it is broadcast
+ *
+ * @param feeBump the pending send this one replaces when it speeds one up, which retitles the
+ *   screen and shows the fee it paid before
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SendFlowConfirmScreen(
@@ -94,6 +96,7 @@ fun SendFlowConfirmScreen(
     sendState: SendState,
     onBack: () -> Unit,
     onSwipeToSend: () -> Unit,
+    feeBump: FeeBumpConfirmContext? = null,
 ) {
     var sheetState by remember { mutableStateOf<SheetState?>(null) }
     val address = details.sendingTo().spacedOut()
@@ -121,6 +124,8 @@ fun SendFlowConfirmScreen(
     val networkFee = walletManager.amountFmtUnit(details.feeTotal())
     val willReceive = walletManager.amountFmtUnit(details.sendingAmount())
     val willPay = walletManager.amountFmtUnit(details.spendingAmount())
+    val previousFee = feeBump?.let { walletManager.amountFmtUnit(it.previousFee) }
+    val recipientReceivesLess = feeBump?.recipientReceivesLess?.let { "${it.satsString()} sats" }
 
     // force white status bar icons for midnight blue background
     ForceLightStatusBarIcons()
@@ -190,10 +195,13 @@ fun SendFlowConfirmScreen(
                                 denomination = sendingAmountDenomination,
                                 dollarText = dollarEquivalentText,
                                 metadata = metadata,
+                                isFeeBump = feeBump != null,
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
                             SummaryWidget(
                                 networkFee = networkFee,
+                                previousFee = previousFee,
+                                recipientReceivesLess = recipientReceivesLess,
                                 willReceive = willReceive,
                                 willPay = willPay,
                             ) {
@@ -209,7 +217,12 @@ fun SendFlowConfirmScreen(
 
                         Column(Modifier.testTag("sendFlowConfirm.bottomSection")) {
                             SwipeToSendStub(
-                                text = stringResource(R.string.action_swipe_to_send),
+                                text =
+                                    if (feeBump == null) {
+                                        stringResource(R.string.action_swipe_to_send)
+                                    } else {
+                                        "Swipe to confirm new fee"
+                                    },
                                 sendState = sendState,
                                 onComplete = onSwipeToSend,
                                 containerColor = MaterialTheme.coveColors.swipeTrackBg,
@@ -324,6 +337,7 @@ private fun AmountWidget(
     denomination: String,
     dollarText: String,
     metadata: WalletMetadata?,
+    isFeeBump: Boolean,
 ) {
     val density = LocalDensity.current
     var unitLabelWidth by remember { mutableStateOf(0.dp) }
@@ -331,10 +345,11 @@ private fun AmountWidget(
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(16.dp))
         Text(
-            stringResource(R.string.label_you_are_sending),
+            if (isFeeBump) "Speed Up" else stringResource(R.string.label_you_are_sending),
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.testTag("sendFlowConfirm.title"),
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -394,28 +409,12 @@ private fun AmountWidget(
     }
 }
 
-/**
- * The picked wallet's card when the user sent to one of their own wallets, otherwise the bare address
- */
 @Composable
-private fun SendingTo(
-    address: String,
-    recipient: TransferRecipient?,
-    onClick: () -> Unit,
-) {
-    if (recipient != null) {
-        TransferRecipientSummary(
-            recipient = recipient,
-            modifier = Modifier.clickable(onClick = onClick),
-        )
-    } else {
-        AddressRow(address = address, onAddressClick = onClick)
-    }
-}
-
-@Composable
+@Suppress("LongParameterList")
 private fun SummaryWidget(
     networkFee: String,
+    previousFee: String?,
+    recipientReceivesLess: String?,
     willReceive: String,
     willPay: String,
     sendingTo: @Composable () -> Unit,
@@ -426,13 +425,7 @@ private fun SummaryWidget(
         Spacer(Modifier.height(28.dp))
         sendingTo()
         Spacer(Modifier.height(20.dp))
-        SummaryKeyValueRow(
-            label = stringResource(R.string.label_network_fee),
-            modifier = Modifier.fillMaxWidth().testTag("sendFlowConfirm.fee"),
-            value = networkFee,
-            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        SummaryFeeRows(networkFee = networkFee, previousFee = previousFee)
         Spacer(Modifier.height(20.dp))
         SummaryKeyValueRow(
             label = stringResource(R.string.label_they_will_receive),
@@ -442,6 +435,10 @@ private fun SummaryWidget(
             labelFontWeight = FontWeight.SemiBold,
             valueFontWeight = FontWeight.SemiBold,
         )
+
+        // a bump that takes its fee from the amount sent leaves the recipient less
+        recipientReceivesLess?.let { RecipientReceivesLessNote(it) }
+
         Spacer(Modifier.height(20.dp))
         SummaryKeyValueRow(
             label = stringResource(R.string.label_you_will_pay),
@@ -456,105 +453,47 @@ private fun SummaryWidget(
     }
 }
 
+/** The network fee, after the struck-through fee it replaces when the send speeds one up */
 @Composable
-private fun AddressRow(
-    address: String,
-    onAddressClick: () -> Unit,
+private fun SummaryFeeRows(
+    networkFee: String,
+    previousFee: String?,
 ) {
-    KeyValueRow(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onAddressClick),
-        valueWeight = 2f,
-        labelContent = {
-            Text(
-                text = stringResource(R.string.label_address),
-                modifier = Modifier.fillMaxWidth(),
-                style = TextStyle(fontSize = 13.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        valueContent = {
-            AddressText(
-                address = address,
-                modifier = Modifier.fillMaxWidth(),
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Right,
-                maxLines = 4,
-            )
-        },
+    previousFee?.let {
+        SummaryKeyValueRow(
+            label = "Previous Fee",
+            value = it,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            valueTextDecoration = TextDecoration.LineThrough,
+            modifier = Modifier.fillMaxWidth().testTag("sendFlowConfirm.previousFee"),
+        )
+
+        Spacer(Modifier.height(20.dp))
+    }
+
+    SummaryKeyValueRow(
+        label = if (previousFee == null) stringResource(R.string.label_network_fee) else "New Network Fee",
+        modifier = Modifier.fillMaxWidth().testTag("sendFlowConfirm.fee"),
+        value = networkFee,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
-/**
- * the user's own wallet a transfer pays, with the address it handed out
- */
 @Composable
-private fun TransferRecipientSummary(
-    recipient: TransferRecipient,
-    modifier: Modifier = Modifier,
-) {
-    Column(
+private fun RecipientReceivesLessNote(amount: String) {
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "The recipient receives $amount less.",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.End,
         modifier =
-            modifier
+            Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(16.dp)
-                .testTag("sendFlowConfirm.transferRecipient"),
-    ) {
-        Text(
-            text = stringResource(R.string.label_to_wallet),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.6.sp,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(recipient.color.toComposeColor()),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = recipient.name,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("sendFlowConfirm.transferRecipient.name"),
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(10.dp))
-        // no line limit: the card asks the user to check this address, so it shows all of it
-        AddressText(
-            address = recipient.address.spacedOut(),
-            modifier = Modifier.fillMaxWidth(),
-            style = TextStyle(fontSize = 13.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        // cove derived a hardware wallet's address from its public key, so the device itself is
-        // the one place that can confirm it
-        if (recipient.addressCheck == RecipientAddressCheck.ON_DEVICE) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.label_check_address_on_device),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.testTag("sendFlowConfirm.transferRecipient.checkOnDevice"),
-            )
-        }
-    }
+                .testTag("sendFlowConfirm.recipientReceivesLess"),
+    )
 }
 
 @Composable
@@ -567,6 +506,7 @@ private fun SummaryKeyValueRow(
     modifier: Modifier = Modifier.fillMaxWidth(),
     labelFontWeight: FontWeight = FontWeight.Normal,
     valueFontWeight: FontWeight = FontWeight.Normal,
+    valueTextDecoration: TextDecoration? = null,
 ) {
     KeyValueRow(
         label = label,
@@ -575,7 +515,7 @@ private fun SummaryKeyValueRow(
         labelWeight = 1f,
         valueWeight = 2f,
         labelStyle = TextStyle(fontSize = 13.sp, fontWeight = labelFontWeight),
-        valueStyle = TextStyle(fontSize = 13.sp, fontWeight = valueFontWeight),
+        valueStyle = TextStyle(fontSize = 13.sp, fontWeight = valueFontWeight, textDecoration = valueTextDecoration),
         labelColor = labelColor,
         valueColor = valueColor,
         valueTextAlign = TextAlign.Right,
