@@ -1,0 +1,134 @@
+//! A TLS Electrum server with a self-signed certificate, speaking just enough of the protocol to
+//! check a node and decode headers, for certificate pinning tests
+
+#![allow(clippy::disallowed_methods, reason = "the fixture serves on its own threads")]
+
+use std::{
+    io::{BufRead as _, BufReader, Write as _},
+    net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use rustls::{
+    ServerConfig, ServerConnection, StreamOwned,
+    pki_types::{CertificateDer, PrivateKeyDer},
+};
+
+use crate::node::tls::CertificateFingerprint;
+
+pub(crate) const TEST_HEIGHT: usize = 840_000;
+
+/// The version the server negotiates, so the client has to decode the 1.6 shape of
+/// `blockchain.block.headers`
+pub(crate) const PROTOCOL_VERSION: &str = "1.6";
+
+const GENESIS_HEADER: &str = "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c";
+
+pub(crate) struct TlsElectrumServer {
+    pub(crate) port: u16,
+    fingerprint: CertificateFingerprint,
+    hang_up: Arc<AtomicBool>,
+}
+
+/// A fresh self-signed certificate for `name`, and its key
+pub(crate) fn self_signed(name: &str) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let generated = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
+
+    (
+        CertificateDer::from(generated.cert.der().to_vec()),
+        PrivateKeyDer::try_from(generated.signing_key.serialize_der()).unwrap(),
+    )
+}
+
+impl TlsElectrumServer {
+    /// Serves on IPv4 loopback with a new self-signed certificate for `name`
+    pub(crate) fn start(name: &str) -> Self {
+        Self::start_on("127.0.0.1:0", name).expect("loopback binds")
+    }
+
+    /// Serves on IPv6 loopback, `None` where it's unavailable
+    pub(crate) fn start_ipv6(name: &str) -> Option<Self> {
+        Self::start_on("[::1]:0", name)
+    }
+
+    /// The fingerprint of the certificate the server presents
+    pub(crate) const fn fingerprint(&self) -> CertificateFingerprint {
+        self.fingerprint
+    }
+
+    /// Closes the connection after the next reply, so the caller has to reconnect, once, the way
+    /// a dropped socket does
+    pub(crate) fn hang_up_once(&self) {
+        self.hang_up.store(true, Ordering::SeqCst);
+    }
+
+    fn start_on(bind: &str, name: &str) -> Option<Self> {
+        let (certificate, key) = self_signed(name);
+        let fingerprint = CertificateFingerprint::of(&certificate);
+
+        let config =
+            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![certificate], key)
+                .unwrap();
+
+        let listener = TcpListener::bind(bind).ok()?;
+        let port = listener.local_addr().unwrap().port();
+        let config = Arc::new(config);
+        let hang_up = Arc::new(AtomicBool::new(false));
+        let server_hang_up = hang_up.clone();
+
+        std::thread::spawn(move || {
+            for tcp in listener.incoming().flatten() {
+                let config = config.clone();
+                let hang_up = server_hang_up.clone();
+
+                std::thread::spawn(move || serve(config, tcp, &hang_up));
+            }
+        });
+
+        Some(Self { port, fingerprint, hang_up })
+    }
+}
+
+fn serve(config: Arc<ServerConfig>, tcp: std::net::TcpStream, hang_up: &AtomicBool) {
+    let Ok(session) = ServerConnection::new(config) else { return };
+    let mut reader = BufReader::new(StreamOwned::new(session, tcp));
+    let mut line = String::new();
+
+    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+        if reader.get_mut().write_all(response(&line).as_bytes()).is_err() {
+            return;
+        }
+
+        let _ = reader.get_mut().flush();
+        if hang_up.swap(false, Ordering::SeqCst) {
+            return;
+        }
+
+        line.clear();
+    }
+}
+
+fn response(request: &str) -> String {
+    let request: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
+    let id = request.get("id").cloned().unwrap_or(serde_json::Value::Null);
+    let method = request.get("method").and_then(serde_json::Value::as_str).unwrap_or_default();
+
+    let result = match method {
+        "server.version" => serde_json::json!(["cove test server", PROTOCOL_VERSION]),
+        // the 1.6 shape, which a server that negotiated 1.6 sends
+        "blockchain.block.headers" => {
+            serde_json::json!({ "count": 1, "max": 2016, "headers": [GENESIS_HEADER] })
+        }
+        _ => serde_json::json!({ "height": TEST_HEIGHT, "hex": GENESIS_HEADER }),
+    };
+
+    let reply = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result });
+    format!("{reply}\n")
+}

@@ -6920,6 +6920,11 @@ public protocol NodeSelectorProtocol: AnyObject, Sendable {
      *
      * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
      * describes
+     *
+     * The node keeps the certificate already trusted for its url, so re-saving a pinned node
+     * doesn't ask about its certificate again. A certificate the node can't verify fails with
+     * [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+     * when the url already trusts a different one
      */
     func checkAndSaveNode(node: Node) async throws
 
@@ -6953,6 +6958,15 @@ public protocol NodeSelectorProtocol: AnyObject, Sendable {
     func selectPresetNode(name: String) throws  -> Node
 
     func selectedNode()  -> NodeSelection
+
+    /**
+     * Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+     * [`Self::check_and_save_node`]
+     *
+     * For after the user compared the fingerprint from
+     * [`NodeSelectorError::CertificateNotTrusted`] with their server's
+     */
+    func trustCertificateAndSaveNode(node: Node, fingerprint: CertificateFingerprint) async throws
 
 }
 open class NodeSelector: NodeSelectorProtocol, @unchecked Sendable {
@@ -7021,6 +7035,11 @@ public convenience init() {
      *
      * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
      * describes
+     *
+     * The node keeps the certificate already trusted for its url, so re-saving a pinned node
+     * doesn't ask about its certificate again. A certificate the node can't verify fails with
+     * [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+     * when the url already trusts a different one
      */
 open func checkAndSaveNode(node: Node)async throws   {
     return
@@ -7132,6 +7151,30 @@ open func selectedNode() -> NodeSelection  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+     * [`Self::check_and_save_node`]
+     *
+     * For after the user compared the fingerprint from
+     * [`NodeSelectorError::CertificateNotTrusted`] with their server's
+     */
+open func trustCertificateAndSaveNode(node: Node, fingerprint: CertificateFingerprint)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_method_nodeselector_trust_certificate_and_save_node(
+                    self.uniffiCloneHandle(),
+                    FfiConverterTypeNode_lower(node),FfiConverterTypeCertificateFingerprint_lower(fingerprint)
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_void,
+            completeFunc: ffi_cove_rust_future_complete_void,
+            freeFunc: ffi_cove_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeNodeSelectorError_lift
+        )
 }
 
 
@@ -21567,14 +21610,26 @@ public struct Node: Equatable, Hashable {
     public var network: Network
     public var apiType: ApiType
     public var url: String
+    /**
+     * How the node's certificate is verified, `None` for the bundled webpki roots
+     *
+     * Left out of the saved JSON when unset, so nodes saved before it existed read back the same
+     */
+    public var tls: TlsTrust?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, network: Network, apiType: ApiType, url: String) {
+    public init(name: String, network: Network, apiType: ApiType, url: String,
+        /**
+         * How the node's certificate is verified, `None` for the bundled webpki roots
+         *
+         * Left out of the saved JSON when unset, so nodes saved before it existed read back the same
+         */tls: TlsTrust? = nil) {
         self.name = name
         self.network = network
         self.apiType = apiType
         self.url = url
+        self.tls = tls
     }
 
 
@@ -21596,7 +21651,8 @@ public struct FfiConverterTypeNode: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf),
                 network: FfiConverterTypeNetwork.read(from: &buf),
                 apiType: FfiConverterTypeApiType.read(from: &buf),
-                url: FfiConverterString.read(from: &buf)
+                url: FfiConverterString.read(from: &buf),
+                tls: FfiConverterOptionTypeTlsTrust.read(from: &buf)
         )
     }
 
@@ -21605,6 +21661,7 @@ public struct FfiConverterTypeNode: FfiConverterRustBuffer {
         FfiConverterTypeNetwork.write(value.network, into: &buf)
         FfiConverterTypeApiType.write(value.apiType, into: &buf)
         FfiConverterString.write(value.url, into: &buf)
+        FfiConverterOptionTypeTlsTrust.write(value.tls, into: &buf)
     }
 }
 
@@ -41906,6 +41963,19 @@ enum NodeSelectorError: Swift.Error, Equatable, Hashable, Foundation.LocalizedEr
     )
     case TorUnavailable(String
     )
+    /**
+     * The node answered with a certificate Cove can't verify and nothing is trusted for its url
+     * yet, so the user can compare `fingerprint` with their server's and trust it
+     */
+    case CertificateNotTrusted(fingerprint: CertificateFingerprint
+    )
+    /**
+     * The node's url already trusts a different certificate. Offering the new one would undo the
+     * user's earlier decision, so it's reported instead of asked about
+     */
+    case CertificateChanged
+    case ReadCertificateError(String
+    )
 
 
 
@@ -41961,6 +42031,13 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
         case 5: return .TorUnavailable(
             try FfiConverterString.read(from: &buf)
             )
+        case 6: return .CertificateNotTrusted(
+            fingerprint: try FfiConverterTypeCertificateFingerprint.read(from: &buf)
+            )
+        case 7: return .CertificateChanged
+        case 8: return .ReadCertificateError(
+            try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -41995,6 +42072,20 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
 
         case let .TorUnavailable(v1):
             writeInt(&buf, Int32(5))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .CertificateNotTrusted(fingerprint):
+            writeInt(&buf, Int32(6))
+            FfiConverterTypeCertificateFingerprint.write(fingerprint, into: &buf)
+
+
+        case .CertificateChanged:
+            writeInt(&buf, Int32(7))
+
+
+        case let .ReadCertificateError(v1):
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(v1, into: &buf)
 
         }
@@ -48222,6 +48313,81 @@ public func FfiConverterTypeTapSignerRoute_lift(_ buf: RustBuffer) throws -> Tap
 #endif
 public func FfiConverterTypeTapSignerRoute_lower(_ value: TapSignerRoute) -> RustBuffer {
     return FfiConverterTypeTapSignerRoute.lower(value)
+}
+
+
+
+/**
+ * How a node's TLS certificate is verified when the node doesn't use the bundled webpki roots
+ *
+ * A node without one is verified against the webpki roots, as every node was before
+ */
+
+public enum TlsTrust: Equatable, Hashable {
+
+    /**
+     * Accept exactly one leaf certificate, the one the user confirmed
+     *
+     * The host name and expiry aren't checked: the certificate is trusted because the user chose
+     * it, not because an authority vouched for it, and self-hosted servers reached by IP address
+     * often have no matching name. The handshake signature is still verified, so the server
+     * must hold the pinned certificate's private key
+     */
+    case pinnedCertificate(fingerprint: CertificateFingerprint
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TlsTrust: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTlsTrust: FfiConverterRustBuffer {
+    typealias SwiftType = TlsTrust
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TlsTrust {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .pinnedCertificate(fingerprint: try FfiConverterTypeCertificateFingerprint.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TlsTrust, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .pinnedCertificate(fingerprint):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeCertificateFingerprint.write(fingerprint, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTlsTrust_lift(_ buf: RustBuffer) throws -> TlsTrust {
+    return try FfiConverterTypeTlsTrust.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTlsTrust_lower(_ value: TlsTrust) -> RustBuffer {
+    return FfiConverterTypeTlsTrust.lower(value)
 }
 
 
@@ -56255,6 +56421,30 @@ fileprivate struct FfiConverterOptionTypeTapSignerCmd: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTlsTrust: FfiConverterRustBuffer {
+    typealias SwiftType = TlsTrust?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTlsTrust.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTlsTrust.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeTorMode: FfiConverterRustBuffer {
     typealias SwiftType = TorMode?
 
@@ -57718,6 +57908,46 @@ fileprivate struct FfiConverterSequenceTypeWalletId: FfiConverterRustBuffer {
         return seq
     }
 }
+
+
+public typealias CertificateFingerprint = String
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCertificateFingerprint: FfiConverter {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CertificateFingerprint {
+        return try FfiConverterString.read(from: &buf)
+    }
+
+    public static func write(_ value: CertificateFingerprint, into buf: inout [UInt8]) {
+        return FfiConverterString.write(value, into: &buf)
+    }
+
+    public static func lift(_ value: RustBuffer) throws -> CertificateFingerprint {
+        return try FfiConverterString.lift(value)
+    }
+
+    public static func lower(_ value: CertificateFingerprint) -> RustBuffer {
+        return FfiConverterString.lower(value)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCertificateFingerprint_lift(_ value: RustBuffer) throws -> CertificateFingerprint {
+    return try FfiConverterTypeCertificateFingerprint.lift(value)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCertificateFingerprint_lower(_ value: CertificateFingerprint) -> RustBuffer {
+    return FfiConverterTypeCertificateFingerprint.lower(value)
+}
+
 
 
 public typealias RecordId = String
@@ -59853,7 +60083,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_mnemonic_words() != 8009) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 39589) {
+    if (uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 52692) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244) {
@@ -59875,6 +60105,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_selected_node() != 20791) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_nodeselector_trust_certificate_and_save_node() != 46768) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_qrscanner_reset() != 17017) {

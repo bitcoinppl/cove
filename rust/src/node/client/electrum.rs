@@ -26,8 +26,11 @@ use cove_http::NetworkRoute;
 
 use super::{ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
 use crate::node::Node;
+use transport::Transport;
 
-type ElectrumClientInner = BdkElectrumClient<Client>;
+pub mod transport;
+
+type ElectrumClientInner = BdkElectrumClient<Transport>;
 
 /// The client config for `route`
 ///
@@ -119,12 +122,19 @@ impl ElectrumClient {
         route: &NetworkRoute,
     ) -> Result<Self, Error> {
         let url = node.url.strip_suffix('/').unwrap_or(&node.url).to_string();
-        let config = electrum_config(route);
+        let trust = node.tls;
+        let route = route.clone();
 
         // use spawn_blocking for the synchronous TCP connection to avoid blocking the async runtime
-        let inner_client = cove_tokio::unblock::run_blocking(move || connect(&url, config))
-            .await
-            .map_err(Error::CreateElectrumClient)?;
+        let inner_client = cove_tokio::unblock::run_blocking(move || match trust {
+            None => connect(&url, electrum_config(&route))
+                .map(|client| Transport::Default(Box::new(client)))
+                .map_err(Error::CreateElectrumClient),
+
+            Some(trust) => Transport::connect_pinned(&url, trust, route)
+                .map_err(Error::CreatePinnedElectrumClient),
+        })
+        .await?;
 
         let bdk_client = BdkElectrumClient::new(inner_client);
         let client = Arc::new(bdk_client);
@@ -417,6 +427,7 @@ mod tests {
             name: "blockstream".to_string(),
             api_type: crate::node::ApiType::Electrum,
             network: cove_types::network::Network::Bitcoin,
+            tls: None,
         };
 
         let client = ElectrumClient::new_from_node(
