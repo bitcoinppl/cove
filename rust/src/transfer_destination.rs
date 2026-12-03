@@ -25,7 +25,7 @@ use crate::{
     },
     wallet::{
         Address, Wallet, WalletError,
-        metadata::{HardwareWalletMetadata, WalletColor, WalletId, WalletMetadata, WalletType},
+        metadata::{WalletColor, WalletId, WalletMetadata},
     },
     wallet_lifecycle::{
         WalletConstructionPermit, WalletLifecycleCoordinator, WalletLifecycleFailure,
@@ -57,18 +57,6 @@ pub struct TransferRecipient {
     pub name: String,
     pub color: WalletColor,
     pub address: Arc<Address>,
-    pub address_check: RecipientAddressCheck,
-}
-
-/// Whether the user should check the recipient's address on its device before sending
-#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, uniffi::Enum)]
-pub enum RecipientAddressCheck {
-    /// Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-    NotNeeded,
-
-    /// Cove derived the address from a hardware wallet's public key, and that device can show
-    /// the address to compare
-    OnDevice,
 }
 
 /// A destination's address handed out for a send, with the wallet it came from
@@ -83,25 +71,10 @@ impl From<ReservedTransferAddress> for TransferRecipient {
         let ReservedTransferAddress { destination, address } = reserved;
 
         Self {
-            address_check: RecipientAddressCheck::of(&destination),
             wallet_id: destination.id,
             name: destination.name,
             color: destination.color,
             address: Arc::new(Address::new(address.info.address.clone())),
-        }
-    }
-}
-
-impl RecipientAddressCheck {
-    fn of(metadata: &WalletMetadata) -> Self {
-        let has_screenless_device =
-            matches!(metadata.hardware_metadata, Some(HardwareWalletMetadata::TapSigner(_)));
-
-        match metadata.wallet_type {
-            WalletType::Cold | WalletType::XpubOnly if !has_screenless_device => Self::OnDevice,
-            WalletType::Hot | WalletType::Cold | WalletType::XpubOnly | WalletType::WatchOnly => {
-                Self::NotNeeded
-            }
         }
     }
 }
@@ -394,55 +367,6 @@ mod tests {
             .address
             .info
             .index
-    }
-
-    /// Only a hardware wallet with a screen gets the advice to check the address on it
-    #[test]
-    fn only_a_hardware_wallet_with_a_screen_is_checked_on_device() {
-        use cove_tap_card::{TapSigner, TapSignerState};
-
-        let with_type = |wallet_type| {
-            let mut metadata = WalletMetadata::preview_new();
-            metadata.wallet_type = wallet_type;
-            metadata
-        };
-
-        let cases = [
-            (WalletType::Hot, RecipientAddressCheck::NotNeeded),
-            (WalletType::WatchOnly, RecipientAddressCheck::NotNeeded),
-            (WalletType::Cold, RecipientAddressCheck::OnDevice),
-            (WalletType::XpubOnly, RecipientAddressCheck::OnDevice),
-        ];
-        for (wallet_type, expected) in cases {
-            assert_eq!(
-                RecipientAddressCheck::of(&with_type(wallet_type)),
-                expected,
-                "{wallet_type}"
-            );
-        }
-
-        // secp256k1's generator point, a valid compressed public key
-        let pubkey = bitcoin::secp256k1::PublicKey::from_slice(&[
-            0x02, 0x79, 0xBE, 0x66, 0x7E, 0xF9, 0xDC, 0xBB, 0xAC, 0x55, 0xA0, 0x62, 0x95, 0xCE,
-            0x87, 0x0B, 0x07, 0x02, 0x9B, 0xFC, 0xDB, 0x2D, 0xCE, 0x28, 0xD9, 0x59, 0xF2, 0x81,
-            0x5B, 0x16, 0xF8, 0x17, 0x98,
-        ])
-        .unwrap();
-        let tap_signer = Arc::new(TapSigner {
-            state: TapSignerState::Sealed,
-            card_ident: "TEST-IDENT".to_string(),
-            nonce: "deadbeef".to_string(),
-            signature: "cafebabe".to_string(),
-            pubkey: Arc::new(pubkey),
-        });
-
-        let mut tapsigner = with_type(WalletType::Cold);
-        tapsigner.hardware_metadata = Some(HardwareWalletMetadata::TapSigner(tap_signer));
-        assert_eq!(
-            RecipientAddressCheck::of(&tapsigner),
-            RecipientAddressCheck::NotNeeded,
-            "TAPSIGNER has no screen to check an address on"
-        );
     }
 
     #[tokio::test]
