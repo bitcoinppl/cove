@@ -123,17 +123,13 @@ impl PublicWalletIdentity {
             .map_err(|_| PublicWalletIdentityError::Fingerprint)?;
 
         let account = xpub.account_index();
-        let descriptors = match address_type {
-            WalletAddressType::NativeSegwit => {
-                Descriptors::try_new_bip84(xpub, [84, coin_type, account], fingerprint)?
-            }
-            WalletAddressType::WrappedSegwit => {
-                Descriptors::try_new_bip49(xpub, [49, coin_type, account], fingerprint)?
-            }
-            WalletAddressType::Legacy => {
-                Descriptors::try_new_bip44(xpub, [44, coin_type, account], fingerprint)?
-            }
+        let script_type = match address_type {
+            WalletAddressType::NativeSegwit => pubport::descriptor::ScriptType::P2wpkh,
+            WalletAddressType::WrappedSegwit => pubport::descriptor::ScriptType::P2shP2wpkh,
+            WalletAddressType::Legacy => pubport::descriptor::ScriptType::P2pkh,
         };
+        let descriptors =
+            Descriptors::try_new_public(xpub, script_type, coin_type, account, fingerprint)?;
 
         Ok(Self::from_descriptors(&descriptors))
     }
