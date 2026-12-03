@@ -32,7 +32,6 @@ use crate::{
     app::App,
     fee_client::{FEE_CLIENT, FeeResponse},
     fiat::client::PriceResponse,
-    transaction::TxId,
     transfer_destination::TransferRecipient,
     wallet::{
         Address,
@@ -127,9 +126,9 @@ pub struct RustSendFlowManager {
     /// when it lands from its task, so they apply one at a time and the latest one wins
     address_entry: Arc<Mutex<()>>,
 
-    /// The unsigned transaction this send last saved for a hardware wallet to sign, held while
-    /// Next builds the send, so a second tap can't build another one alongside it
-    saved_draft: Arc<tokio::sync::Mutex<Option<TxId>>>,
+    /// The draft this send saved for a hardware wallet to sign, held from Next's first check
+    /// until the send is built, so a second tap can't build another one alongside it
+    saved_draft: Arc<tokio::sync::Mutex<Option<finalize::SessionDraft>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]

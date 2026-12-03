@@ -1015,6 +1015,9 @@ struct HardwareSend {
 }
 
 async fn hardware_send(fx: &mut Fixture) -> HardwareSend {
+    // routes are app-wide, so start from the send screen rather than another test's screens
+    back_to_the_send_screen();
+
     let mnemonic = fresh_mnemonic();
     let funding_script = mnemonic
         .clone()
@@ -1071,12 +1074,14 @@ fn back_to_the_send_screen() {
     App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
 }
 
-/// Waits for Next to open the hardware screen and returns the draft it shows
-async fn hardware_screen_draft() -> ConfirmDetails {
+/// Waits for Next to open the send's hardware screen and returns the draft it shows
+async fn hardware_screen_draft(hardware: &HardwareSend) -> ConfirmDetails {
     let mut shown = None;
     wait_until("Next to open the hardware screen", || {
         shown = crate::app::test_support::routes().into_iter().find_map(|route| match route {
-            Route::Send(SendRoute::HardwareExport { details, .. }) => Some(details),
+            Route::Send(SendRoute::HardwareExport { id, details }) if id == hardware.manager.id => {
+                Some(details)
+            }
             _ => None,
         });
 
@@ -1137,14 +1142,29 @@ async fn a_rebuilt_hardware_send_leaves_no_draft_once_broadcast() {
 
     hardware.manager.save_unsigned_transaction(Arc::new(abandoned.clone())).unwrap();
 
-    // Next, then Back and Next again: the rebuild takes a new change address, so it is a new
-    // transaction, and it replaces the draft the first Next saved
+    // Next, then Back and Next again with nothing changed, reopens the draft, so a signature
+    // for the transaction already exported still imports
     send.finalize_and_go_to_next_screen();
-    let first = hardware_screen_draft().await;
+    let first = hardware_screen_draft(&hardware).await;
     back_to_the_send_screen();
 
     send.finalize_and_go_to_next_screen();
-    let rebuilt = hardware_screen_draft().await;
+    let reopened = hardware_screen_draft(&hardware).await;
+    assert_eq!(reopened.psbt.tx_id(), first.psbt.tx_id(), "the unchanged send reopened its draft");
+
+    let mut expected = vec![abandoned.psbt.tx_id(), first.psbt.tx_id()];
+    expected.sort();
+    let mut saved = saved_drafts(&hardware.manager);
+    saved.sort();
+    assert_eq!(saved, expected, "reopening the draft saved no other");
+
+    // Back, a new amount, and Next: the rebuild takes a new change address, so it is a new
+    // transaction, and it replaces the draft the first Next saved
+    back_to_the_send_screen();
+    send.state.lock().amount_sats = Some(31_000);
+    send.get_or_update_fee_rate_options().await;
+    send.finalize_and_go_to_next_screen();
+    let rebuilt = hardware_screen_draft(&hardware).await;
     assert_ne!(first.psbt.tx_id(), rebuilt.psbt.tx_id(), "the rebuild is a new transaction");
 
     let mut expected = vec![abandoned.psbt.tx_id(), rebuilt.psbt.tx_id()];
@@ -1153,11 +1173,11 @@ async fn a_rebuilt_hardware_send_leaves_no_draft_once_broadcast() {
     saved.sort();
     assert_eq!(saved, expected, "the rebuild replaced the first Next's draft");
 
-    // a second tap on Next while the first one builds builds nothing more
+    // a second tap on Next while the first one works builds nothing more
     back_to_the_send_screen();
     send.finalize_and_go_to_next_screen();
     send.finalize_and_go_to_next_screen();
-    let signed = hardware_screen_draft().await;
+    let signed = hardware_screen_draft(&hardware).await;
     tokio::time::sleep(Duration::from_millis(250)).await;
 
     let shown = crate::app::test_support::routes();
@@ -1177,6 +1197,34 @@ async fn a_rebuilt_hardware_send_leaves_no_draft_once_broadcast() {
         .await;
 }
 
+/// Next drains a Max amount again at a newly chosen fee while holding the send's one Next, and a
+/// second tap meanwhile builds nothing more, so one hardware screen opens with one draft
+#[tokio::test(flavor = "current_thread")]
+async fn a_second_next_while_max_drains_again_builds_nothing_more() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let hardware = hardware_send(&mut fx).await;
+    let send = hardware.send.clone();
+
+    send.select_max_send().await.expect("max is selected");
+    {
+        let mut state = send.state.lock();
+        let selection = state.fee_selection.as_mut().expect("a fee is selected");
+        selection.selected = Arc::new(selection.options.slow);
+        assert!(state.max_is_stale(), "Max must drain again at the slow rate");
+    }
+
+    send.finalize_and_go_to_next_screen();
+    send.finalize_and_go_to_next_screen();
+    let shown = hardware_screen_draft(&hardware).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    let routes = crate::app::test_support::routes();
+    assert_eq!(routes.len(), 1, "one tap's hardware screen opened, saw {routes:#?}");
+    assert_eq!(shown.psbt.0.unsigned_tx.output.len(), 1, "Max sends everything, with no change");
+    assert_eq!(saved_drafts(&hardware.manager), vec![shown.psbt.tx_id()]);
+}
+
 /// A draft saved after a send was broadcast that spends its coins, as a fee bump's replacement
 /// is, stays until the send confirms, and the confirmation the watcher sees removes it without
 /// waiting for a full scan
@@ -1188,7 +1236,7 @@ async fn a_watched_confirmation_settles_drafts_of_its_coins() {
     let send = hardware.send.clone();
 
     send.finalize_and_go_to_next_screen();
-    let shown = hardware_screen_draft().await;
+    let shown = hardware_screen_draft(&hardware).await;
 
     // another build of the same coins, held back from the drafts until after the broadcast
     let replacement = hardware

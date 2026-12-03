@@ -13,13 +13,29 @@ use cove_types::confirm::ConfirmDetails;
 
 use super::{Error, Message, RustWalletManager, unsigned_transactions_for_wallet};
 
+/// What saving a draft did
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DraftSave {
+    /// Stored the transaction as a new draft, or nothing for a wallet that keeps no drafts
+    New,
+
+    /// Found the same transaction already saved, such as by an earlier send of the same coins
+    Existing,
+}
+
 impl RustWalletManager {
+    /// Saves a draft for a hardware wallet to sign, telling a send whether the draft is its own
+    pub(crate) fn save_draft(&self, details: Arc<ConfirmDetails>) -> Result<DraftSave, Error> {
+        self.ensure_active()?;
+        self.save_unsigned_transaction_internal(details)
+    }
+
     pub(crate) fn save_unsigned_transaction_internal(
         &self,
         details: Arc<ConfirmDetails>,
-    ) -> Result<(), Error> {
+    ) -> Result<DraftSave, Error> {
         if self.unsigned_transactions.is_in_memory() {
-            return Ok(());
+            return Ok(DraftSave::New);
         }
 
         let wallet_id = self.id.clone();
@@ -37,7 +53,7 @@ impl RustWalletManager {
 
         if existing.is_some() {
             warn!("tx {} already exists", tx_id.0.to_raw_hash().to_string());
-            return Ok(());
+            return Ok(DraftSave::Existing);
         }
 
         // save the tx to the database
@@ -58,8 +74,27 @@ impl RustWalletManager {
 
         self.reconciler.send(Message::UnsignedTransactionsChanged);
 
-        Ok(())
+        Ok(DraftSave::New)
     }
+
+    /// Whether a draft is still saved, as it isn't once deleted or settled by a confirmation
+    ///
+    /// A draft that can't be read counts as gone, so the send builds a new one rather than
+    /// reopening a draft that may not exist
+    pub(crate) fn unsigned_transaction_is_saved(&self, tx_id: &TxId) -> bool {
+        if self.unsigned_transactions.is_in_memory() {
+            return false;
+        }
+
+        match Database::global().unsigned_transactions().get_tx(tx_id) {
+            Ok(saved) => saved.is_some(),
+            Err(error) => {
+                warn!("unable to check for a saved draft {tx_id}: {error}");
+                false
+            }
+        }
+    }
+
     pub(crate) fn get_unsigned_transactions_internal(
         &self,
     ) -> Result<Vec<Arc<UnsignedTransaction>>, Error> {
