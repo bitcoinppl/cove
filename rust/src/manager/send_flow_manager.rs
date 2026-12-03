@@ -125,6 +125,10 @@ pub struct RustSendFlowManager {
     /// Taken by each action that puts an address in the send and by a picked wallet's address
     /// when it lands from its task, so they apply one at a time and the latest one wins
     address_entry: Arc<Mutex<()>>,
+
+    /// The draft this send saved for a hardware wallet to sign, held from Next's first check
+    /// until the send is built, so a second tap can't build another one alongside it
+    saved_draft: Arc<tokio::sync::Mutex<Option<finalize::SessionDraft>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -289,6 +293,7 @@ impl RustSendFlowManager {
             fee_check_task: DebouncedTask::new("fee_check", Duration::from_millis(200)),
             display_preferences_task: OnceLock::new(),
             address_entry: Arc::default(),
+            saved_draft: Arc::default(),
         });
 
         // spawned once the manager exists, so the task can always reach it while it lives

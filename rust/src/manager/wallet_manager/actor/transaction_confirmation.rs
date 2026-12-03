@@ -270,6 +270,9 @@ impl WalletActor {
         self.wallet.persist()?;
         self.update_visible_receive_address_payment_status(None);
 
+        // a confirmation can settle drafts that spend the same coins, which no full scan may run
+        // to prune for a while
+        self.prune_settled_unsigned_transactions();
         self.send_targeted_transaction_updates(scan.tx_id).await?;
         self.state = ActorState::SyncScanComplete;
 
