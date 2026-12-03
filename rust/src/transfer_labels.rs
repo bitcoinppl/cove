@@ -3,7 +3,11 @@
 //! At broadcast the sending wallet asks which of the user's other wallets on its network and in
 //! its mode own the outputs, then labels the transaction "Transfer to <wallet>" in the sender and
 //! "Transfer from <wallet>" in each receiving wallet. A wallet that already has a label for the
-//! transaction keeps it
+//! transaction keeps it. A fee bump of a transfer instead takes each receiving wallet's label from
+//! the payment's previous version, so a renamed or deleted label stays that way, and leaves the
+//! sender's label to the sending wallet, which carries it over with the rest of the payment
+
+use std::sync::Arc;
 
 use bitcoin::{Transaction, Txid};
 use cove_types::TxId;
@@ -19,6 +23,16 @@ use crate::{
     wallet_lifecycle::WalletLifecycleCoordinator,
 };
 
+/// What a just-broadcast transaction is to the payments the sender already made
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransferBroadcast {
+    /// A new payment, or a double spend that pays someone else
+    NewPayment,
+
+    /// A fee bump of the same payment, replacing `previous`, its latest earlier version
+    FeeBump { previous: Txid },
+}
+
 /// Another of the user's wallets that a send pays
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TransferRecipient {
@@ -31,7 +45,11 @@ struct TransferRecipient {
 ///
 /// This reads every wallet store on the sender's network, so async callers should run it on a
 /// blocking thread
-pub(crate) fn label_transfer(sender: &WalletMetadata, transaction: &Transaction) -> bool {
+pub(crate) fn label_transfer(
+    sender: &WalletMetadata,
+    transaction: &Transaction,
+    broadcast: TransferBroadcast,
+) -> bool {
     let recipients = transfer_recipients(sender, transaction);
     if recipients.is_empty() {
         return false;
@@ -44,7 +62,20 @@ pub(crate) fn label_transfer(sender: &WalletMetadata, transaction: &Transaction)
             network: sender.network,
             mode: sender.wallet_mode,
         };
-        label_once(wallet, txid, format!("Transfer from {}", sender.name));
+
+        match broadcast {
+            TransferBroadcast::NewPayment => {
+                label_once(wallet, txid, format!("Transfer from {}", sender.name));
+            }
+            TransferBroadcast::FeeBump { previous } => {
+                carry_label(wallet, previous, txid);
+            }
+        }
+    }
+
+    // the sending wallet carries its own label over with the rest of a sped up payment
+    if matches!(broadcast, TransferBroadcast::FeeBump { .. }) {
+        return false;
     }
 
     let names = recipients
@@ -107,10 +138,33 @@ fn transfer_recipients(
 }
 
 /// Label the transaction in one wallet unless it already has a label, returning whether it did
+fn label_once(wallet: WalletKey<'_>, txid: Txid, label: String) -> bool {
+    with_wallet_labels(wallet, txid, |labels| {
+        labels.label_transaction_if_unlabeled(TxId(txid), label)
+    })
+}
+
+/// Give a fee bump the label one wallet has for the payment's previous version, unless the bump
+/// already has one, returning whether it did
+fn carry_label(wallet: WalletKey<'_>, previous: Txid, txid: Txid) -> bool {
+    with_wallet_labels(wallet, txid, |labels| {
+        let Some(label) = labels.transaction_label(Arc::new(TxId(previous)))? else {
+            return Ok(false);
+        };
+
+        labels.label_transaction_if_unlabeled(TxId(txid), label)
+    })
+}
+
+/// Run `write` on one wallet's labels for `txid`, returning whether it wrote a label
 ///
 /// A wallet deleted since the lookup is skipped, and the persistence operation keeps it from
 /// being deleted until the label is written, so its data store never comes back
-fn label_once(wallet: WalletKey<'_>, txid: Txid, label: String) -> bool {
+fn with_wallet_labels(
+    wallet: WalletKey<'_>,
+    txid: Txid,
+    write: impl FnOnce(&LabelManager) -> Result<bool, LabelManagerError>,
+) -> bool {
     let WalletKey { id, network, mode } = wallet;
 
     let labeled = WalletLifecycleCoordinator::global()
@@ -127,9 +181,8 @@ fn label_once(wallet: WalletKey<'_>, txid: Txid, label: String) -> bool {
                 return Ok(false);
             }
 
-            LabelManager::try_new(id.clone())
-                .map_err_str(LabelManagerError::Get)?
-                .label_transaction_if_unlabeled(TxId(txid), label)
+            let labels = LabelManager::try_new(id.clone()).map_err_str(LabelManagerError::Get)?;
+            write(&labels)
         });
 
     labeled.unwrap_or_else(|error| {
@@ -222,7 +275,10 @@ mod tests {
             decoy_script,
         ]);
 
-        assert!(label_transfer(&sender, &transaction), "the sender's label was not written");
+        assert!(
+            label_transfer(&sender, &transaction, TransferBroadcast::NewPayment),
+            "the sender's label was not written"
+        );
         assert_eq!(label(&sender, &transaction), Some(format!("Transfer to {}", receiver.name)));
         assert_eq!(label(&receiver, &transaction), Some(format!("Transfer from {}", sender.name)));
         assert_eq!(label(&decoy, &transaction), None, "a main wallet's send named a decoy wallet");
@@ -243,9 +299,48 @@ mod tests {
             assert!(labels.label_transaction_if_unlabeled(txid, text.to_string()).unwrap());
         }
 
-        assert!(!label_transfer(&sender, &transaction), "the sender's label was replaced");
+        assert!(
+            !label_transfer(&sender, &transaction, TransferBroadcast::NewPayment),
+            "the sender's label was replaced"
+        );
         assert_eq!(label(&sender, &transaction).as_deref(), Some("rent"));
         assert_eq!(label(&receiver, &transaction).as_deref(), Some("rent paid"));
+    }
+
+    /// A fee bump keeps each wallet's label for the payment as the user left it, rather than
+    /// labelling the new transaction as a fresh transfer
+    #[tokio::test]
+    async fn a_fee_bump_takes_each_wallets_label_from_the_previous_version() {
+        let _lock = crate::test_support::global_state_test_lock().lock().await;
+        let _target = main_signet();
+
+        let sender = import(WalletMode::Main);
+        let renamed = import(WalletMode::Main);
+        let cleared = import(WalletMode::Main);
+        let payment = vec![
+            script(&renamed, KeychainKind::External, 0),
+            script(&cleared, KeychainKind::External, 0),
+        ];
+
+        let previous =
+            paying([payment.clone(), vec![script(&sender, KeychainKind::Internal, 0)]].concat());
+        let bump = paying([payment, vec![script(&sender, KeychainKind::Internal, 1)]].concat());
+        assert!(label_transfer(&sender, &previous, TransferBroadcast::NewPayment));
+
+        let previous_id = Arc::new(TxId(previous.compute_txid()));
+        let labels = |wallet: &WalletMetadata| LabelManager::try_new(wallet.id.clone()).unwrap();
+        labels(&sender).delete_labels_for_txn(previous_id.clone()).unwrap();
+        labels(&cleared).delete_labels_for_txn(previous_id.clone()).unwrap();
+        labels(&renamed).delete_labels_for_txn(previous_id.clone()).unwrap();
+        labels(&renamed)
+            .label_transaction_if_unlabeled(*previous_id, "Tax reserve".into())
+            .unwrap();
+
+        let broadcast = TransferBroadcast::FeeBump { previous: previous.compute_txid() };
+        assert!(!label_transfer(&sender, &bump, broadcast), "the sender's label came back");
+        assert_eq!(label(&sender, &bump), None);
+        assert_eq!(label(&renamed, &bump).as_deref(), Some("Tax reserve"));
+        assert_eq!(label(&cleared, &bump), None);
     }
 
     #[tokio::test]
@@ -256,7 +351,7 @@ mod tests {
         let sender = import(WalletMode::Main);
         let transaction = paying(vec![external(), script(&sender, KeychainKind::Internal, 0)]);
 
-        assert!(!label_transfer(&sender, &transaction));
+        assert!(!label_transfer(&sender, &transaction, TransferBroadcast::NewPayment));
         assert_eq!(label(&sender, &transaction), None);
     }
 
@@ -288,7 +383,7 @@ mod tests {
 
         let transaction = paying(vec![external(), change]);
 
-        assert!(!label_transfer(&sender, &transaction));
+        assert!(!label_transfer(&sender, &transaction, TransferBroadcast::NewPayment));
         assert_eq!(label(&sender, &transaction), None);
         assert_eq!(label(&copy, &transaction), None);
     }
@@ -306,7 +401,7 @@ mod tests {
 
         select_target(Network::Signet, WalletMode::Decoy);
 
-        assert!(!label_transfer(&sender, &transaction));
+        assert!(!label_transfer(&sender, &transaction, TransferBroadcast::NewPayment));
         assert_eq!(label(&sender, &transaction), None);
         assert_eq!(label(&receiver, &transaction), None);
     }
