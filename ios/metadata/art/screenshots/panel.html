@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --navy-0: #040a1e;
+    --navy-1: #0a1c4a;
+    --navy-2: #13306f;
+    --teal: #75e4da;
+    --sky: #a9d8e6;
+  }
+  html, body { margin: 0; padding: 0; background: var(--navy-0); overflow: hidden; }
+  #canvas {
+    position: relative; width: 1320px; height: 2868px; overflow: hidden;
+    background:
+      radial-gradient(1100px 900px at 50% 1500px, rgba(74, 181, 207, 0.28), rgba(74, 181, 207, 0) 70%),
+      radial-gradient(1700px 1500px at 50% 380px, var(--navy-2), var(--navy-1) 48%, var(--navy-0) 100%);
+    font-family: "SF Pro Display", -apple-system, sans-serif;
+    color: #fff;
+  }
+  #waves { position: absolute; left: 0; right: 0; bottom: 0; width: 1320px; height: 1100px; }
+  #copy { position: absolute; top: 190px; left: 90px; right: 90px; text-align: center; }
+  #headline {
+    font-weight: 700; font-size: 132px; line-height: 1.0; letter-spacing: -0.025em; margin: 0;
+  }
+  #headline .accent {
+    background: linear-gradient(90deg, #8af0e4, #53bbcd 60%, #4a9de0);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  #sub {
+    margin: 44px auto 0; max-width: 1040px;
+    font-weight: 500; font-size: 52px; line-height: 1.22; letter-spacing: -0.01em; color: var(--sky);
+    text-wrap: balance;
+  }
+  #phone {
+    position: absolute; left: 50%; top: 760px; transform: translateX(-50%);
+    width: 1032px; height: 2194px; border-radius: 168px; padding: 26px; box-sizing: border-box;
+    background: linear-gradient(160deg, #3a4660, #151b2a 30%, #0b0f19 70%, #2b3450);
+    box-shadow: 0 60px 160px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(150, 190, 230, 0.18);
+  }
+  #screen {
+    position: relative; width: 100%; height: 100%; border-radius: 142px; overflow: hidden; background: #000;
+  }
+  #screen img { display: block; width: 100%; height: auto; }
+  #island {
+    position: absolute; top: 30px; left: 50%; transform: translateX(-50%);
+    width: 312px; height: 92px; border-radius: 46px; background: #000;
+  }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <svg id="waves" viewBox="0 0 1320 1100" preserveAspectRatio="none"></svg>
+  <div id="copy">
+    <h1 id="headline"></h1>
+    <p id="sub"></p>
+  </div>
+  <div id="phone"><div id="screen"><img id="shot"><div id="island"></div></div></div>
+</div>
+<script>
+  // each panel leads with one benefit, then shows the screen that proves it
+  const PANELS = {
+    keys: {
+      headline: 'Your keys.<br><span class="accent">Your Bitcoin.</span>',
+      sub: 'Self-custody made simple. No account, no sign-up.',
+      shot: 'captures/home.png',
+    },
+    hardware: {
+      headline: 'Pairs with your<br><span class="accent">hardware wallet</span>',
+      sub: 'Sign over QR, NFC, or file with the device you trust.',
+      shot: 'captures/hw-qr.png',
+    },
+    backup: {
+      headline: 'Lose your phone,<br><span class="accent">not your Bitcoin</span>',
+      sub: 'Encrypted iCloud backup that only your passkey can unlock.',
+      shot: 'captures/cloud-verified.png',
+    },
+  };
+
+  const panel = PANELS[location.hash.slice(1)] || PANELS.keys;
+  document.getElementById('headline').innerHTML = panel.headline;
+  document.getElementById('sub').textContent = panel.sub;
+  document.getElementById('shot').src = panel.shot;
+
+  // layered ribbons echo the wave in the app icon and the header art
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.getElementById('waves');
+  const defs = document.createElementNS(NS, 'defs');
+  svg.appendChild(defs);
+  const layers = [
+    { y: 420, amp: 70, phase: 0.0, a: '#75e4da', b: '#53bbcd', op: 0.22 },
+    { y: 520, amp: 60, phase: 1.2, a: '#5bc9d1', b: '#40a7cd', op: 0.30 },
+    { y: 630, amp: 55, phase: 2.3, a: '#4ab5cf', b: '#3a95c3', op: 0.38 },
+    { y: 750, amp: 45, phase: 3.1, a: '#3e9fc7', b: '#315baf', op: 0.46 },
+    { y: 880, amp: 35, phase: 4.0, a: '#3871b8', b: '#1d3f8f', op: 0.55 },
+  ];
+  layers.forEach((l, i) => {
+    const g = document.createElementNS(NS, 'linearGradient');
+    g.id = 'w' + i;
+    g.setAttribute('x1', '0'); g.setAttribute('x2', '1');
+    [[0, l.a], [1, l.b]].forEach(([o, c]) => {
+      const s = document.createElementNS(NS, 'stop');
+      s.setAttribute('offset', o); s.setAttribute('stop-color', c);
+      g.appendChild(s);
+    });
+    defs.appendChild(g);
+    let d = `M0 ${l.y}`;
+    for (let x = 0; x <= 1320; x += 20) {
+      const y = l.y + Math.sin(x / 1320 * Math.PI * 1.6 + l.phase) * l.amp;
+      d += ` L${x} ${y.toFixed(1)}`;
+    }
+    d += ' L1320 1100 L0 1100 Z';
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d); p.setAttribute('fill', `url(#w${i})`); p.setAttribute('opacity', l.op);
+    svg.appendChild(p);
+  });
+</script>
+</body>
+</html>
