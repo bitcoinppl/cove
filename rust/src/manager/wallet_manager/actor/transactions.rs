@@ -24,7 +24,7 @@ use cove_types::{
 };
 use cove_util::result_ext::ResultExt as _;
 use tap::TapFallible as _;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::{
     database::{Database, unsigned_transactions::UnsignedTransactionRecord},
@@ -236,6 +236,21 @@ impl WalletActor {
     /// Delete saved unsigned transactions that the wallet graph shows can no longer be signed
     /// and broadcast, then tell the UI when any were removed
     pub(crate) fn prune_settled_unsigned_transactions(&mut self) {
+        self.prune_unsigned_transactions(&HashSet::new());
+    }
+
+    /// Delete saved unsigned transactions that the just broadcast transaction settles, as well as
+    /// those the wallet graph settles
+    ///
+    /// Every saved draft predates the broadcast, so one that spends the same coins is another
+    /// build of that send, such as one left behind by going back from the hardware screen, and
+    /// can never be a deliberate replacement for it
+    fn prune_unsigned_transactions_after_broadcast(&mut self, broadcast: &BdkTransaction) {
+        let spends = broadcast.input.iter().map(|input| input.previous_output).collect();
+        self.prune_unsigned_transactions(&spends);
+    }
+
+    fn prune_unsigned_transactions(&mut self, broadcast_spends: &HashSet<OutPoint>) {
         // in-memory wallets never persist unsigned transactions
         if !self.wallet.uses_persistent_storage() {
             return;
@@ -250,7 +265,8 @@ impl WalletActor {
             }
         };
 
-        let settled = settled_unsigned_transactions(&self.wallet.bdk, records.clone());
+        let settled =
+            settled_unsigned_transactions(&self.wallet.bdk, records.clone(), broadcast_spends);
         if settled.is_empty() {
             return;
         }
@@ -273,7 +289,7 @@ impl WalletActor {
 
             // release only what a deleted record held, since a kept record still owns its change
             self.wallet.unreserve_tx_change_addresses(&record.confirm_details.psbt.0.unsigned_tx);
-            debug!("pruned settled unsigned transaction {}", record.tx_id);
+            info!("pruned settled unsigned transaction {}", record.tx_id);
             pruned.insert(record.tx_id);
         }
 
@@ -798,7 +814,7 @@ impl WalletActor {
         self.label_transfer_in_background(transaction.clone());
 
         // insert the unconfirmed transaction into the local wallet
-        self.wallet.bdk.apply_unconfirmed_txs([(transaction, now)]);
+        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), now)]);
 
         // persist the wallet to save the new transaction
         let persisted = match self.wallet.persist() {
@@ -819,7 +835,7 @@ impl WalletActor {
 
         // keep the unsigned record until the wallet state is durable, the next scan prunes it
         if persisted {
-            self.prune_settled_unsigned_transactions();
+            self.prune_unsigned_transactions_after_broadcast(&transaction);
         }
 
         send!(self.addr.start_transaction_watcher(txid));
@@ -1307,25 +1323,27 @@ async fn broadcast_payjoin_terminal_with_client(
 
 /// Pick the unsigned transaction records that are settled by the wallet's canonical transactions
 ///
-/// A record is settled when the wallet already holds the same transaction, or when a confirmed
-/// transaction spends one of its inputs. Transactions are matched by unsigned txid because
-/// signing legacy and nested segwit inputs changes the regular txid. Unconfirmed conflicts are
-/// kept so a deliberate replacement of a pending transaction is not deleted before it is signed
+/// A record is settled when the wallet already holds the same transaction, when a confirmed
+/// transaction spends one of its inputs, or when the transaction just broadcast does, whose inputs
+/// are `broadcast_spends`. Transactions are matched by unsigned txid because signing legacy and
+/// nested segwit inputs changes the regular txid. Other unconfirmed conflicts are kept so a
+/// deliberate replacement of a pending transaction is not deleted before it is signed
 fn settled_unsigned_transactions(
     wallet: &bdk_wallet::Wallet,
     records: Vec<UnsignedTransactionRecord>,
+    broadcast_spends: &HashSet<OutPoint>,
 ) -> Vec<UnsignedTransactionRecord> {
     if records.is_empty() {
         return records;
     }
 
     let mut wallet_tx_ids = HashSet::new();
-    let mut confirmed_spends = HashSet::new();
+    let mut settling_spends = broadcast_spends.clone();
     for tx in wallet.transactions() {
         wallet_tx_ids.insert(TxId::for_unsigned(&tx.tx_node.tx));
 
         if tx.chain_position.is_confirmed() {
-            confirmed_spends.extend(tx.tx_node.tx.input.iter().map(|input| input.previous_output));
+            settling_spends.extend(tx.tx_node.tx.input.iter().map(|input| input.previous_output));
         }
     }
 
@@ -1340,7 +1358,7 @@ fn settled_unsigned_transactions(
                     .unsigned_tx
                     .input
                     .iter()
-                    .any(|input| confirmed_spends.contains(&input.previous_output))
+                    .any(|input| settling_spends.contains(&input.previous_output))
         })
         .collect()
 }
@@ -1430,7 +1448,7 @@ async fn broadcast_to_node_with_connection(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
 
     use bdk_wallet::{
         SignOptions,
@@ -1451,7 +1469,7 @@ mod tests {
     use act_zero::{Produces, WeakAddr};
 
     use super::{
-        BroadcastTransactionError, WalletActor, WalletManagerError,
+        BroadcastTransactionError, TxId, WalletActor, WalletManagerError,
         broadcast_to_node_with_connection, settled_unsigned_transactions,
     };
     use crate::{
@@ -1563,11 +1581,17 @@ mod tests {
 
         // signing fills the legacy scriptSig, so the broadcast txid differs from the record key
         assert_ne!(signed.compute_txid(), psbt.unsigned_tx.compute_txid());
-        assert!(settled_unsigned_transactions(&wallet, vec![record.clone()]).is_empty());
+        assert!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new())
+                .is_empty()
+        );
 
         insert_tx(&mut wallet, signed);
 
-        assert_eq!(settled_unsigned_transactions(&wallet, vec![record.clone()]), vec![record]);
+        assert_eq!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new()),
+            vec![record]
+        );
     }
 
     #[test]
@@ -1580,7 +1604,10 @@ mod tests {
 
         insert_tx(&mut wallet, conflict);
 
-        assert!(settled_unsigned_transactions(&wallet, vec![record.clone()]).is_empty());
+        assert!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new())
+                .is_empty()
+        );
 
         let height = wallet.latest_checkpoint().height() + 1;
         let block_id = BlockId { height, hash: BlockHash::hash(b"conflict block") };
@@ -1591,7 +1618,33 @@ mod tests {
             ConfirmationBlockTime { block_id, confirmation_time: 1 },
         );
 
-        assert_eq!(settled_unsigned_transactions(&wallet, vec![record.clone()]), vec![record]);
+        assert_eq!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new()),
+            vec![record]
+        );
+    }
+
+    #[test]
+    fn a_broadcast_settles_other_drafts_of_its_coins() {
+        let (mut wallet, _) = get_funded_wallet_single(get_test_pkh());
+        let earlier_build = unsigned_record(&build_legacy_psbt(&mut wallet, 10_000));
+        let broadcast_psbt = build_legacy_psbt(&mut wallet, 11_000);
+        let broadcast = sign_and_extract(&wallet, &broadcast_psbt);
+        let spends = broadcast.input.iter().map(|input| input.previous_output).collect();
+
+        // a rebuilt send, so the earlier draft is not the broadcast one but spends its coins
+        assert_ne!(earlier_build.tx_id, TxId::for_unsigned(&broadcast));
+        insert_tx(&mut wallet, broadcast);
+
+        // unconfirmed, the broadcast settles the earlier build only when it is the one just sent
+        assert!(
+            settled_unsigned_transactions(&wallet, vec![earlier_build.clone()], &HashSet::new())
+                .is_empty()
+        );
+        assert_eq!(
+            settled_unsigned_transactions(&wallet, vec![earlier_build.clone()], &spends),
+            vec![earlier_build]
+        );
     }
 
     // the send screen shows this text in its broadcast failure alert
