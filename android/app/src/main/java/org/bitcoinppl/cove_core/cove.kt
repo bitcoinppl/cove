@@ -1911,6 +1911,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_nodeselector_selected_node(
     ): Short
+    external fun uniffi_cove_checksum_method_nodeselector_trust_certificate_and_save_node(
+    ): Short
     external fun uniffi_cove_checksum_method_qrscanner_reset(
     ): Short
     external fun uniffi_cove_checksum_method_qrscanner_scan(
@@ -3227,6 +3229,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_nodeselector_selected_node(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_nodeselector_trust_certificate_and_save_node(`ptr`: Long,`node`: RustBuffer.ByValue,`fingerprint`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_cove_fn_clone_pendingwallet(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_free_pendingwallet(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -5281,7 +5285,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_mnemonic_words() != 8009.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 39589.toShort()) {
+    if (lib.uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 52692.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244.toShort()) {
@@ -5303,6 +5307,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_nodeselector_selected_node() != 20791.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_nodeselector_trust_certificate_and_save_node() != 46768.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_qrscanner_reset() != 17017.toShort()) {
@@ -18369,6 +18376,11 @@ public interface NodeSelectorInterface {
      *
      * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
      * describes
+     *
+     * The node keeps the certificate already trusted for its url, so re-saving a pinned node
+     * doesn't ask about its certificate again. A certificate the node can't verify fails with
+     * [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+     * when the url already trusts a different one
      */
     suspend fun `checkAndSaveNode`(`node`: Node)
 
@@ -18402,6 +18414,15 @@ public interface NodeSelectorInterface {
     fun `selectPresetNode`(`name`: kotlin.String): Node
 
     fun `selectedNode`(): NodeSelection
+
+    /**
+     * Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+     * [`Self::check_and_save_node`]
+     *
+     * For after the user compared the fingerprint from
+     * [`NodeSelectorError::CertificateNotTrusted`] with their server's
+     */
+    suspend fun `trustCertificateAndSaveNode`(`node`: Node, `fingerprint`: CertificateFingerprint)
 
     companion object
 }
@@ -18521,6 +18542,11 @@ open class NodeSelector: Disposable, AutoCloseable, NodeSelectorInterface
      *
      * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
      * describes
+     *
+     * The node keeps the certificate already trusted for its url, so re-saving a pinned node
+     * doesn't ask about its certificate again. A certificate the node can't verify fails with
+     * [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+     * when the url already trusts a different one
      */
     @Throws(NodeSelectorException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -18670,6 +18696,37 @@ open class NodeSelector: Disposable, AutoCloseable, NodeSelectorInterface
     )
     }
 
+
+
+    /**
+     * Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+     * [`Self::check_and_save_node`]
+     *
+     * For after the user compared the fingerprint from
+     * [`NodeSelectorError::CertificateNotTrusted`] with their server's
+     */
+    @Throws(NodeSelectorException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `trustCertificateAndSaveNode`(`node`: Node, `fingerprint`: CertificateFingerprint) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cove_fn_method_nodeselector_trust_certificate_and_save_node(
+                uniffiHandle,
+
+        FfiConverterTypeNode.lower(`node`),
+        FfiConverterTypeCertificateFingerprint.lower(`fingerprint`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+
+        // Error FFI converter
+        NodeSelectorException.ErrorHandler,
+    )
+    }
 
 
 
@@ -37968,6 +38025,13 @@ data class Node (
     var `apiType`: ApiType
     ,
     var `url`: kotlin.String
+    ,
+    /**
+     * How the node's certificate is verified, `None` for the bundled webpki roots
+     *
+     * Left out of the saved JSON when unset, so nodes saved before it existed read back the same
+     */
+    var `tls`: TlsTrust? = null
 
 ){
 
@@ -37988,6 +38052,7 @@ public object FfiConverterTypeNode: FfiConverterRustBuffer<Node> {
             FfiConverterTypeNetwork.read(buf),
             FfiConverterTypeApiType.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalTypeTlsTrust.read(buf),
         )
     }
 
@@ -37995,7 +38060,8 @@ public object FfiConverterTypeNode: FfiConverterRustBuffer<Node> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeNetwork.allocationSize(value.`network`) +
             FfiConverterTypeApiType.allocationSize(value.`apiType`) +
-            FfiConverterString.allocationSize(value.`url`)
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterOptionalTypeTlsTrust.allocationSize(value.`tls`)
     )
 
     override fun write(value: Node, buf: ByteBuffer) {
@@ -38003,6 +38069,7 @@ public object FfiConverterTypeNode: FfiConverterRustBuffer<Node> {
             FfiConverterTypeNetwork.write(value.`network`, buf)
             FfiConverterTypeApiType.write(value.`apiType`, buf)
             FfiConverterString.write(value.`url`, buf)
+            FfiConverterOptionalTypeTlsTrust.write(value.`tls`, buf)
     }
 }
 
@@ -61443,6 +61510,36 @@ sealed class NodeSelectorException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
 
+    /**
+     * The node answered with a certificate Cove can't verify and nothing is trusted for its url
+     * yet, so the user can compare `fingerprint` with their server's and trust it
+     */
+    class CertificateNotTrusted(
+
+        val `fingerprint`: CertificateFingerprint
+        ) : NodeSelectorException() {
+        override val message
+            get() = "fingerprint=${ `fingerprint` }"
+    }
+
+    /**
+     * The node's url already trusts a different certificate. Offering the new one would undo the
+     * user's earlier decision, so it's reported instead of asked about
+     */
+    class CertificateChanged(
+        ) : NodeSelectorException() {
+        override val message
+            get() = ""
+    }
+
+    class ReadCertificateException(
+
+        val v1: kotlin.String
+        ) : NodeSelectorException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
 
 
 
@@ -61486,6 +61583,13 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
             5 -> NodeSelectorException.TorUnavailable(
                 FfiConverterString.read(buf),
                 )
+            6 -> NodeSelectorException.CertificateNotTrusted(
+                FfiConverterTypeCertificateFingerprint.read(buf),
+                )
+            7 -> NodeSelectorException.CertificateChanged()
+            8 -> NodeSelectorException.ReadCertificateException(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -61517,6 +61621,20 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
             )
+            is NodeSelectorException.CertificateNotTrusted -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterTypeCertificateFingerprint.allocationSize(value.`fingerprint`)
+            )
+            is NodeSelectorException.CertificateChanged -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is NodeSelectorException.ReadCertificateException -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
         }
     }
 
@@ -61544,6 +61662,20 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
             }
             is NodeSelectorException.TorUnavailable -> {
                 buf.putInt(5)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is NodeSelectorException.CertificateNotTrusted -> {
+                buf.putInt(6)
+                FfiConverterTypeCertificateFingerprint.write(value.`fingerprint`, buf)
+                Unit
+            }
+            is NodeSelectorException.CertificateChanged -> {
+                buf.putInt(7)
+                Unit
+            }
+            is NodeSelectorException.ReadCertificateException -> {
+                buf.putInt(8)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
@@ -69659,6 +69791,78 @@ public object FfiConverterTypeTapSignerRoute : FfiConverterRustBuffer<TapSignerR
                 buf.putInt(10)
                 FfiConverterTypeTapSigner.write(value.`tapSigner`, buf)
                 FfiConverterTypeAfterPinAction.write(value.`action`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * How a node's TLS certificate is verified when the node doesn't use the bundled webpki roots
+ *
+ * A node without one is verified against the webpki roots, as every node was before
+ */
+sealed class TlsTrust {
+
+    /**
+     * Accept exactly one leaf certificate, the one the user confirmed
+     *
+     * The host name and expiry aren't checked: the certificate is trusted because the user chose
+     * it, not because an authority vouched for it, and self-hosted servers reached by IP address
+     * often have no matching name. The handshake signature is still verified, so the server
+     * must hold the pinned certificate's private key
+     */
+    data class PinnedCertificate(
+        val `fingerprint`: org.bitcoinppl.cove_core.CertificateFingerprint) : TlsTrust()
+
+    {
+
+
+        companion object
+    }
+
+
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTlsTrust : FfiConverterRustBuffer<TlsTrust>{
+    override fun read(buf: ByteBuffer): TlsTrust {
+        return when(buf.getInt()) {
+            1 -> TlsTrust.PinnedCertificate(
+                FfiConverterTypeCertificateFingerprint.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: TlsTrust): ULong = when(value) {
+        is TlsTrust.PinnedCertificate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeCertificateFingerprint.allocationSize(value.`fingerprint`)
+            )
+        }
+    }
+
+    override fun write(value: TlsTrust, buf: ByteBuffer) {
+        when(value) {
+            is TlsTrust.PinnedCertificate -> {
+                buf.putInt(1)
+                FfiConverterTypeCertificateFingerprint.write(value.`fingerprint`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -78635,6 +78839,38 @@ public object FfiConverterOptionalTypeTapSignerCmd: FfiConverterRustBuffer<TapSi
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeTlsTrust: FfiConverterRustBuffer<TlsTrust?> {
+    override fun read(buf: ByteBuffer): TlsTrust? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTlsTrust.read(buf)
+    }
+
+    override fun allocationSize(value: TlsTrust?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTlsTrust.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TlsTrust?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTlsTrust.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeTorMode: FfiConverterRustBuffer<TorMode?> {
     override fun read(buf: ByteBuffer): TorMode? {
         if (buf.get().toInt() == 0) {
@@ -80312,6 +80548,11 @@ public object FfiConverterSequenceTypeWalletId: FfiConverterRustBuffer<List<Wall
         }
     }
 }
+
+
+
+public typealias CertificateFingerprint = kotlin.String
+public typealias FfiConverterTypeCertificateFingerprint = FfiConverterString
 
 
 

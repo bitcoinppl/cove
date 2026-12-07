@@ -491,6 +491,7 @@ paths = [
     "rust/src/node.rs",
     "rust/src/node_connect.rs",
     "rust/src/node/client/electrum.rs",
+    "rust/src/node/client/electrum/**",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
 ]
@@ -582,6 +583,7 @@ paths = [
     "rust/src/node.rs",
     "rust/src/node_connect.rs",
     "rust/src/node/client/electrum.rs",
+    "rust/src/node/client/electrum/**",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
 ]
@@ -592,6 +594,44 @@ coverage = [
 ]
 # 1.4.0: ios BLOCKED, android BLOCKED
 # the rust tests run the scan against an in-process electrum server; the node screen's parsing and submit stay with the agent
+
+[[row]]
+id = "s14-trust-a-custom-nodes-self-signed-certificate"
+section = "14"
+title = "Trust a custom node's self-signed certificate"
+platforms = ["ios", "android"]
+target = "ui"
+paths = [
+    "rust/src/node.rs",
+    "rust/src/node/**",
+    "rust/src/node_connect.rs",
+    "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
+    "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
+]
+coverage = [
+    "agent",
+    "rust:rust/src/node_connect.rs::an_unverifiable_certificate_is_offered_then_pinned_once_trusted",
+    "rust:rust/src/node_connect.rs::a_saved_pinned_node_keeps_its_certificate_when_saved_again",
+    "rust:rust/src/node/client/electrum/transport/tests.rs::a_pinned_certificate_ignores_the_host_name",
+]
+# the rust tests cover the offer, the pin and the pinned connection; the trust dialog and its fingerprint stay with the agent
+
+[[row]]
+id = "s14-a-changed-node-certificate-is-refused"
+section = "14"
+title = "A changed node certificate is refused"
+platforms = ["ios", "android"]
+target = "rust"
+paths = [
+    "rust/src/node.rs",
+    "rust/src/node/**",
+    "rust/src/node_connect.rs",
+]
+coverage = [
+    "rust:rust/src/node_connect.rs::a_changed_certificate_is_refused_instead_of_offered",
+    "rust:rust/src/node/client/electrum/transport/tests.rs::a_pinned_certificate_rejects_a_server_presenting_another",
+]
+# trust is decided in rust, so a changed certificate never reaches a trust prompt
 
 [[row]]
 id = "s14-find-and-pick-a-node-on-the-local-network"

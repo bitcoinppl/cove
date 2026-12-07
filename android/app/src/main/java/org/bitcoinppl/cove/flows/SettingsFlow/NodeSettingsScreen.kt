@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -64,10 +65,12 @@ import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.SectionHeader
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.ApiType
+import org.bitcoinppl.cove_core.CertificateFingerprint
 import org.bitcoinppl.cove_core.CustomNodeSave
 import org.bitcoinppl.cove_core.DiscoveredNode
 import org.bitcoinppl.cove_core.NodeDiscoveryException
 import org.bitcoinppl.cove_core.NodeDiscoveryState
+import org.bitcoinppl.cove_core.Node
 import org.bitcoinppl.cove_core.NodeSelection
 import org.bitcoinppl.cove_core.NodeSelector
 import org.bitcoinppl.cove_core.NodeSelectorException
@@ -78,6 +81,12 @@ import org.bitcoinppl.cove.displayMessage
 import java.util.Locale
 
 private const val TAG = "NodeSettings"
+
+/** A node whose certificate Cove couldn't verify, waiting for the user to compare its fingerprint */
+private data class UntrustedCertificate(
+    val node: Node,
+    val fingerprint: CertificateFingerprint,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +118,7 @@ fun NodeSettingsScreen(
     var isLoading by remember { mutableStateOf(false) }
     var isTurningOnTor by remember { mutableStateOf(false) }
     var showErrorDialog by remember { mutableStateOf(false) }
+    var untrustedCertificate by remember { mutableStateOf<UntrustedCertificate?>(null) }
     var errorMessage by remember { mutableStateOf("") }
     var errorTitle by remember { mutableStateOf("") }
 
@@ -128,6 +138,9 @@ fun NodeSettingsScreen(
     val errorUnknown = stringResource(R.string.node_error_unknown)
     val errorUrlEmpty = stringResource(R.string.node_error_url_empty)
     val errorParseTitle = stringResource(R.string.node_error_parse_title)
+    val certificateChangedTitle = stringResource(R.string.node_certificate_changed_title)
+    val certificateChangedMessage = stringResource(R.string.node_certificate_changed_message)
+    val errorCertificateRead = stringResource(R.string.node_error_certificate_read)
 
     val customElectrumRow = NodeRowSelection.Custom(ApiType.ELECTRUM)
     val customEsploraRow = NodeRowSelection.Custom(ApiType.ESPLORA)
@@ -280,6 +293,67 @@ fun NodeSettingsScreen(
         }
     }
 
+    // checks and saves a custom node with `save`, offering to trust a certificate Cove can't verify
+    suspend fun saveCustomNode(
+        node: Node,
+        turnsOnTor: Boolean,
+        save: suspend () -> Unit,
+    ) {
+        try {
+            withContext(Dispatchers.IO) { save() }
+            refreshNodeState()
+
+            // launch snackbar in separate coroutine so it doesn't block finally
+            scope.launch {
+                val message =
+                    when {
+                        turnsOnTor -> successSavedThroughTor
+                        nodeSelector.connectsThroughTor(node) -> successSavedTorOn
+                        else -> successSaved
+                    }
+                snackbarHostState.showSnackbar(message)
+            }
+        } catch (e: NodeSelectorException.CertificateNotTrusted) {
+            untrustedCertificate = UntrustedCertificate(node, e.fingerprint)
+        } catch (e: NodeSelectorException.CertificateChanged) {
+            Log.w(TAG, "Custom node presented a different certificate than the pinned one", e)
+            errorTitle = certificateChangedTitle
+            errorMessage = certificateChangedMessage
+            showErrorDialog = true
+        } catch (e: NodeSelectorException.ReadCertificateException) {
+            errorTitle = errorConnectionFailed
+            errorMessage = errorCertificateRead.format(e.v1)
+            showErrorDialog = true
+        } catch (e: NodeSelectorException.NodeAccessException) {
+            errorTitle = errorConnectionFailed
+            errorMessage = errorConnectionMessage.format(e.v1)
+            showErrorDialog = true
+        } catch (e: NodeSelectorException.TorUnavailable) {
+            errorTitle = errorTorTitle
+            errorMessage = e.v1
+            showErrorDialog = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            errorTitle = errorTitleDefault
+            errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
+            showErrorDialog = true
+        }
+    }
+
+    // the form's node, or null after showing why its url doesn't parse
+    suspend fun parseCustomNode(apiType: ApiType): Node? =
+        try {
+            withContext(Dispatchers.IO) {
+                nodeSelector.parseCustomNode(customUrl, apiType, customNodeName)
+            }
+        } catch (e: NodeSelectorException.ParseNodeUrlException) {
+            errorTitle = errorParseTitle
+            errorMessage = e.v1
+            showErrorDialog = true
+            null
+        }
+
     fun checkAndSaveCustomNode() {
         // nothing to save without a custom row, or while another selection is being checked
         val apiType = customApiType?.takeUnless { isLoading } ?: return
@@ -297,48 +371,38 @@ fun NodeSettingsScreen(
         isTurningOnTor = turnsOnTor
         scope.launch {
             try {
-                val node =
-                    withContext(Dispatchers.IO) {
-                        nodeSelector.parseCustomNode(customUrl, apiType, customNodeName)
-                    }
+                val node = parseCustomNode(apiType) ?: return@launch
 
                 // update fields with parsed values
                 customUrl = node.url
                 customNodeName = node.name
 
-                withContext(Dispatchers.IO) {
-                    nodeSelector.checkAndSaveNode(node)
-                }
-                refreshNodeState()
+                saveCustomNode(node, turnsOnTor) { nodeSelector.checkAndSaveNode(node) }
+            } finally {
+                isLoading = false
+                isTurningOnTor = false
+            }
+        }
+    }
 
-                // launch snackbar in separate coroutine so it doesn't block finally
-                scope.launch {
-                    val message =
-                        when {
-                            turnsOnTor -> successSavedThroughTor
-                            nodeSelector.connectsThroughTor(node) -> successSavedTorOn
-                            else -> successSaved
-                        }
-                    snackbarHostState.showSnackbar(message)
+    // the user compared the fingerprint with their server's and chose to trust it
+    fun trustCertificate(untrusted: UntrustedCertificate) {
+        untrustedCertificate = null
+        if (isLoading) return
+
+        // the form may have changed while the prompt was open, so it shows the node being saved
+        val node = untrusted.node
+        customUrl = node.url
+        customNodeName = node.name
+        val turnsOnTor = nodeSelector.customNodeSave(node.url, node.apiType) == CustomNodeSave.TURN_ON_TOR
+
+        isLoading = true
+        isTurningOnTor = turnsOnTor
+        scope.launch {
+            try {
+                saveCustomNode(node, turnsOnTor) {
+                    nodeSelector.trustCertificateAndSaveNode(node, untrusted.fingerprint)
                 }
-            } catch (e: NodeSelectorException.ParseNodeUrlException) {
-                errorTitle = errorParseTitle
-                errorMessage = e.v1
-                showErrorDialog = true
-            } catch (e: NodeSelectorException.NodeAccessException) {
-                errorTitle = errorConnectionFailed
-                errorMessage = errorConnectionMessage.format(e.v1)
-                showErrorDialog = true
-            } catch (e: NodeSelectorException.TorUnavailable) {
-                errorTitle = errorTorTitle
-                errorMessage = e.v1
-                showErrorDialog = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                errorTitle = errorTitleDefault
-                errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
-                showErrorDialog = true
             } finally {
                 isLoading = false
                 isTurningOnTor = false
@@ -512,6 +576,34 @@ fun NodeSettingsScreen(
             }
         },
     )
+
+    untrustedCertificate?.let { untrusted ->
+        AlertDialog(
+            onDismissRequest = { untrustedCertificate = null },
+            title = { Text(stringResource(R.string.node_certificate_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(MaterialSpacing.small)) {
+                    Text(stringResource(R.string.node_certificate_message, untrusted.node.url))
+                    Text(
+                        text = untrusted.fingerprint,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.testTag("node.certificate.fingerprint"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { trustCertificate(untrusted) }) {
+                    Text(stringResource(R.string.node_certificate_trust))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { untrustedCertificate = null }) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            },
+        )
+    }
 
     if (showErrorDialog) {
         AlertDialog(
