@@ -1,6 +1,8 @@
 pub mod actor;
+mod alert;
 pub mod balance_presentation;
 mod construction;
+mod deletion_presentation;
 mod display;
 mod exports;
 #[cfg(test)]
@@ -13,6 +15,12 @@ mod send_transactions;
 mod transaction_locks;
 mod unsigned_transactions;
 mod wallet_admin;
+
+// Re-export so `wallet_manager::…` import paths stay stable after the #767 split
+#[allow(unused_imports)]
+pub use alert::{SendFlowErrorAlert, WalletErrorAlert};
+#[allow(unused_imports)]
+pub use exports::{LabelExportResult, TransactionExportResult, XpubExportResult};
 
 use std::sync::Arc;
 
@@ -150,43 +158,12 @@ pub enum WalletScanStatus {
     ScanningPendingProgress(WalletScanPhase),
 }
 
-/// Alert shapes the platforms present for wallet-level failures; Rust defines the type and iOS raises it
-#[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
-pub enum WalletErrorAlert {
-    NodeConnectionFailed(String),
-    NoBalance,
-}
-
-#[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
-pub enum SendFlowErrorAlert {
-    SignAndBroadcast(String),
-    ConfirmDetails(String),
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct LabelExportResult {
-    pub content: String,
-    pub filename: String,
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct TransactionExportResult {
-    pub content: String,
-    pub filename: String,
-}
-
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum TransactionLockState {
     None,
     Unlocked,
     Locked,
     Mixed,
-}
-
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct XpubExportResult {
-    pub content: String,
-    pub filename: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -938,49 +915,6 @@ impl RustWalletManager {
         }
 
         Ok(wallet_account_number(&self.id).filter(|account| *account != 0))
-    }
-
-    /// Returns the number of confirmation steps required to delete this wallet
-    /// - 2: Cold wallets, xpub-only wallets, or verified hot wallets
-    /// - 3: Hot wallets that are NOT verified (highest risk)
-    #[uniffi::method]
-    pub fn required_deletion_confirmations(&self) -> u8 {
-        let (wallet_type, verified) = {
-            let metadata = self.metadata.read();
-            (metadata.wallet_type, metadata.verified)
-        };
-
-        // cold wallets and xpub-only don't need backup, treat as "verified"
-        if wallet_type != WalletType::Hot {
-            return 2;
-        }
-
-        // hot wallets: verified → 2, not verified → 3
-        if verified { 2 } else { 3 }
-    }
-
-    /// Returns the warning message for the first delete confirmation dialog
-    #[uniffi::method]
-    pub fn deletion_warning_message(&self) -> Result<String, Error> {
-        self.ensure_active()?;
-        let (wallet_type, verified) = {
-            let metadata = self.metadata.read();
-            (metadata.wallet_type, metadata.verified)
-        };
-
-        if wallet_type == WalletType::Hot && !verified {
-            let message = if self.has_recovery_words()? {
-                "This wallet is not backed up. Make sure you have your secret words saved before deleting."
-                    .to_string()
-            } else {
-                "This wallet is not backed up. Make sure you have your extended private key saved before deleting."
-                    .to_string()
-            };
-
-            return Ok(message);
-        }
-
-        Ok("This action cannot be undone.".to_string())
     }
 
     #[uniffi::method]
