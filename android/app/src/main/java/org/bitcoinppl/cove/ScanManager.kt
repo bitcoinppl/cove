@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove
 
+import android.content.Intent
 import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,17 @@ class ScanManager private constructor() {
     // the latest scanned address, so an older address's alert never replaces a newer one's
     private val latestAddressScan = AtomicLong()
     private val keyTeleport = KeyTeleportScanHandler(app)
+
+    internal fun handlePaymentIntent(intent: Intent): Boolean {
+        try {
+            val payment = intent.consumePaymentRequest() ?: return false
+            handleAddress(payment)
+        } catch (_: AddressException) {
+            app.alertState = TaggedItem(AppAlertState.InvalidFormat("Invalid Bitcoin payment request."))
+        }
+
+        return true
+    }
 
     fun handleMultiFormat(multiFormat: MultiFormat) {
         try {
@@ -293,3 +305,15 @@ class ScanManager private constructor() {
 
 val Scanner: ScanManager
     get() = ScanManager.getInstance()
+
+/** Leaves other intents for their handlers and consumes even malformed payment links once */
+internal fun Intent.consumePaymentRequest(): AddressWithNetwork? {
+    val uri = data
+    if (action != Intent.ACTION_VIEW || uri == null || uri.scheme?.lowercase() !in setOf("bitcoin", "cove")) return null
+
+    action = Intent.ACTION_MAIN
+    data = null
+
+    // preserve the full encoded query for the BIP21 parser
+    return AddressWithNetwork("bitcoin:" + uri.toString().substringAfter(':'))
+}
