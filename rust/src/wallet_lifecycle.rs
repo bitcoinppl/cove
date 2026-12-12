@@ -397,6 +397,15 @@ impl WalletLifecycleCoordinator {
         &COORDINATOR
     }
 
+    /// Whether a wallet deletion or full wipe is prepared or running
+    ///
+    /// Turn Off reads this before it trusts a keychain snapshot: a deletion that has started can
+    /// remove a wallet's secret between the read and the Turn Off commit, so the recheck treats
+    /// local evidence as unread until the destructive work finishes
+    pub(crate) fn destructive_work_in_progress(&self) -> bool {
+        !matches!(self.data.lock().phase, CoordinatorPhase::Available)
+    }
+
     /// Reserve construction before a persistent wallet store is opened
     pub(crate) fn begin_construction(
         &'static self,
