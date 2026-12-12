@@ -5356,7 +5356,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_routefactory_qr_import() != 52134.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 33032.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 55401.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_routefactory_secret_words() != 29505.toShort()) {
@@ -19907,11 +19907,9 @@ public interface RouteFactoryInterface {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
     fun `routesReplacingOpenSend`(`routes`: List<Route>, `route`: Route): List<Route>?
 
@@ -20243,11 +20241,9 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */override fun `routesReplacingOpenSend`(`routes`: List<Route>, `route`: Route): List<Route>? {
             return FfiConverterOptionalSequenceTypeRoute.lift(
     callWithHandle {

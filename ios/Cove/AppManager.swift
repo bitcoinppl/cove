@@ -392,7 +392,8 @@ struct CorruptedWalletDeletionRetry: Equatable {
         }
 
         if let routes = router.routesReplacingOpenSend(with: route) {
-            setRoute(routes)
+            // the intermediate loading route releases the draft even for an identical recipient
+            resetRoute(to: RouteFactory().loadAndResetNestedTo(defaultRoute: router.default, nestedRoutes: routes))
             return
         }
 
