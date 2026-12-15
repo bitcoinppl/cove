@@ -69,7 +69,8 @@ struct BumpFeeCustomRateSheet: View {
             )
             .padding(.horizontal)
         }
-        .background(Color.coveBg)
+        .padding(.bottom, 16)
+        .presentationBackground(Color.coveBg)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("speedUp.customSheet")
     }

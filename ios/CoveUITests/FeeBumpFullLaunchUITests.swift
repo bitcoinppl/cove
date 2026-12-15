@@ -171,6 +171,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         slider.adjust(toNormalizedSliderPosition: 0.15)
         waitUntil(app.element("customFeeRate.total"), matches: NSPredicate(format: "exists == true"), timeout: 15, "the custom rate was never priced")
         screens.capture("custom-rate")
+        assertCustomFeeFooter()
 
         app.buttons["customFeeRate.done"].tap()
         XCTAssertTrue(app.element("speedUp.customSheet").waitForNonExistence(timeout: 10))
@@ -254,6 +255,17 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         try swipeAndFinishFeeBump(replacing: original)
 
         try assertReplaced(original)
+    }
+
+    /// Checks that the sheet surface continues below Done instead of exposing the sheet behind it
+    private func assertCustomFeeFooter() {
+        let button = app.buttons["customFeeRate.done"].frame
+        let window = app.windows.firstMatch.frame
+        let x = button.midX / window.width
+        let above = ScreenColor.read(at: CGPoint(x: x, y: (button.minY - 10) / window.height))
+        let below = ScreenColor.read(at: CGPoint(x: x, y: (button.maxY + 12) / window.height))
+
+        XCTAssertTrue(above.matches(below), "sheet background changes from \(above) to \(below) below Done")
     }
 
     // MARK: - Fixture
