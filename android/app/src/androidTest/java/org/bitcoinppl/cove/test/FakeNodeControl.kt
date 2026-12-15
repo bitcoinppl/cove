@@ -79,6 +79,11 @@ class FakeNodeControl(
         return Base64.decode(reply.getString("certificate"), Base64.DEFAULT)
     }
 
+    /** Holds or releases incoming TLS handshakes during a node check */
+    fun holdElectrumHandshakes(hold: Boolean) {
+        request("POST", if (hold) "/electrum-tls/hold" else "/electrum-tls/resume")
+    }
+
     /** Pays each amount to the address in its own confirmed transaction */
     fun fund(
         address: String,

@@ -5,7 +5,10 @@ use tracing::{error, warn};
 use url::Url;
 
 use crate::{
-    database::Database,
+    database::{
+        Database,
+        global_config::{NodeSaveOutcome, PendingNodeSelection},
+    },
     network::Network,
     node::{
         ApiType, Node,
@@ -111,6 +114,9 @@ pub enum NodeSelectorError {
 
     #[error("couldn't read the node's certificate: {0}")]
     ReadCertificateError(String),
+
+    #[error("a newer selection replaced this node check")]
+    SelectionSuperseded,
 }
 
 impl_default_for!(NodeSelector);
@@ -233,8 +239,9 @@ impl NodeSelector {
     /// when the url already trusts a different one
     pub async fn check_and_save_node(&self, node: Node) -> Result<(), Error> {
         // only an explicit trust decision can supply a new pin
-        let tls = saved_trust(&node);
-        save(Node { tls, ..node }).await
+        let mut pending = Database::global().global_config.begin_node_selection(node);
+        pending.node.tls = saved_trust(&pending.node);
+        save(pending).await
     }
 
     /// Pins the certificate with `fingerprint` to `node`, then checks and saves it like
@@ -247,14 +254,15 @@ impl NodeSelector {
         node: Node,
         fingerprint: CertificateFingerprint,
     ) -> Result<(), Error> {
-        let node = node.pinned_to(fingerprint);
+        let pending =
+            Database::global().global_config.begin_node_selection(node.pinned_to(fingerprint));
 
         // a url keeps the certificate it trusts until it's replaced on purpose
-        if saved_trust(&node).is_some_and(|saved| Some(saved) != node.tls) {
+        if saved_trust(&pending.node).is_some_and(|saved| Some(saved) != pending.node.tls) {
             return Err(Error::CertificateChanged);
         }
 
-        save(node).await
+        save(pending).await
     }
 }
 
@@ -276,19 +284,21 @@ fn trust_for(saved: &Node, node: &Node) -> Option<TlsTrust> {
     saved.tls.filter(|_| same_server && saved.api_type == node.api_type)
 }
 
-async fn save(node: Node) -> Result<(), Error> {
-    match CustomNodeSave::for_node(&node) {
-        CustomNodeSave::Save => check_and_save(node).await,
-        CustomNodeSave::TurnOnTor => save_turning_on_tor(node, TorSettings::BuiltIn).await,
+async fn save(pending: PendingNodeSelection) -> Result<(), Error> {
+    match CustomNodeSave::for_node(&pending.node) {
+        CustomNodeSave::Save => check_and_save(pending).await,
+        CustomNodeSave::TurnOnTor => save_turning_on_tor(pending, TorSettings::BuiltIn).await,
     }
 }
 
-async fn check_and_save(node: Node) -> Result<(), Error> {
+async fn check_and_save(pending: PendingNodeSelection) -> Result<(), Error> {
+    let node = &pending.node;
+
     if let Err(error) = node.check_url().await {
         warn!("error checking node: {error:?}");
 
         if error.is_certificate_rejected() {
-            return Err(certificate_error(&node).await);
+            return Err(certificate_error(node).await);
         }
 
         // node errors leave out the URL, which can carry an access token, so the alert names
@@ -297,12 +307,14 @@ async fn check_and_save(node: Node) -> Result<(), Error> {
         return Err(Error::NodeAccessError(format!("{}: {error}", node.url)));
     }
 
-    Database::global()
+    match Database::global()
         .global_config
-        .set_selected_node(&node)
-        .map_err_str(Error::SetSelectedNodeError)?;
-
-    Ok(())
+        .finish_node_selection(pending)
+        .map_err_str(Error::SetSelectedNodeError)?
+    {
+        NodeSaveOutcome::Saved => Ok(()),
+        NodeSaveOutcome::Superseded => Err(Error::SelectionSuperseded),
+    }
 }
 
 /// Turns on `tor` to reach an onion node, then checks and saves the node, turning Tor back off
@@ -310,7 +322,7 @@ async fn check_and_save(node: Node) -> Result<(), Error> {
 ///
 /// The work runs as its own task, so closing the loading popup, which drops the caller's future,
 /// stops the check and still turns Tor back off
-async fn save_turning_on_tor(node: Node, tor: TorSettings) -> Result<(), Error> {
+async fn save_turning_on_tor(pending: PendingNodeSelection, tor: TorSettings) -> Result<(), Error> {
     let cancel = CancellationToken::new();
     let _cancel_when_dropped = cancel.clone().drop_guard();
 
@@ -324,7 +336,7 @@ async fn save_turning_on_tor(node: Node, tor: TorSettings) -> Result<(), Error> 
         turned_on.map_err_str(Error::TorUnavailable)?.map_err_str(Error::TorUnavailable)?;
 
         let saved = tokio::select! {
-            saved = connect_and_save(node) => saved,
+            saved = connect_and_save(pending) => saved,
             () = cancel.cancelled() => Err(Error::NodeAccessError("cancelled".to_string())),
         };
 
@@ -363,7 +375,7 @@ async fn certificate_error(node: &Node) -> Error {
     }
 }
 
-async fn connect_and_save(node: Node) -> Result<(), Error> {
+async fn connect_and_save(pending: PendingNodeSelection) -> Result<(), Error> {
     TorService::global()
         .wait_until_connected()
         .with_timeout(TOR_START_TIMEOUT)
@@ -374,7 +386,7 @@ async fn connect_and_save(node: Node) -> Result<(), Error> {
         })?
         .map_err(Error::TorUnavailable)?;
 
-    check_and_save(node).await
+    check_and_save(pending).await
 }
 
 fn node_list(network: Network) -> Vec<Node> {
@@ -618,6 +630,25 @@ pub(crate) mod tests {
             .global_config
             .set_selected_node(&Node::default(Network::Bitcoin))
             .expect("default node is saved");
+    }
+
+    #[tokio::test]
+    async fn a_late_node_check_cannot_overwrite_a_newer_selection() {
+        let _guard = global_state_test_lock().lock().await;
+        ensure_tokio_runtime();
+        crate::database::test_support::init_test_database();
+        reset_selected_node();
+
+        let fake = FakeNode::start(BitcoinNetwork::Bitcoin);
+        let config = Database::global().global_config();
+        let earlier = config.begin_node_selection(fake.electrum_node("earlier"));
+        let newer = fake.esplora_node("newer");
+        NodeSelector::new().check_and_save_node(newer.clone()).await.unwrap();
+
+        assert_eq!(check_and_save(earlier).await, Err(Error::SelectionSuperseded));
+        assert_eq!(selected_node(), newer);
+
+        reset_selected_node();
     }
 
     #[tokio::test]
@@ -907,6 +938,10 @@ pub(crate) mod tests {
             Database::global().global_config.selected_node()
         }
 
+        fn pending(node: Node) -> PendingNodeSelection {
+            Database::global().global_config.begin_node_selection(node)
+        }
+
         #[tokio::test]
         async fn saving_an_onion_node_with_tor_off_turns_tor_on_and_saves_it() {
             let _tor = TorTest::start().await;
@@ -922,7 +957,7 @@ pub(crate) mod tests {
                 "the screen should say saving turns on Tor"
             );
 
-            save_turning_on_tor(node.clone(), TorSettings::Proxy(proxy.proxy_address()))
+            save_turning_on_tor(pending(node.clone()), TorSettings::Proxy(proxy.proxy_address()))
                 .await
                 .unwrap();
 
@@ -946,9 +981,10 @@ pub(crate) mod tests {
             fake.go_offline();
             let before = selected_node();
 
-            let error = save_turning_on_tor(node, TorSettings::Proxy(proxy.proxy_address()))
-                .await
-                .unwrap_err();
+            let error =
+                save_turning_on_tor(pending(node), TorSettings::Proxy(proxy.proxy_address()))
+                    .await
+                    .unwrap_err();
 
             assert!(matches!(error, Error::NodeAccessError(_)), "{error:?}");
             assert!(TorService::global().is_off(), "Tor stayed on for a node that wasn't saved");
@@ -970,8 +1006,10 @@ pub(crate) mod tests {
             let before = selected_node();
 
             let mut state = TorService::global().subscribe();
-            let save =
-                tokio::spawn(save_turning_on_tor(node, TorSettings::Proxy(proxy.proxy_address())));
+            let save = tokio::spawn(save_turning_on_tor(
+                pending(node),
+                TorSettings::Proxy(proxy.proxy_address()),
+            ));
 
             state
                 .wait_for(|state| {

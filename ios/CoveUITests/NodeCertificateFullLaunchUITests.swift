@@ -62,6 +62,42 @@ final class NodeCertificateFullLaunchUITests: XCTestCase {
         assertNoTrustOffer()
     }
 
+    func testLeavingAfterCancelDoesNotRetryRejectedNode() throws {
+        openElectrumForm()
+        try saveAndCheckOffer(rotateCertificate())
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+
+        // a retry after cancellation would now fail over the Settings screen
+        try node.reset()
+        app.goBack()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticText(containing: "unable to access node: \(endpoint)").waitForExistence(timeout: 5))
+        relaunchAndCheckSelection("Custom Esplora", endpoint: UITestHostPorts.esploraUrl)
+    }
+
+    func testOlderTrustCheckCannotReplaceNewerSave() throws {
+        openElectrumForm()
+        try saveAndCheckOffer(rotateCertificate())
+        _ = try controlRequest(UITestHostPorts.fakeNodeControl, "POST", "electrum-tls/hold")
+        alert.buttons["Trust Certificate"].tap()
+        XCTAssertTrue(loading.waitForExistence(timeout: 10))
+
+        // the old screen still owns a pending trust check when the new screen saves Esplora
+        app.goBack()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        app.tapStaticText("Node", until: app.buttons["Custom Electrum"].firstMatch)
+        XCTAssertTrue(app.buttons["Custom Esplora"].firstMatch.isSelected)
+        app.tapButton(named: "Save Custom Node")
+        waitForSuccess()
+
+        _ = try controlRequest(UITestHostPorts.fakeNodeControl, "POST", "electrum-tls/resume")
+        let staleSuccess = app.staticText(containing: "Connected to node successfully")
+        let replaced = staleSuccess.waitForExistence(timeout: 5)
+        relaunchAndCheckSelection("Custom Esplora", endpoint: UITestHostPorts.esploraUrl)
+        XCTAssertFalse(replaced, "The previous screen reported a stale save")
+    }
+
     func testTrustPinsOnlyTheCertificateShown() throws {
         openElectrumForm()
         let fingerprint = try rotateCertificate()
@@ -69,7 +105,7 @@ final class NodeCertificateFullLaunchUITests: XCTestCase {
         alert.buttons["Cancel"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
 
-        // Back would try to save the draft. Relaunch without the node override to read the saved choice
+        // relaunch without the node override to read the saved choice
         relaunchAndCheckSelection("Custom Esplora", endpoint: UITestHostPorts.esploraUrl)
         enterElectrumUrl()
         try saveAndCheckOffer(fingerprint)

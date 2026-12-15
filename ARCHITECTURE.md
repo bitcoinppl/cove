@@ -116,6 +116,8 @@ redb stores typed table metadata for each table and validates the key and value 
 
 Electrum addresses contain only the host and port, without credentials, a resource path, a query or a fragment. Each fingerprint byte must have two hexadecimal digits. A normal save uses only the stored pin for that endpoint, not a pin supplied by the caller. A rejected certificate on reconnect is reported as a certificate error, not a network outage.
 
+The global configuration tracks the latest node choice for each network across settings screens. A check can save only while it still owns that choice. An immediate preset selection also replaces any pending check. A superseded save returns `SelectionSuperseded` without changing the saved node.
+
 **Wallet & hardware integrations.** BDK powers transaction management (`rust/src/wallet`, `rust/src/transaction`). TAPSIGNER/SATSCARD + NFC flows live in `rust/src/tap_card` and the dedicated crates under `rust/crates/`. The utilities crate (`cove-util`) concentrates helpers such as result extensions, formatting, and logging.
 
 **Error conversions.** Prefer `From` implementations for error conversions whenever possible, and avoid standalone conversion functions when `From` would do. This keeps conversion call sites idiomatic and lets `?` perform the conversion directly.

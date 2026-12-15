@@ -61546,6 +61546,12 @@ sealed class NodeSelectorException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
 
+    class SelectionSuperseded(
+        ) : NodeSelectorException() {
+        override val message
+            get() = ""
+    }
+
 
 
 
@@ -61596,6 +61602,7 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
             8 -> NodeSelectorException.ReadCertificateException(
                 FfiConverterString.read(buf),
                 )
+            9 -> NodeSelectorException.SelectionSuperseded()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -61641,6 +61648,10 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
             )
+            is NodeSelectorException.SelectionSuperseded -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
         }
     }
 
@@ -61683,6 +61694,10 @@ public object FfiConverterTypeNodeSelectorError : FfiConverterRustBuffer<NodeSel
             is NodeSelectorException.ReadCertificateException -> {
                 buf.putInt(8)
                 FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is NodeSelectorException.SelectionSuperseded -> {
+                buf.putInt(9)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

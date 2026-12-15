@@ -41980,6 +41980,7 @@ enum NodeSelectorError: Swift.Error, Equatable, Hashable, Foundation.LocalizedEr
     case CertificateChanged
     case ReadCertificateError(String
     )
+    case SelectionSuperseded
 
 
 
@@ -42042,6 +42043,7 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
         case 8: return .ReadCertificateError(
             try FfiConverterString.read(from: &buf)
             )
+        case 9: return .SelectionSuperseded
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -42091,6 +42093,10 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
         case let .ReadCertificateError(v1):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(v1, into: &buf)
+
+
+        case .SelectionSuperseded:
+            writeInt(&buf, Int32(9))
 
         }
     }

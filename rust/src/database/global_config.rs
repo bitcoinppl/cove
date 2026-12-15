@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
+use parking_lot::Mutex;
 use redb::{ReadableTable as _, TableDefinition};
 use tracing::warn;
 
@@ -114,6 +115,19 @@ impl std::fmt::Display for GlobalConfigKey {
 #[derive(Debug, Clone, uniffi::Object)]
 pub struct GlobalConfigTable {
     db: Arc<redb::Database>,
+    selections: Arc<Mutex<BTreeMap<Network, Arc<()>>>>,
+}
+
+/// A node choice that may still be checking its connection on another screen
+pub(crate) struct PendingNodeSelection {
+    pub(crate) node: Node,
+    ticket: Arc<()>,
+}
+
+/// A newer choice supersedes even a check for the same node
+pub(crate) enum NodeSaveOutcome {
+    Saved,
+    Superseded,
 }
 
 impl GlobalConfigTable {
@@ -121,7 +135,40 @@ impl GlobalConfigTable {
         // create table if it doesn't exist
         write_txn.open_table(TABLE).expect("failed to create table");
 
-        Self { db }
+        Self { db, selections: Arc::default() }
+    }
+
+    /// Claim the network before reading its saved trust or starting a connection
+    pub(crate) fn begin_node_selection(&self, node: Node) -> PendingNodeSelection {
+        let ticket = Arc::new(());
+        self.selections.lock().insert(node.network, ticket.clone());
+        PendingNodeSelection { node, ticket }
+    }
+
+    /// Commit only the latest choice, including across distinct selector instances
+    pub(crate) fn finish_node_selection(
+        &self,
+        pending: PendingNodeSelection,
+    ) -> Result<NodeSaveOutcome> {
+        let mut selections = self.selections.lock();
+        let network = pending.node.network;
+
+        if !selections.get(&network).is_some_and(|ticket| Arc::ptr_eq(ticket, &pending.ticket)) {
+            return Ok(NodeSaveOutcome::Superseded);
+        }
+
+        selections.remove(&network);
+        self.write_selected_node(&pending.node)?;
+
+        Ok(NodeSaveOutcome::Saved)
+    }
+
+    fn write_selected_node(&self, node: &Node) -> Result<()> {
+        let node_json = serde_json::to_string(node).map_err_str(SerdeError::SerializationError)?;
+        self.set(GlobalConfigKey::SelectedNode(node.network), node_json)?;
+        Updater::send_update(Update::SelectedNodeChanged(node.clone()));
+
+        Ok(())
     }
 }
 
@@ -498,15 +545,9 @@ impl GlobalConfigTable {
     }
 
     pub fn set_selected_node(&self, node: &Node) -> Result<()> {
-        let network = node.network;
-        let node_json = serde_json::to_string(node).map_err_str(SerdeError::SerializationError)?;
-
-        let selected_node_key = GlobalConfigKey::SelectedNode(network);
-
-        self.set(selected_node_key, node_json)?;
-        Updater::send_update(Update::SelectedNodeChanged(node.clone()));
-
-        Ok(())
+        let mut selections = self.selections.lock();
+        selections.remove(&node.network);
+        self.write_selected_node(node)
     }
 
     pub fn custom_block_explorer(&self, network: Network) -> Option<String> {

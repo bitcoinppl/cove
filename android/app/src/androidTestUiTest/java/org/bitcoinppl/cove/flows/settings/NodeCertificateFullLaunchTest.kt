@@ -2,6 +2,7 @@ package org.bitcoinppl.cove.flows.settings
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
@@ -9,9 +10,11 @@ import androidx.test.uiautomator.Until
 import org.bitcoinppl.cove.test.AndroidDeviceStayAwakeRule
 import org.bitcoinppl.cove.test.FAKE_NODE_ESPLORA_URL
 import org.bitcoinppl.cove.test.FakeNodeControl
+import org.bitcoinppl.cove.test.FullLaunchLayoutChecks
 import org.bitcoinppl.cove.test.FullLaunchOnboardingRobot
 import org.bitcoinppl.cove.test.FullLaunchStartupRobot
 import org.bitcoinppl.cove.test.FullLaunchWalletRobot
+import org.bitcoinppl.cove.test.SystemFontScale
 import org.bitcoinppl.cove.test.fullLaunchDevice
 import org.bitcoinppl.cove.test.launchFullApp
 import org.bitcoinppl.cove.test.scrollTo
@@ -101,6 +104,70 @@ class NodeCertificateFullLaunchTest {
         device.waitFor(By.textContains("different certificate than the one you trusted"))
         assertNoTrustOffer()
         assertEquals(TlsTrust.PinnedCertificate(fingerprint), selectedNode().tls)
+    }
+
+    @Test
+    fun checkingCertificateLocksNodeSelection() {
+        openElectrumForm()
+        enterUrl()
+        val fingerprint = rotateCertificate()
+        node.holdElectrumHandshakes(true)
+        save()
+        wallet.waitUntil("the held node check must disable Save") { !controlEnabled("Save Custom Node") }
+        device.swipe(device.displayWidth / 2, device.displayHeight / 3, device.displayWidth / 2, device.displayHeight * 2 / 3, 20)
+        assertFalse("The node type can change during an Electrum check", controlEnabled("Custom Esplora"))
+
+        node.holdElectrumHandshakes(false)
+        device.waitFor(By.text(fingerprint))
+        device.clickText("Cancel")
+        assertTrue(controlEnabled("Custom Esplora"))
+    }
+
+    private fun controlEnabled(text: String): Boolean {
+        // Compose exposes the label and the control that owns its enabled state separately
+        val label = device.waitForSettled(By.text(text), text)
+        return generateSequence(label) { it.parent }.all { it.isEnabled }
+    }
+
+    @Test
+    fun largeTextCanReachCertificateFingerprint() {
+        val scale = SystemFontScale(device, wallet)
+        scale.save()
+        val size = device.executeShellCommand("wm size")
+        val previous = size.lineSequence().firstOrNull { it.startsWith("Override size:") }
+            ?.substringAfter(": ")?.trim() ?: "reset"
+        require(previous == "reset" || previous.matches(Regex("[0-9]+x[0-9]+")))
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        val width = (320 * density).toInt()
+        val height = (600 * density).toInt()
+
+        try {
+            openElectrumForm()
+            device.waitFor(By.clazz("android.widget.EditText"))
+            device.executeShellCommand("wm size ${width}x$height")
+            wallet.waitUntil("compact screen size") { device.displayWidth == width && device.displayHeight == height }
+            scale.setLargestFontScaleAndWaitForRecreation()
+            device.scrollTo(By.clazz("android.widget.EditText"))
+            enterUrl()
+            val fingerprint = rotateCertificate()
+            save()
+            device.waitFor(By.text(TRUST), timeoutMs = 45_000L)
+
+            // accessibility exposes the full string even when the last lines are clipped
+            val title = device.waitForSettled(By.text("Unrecognized Certificate"), "certificate title")
+            val layout = FullLaunchLayoutChecks(device, wallet)
+            layout.assertWindowTextsDrawWhole("Certificate", title.visibleBounds)
+            layout.assertWindowTextsShowWhole("Certificate", title.visibleBounds)
+            assertEquals(fingerprint, device.scrollTo(By.text(fingerprint)).text)
+            device.clickText("Cancel")
+            assertEquals(FAKE_NODE_ESPLORA_URL, selectedNode().url.trimEnd('/'))
+        } finally {
+            try {
+                device.executeShellCommand("wm size $previous")
+            } finally {
+                scale.restore()
+            }
+        }
     }
 
     private fun openElectrumForm() {

@@ -246,7 +246,9 @@ just android-instrumented-ci UiTest "org.bitcoinppl.cove.flows.settings.NodeCert
 
 Each test starts on the fake Signet Esplora node. When the server is unavailable, Save must show a connection error without a trust prompt. Both platforms test immediate refusal with the port closed. The trust flow then starts TLS, computes SHA-256 from the fixture's public certificate and checks the fingerprint in the dialog. On iOS the trust test holds each handshake until the loading popup appears. Cancel must keep Esplora selected. Trust must save Electrum, and saving again must succeed without another prompt. Replacing the certificate at the same address must show a changed-certificate error with no option to trust it. The tests reset the fixture at teardown. They need no private node, installed certificate or change to app trust settings.
 
-On iOS, `testSelectionStaysLockedUntilCertificatePrompt` checks that the user cannot choose a different node between the loading screen and the trust alert. After Cancel, the user must be able to select another node.
+On iOS, `testSelectionStaysLockedUntilCertificatePrompt` checks that the user cannot choose a different node between the loading screen and the trust alert. After Cancel, the user must be able to select another node. Leaving the screen must not retry the declined address. A delayed trust check on an earlier screen must not replace a newer save, even when the user saves the same Esplora address again.
+
+On Android, the node type and address stay locked while a check runs. The trust dialog scrolls so the full fingerprint remains available on a small display. `largeTextCanReachCertificateFingerprint` checks the text layout at 320 × 600 dp and twice the default font size, then restores the display settings.
 
 ## Hardware signing UI tests
 

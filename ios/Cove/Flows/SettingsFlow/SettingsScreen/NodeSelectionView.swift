@@ -17,6 +17,7 @@ private struct UntrustedCertificate {
 /// The selection remains locked until the check and any trust decision are complete
 private enum NodeCheck {
     case idle
+    case declined(Node)
     case checking(message: String?)
     case checkingInBackground
     case awaitingTrust(UntrustedCertificate)
@@ -108,8 +109,10 @@ struct NodeSelectionView: View {
     }
 
     private var isCheckingSelection: Bool {
-        if case .idle = check { return false }
-        return true
+        switch check {
+        case .idle, .declined: false
+        case .checking, .checkingInBackground, .awaitingTrust: true
+        }
     }
 
     /// Opens a Tor screen over this one, keeping the form as it is for the trip back
@@ -182,6 +185,8 @@ struct NodeSelectionView: View {
                 completeLoading(.success(customNodeSavedMessage(node, turnedOnTor: turnsOnTor)))
             } catch let NodeSelectorError.CertificateNotTrusted(fingerprint) {
                 check = .awaitingTrust(UntrustedCertificate(node: node, fingerprint: fingerprint))
+            } catch NodeSelectorError.SelectionSuperseded {
+                check = .idle
             } catch {
                 let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
                 let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
@@ -203,7 +208,7 @@ struct NodeSelectionView: View {
             get: { check.certificate != nil },
             set: { isPresented in
                 // dismissal after Trust must not clear the new check
-                if !isPresented, case .awaitingTrust = check { check = .idle }
+                if !isPresented, let certificate = check.certificate { check = .declined(certificate.node) }
             }
         )
     }
@@ -221,6 +226,8 @@ struct NodeSelectionView: View {
                 customNodeName = found.node.name
                 refreshNodeState()
                 completeLoading(.success(customNodeSavedMessage(found.node, turnedOnTor: false)))
+            } catch NodeSelectorError.SelectionSuperseded {
+                check = .idle
             } catch {
                 completeLoading(.failure("Failed to connect to node\n\(error.localizedDescription)"))
             }
@@ -276,7 +283,7 @@ struct NodeSelectionView: View {
             presenting: check.certificate
         ) { untrusted in
             Button("Trust Certificate") { trustCertificate(untrusted) }
-            Button("Cancel", role: .cancel) { check = .idle }
+            Button("Cancel", role: .cancel) { check = .declined(untrusted.node) }
         } message: { untrusted in
             Text("Cove can't verify the certificate of \(untrusted.node.url). Only trust it if this SHA-256 fingerprint matches the one your server reports.\n\n\(untrusted.fingerprint)")
         }
@@ -291,6 +298,9 @@ struct NodeSelectionView: View {
         // one selection is checked at a time: older form values must not replace a preset or a
         // found server whose check is still running
         guard !isCheckingSelection else { return }
+
+        // an explicit Save can retry a declined address, but leaving must not reconnect to it
+        if case let .declined(node) = check, node.apiType == customNodeApiType, node.url == customUrl { return }
 
         // turning on Tor takes a tap on Connect through Tor, so leaving keeps the draft unsaved
         // and Tor off, as on Android

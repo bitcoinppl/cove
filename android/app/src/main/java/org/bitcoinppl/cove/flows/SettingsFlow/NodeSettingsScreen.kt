@@ -276,6 +276,8 @@ fun NodeSettingsScreen(
                     val message = if (nodeSelector.connectsThroughTor(found.node)) successSavedTorOn else successSaved
                     snackbarHostState.showSnackbar(message)
                 }
+            } catch (_: NodeSelectorException.SelectionSuperseded) {
+                refreshNodeState()
             } catch (e: NodeSelectorException.NodeAccessException) {
                 errorTitle = errorConnectionFailed
                 errorMessage = errorConnectionMessage.format(e.v1)
@@ -313,6 +315,8 @@ fun NodeSettingsScreen(
                     }
                 snackbarHostState.showSnackbar(message)
             }
+        } catch (_: NodeSelectorException.SelectionSuperseded) {
+            refreshNodeState()
         } catch (e: NodeSelectorException.CertificateNotTrusted) {
             untrustedCertificate = UntrustedCertificate(node, e.fingerprint)
         } catch (e: NodeSelectorException.CertificateChanged) {
@@ -390,10 +394,7 @@ fun NodeSettingsScreen(
         untrustedCertificate = null
         if (isLoading) return
 
-        // the form may have changed while the prompt was open, so it shows the node being saved
         val node = untrusted.node
-        customUrl = node.url
-        customNodeName = node.name
         val turnsOnTor = nodeSelector.customNodeSave(node.url, node.apiType) == CustomNodeSave.TURN_ON_TOR
 
         isLoading = true
@@ -450,6 +451,7 @@ fun NodeSettingsScreen(
                         presetNodes.forEachIndexed { index, node ->
                             NodeRow(
                                 nodeName = node.name,
+                                enabled = !isLoading,
                                 isSelected = selectedRow == NodeRowSelection.Preset(node.name),
                                 onClick = { selectPresetNode(node.name) },
                             )
@@ -467,6 +469,7 @@ fun NodeSettingsScreen(
                         // custom electrum
                         NodeRow(
                             nodeName = customElectrum,
+                            enabled = !isLoading,
                             isSelected = selectedRow == customElectrumRow,
                             onClick = { selectedRow = customElectrumRow },
                         )
@@ -476,6 +479,7 @@ fun NodeSettingsScreen(
                         // custom esplora
                         NodeRow(
                             nodeName = customEsplora,
+                            enabled = !isLoading,
                             isSelected = selectedRow == customEsploraRow,
                             onClick = { selectedRow = customEsploraRow },
                         )
@@ -507,6 +511,7 @@ fun NodeSettingsScreen(
                         ) {
                             OutlinedTextField(
                                 value = customUrl,
+                                enabled = !isLoading,
                                 onValueChange = { customUrl = it },
                                 label = { Text(stringResource(R.string.node_url_label)) },
                                 placeholder = { Text(stringResource(R.string.node_url_placeholder)) },
@@ -521,6 +526,7 @@ fun NodeSettingsScreen(
 
                             OutlinedTextField(
                                 value = customNodeName,
+                                enabled = !isLoading,
                                 onValueChange = { customNodeName = it },
                                 label = { Text(stringResource(R.string.node_name_label)) },
                                 placeholder = { Text(stringResource(R.string.node_name_placeholder)) },
@@ -582,7 +588,10 @@ fun NodeSettingsScreen(
             onDismissRequest = { untrustedCertificate = null },
             title = { Text(stringResource(R.string.node_certificate_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(MaterialSpacing.small)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(MaterialSpacing.small),
+                ) {
                     Text(stringResource(R.string.node_certificate_message, untrusted.node.url))
                     Text(
                         text = untrusted.fingerprint,
@@ -833,6 +842,7 @@ private fun NodeTorSection(
 @Composable
 private fun NodeRow(
     nodeName: String,
+    enabled: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -840,7 +850,7 @@ private fun NodeRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
