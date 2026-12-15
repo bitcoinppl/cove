@@ -1839,6 +1839,7 @@ dependencies = [
 name = "cove-fake-node"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bdk_electrum",
  "bdk_esplora",
  "bip39",
@@ -1848,11 +1849,13 @@ dependencies = [
  "color-eyre",
  "hex",
  "parking_lot",
+ "rcgen",
  "reqwest 0.13.3",
  "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

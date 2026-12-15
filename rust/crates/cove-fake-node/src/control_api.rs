@@ -5,8 +5,14 @@
 //! directly. Every response is JSON; errors are `{"error": "…"}` with a 400 or
 //! 404 status
 
-use std::{io, net::SocketAddr, str::FromStr as _, sync::Arc};
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    str::FromStr as _,
+    sync::Arc,
+};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bip39::Mnemonic;
 use bitcoin::{
     Address, Amount, Network, OutPoint, Txid,
@@ -14,6 +20,7 @@ use bitcoin::{
     hex::HexToArrayError,
     secp256k1::Secp256k1,
 };
+use parking_lot::Mutex;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::{
@@ -22,9 +29,15 @@ use tokio::{
     sync::watch,
 };
 
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, crypto::ring, pki_types::PrivatePkcs8KeyDer},
+};
+
 use crate::{
     Server, Shared,
     chain::FakeChain,
+    electrum,
     http::{Request, Response, read_request, write_response},
 };
 
@@ -41,10 +54,18 @@ impl ControlServer {
         shared: Arc<Shared>,
         esplora_url: String,
         electrum_url: String,
+        tls_port: Option<u16>,
     ) -> io::Result<Self> {
-        let urls = Arc::new(NodeUrls { esplora: esplora_url, electrum: electrum_url });
+        let state = Arc::new(ControlState {
+            esplora: esplora_url,
+            electrum: electrum_url,
+            tls: tls_port
+                .filter(|_| address.ip().is_loopback())
+                .map(|port| Mutex::new(TlsFixture { port, server: None })),
+        });
+
         let server = Server::start(address, shared, move |listener, shared, shutdown| {
-            serve(listener, shared, shutdown, urls)
+            serve(listener, shared, shutdown, state)
         })?;
 
         Ok(Self(server))
@@ -56,9 +77,59 @@ impl ControlServer {
     }
 }
 
-struct NodeUrls {
+struct ControlState {
     esplora: String,
     electrum: String,
+    tls: Option<Mutex<TlsFixture>>,
+}
+
+impl ControlState {
+    fn tls(&self) -> Result<parking_lot::MutexGuard<'_, TlsFixture>, ApiError> {
+        self.tls
+            .as_ref()
+            .map(Mutex::lock)
+            .ok_or_else(|| ApiError::not_found("TLS fixture disabled"))
+    }
+}
+
+/// Only the runner chooses the port. The control client can replace the leaf,
+/// never the address, key material or trust policy
+struct TlsFixture {
+    port: u16,
+    server: Option<TlsServer>,
+}
+
+struct TlsServer {
+    _listener: Server,
+    paused: watch::Sender<bool>,
+}
+
+impl TlsFixture {
+    fn rotate(&mut self, shared: Arc<Shared>) -> io::Result<Value> {
+        let identity = rcgen::generate_simple_self_signed(vec![Ipv4Addr::LOCALHOST.to_string()])
+            .map_err(io::Error::other)?;
+        let leaf = identity.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .and_then(|builder| {
+                builder.with_no_client_auth().with_single_cert(vec![leaf.clone()], key.into())
+            })
+            .map_err(io::Error::other)?;
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+
+        // close established connections too, so a cached session can't hide a rotation
+        self.server = None;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let (paused, gate) = watch::channel(false);
+        let server = Server::start(address, shared, move |listener, shared, stop| {
+            electrum::serve(listener, shared, stop, Some((acceptor, gate)))
+        })?;
+
+        self.port = server.address.port();
+        self.server = Some(TlsServer { _listener: server, paused });
+        Ok(json!({ "port": self.port, "certificate": STANDARD.encode(leaf) }))
+    }
 }
 
 #[derive(Debug)]
@@ -196,13 +267,13 @@ async fn serve(
     listener: TcpListener,
     shared: Arc<Shared>,
     mut shutdown: watch::Receiver<bool>,
-    urls: Arc<NodeUrls>,
+    state: Arc<ControlState>,
 ) {
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let Ok((stream, _)) = accepted else { continue };
-                tokio::spawn(serve_connection(stream, shared.clone(), urls.clone()));
+                tokio::spawn(serve_connection(stream, shared.clone(), state.clone()));
             }
 
             _ = shutdown.wait_for(|stop| *stop) => return,
@@ -210,11 +281,11 @@ async fn serve(
     }
 }
 
-async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, urls: Arc<NodeUrls>) {
+async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, state: Arc<ControlState>) {
     let mut reader = BufReader::new(stream);
 
     while let Some(request) = read_request(&mut reader).await {
-        let response = match route(&shared, &urls, &request) {
+        let response = match route(&shared, &state, &request) {
             Ok(value) => Response::json(&value),
             Err(ApiError { status, message }) => {
                 Response::json_with_status(status, &json!({ "error": message }))
@@ -227,24 +298,43 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>, urls: Arc<Node
     }
 }
 
-fn route(shared: &Shared, urls: &NodeUrls, request: &Request) -> Result<Value, ApiError> {
+fn route(shared: &Arc<Shared>, state: &ControlState, request: &Request) -> Result<Value, ApiError> {
     let chain = &shared.chain;
     let segments = request.path.trim_matches('/').split('/').collect::<Vec<_>>();
 
     match (request.method.as_str(), segments.as_slice()) {
         ("GET", ["health"]) => Ok(json!({
             "ok": true,
-            "esplora": urls.esplora,
-            "electrum": urls.electrum,
+            "esplora": state.esplora,
+            "electrum": state.electrum,
             "network": chain.network().to_string(),
             "tip": chain.tip_height(),
         })),
 
         ("POST", ["reset"]) => {
             let request: ResetRequest = body(&request.body)?;
+            if let Some(tls) = &state.tls {
+                tls.lock().server = None;
+            }
+
             shared.reset(request.network);
 
             Ok(json!({ "ok": true, "tip": chain.tip_height() }))
+        }
+
+        ("POST", ["electrum-tls"]) => state
+            .tls()?
+            .rotate(shared.clone())
+            .map_err(|error| ApiError::bad_request(format!("starting TLS Electrum: {error}"))),
+
+        ("POST", ["electrum-tls", action @ ("hold" | "resume")]) => {
+            let fixture = state.tls()?;
+            let server = fixture
+                .server
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("TLS fixture not started"))?;
+            server.paused.send_replace(*action == "hold");
+            Ok(json!({ "ok": true }))
         }
 
         ("POST", ["fund"]) => fund(chain, body(&request.body)?),

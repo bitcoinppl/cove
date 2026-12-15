@@ -14,6 +14,19 @@ private struct UntrustedCertificate {
     let fingerprint: CertificateFingerprint
 }
 
+/// The selection remains locked until the check and any trust decision are complete
+private enum NodeCheck {
+    case idle
+    case checking(message: String?)
+    case checkingInBackground
+    case awaitingTrust(UntrustedCertificate)
+
+    var certificate: UntrustedCertificate? {
+        guard case let .awaitingTrust(certificate) = self else { return nil }
+        return certificate
+    }
+}
+
 /// How saving a custom node treats its certificate
 private enum CustomNodeSaveAction {
     /// Keeps the certificate already trusted for the url, or asks when the node can't be verified
@@ -38,9 +51,7 @@ struct NodeSelectionView: View {
     @State private var showParseUrlAlert = false
     @State private var parseUrlMessage = ""
 
-    @State private var checkUrlTask: Task<Void, Never>?
-
-    @State private var untrustedCertificate: UntrustedCertificate?
+    @State private var check = NodeCheck.idle
 
     @State private var discovery = NodeDiscoveryManager()
 
@@ -96,22 +107,15 @@ struct NodeSelectionView: View {
         return savedNode.apiType != apiType || savedNode.url != customUrl || savedNode.name != customNodeName
     }
 
-    /// Whether a selection is still being checked, which lasts until the check itself ends:
-    /// closing the loading popup cancels only the Swift task, never the Rust check and save
     private var isCheckingSelection: Bool {
-        checkUrlTask != nil
+        if case .idle = check { return false }
+        return true
     }
 
     /// Opens a Tor screen over this one, keeping the form as it is for the trip back
     private func openTor(_ route: SettingsRoute) {
         isShowingTor = true
         app.pushRoute(.settings(route))
-    }
-
-    func cancelCheckUrlTask() {
-        if let checkUrlTask {
-            checkUrlTask.cancel()
-        }
     }
 
     @MainActor
@@ -121,21 +125,10 @@ struct NodeSelectionView: View {
         selectedRow = NodeRowSelection(refreshedNodeSelector.selectedNode())
     }
 
-    private func showLoadingPopup(message: String? = nil) {
-        cancelCheckUrlTask()
-
-        Task { @MainActor in
-            await MiddlePopup(state: .loading, message: message, onClose: cancelCheckUrlTask)
-                .present()
-        }
-    }
-
     private func completeLoading(_ state: PopupState) {
-        checkUrlTask = nil
+        check = .idle
 
         Task { @MainActor in
-            await dismissAllPopups()
-
             let dismissAfter: Double = switch state {
             case .failure:
                 7
@@ -144,7 +137,6 @@ struct NodeSelectionView: View {
             default: 0
             }
 
-            try? await Task.sleep(for: .seconds(1))
             await MiddlePopup(state: state)
                 .dismissAfter(dismissAfter)
                 .present()
@@ -176,8 +168,8 @@ struct NodeSelectionView: View {
 
     /// Checks and saves a custom node, offering to trust a certificate Cove can't verify
     private func saveCustomNode(_ node: Node, turnsOnTor: Bool, action: CustomNodeSaveAction) {
-        showLoadingPopup(message: turnsOnTor ? "Turning on Tor to reach this node…" : nil)
-        checkUrlTask = Task {
+        check = .checking(message: turnsOnTor ? "Turning on Tor to reach this node…" : nil)
+        Task {
             do {
                 switch action {
                 case .check:
@@ -189,12 +181,7 @@ struct NodeSelectionView: View {
                 refreshNodeState()
                 completeLoading(.success(customNodeSavedMessage(node, turnedOnTor: turnsOnTor)))
             } catch let NodeSelectorError.CertificateNotTrusted(fingerprint) {
-                checkUrlTask = nil
-                await dismissAllPopups()
-
-                // the popup dismissal is animated, so it finishes before the alert is presented
-                try? await Task.sleep(for: .seconds(1))
-                untrustedCertificate = UntrustedCertificate(node: node, fingerprint: fingerprint)
+                check = .awaitingTrust(UntrustedCertificate(node: node, fingerprint: fingerprint))
             } catch {
                 let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
                 let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
@@ -206,28 +193,26 @@ struct NodeSelectionView: View {
 
     /// The user compared the fingerprint with their server's and chose to trust it
     private func trustCertificate(_ untrusted: UntrustedCertificate) {
-        untrustedCertificate = nil
-
-        // the form stays editable while the prompt is on its way, so it shows the node being saved
         let node = untrusted.node
-        customUrl = node.url
-        customNodeName = node.name
         let turnsOnTor = nodeSelector.customNodeSave(url: node.url, apiType: node.apiType) == .turnOnTor
         saveCustomNode(node, turnsOnTor: turnsOnTor, action: .trust(untrusted.fingerprint))
     }
 
     private var showUntrustedCertificate: Binding<Bool> {
         Binding(
-            get: { untrustedCertificate != nil },
-            set: { isPresented in if !isPresented { untrustedCertificate = nil } }
+            get: { check.certificate != nil },
+            set: { isPresented in
+                // dismissal after Trust must not clear the new check
+                if !isPresented, case .awaitingTrust = check { check = .idle }
+            }
         )
     }
 
     /// A found server already proved it serves this network, and picking it runs the same check
     /// and save as a custom node
     private func selectDiscoveredNode(_ found: DiscoveredNode) {
-        showLoadingPopup()
-        checkUrlTask = Task {
+        check = .checking(message: nil)
+        Task {
             do {
                 try await nodeSelector.checkAndSaveNode(node: found.node)
 
@@ -268,6 +253,7 @@ struct NodeSelectionView: View {
         )
         // one selection is checked at a time, so an older check can't save over a newer choice
         .disabled(isCheckingSelection)
+        .overlay { NodeCheckOverlay(check: $check) }
         .scrollContentBackground(.hidden)
         .onChange(of: selectedRow) { _, newSelectedRow in
             nodeSelectionChanged(to: newSelectedRow)
@@ -281,17 +267,16 @@ struct NodeSelectionView: View {
                 dismissButton: .default(Text("OK")) {
                     showParseUrlAlert = false
                     parseUrlMessage = ""
-                    Task { await dismissAllPopups() }
                 }
             )
         }
         .alert(
             "Unrecognized Certificate",
             isPresented: showUntrustedCertificate,
-            presenting: untrustedCertificate
+            presenting: check.certificate
         ) { untrusted in
             Button("Trust Certificate") { trustCertificate(untrusted) }
-            Button("Cancel", role: .cancel) { untrustedCertificate = nil }
+            Button("Cancel", role: .cancel) { check = .idle }
         } message: { untrusted in
             Text("Cove can't verify the certificate of \(untrusted.node.url). Only trust it if this SHA-256 fingerprint matches the one your server reports.\n\n\(untrusted.fingerprint)")
         }
@@ -329,8 +314,8 @@ struct NodeSelectionView: View {
         guard NodeRowSelection(nodeSelector.selectedNode()) != newSelectedRow else { return }
         guard let node = try? nodeSelector.selectPresetNode(name: presetName) else { return }
 
-        showLoadingPopup()
-        checkUrlTask = Task {
+        check = .checking(message: nil)
+        Task {
             do {
                 try await nodeSelector.checkSelectedNode(node: node)
                 refreshNodeState()
@@ -723,4 +708,25 @@ private struct NodeSelectionTextField: View {
     SettingsContainer(route: .node)
         .environment(AppManager.shared)
         .environment(AuthManager.shared)
+}
+
+/// An immediate refusal can finish before a separately presented loading popup appears
+private struct NodeCheckOverlay: View {
+    @Binding var check: NodeCheck
+
+    var body: some View {
+        if case let .checking(message) = check {
+            ZStack {
+                Color.black.opacity(0.5).ignoresSafeArea()
+                    .onTapGesture { check = .checkingInBackground }
+                MiddlePopupView(state: .loading, message: message)
+                    .padding(30)
+                    .gesture(DragGesture().onEnded { value in
+                        if max(abs(value.translation.width), abs(value.translation.height)) > 40 {
+                            check = .checkingInBackground
+                        }
+                    })
+            }
+        }
+    }
 }
