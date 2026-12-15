@@ -505,8 +505,7 @@ extension Router {
         self.default.isSendRoute(for: id) || routes.contains { $0.isSendRoute(for: id) }
     }
 
-    /// The routes after pushing a send of another kind than the one open for its wallet, which
-    /// replaces that send's screens, or nil when the route is pushed as usual
+    /// The routes for a replacement send, or nil when the route continues the current stack
     func routesReplacingOpenSend(with route: Route) -> [Route]? {
         guard case .send = route else { return nil }
         return RouteFactory().routesReplacingOpenSend(routes: routes, route: route)

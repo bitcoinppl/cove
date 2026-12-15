@@ -26,21 +26,21 @@ extension SendFlowHardwareAlertState: TaggedAlertPresentable {
         case let .fileError(message):
             return AlertBuilder(
                 title: "File Import Error",
-                message: message,
+                message: { Text(message) },
                 actions: singleOkCancel
             ).eraseToAny()
 
         case let .nfcError(error):
             return AlertBuilder(
                 title: "NFC Error",
-                message: error,
+                message: { Text(error) },
                 actions: singleOkCancel
             ).eraseToAny()
 
         case let .pasteError(error):
             return AlertBuilder(
                 title: "Paste Error",
-                message: error,
+                message: { Text(error) },
                 actions: singleOkCancel
             ).eraseToAny()
         }

@@ -11,8 +11,9 @@ use crate::{
 
 use super::{
     CloudCheckIssue, CloudCheckOutcome, CloudRestoreProviderHint, Message, OnboardingAction,
-    OnboardingBranch, OnboardingCloudRestoreState, OnboardingProgress, OnboardingRestoreState,
-    OnboardingState, OnboardingStep, OnboardingStorageSelection, cloud_check_inconclusive_message,
+    OnboardingBranch, OnboardingCloudRestoreState, OnboardingError, OnboardingProgress,
+    OnboardingRestoreFailure, OnboardingRestoreState, OnboardingState, OnboardingStep,
+    OnboardingStorageSelection,
 };
 use crate::manager::deferred_sender::DeferredSender;
 
@@ -76,7 +77,7 @@ pub(crate) enum FlowState {
     },
     RestoreOffer {
         origin: RestoreOrigin,
-        error_message: Option<String>,
+        error: Option<OnboardingError>,
     },
     RestoreOffline {
         origin: RestoreOrigin,
@@ -95,16 +96,16 @@ pub(crate) enum FlowState {
     },
     RestoreFailed {
         origin: RestoreOrigin,
-        message: String,
+        failure: OnboardingRestoreFailure,
     },
     Welcome {
-        error_message: Option<String>,
+        error: Option<OnboardingError>,
     },
     BitcoinChoice {
-        error_message: Option<String>,
+        error: Option<OnboardingError>,
     },
     StorageChoice {
-        error_message: Option<String>,
+        error: Option<OnboardingError>,
     },
     CreatingWallet(CreatedWalletFlow),
     BackupWallet(CreatedWalletFlow),
@@ -114,11 +115,11 @@ pub(crate) enum FlowState {
     ExchangeFunding(CreatedWalletFlow),
     HardwareImport,
     SoftwareImport {
-        error_message: Option<String>,
+        error: Option<OnboardingError>,
     },
     Terms {
         context: TermsContext,
-        error_message: Option<String>,
+        error: Option<OnboardingError>,
         progress: Option<OnboardingProgress>,
     },
 }
@@ -142,7 +143,7 @@ pub(crate) enum InternalEvent {
     RestoreProgress { attempt_id: u64, flow: CloudBackupRestoreFlow },
     RestoreComplete { attempt_id: u64, report: CloudBackupRestoreReport },
     RestoreNoBackupFound { attempt_id: u64 },
-    RestoreFailed { attempt_id: u64, message: String },
+    RestoreFailed { attempt_id: u64, failure: OnboardingRestoreFailure },
     WalletCreated { flow: CreatedWalletFlow },
     WalletCreationFailed { branch: OnboardingBranch, error: String },
     CompletionFailed { error: String },
@@ -433,9 +434,8 @@ impl InternalState {
         if self.ui.cloud_restore_state != next_ui.cloud_restore_state {
             deferred.queue(Message::CloudRestoreState(next_ui.cloud_restore_state));
         }
-        if self.ui.cloud_restore_message != next_ui.cloud_restore_message {
-            deferred
-                .queue(Message::CloudRestoreMessageChanged(next_ui.cloud_restore_message.clone()));
+        if self.ui.cloud_restore_issue != next_ui.cloud_restore_issue {
+            deferred.queue(Message::CloudRestoreIssueChanged(next_ui.cloud_restore_issue));
         }
         if self.ui.cloud_restore_provider_hint != next_ui.cloud_restore_provider_hint {
             deferred.queue(Message::CloudRestoreProviderHintChanged(
@@ -451,8 +451,8 @@ impl InternalState {
         if self.ui.restore_state != next_ui.restore_state {
             deferred.queue(Message::RestoreStateChanged(next_ui.restore_state.clone()));
         }
-        if self.ui.error_message != next_ui.error_message {
-            deferred.queue(Message::ErrorMessageChanged(next_ui.error_message.clone()));
+        if self.ui.error != next_ui.error {
+            deferred.queue(Message::ErrorChanged(next_ui.error));
         }
         if self.ui.step != next_ui.step {
             deferred.queue(Message::Step(next_ui.step));
@@ -500,7 +500,7 @@ impl FlowState {
     }
 
     pub(crate) fn terms(context: TermsContext, progress: Option<OnboardingProgress>) -> Self {
-        Self::Terms { context, error_message: None, progress }
+        Self::Terms { context, error: None, progress }
     }
 
     pub(crate) fn apply_user_action(
@@ -509,7 +509,7 @@ impl FlowState {
         cloud_restore_discovery: CloudRestoreDiscovery,
         restore_attempt_id: u64,
     ) -> TransitionCommand {
-        let current = std::mem::replace(self, Self::Welcome { error_message: None });
+        let current = std::mem::replace(self, Self::Welcome { error: None });
 
         let (next, command) = match (current, action) {
             (Self::CloudCheck { origin }, OnboardingAction::ContinueSetup) => {
@@ -522,24 +522,24 @@ impl FlowState {
                 (origin.flow_state(), TransitionCommand::None)
             }
             (Self::Welcome { .. }, OnboardingAction::ContinueFromWelcome) => {
-                (Self::BitcoinChoice { error_message: None }, TransitionCommand::None)
+                (Self::BitcoinChoice { error: None }, TransitionCommand::None)
             }
             (
                 Self::BitcoinChoice { .. },
                 OnboardingAction::SelectHasBitcoin { has_bitcoin: true },
-            ) => (Self::StorageChoice { error_message: None }, TransitionCommand::None),
+            ) => (Self::StorageChoice { error: None }, TransitionCommand::None),
             (
                 Self::BitcoinChoice { .. },
                 OnboardingAction::SelectHasBitcoin { has_bitcoin: false },
             ) => (
-                Self::BitcoinChoice { error_message: None },
+                Self::BitcoinChoice { error: None },
                 TransitionCommand::CreateWallet(OnboardingBranch::NewUser),
             ),
             (
                 Self::StorageChoice { .. },
                 OnboardingAction::SelectStorage { selection: OnboardingStorageSelection::Exchange },
             ) => (
-                Self::StorageChoice { error_message: None },
+                Self::StorageChoice { error: None },
                 TransitionCommand::CreateWallet(OnboardingBranch::Exchange),
             ),
             (
@@ -553,9 +553,9 @@ impl FlowState {
                 OnboardingAction::SelectStorage {
                     selection: OnboardingStorageSelection::SoftwareWallet,
                 },
-            ) => (Self::SoftwareImport { error_message: None }, TransitionCommand::None),
+            ) => (Self::SoftwareImport { error: None }, TransitionCommand::None),
             (Self::SoftwareImport { .. }, OnboardingAction::CreateSoftwareWallet) => (
-                Self::SoftwareImport { error_message: None },
+                Self::SoftwareImport { error: None },
                 TransitionCommand::CreateWallet(OnboardingBranch::SoftwareCreate),
             ),
             (Self::CreatingWallet(flow), OnboardingAction::ContinueWalletCreation) => {
@@ -764,16 +764,16 @@ impl FlowState {
                 (terms, command)
             }
             (Self::BitcoinChoice { .. }, OnboardingAction::Back) => {
-                (Self::Welcome { error_message: None }, TransitionCommand::None)
+                (Self::Welcome { error: None }, TransitionCommand::None)
             }
             (Self::StorageChoice { .. }, OnboardingAction::Back) => {
-                (Self::BitcoinChoice { error_message: None }, TransitionCommand::None)
+                (Self::BitcoinChoice { error: None }, TransitionCommand::None)
             }
             (Self::SoftwareImport { .. }, OnboardingAction::Back) => {
-                (Self::StorageChoice { error_message: None }, TransitionCommand::None)
+                (Self::StorageChoice { error: None }, TransitionCommand::None)
             }
             (Self::HardwareImport, OnboardingAction::Back) => {
-                (Self::StorageChoice { error_message: None }, TransitionCommand::None)
+                (Self::StorageChoice { error: None }, TransitionCommand::None)
             }
             (Self::RestoreOffline { origin }, OnboardingAction::Back) => {
                 (origin.flow_state(), TransitionCommand::None)
@@ -806,7 +806,7 @@ impl FlowState {
         let progress = progress.clone();
 
         let target = context.completion_target();
-        *self = Self::Terms { context, error_message: None, progress };
+        *self = Self::Terms { context, error: None, progress };
         TransitionCommand::CompleteOnboarding(target)
     }
 
@@ -820,7 +820,7 @@ impl FlowState {
             *cloud_restore_discovery = CloudRestoreDiscovery::from(outcome.clone());
         }
 
-        let current = std::mem::replace(self, Self::Welcome { error_message: None });
+        let current = std::mem::replace(self, Self::Welcome { error: None });
 
         let next = match (current, event) {
             (
@@ -829,7 +829,7 @@ impl FlowState {
                     outcome: CloudCheckOutcome::BackupFound(_),
                     ..
                 },
-            ) => Self::RestoreOffer { origin, error_message: None },
+            ) => Self::RestoreOffer { origin, error: None },
             (
                 Self::CloudCheck { origin },
                 InternalEvent::CloudCheckFinished {
@@ -851,7 +851,7 @@ impl FlowState {
                     ..
                 },
             ) if restore_offer_allowed => {
-                Self::RestoreOffer { origin: RestoreOrigin::Welcome, error_message: None }
+                Self::RestoreOffer { origin: RestoreOrigin::Welcome, error: None }
             }
             (
                 Self::BitcoinChoice { .. },
@@ -860,7 +860,7 @@ impl FlowState {
                     ..
                 },
             ) if restore_offer_allowed => {
-                Self::RestoreOffer { origin: RestoreOrigin::BitcoinChoice, error_message: None }
+                Self::RestoreOffer { origin: RestoreOrigin::BitcoinChoice, error: None }
             }
             (
                 Self::StorageChoice { .. },
@@ -869,7 +869,7 @@ impl FlowState {
                     ..
                 },
             ) if restore_offer_allowed => {
-                Self::RestoreOffer { origin: RestoreOrigin::StorageChoice, error_message: None }
+                Self::RestoreOffer { origin: RestoreOrigin::StorageChoice, error: None }
             }
             (state, InternalEvent::CloudCheckFinished { .. }) => state,
             (
@@ -889,8 +889,8 @@ impl FlowState {
             }
             (
                 Self::Restoring { origin, attempt_id, .. },
-                InternalEvent::RestoreFailed { attempt_id: event_attempt_id, message },
-            ) if attempt_id == event_attempt_id => Self::RestoreFailed { origin, message },
+                InternalEvent::RestoreFailed { attempt_id: event_attempt_id, failure },
+            ) if attempt_id == event_attempt_id => Self::RestoreFailed { origin, failure },
             (state, InternalEvent::RestoreProgress { .. }) => state,
             (state, InternalEvent::RestoreComplete { .. }) => state,
             (state, InternalEvent::RestoreNoBackupFound { .. }) => state,
@@ -913,20 +913,30 @@ impl FlowState {
             (
                 Self::BitcoinChoice { .. },
                 InternalEvent::WalletCreationFailed { branch: OnboardingBranch::NewUser, error },
-            ) => Self::BitcoinChoice { error_message: Some(error) },
+            ) => {
+                warn!("Onboarding wallet creation failed for new user: {error}");
+                Self::BitcoinChoice { error: Some(OnboardingError::WalletCreationFailed) }
+            }
             (
                 Self::StorageChoice { .. },
                 InternalEvent::WalletCreationFailed { branch: OnboardingBranch::Exchange, error },
-            ) => Self::StorageChoice { error_message: Some(error) },
+            ) => {
+                warn!("Onboarding wallet creation failed for exchange flow: {error}");
+                Self::StorageChoice { error: Some(OnboardingError::WalletCreationFailed) }
+            }
             (
                 Self::SoftwareImport { .. },
                 InternalEvent::WalletCreationFailed {
                     branch: OnboardingBranch::SoftwareCreate,
                     error,
                 },
-            ) => Self::SoftwareImport { error_message: Some(error) },
+            ) => {
+                warn!("Onboarding software wallet creation failed: {error}");
+                Self::SoftwareImport { error: Some(OnboardingError::WalletCreationFailed) }
+            }
             (Self::Terms { context, progress, .. }, InternalEvent::CompletionFailed { error }) => {
-                Self::Terms { context, error_message: Some(error), progress }
+                warn!("Onboarding completion failed: {error}");
+                Self::Terms { context, error: Some(OnboardingError::CompletionFailed), progress }
             }
             (state, event) => {
                 warn!("Onboarding: invalid event={} flow={}", event.kind(), state.kind());
@@ -970,9 +980,9 @@ impl FlowState {
                 state.step = OnboardingStep::CloudCheck;
                 state
             }
-            Self::RestoreOffer { error_message, .. } => {
+            Self::RestoreOffer { error, .. } => {
                 state.step = OnboardingStep::RestoreOffer;
-                state.error_message = error_message.clone();
+                state.error = *error;
                 state
             }
             Self::RestoreOffline { .. } => {
@@ -993,24 +1003,24 @@ impl FlowState {
                 state.restore_state = OnboardingRestoreState::Complete(report.clone());
                 state
             }
-            Self::RestoreFailed { message, .. } => {
+            Self::RestoreFailed { failure, .. } => {
                 state.step = OnboardingStep::RestoreFailed;
-                state.restore_state = OnboardingRestoreState::Failed { message: message.clone() };
+                state.restore_state = OnboardingRestoreState::Failed { failure: *failure };
                 state
             }
-            Self::Welcome { error_message } => {
+            Self::Welcome { error } => {
                 state.step = OnboardingStep::Welcome;
-                state.error_message = error_message.clone();
+                state.error = *error;
                 state
             }
-            Self::BitcoinChoice { error_message } => {
+            Self::BitcoinChoice { error } => {
                 state.step = OnboardingStep::BitcoinChoice;
-                state.error_message = error_message.clone();
+                state.error = *error;
                 state
             }
-            Self::StorageChoice { error_message } => {
+            Self::StorageChoice { error } => {
                 state.step = OnboardingStep::StorageChoice;
-                state.error_message = error_message.clone();
+                state.error = *error;
                 state
             }
             Self::CreatingWallet(flow) => Self::project_created_wallet(
@@ -1084,15 +1094,15 @@ impl FlowState {
                 state.branch = Some(OnboardingBranch::Hardware);
                 state
             }
-            Self::SoftwareImport { error_message } => {
+            Self::SoftwareImport { error } => {
                 state.step = OnboardingStep::SoftwareImport;
                 state.branch = Some(OnboardingBranch::SoftwareImport);
-                state.error_message = error_message.clone();
+                state.error = *error;
                 state
             }
-            Self::Terms { error_message, .. } => {
+            Self::Terms { error, .. } => {
                 state.step = OnboardingStep::Terms;
-                state.error_message = error_message.clone();
+                state.error = *error;
                 state
             }
         }
@@ -1141,9 +1151,7 @@ impl FlowState {
     ) -> Self {
         match cloud_restore_discovery {
             CloudRestoreDiscovery::Checking => Self::CloudCheck { origin },
-            CloudRestoreDiscovery::BackupFound(_) => {
-                Self::RestoreOffer { origin, error_message: None }
-            }
+            CloudRestoreDiscovery::BackupFound(_) => Self::RestoreOffer { origin, error: None },
             CloudRestoreDiscovery::NoBackupFound => Self::RestoreUnavailable { origin },
             CloudRestoreDiscovery::Inconclusive(issue) => {
                 Self::restore_inconclusive_entry_for(issue, origin)
@@ -1156,7 +1164,7 @@ impl FlowState {
             CloudCheckIssue::Offline => Self::RestoreOffline { origin },
             CloudCheckIssue::CloudUnavailable
             | CloudCheckIssue::BackupMetadataPending
-            | CloudCheckIssue::Unknown => Self::RestoreOffer { origin, error_message: None },
+            | CloudCheckIssue::Unknown => Self::RestoreOffer { origin, error: None },
         }
     }
 
@@ -1167,7 +1175,7 @@ impl FlowState {
     ) -> OnboardingState {
         OnboardingState {
             cloud_restore_state: cloud_restore_discovery.ui_state(),
-            cloud_restore_message: cloud_restore_discovery.message(),
+            cloud_restore_issue: cloud_restore_discovery.issue(),
             cloud_restore_provider_hint: cloud_restore_discovery.provider_hint(),
             should_offer_cloud_restore,
             cloud_restore_alert_visible,
@@ -1189,12 +1197,12 @@ impl FlowState {
             cloud_backup_enabled: flow.cloud_backup_enabled,
             secret_words_saved: flow.secret_words_saved,
             cloud_restore_state: cloud_restore_discovery.ui_state(),
-            cloud_restore_message: cloud_restore_discovery.message(),
+            cloud_restore_issue: cloud_restore_discovery.issue(),
             cloud_restore_provider_hint: cloud_restore_discovery.provider_hint(),
             should_offer_cloud_restore,
             cloud_restore_alert_visible,
             restore_state: OnboardingRestoreState::Idle,
-            error_message: None,
+            error: None,
         }
     }
 
@@ -1263,9 +1271,9 @@ impl CloudRestoreDiscovery {
         }
     }
 
-    fn message(&self) -> Option<String> {
+    fn issue(&self) -> Option<CloudCheckIssue> {
         match self {
-            Self::Inconclusive(issue) => Some(cloud_check_inconclusive_message(*issue)),
+            Self::Inconclusive(issue) => Some(*issue),
             _ => None,
         }
     }
@@ -1291,11 +1299,11 @@ impl From<CloudCheckOutcome> for CloudRestoreDiscovery {
 impl RestoreOrigin {
     fn flow_state(self) -> FlowState {
         match self {
-            Self::Welcome => FlowState::Welcome { error_message: None },
-            Self::BitcoinChoice => FlowState::BitcoinChoice { error_message: None },
-            Self::StorageChoice => FlowState::StorageChoice { error_message: None },
+            Self::Welcome => FlowState::Welcome { error: None },
+            Self::BitcoinChoice => FlowState::BitcoinChoice { error: None },
+            Self::StorageChoice => FlowState::StorageChoice { error: None },
             Self::HardwareImport => FlowState::HardwareImport,
-            Self::SoftwareImport => FlowState::SoftwareImport { error_message: None },
+            Self::SoftwareImport => FlowState::SoftwareImport { error: None },
         }
     }
 }
@@ -1307,7 +1315,7 @@ mod tests {
 
     #[test]
     fn in_flight_cloud_check_retry_request_queues_single_retry() {
-        let mut state = InternalState::new(FlowState::Welcome { error_message: None });
+        let mut state = InternalState::new(FlowState::Welcome { error: None });
 
         let (command, messages) = apply_event(&mut state, InternalEvent::CloudCheckRequested);
 
@@ -1351,7 +1359,7 @@ mod tests {
         assert_eq!(command, TransitionCommand::None);
         assert_eq!(state.cloud_check, CloudCheckState::InFlight);
         assert_eq!(state.cloud_restore_discovery, CloudRestoreDiscovery::Checking);
-        assert!(matches!(state.flow, FlowState::Welcome { error_message: None }));
+        assert!(matches!(state.flow, FlowState::Welcome { error: None }));
 
         let (command, _) = apply_event(
             &mut state,
@@ -1365,7 +1373,7 @@ mod tests {
         assert_eq!(state.cloud_check, CloudCheckState::Idle);
         assert!(matches!(
             state.flow,
-            FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error_message: None }
+            FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None }
         ));
     }
 
@@ -1478,8 +1486,8 @@ mod tests {
     #[test]
     fn late_backup_found_offers_restore_from_choice_steps() {
         let cases = [
-            (FlowState::BitcoinChoice { error_message: None }, RestoreOrigin::BitcoinChoice),
-            (FlowState::StorageChoice { error_message: None }, RestoreOrigin::StorageChoice),
+            (FlowState::BitcoinChoice { error: None }, RestoreOrigin::BitcoinChoice),
+            (FlowState::StorageChoice { error: None }, RestoreOrigin::StorageChoice),
         ];
 
         for (flow, expected_origin) in cases {
@@ -1503,7 +1511,7 @@ mod tests {
             assert_eq!(state.cloud_restore_discovery, CloudRestoreDiscovery::BackupFound(None));
             assert!(matches!(
                 state.flow,
-                FlowState::RestoreOffer { origin, error_message: None }
+                FlowState::RestoreOffer { origin, error: None }
                     if origin == expected_origin
             ));
             assert_eq!(state.ui.step, OnboardingStep::RestoreOffer);
@@ -1514,7 +1522,7 @@ mod tests {
     fn late_backup_found_shows_once_only_alert_on_import_steps() {
         let cases = [
             (FlowState::HardwareImport, OnboardingStep::HardwareImport),
-            (FlowState::SoftwareImport { error_message: None }, OnboardingStep::SoftwareImport),
+            (FlowState::SoftwareImport { error: None }, OnboardingStep::SoftwareImport),
         ];
 
         for (flow, expected_step) in cases {
@@ -1612,13 +1620,13 @@ mod tests {
         assert_eq!(state.cloud_restore_discovery, CloudRestoreDiscovery::Checking);
         assert!(matches!(state.flow, FlowState::CloudCheck { origin: RestoreOrigin::Welcome }));
         assert_eq!(state.ui.step, OnboardingStep::CloudCheck);
-        assert_eq!(state.ui.cloud_restore_message, None);
+        assert_eq!(state.ui.cloud_restore_issue, None);
         assert!(messages.is_empty());
     }
 
     #[test]
     fn idle_cloud_check_transitions_start_finish_and_retry() {
-        let mut state = InternalState::new(FlowState::Welcome { error_message: None });
+        let mut state = InternalState::new(FlowState::Welcome { error: None });
 
         let (command, messages) = apply_event(&mut state, InternalEvent::CloudCheckRequested);
 
@@ -1637,7 +1645,7 @@ mod tests {
         assert_eq!(command, TransitionCommand::None);
         assert_eq!(state.cloud_check, CloudCheckState::Idle);
         assert_eq!(state.cloud_restore_discovery, CloudRestoreDiscovery::NoBackupFound);
-        assert!(matches!(state.flow, FlowState::Welcome { error_message: None }));
+        assert!(matches!(state.flow, FlowState::Welcome { error: None }));
 
         state.cloud_restore_discovery =
             CloudRestoreDiscovery::Inconclusive(CloudCheckIssue::Offline);
@@ -1649,9 +1657,9 @@ mod tests {
         assert_eq!(command, TransitionCommand::StartCloudCheck);
         assert_eq!(state.cloud_check, CloudCheckState::InFlight);
         assert_eq!(state.cloud_restore_discovery, CloudRestoreDiscovery::Checking);
-        assert!(matches!(state.flow, FlowState::Welcome { error_message: None }));
+        assert!(matches!(state.flow, FlowState::Welcome { error: None }));
         assert_eq!(state.ui.cloud_restore_state, OnboardingCloudRestoreState::Checking);
-        assert_eq!(state.ui.cloud_restore_message, None);
+        assert_eq!(state.ui.cloud_restore_issue, None);
     }
 
     fn apply_event(

@@ -7733,11 +7733,9 @@ public protocol RouteFactoryProtocol: AnyObject, Sendable {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
     func routesReplacingOpenSend(routes: [Route], route: Route)  -> [Route]?
 
@@ -7962,11 +7960,9 @@ open func qrImport() -> Route  {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
 open func routesReplacingOpenSend(routes: [Route], route: Route) -> [Route]?  {
     return try!  FfiConverterOptionSequenceTypeRoute.lift(try! rustCall() {
@@ -8823,7 +8819,7 @@ public protocol RustCloudBackupManagerProtocol: AnyObject, Sendable {
     /**
      * Background startup health check for cloud backup integrity
      */
-    func verifyBackupIntegrity() async  -> String?
+    func verifyBackupIntegrity() async  -> [CloudBackupIntegrityIssue]
 
     func dispatch(action: CloudBackupManagerAction)
 
@@ -9054,7 +9050,7 @@ open func syncPersistedState()  {try! rustCall() {
     /**
      * Background startup health check for cloud backup integrity
      */
-open func verifyBackupIntegrity()async  -> String?  {
+open func verifyBackupIntegrity()async  -> [CloudBackupIntegrityIssue]  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -9066,7 +9062,7 @@ open func verifyBackupIntegrity()async  -> String?  {
             pollFunc: ffi_cove_rust_future_poll_rust_buffer,
             completeFunc: ffi_cove_rust_future_complete_rust_buffer,
             freeFunc: ffi_cove_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionString.lift,
+            liftFunc: FfiConverterSequenceTypeCloudBackupIntegrityIssue.lift,
             errorHandler: nil
 
         )
@@ -11380,9 +11376,9 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
     func deleteWallet() async throws
 
     /**
-     * Returns the warning message for the first delete confirmation dialog
+     * Returns the backup precaution for the first delete confirmation dialog
      */
-    func deletionWarningMessage() throws  -> String
+    func deletionWarning() throws  -> WalletDeletionWarning
 
     /**
      * Action from the frontend to change the state of the view model
@@ -11808,12 +11804,12 @@ open func deleteWallet()async throws   {
 }
 
     /**
-     * Returns the warning message for the first delete confirmation dialog
+     * Returns the backup precaution for the first delete confirmation dialog
      */
-open func deletionWarningMessage()throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeWalletManagerError_lift) {
+open func deletionWarning()throws  -> WalletDeletionWarning  {
+    return try  FfiConverterTypeWalletDeletionWarning_lift(try rustCallWithError(FfiConverterTypeWalletManagerError_lift) {
         uniffiCallStatus in
-    uniffi_cove_fn_method_rustwalletmanager_deletion_warning_message(
+    uniffi_cove_fn_method_rustwalletmanager_deletion_warning(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -21992,28 +21988,28 @@ public struct OnboardingState: Equatable, Hashable {
     public var cloudBackupEnabled: Bool
     public var secretWordsSaved: Bool
     public var cloudRestoreState: OnboardingCloudRestoreState
-    public var cloudRestoreMessage: String?
+    public var cloudRestoreIssue: CloudCheckIssue?
     public var cloudRestoreProviderHint: CloudRestoreProviderHint?
     public var shouldOfferCloudRestore: Bool
     public var cloudRestoreAlertVisible: Bool
     public var restoreState: OnboardingRestoreState
-    public var errorMessage: String?
+    public var error: OnboardingError?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(step: OnboardingStep, branch: OnboardingBranch?, createdWords: [String], cloudBackupEnabled: Bool, secretWordsSaved: Bool, cloudRestoreState: OnboardingCloudRestoreState, cloudRestoreMessage: String?, cloudRestoreProviderHint: CloudRestoreProviderHint?, shouldOfferCloudRestore: Bool, cloudRestoreAlertVisible: Bool, restoreState: OnboardingRestoreState, errorMessage: String?) {
+    public init(step: OnboardingStep, branch: OnboardingBranch?, createdWords: [String], cloudBackupEnabled: Bool, secretWordsSaved: Bool, cloudRestoreState: OnboardingCloudRestoreState, cloudRestoreIssue: CloudCheckIssue?, cloudRestoreProviderHint: CloudRestoreProviderHint?, shouldOfferCloudRestore: Bool, cloudRestoreAlertVisible: Bool, restoreState: OnboardingRestoreState, error: OnboardingError?) {
         self.step = step
         self.branch = branch
         self.createdWords = createdWords
         self.cloudBackupEnabled = cloudBackupEnabled
         self.secretWordsSaved = secretWordsSaved
         self.cloudRestoreState = cloudRestoreState
-        self.cloudRestoreMessage = cloudRestoreMessage
+        self.cloudRestoreIssue = cloudRestoreIssue
         self.cloudRestoreProviderHint = cloudRestoreProviderHint
         self.shouldOfferCloudRestore = shouldOfferCloudRestore
         self.cloudRestoreAlertVisible = cloudRestoreAlertVisible
         self.restoreState = restoreState
-        self.errorMessage = errorMessage
+        self.error = error
     }
 
 
@@ -22038,12 +22034,12 @@ public struct FfiConverterTypeOnboardingState: FfiConverterRustBuffer {
                 cloudBackupEnabled: FfiConverterBool.read(from: &buf),
                 secretWordsSaved: FfiConverterBool.read(from: &buf),
                 cloudRestoreState: FfiConverterTypeOnboardingCloudRestoreState.read(from: &buf),
-                cloudRestoreMessage: FfiConverterOptionString.read(from: &buf),
+                cloudRestoreIssue: FfiConverterOptionTypeCloudCheckIssue.read(from: &buf),
                 cloudRestoreProviderHint: FfiConverterOptionTypeCloudRestoreProviderHint.read(from: &buf),
                 shouldOfferCloudRestore: FfiConverterBool.read(from: &buf),
                 cloudRestoreAlertVisible: FfiConverterBool.read(from: &buf),
                 restoreState: FfiConverterTypeOnboardingRestoreState.read(from: &buf),
-                errorMessage: FfiConverterOptionString.read(from: &buf)
+                error: FfiConverterOptionTypeOnboardingError.read(from: &buf)
         )
     }
 
@@ -22054,12 +22050,12 @@ public struct FfiConverterTypeOnboardingState: FfiConverterRustBuffer {
         FfiConverterBool.write(value.cloudBackupEnabled, into: &buf)
         FfiConverterBool.write(value.secretWordsSaved, into: &buf)
         FfiConverterTypeOnboardingCloudRestoreState.write(value.cloudRestoreState, into: &buf)
-        FfiConverterOptionString.write(value.cloudRestoreMessage, into: &buf)
+        FfiConverterOptionTypeCloudCheckIssue.write(value.cloudRestoreIssue, into: &buf)
         FfiConverterOptionTypeCloudRestoreProviderHint.write(value.cloudRestoreProviderHint, into: &buf)
         FfiConverterBool.write(value.shouldOfferCloudRestore, into: &buf)
         FfiConverterBool.write(value.cloudRestoreAlertVisible, into: &buf)
         FfiConverterTypeOnboardingRestoreState.write(value.restoreState, into: &buf)
-        FfiConverterOptionString.write(value.errorMessage, into: &buf)
+        FfiConverterOptionTypeOnboardingError.write(value.error, into: &buf)
     }
 }
 
@@ -23434,16 +23430,14 @@ public struct TransferRecipient {
     public var name: String
     public var color: WalletColor
     public var address: Address
-    public var addressCheck: RecipientAddressCheck
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(walletId: WalletId, name: String, color: WalletColor, address: Address, addressCheck: RecipientAddressCheck) {
+    public init(walletId: WalletId, name: String, color: WalletColor, address: Address) {
         self.walletId = walletId
         self.name = name
         self.color = color
         self.address = address
-        self.addressCheck = addressCheck
     }
 
 
@@ -23465,8 +23459,7 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
                 walletId: FfiConverterTypeWalletId.read(from: &buf),
                 name: FfiConverterString.read(from: &buf),
                 color: FfiConverterTypeWalletColor.read(from: &buf),
-                address: FfiConverterTypeAddress.read(from: &buf),
-                addressCheck: FfiConverterTypeRecipientAddressCheck.read(from: &buf)
+                address: FfiConverterTypeAddress.read(from: &buf)
         )
     }
 
@@ -23475,7 +23468,6 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeWalletColor.write(value.color, into: &buf)
         FfiConverterTypeAddress.write(value.address, into: &buf)
-        FfiConverterTypeRecipientAddressCheck.write(value.addressCheck, into: &buf)
     }
 }
 
@@ -24692,15 +24684,6 @@ public enum AfterPinAction {
 
 
 
-public func userMessage() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_afterpinaction_usermessage(
-            FfiConverterTypeAfterPinAction_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -25141,39 +25124,34 @@ public enum AppAlertState {
     case hotWalletKeyMissing(walletId: WalletId
     )
     case invalidWordGroup
-    case errorImportingHotWallet(message: String
-    )
+    case errorImportingHotWallet
     case addressWrongNetwork(address: Address, network: Network, currentNetwork: Network
     )
     case foundAddress(address: Address, amount: Amount?, owner: FoundAddressOwner?
     )
     case unableToSelectWallet
-    case errorImportingHardwareWallet(message: String
-    )
-    case invalidFileFormat(message: String
-    )
+    case errorImportingHardwareWallet
+    case invalidFileFormat
     case noWalletSelected(address: Address
     )
-    case invalidFormat(message: String
-    )
+    case invalidFormat
+    case invalidPaymentRequest
+    case invalidKeyTeleportPacket
+    case unsupportedKeyTeleportPsbt
     case noUnsignedTransactionFound(txId: TxId
     )
-    case unableToGetAddress(error: String
-    )
+    case unableToGetAddress
     case noCameraPermission
-    case failedToScanQr(error: String
-    )
+    case failedToScanQr
     case cantSendOnWatchOnlyWallet
-    case tapSignerSetupFailed(message: String
-    )
-    case tapSignerDeriveFailed(message: String
-    )
+    case tapSignerSetupFailed
+    case tapSignerDeriveFailed
     case tapSignerInvalidAuth
     case tapSignerNoBackup(tapSigner: TapSigner
     )
     case tapSignerWrongPin(tapSigner: TapSigner, action: AfterPinAction
     )
-    case walletDatabaseCorrupted(walletId: WalletId, error: String
+    case walletDatabaseCorrupted(walletId: WalletId
     )
     case general(title: String, message: String
     )
@@ -25190,6 +25168,18 @@ public enum AppAlertState {
 
 
 
+    /**
+     * Whether the missing-key recovery instructions may offer Cloud Backup
+     */
+public func canOfferCloudRecovery() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_appalertstate_can_offer_cloud_recovery(
+            FfiConverterTypeAppAlertState_lower(self),uniffiCallStatus
+    )
+})
+}
+
 public func displayType() -> AlertDisplayType  {
     return try!  FfiConverterTypeAlertDisplayType_lift(try! rustCall() {
         uniffiCallStatus in
@@ -25205,24 +25195,6 @@ public func isEqual(rhs: AppAlertState) -> Bool  {
     uniffi_cove_fn_method_appalertstate_is_equal(
             FfiConverterTypeAppAlertState_lower(self),
         FfiConverterTypeAppAlertState_lower(rhs),uniffiCallStatus
-    )
-})
-}
-
-public func message() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_appalertstate_message(
-            FfiConverterTypeAppAlertState_lower(self),uniffiCallStatus
-    )
-})
-}
-
-public func title() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_appalertstate_title(
-            FfiConverterTypeAppAlertState_lower(self),uniffiCallStatus
     )
 })
 }
@@ -25257,8 +25229,7 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
 
         case 5: return .invalidWordGroup
 
-        case 6: return .errorImportingHotWallet(message: try FfiConverterString.read(from: &buf)
-        )
+        case 6: return .errorImportingHotWallet
 
         case 7: return .addressWrongNetwork(address: try FfiConverterTypeAddress.read(from: &buf), network: try FfiConverterTypeNetwork.read(from: &buf), currentNetwork: try FfiConverterTypeNetwork.read(from: &buf)
         )
@@ -25268,66 +25239,65 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
 
         case 9: return .unableToSelectWallet
 
-        case 10: return .errorImportingHardwareWallet(message: try FfiConverterString.read(from: &buf)
-        )
+        case 10: return .errorImportingHardwareWallet
 
-        case 11: return .invalidFileFormat(message: try FfiConverterString.read(from: &buf)
-        )
+        case 11: return .invalidFileFormat
 
         case 12: return .noWalletSelected(address: try FfiConverterTypeAddress.read(from: &buf)
         )
 
-        case 13: return .invalidFormat(message: try FfiConverterString.read(from: &buf)
+        case 13: return .invalidFormat
+
+        case 14: return .invalidPaymentRequest
+
+        case 15: return .invalidKeyTeleportPacket
+
+        case 16: return .unsupportedKeyTeleportPsbt
+
+        case 17: return .noUnsignedTransactionFound(txId: try FfiConverterTypeTxId.read(from: &buf)
         )
 
-        case 14: return .noUnsignedTransactionFound(txId: try FfiConverterTypeTxId.read(from: &buf)
+        case 18: return .unableToGetAddress
+
+        case 19: return .noCameraPermission
+
+        case 20: return .failedToScanQr
+
+        case 21: return .cantSendOnWatchOnlyWallet
+
+        case 22: return .tapSignerSetupFailed
+
+        case 23: return .tapSignerDeriveFailed
+
+        case 24: return .tapSignerInvalidAuth
+
+        case 25: return .tapSignerNoBackup(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
         )
 
-        case 15: return .unableToGetAddress(error: try FfiConverterString.read(from: &buf)
+        case 26: return .tapSignerWrongPin(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf), action: try FfiConverterTypeAfterPinAction.read(from: &buf)
         )
 
-        case 16: return .noCameraPermission
-
-        case 17: return .failedToScanQr(error: try FfiConverterString.read(from: &buf)
+        case 27: return .walletDatabaseCorrupted(walletId: try FfiConverterTypeWalletId.read(from: &buf)
         )
 
-        case 18: return .cantSendOnWatchOnlyWallet
-
-        case 19: return .tapSignerSetupFailed(message: try FfiConverterString.read(from: &buf)
+        case 28: return .general(title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
         )
 
-        case 20: return .tapSignerDeriveFailed(message: try FfiConverterString.read(from: &buf)
+        case 29: return .loading
+
+        case 30: return .confirmWatchOnly
+
+        case 31: return .watchOnlyImportHardware
+
+        case 32: return .watchOnlyImportWords
+
+        case 33: return .uninitializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
         )
 
-        case 21: return .tapSignerInvalidAuth
-
-        case 22: return .tapSignerNoBackup(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
+        case 34: return .tapSignerWalletFound(walletId: try FfiConverterTypeWalletId.read(from: &buf)
         )
 
-        case 23: return .tapSignerWrongPin(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf), action: try FfiConverterTypeAfterPinAction.read(from: &buf)
-        )
-
-        case 24: return .walletDatabaseCorrupted(walletId: try FfiConverterTypeWalletId.read(from: &buf), error: try FfiConverterString.read(from: &buf)
-        )
-
-        case 25: return .general(title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
-        )
-
-        case 26: return .loading
-
-        case 27: return .confirmWatchOnly
-
-        case 28: return .watchOnlyImportHardware
-
-        case 29: return .watchOnlyImportWords
-
-        case 30: return .uninitializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
-        )
-
-        case 31: return .tapSignerWalletFound(walletId: try FfiConverterTypeWalletId.read(from: &buf)
-        )
-
-        case 32: return .initializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
+        case 35: return .initializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -25360,9 +25330,8 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(5))
 
 
-        case let .errorImportingHotWallet(message):
+        case .errorImportingHotWallet:
             writeInt(&buf, Int32(6))
-            FfiConverterString.write(message, into: &buf)
 
 
         case let .addressWrongNetwork(address,network,currentNetwork):
@@ -25383,14 +25352,12 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(9))
 
 
-        case let .errorImportingHardwareWallet(message):
+        case .errorImportingHardwareWallet:
             writeInt(&buf, Int32(10))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .invalidFileFormat(message):
+        case .invalidFileFormat:
             writeInt(&buf, Int32(11))
-            FfiConverterString.write(message, into: &buf)
 
 
         case let .noWalletSelected(address):
@@ -25398,99 +25365,105 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
             FfiConverterTypeAddress.write(address, into: &buf)
 
 
-        case let .invalidFormat(message):
+        case .invalidFormat:
             writeInt(&buf, Int32(13))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .noUnsignedTransactionFound(txId):
+        case .invalidPaymentRequest:
             writeInt(&buf, Int32(14))
-            FfiConverterTypeTxId.write(txId, into: &buf)
 
 
-        case let .unableToGetAddress(error):
+        case .invalidKeyTeleportPacket:
             writeInt(&buf, Int32(15))
-            FfiConverterString.write(error, into: &buf)
 
 
-        case .noCameraPermission:
+        case .unsupportedKeyTeleportPsbt:
             writeInt(&buf, Int32(16))
 
 
-        case let .failedToScanQr(error):
+        case let .noUnsignedTransactionFound(txId):
             writeInt(&buf, Int32(17))
-            FfiConverterString.write(error, into: &buf)
+            FfiConverterTypeTxId.write(txId, into: &buf)
 
 
-        case .cantSendOnWatchOnlyWallet:
+        case .unableToGetAddress:
             writeInt(&buf, Int32(18))
 
 
-        case let .tapSignerSetupFailed(message):
+        case .noCameraPermission:
             writeInt(&buf, Int32(19))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .tapSignerDeriveFailed(message):
+        case .failedToScanQr:
             writeInt(&buf, Int32(20))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case .tapSignerInvalidAuth:
+        case .cantSendOnWatchOnlyWallet:
             writeInt(&buf, Int32(21))
 
 
-        case let .tapSignerNoBackup(tapSigner):
+        case .tapSignerSetupFailed:
             writeInt(&buf, Int32(22))
+
+
+        case .tapSignerDeriveFailed:
+            writeInt(&buf, Int32(23))
+
+
+        case .tapSignerInvalidAuth:
+            writeInt(&buf, Int32(24))
+
+
+        case let .tapSignerNoBackup(tapSigner):
+            writeInt(&buf, Int32(25))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
 
 
         case let .tapSignerWrongPin(tapSigner,action):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(26))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
             FfiConverterTypeAfterPinAction.write(action, into: &buf)
 
 
-        case let .walletDatabaseCorrupted(walletId,error):
-            writeInt(&buf, Int32(24))
+        case let .walletDatabaseCorrupted(walletId):
+            writeInt(&buf, Int32(27))
             FfiConverterTypeWalletId.write(walletId, into: &buf)
-            FfiConverterString.write(error, into: &buf)
 
 
         case let .general(title,message):
-            writeInt(&buf, Int32(25))
+            writeInt(&buf, Int32(28))
             FfiConverterString.write(title, into: &buf)
             FfiConverterString.write(message, into: &buf)
 
 
         case .loading:
-            writeInt(&buf, Int32(26))
-
-
-        case .confirmWatchOnly:
-            writeInt(&buf, Int32(27))
-
-
-        case .watchOnlyImportHardware:
-            writeInt(&buf, Int32(28))
-
-
-        case .watchOnlyImportWords:
             writeInt(&buf, Int32(29))
 
 
-        case let .uninitializedTapSigner(tapSigner):
+        case .confirmWatchOnly:
             writeInt(&buf, Int32(30))
+
+
+        case .watchOnlyImportHardware:
+            writeInt(&buf, Int32(31))
+
+
+        case .watchOnlyImportWords:
+            writeInt(&buf, Int32(32))
+
+
+        case let .uninitializedTapSigner(tapSigner):
+            writeInt(&buf, Int32(33))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
 
 
         case let .tapSignerWalletFound(walletId):
-            writeInt(&buf, Int32(31))
+            writeInt(&buf, Int32(34))
             FfiConverterTypeWalletId.write(walletId, into: &buf)
 
 
         case let .initializedTapSigner(tapSigner):
-            writeInt(&buf, Int32(32))
+            writeInt(&buf, Int32(35))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
 
         }
@@ -27511,6 +27484,100 @@ public func FfiConverterTypeByteReaderError_lower(_ value: ByteReaderError) -> R
 
 
 
+public enum CatastrophicCloudRestoreInconclusiveReason: Equatable, Hashable {
+
+    case authorizationRequired
+    case quotaExceeded
+    case providerUnavailable
+    case accountUnavailable
+    case syncPending
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CatastrophicCloudRestoreInconclusiveReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason: FfiConverterRustBuffer {
+    typealias SwiftType = CatastrophicCloudRestoreInconclusiveReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CatastrophicCloudRestoreInconclusiveReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .authorizationRequired
+
+        case 2: return .quotaExceeded
+
+        case 3: return .providerUnavailable
+
+        case 4: return .accountUnavailable
+
+        case 5: return .syncPending
+
+        case 6: return .unknown
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CatastrophicCloudRestoreInconclusiveReason, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .authorizationRequired:
+            writeInt(&buf, Int32(1))
+
+
+        case .quotaExceeded:
+            writeInt(&buf, Int32(2))
+
+
+        case .providerUnavailable:
+            writeInt(&buf, Int32(3))
+
+
+        case .accountUnavailable:
+            writeInt(&buf, Int32(4))
+
+
+        case .syncPending:
+            writeInt(&buf, Int32(5))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(6))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason_lift(_ buf: RustBuffer) throws -> CatastrophicCloudRestoreInconclusiveReason {
+    return try FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason_lower(_ value: CatastrophicCloudRestoreInconclusiveReason) -> RustBuffer {
+    return FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.lower(value)
+}
+
+
+
+
 public enum CatastrophicCloudRestoreProvider: Equatable, Hashable {
 
     case iCloudDrive
@@ -27580,13 +27647,12 @@ public func FfiConverterTypeCatastrophicCloudRestoreProvider_lower(_ value: Cata
 public enum CatastrophicCloudRestoreResult: Equatable, Hashable {
 
     case backupFound
-    case noBackupFound(message: String
+    case noBackupFound(provider: CatastrophicCloudRestoreProvider
     )
-    case offline(message: String
+    case offline(provider: CatastrophicCloudRestoreProvider
     )
-    case unreadable(message: String
-    )
-    case inconclusive(message: String
+    case unreadable
+    case inconclusive(provider: CatastrophicCloudRestoreProvider, reason: CatastrophicCloudRestoreInconclusiveReason
     )
 
 
@@ -27611,16 +27677,15 @@ public struct FfiConverterTypeCatastrophicCloudRestoreResult: FfiConverterRustBu
 
         case 1: return .backupFound
 
-        case 2: return .noBackupFound(message: try FfiConverterString.read(from: &buf)
+        case 2: return .noBackupFound(provider: try FfiConverterTypeCatastrophicCloudRestoreProvider.read(from: &buf)
         )
 
-        case 3: return .offline(message: try FfiConverterString.read(from: &buf)
+        case 3: return .offline(provider: try FfiConverterTypeCatastrophicCloudRestoreProvider.read(from: &buf)
         )
 
-        case 4: return .unreadable(message: try FfiConverterString.read(from: &buf)
-        )
+        case 4: return .unreadable
 
-        case 5: return .inconclusive(message: try FfiConverterString.read(from: &buf)
+        case 5: return .inconclusive(provider: try FfiConverterTypeCatastrophicCloudRestoreProvider.read(from: &buf), reason: try FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -27635,24 +27700,24 @@ public struct FfiConverterTypeCatastrophicCloudRestoreResult: FfiConverterRustBu
             writeInt(&buf, Int32(1))
 
 
-        case let .noBackupFound(message):
+        case let .noBackupFound(provider):
             writeInt(&buf, Int32(2))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreProvider.write(provider, into: &buf)
 
 
-        case let .offline(message):
+        case let .offline(provider):
             writeInt(&buf, Int32(3))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreProvider.write(provider, into: &buf)
 
 
-        case let .unreadable(message):
+        case .unreadable:
             writeInt(&buf, Int32(4))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .inconclusive(message):
+        case let .inconclusive(provider,reason):
             writeInt(&buf, Int32(5))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreProvider.write(provider, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.write(reason, into: &buf)
 
         }
     }
@@ -29073,6 +29138,257 @@ public func FfiConverterTypeCloudBackupExistingBackup_lower(_ value: CloudBackup
 
 
 /**
+ * A recovery instruction the native screens can localize without exposing provider diagnostics
+ */
+
+public enum CloudBackupFailureReason: Equatable, Hashable {
+
+    case passkeyAccess
+    case passkeyNotFound
+    case passkeyFailed
+    case unsupportedProvider
+    case requestFailed
+    case authorizationRequired
+    case accountUnavailable
+    case offline
+    case syncPending
+    case unavailable
+    case notFound
+    case quotaExceeded
+    case cannotUnlock
+    case unsupportedVersion
+    case unsupportedWallet
+    case passkeyIncomplete
+    case needsPasskey
+    case passkeyBusy
+    case keychainUnavailable
+    case passkeySetup
+    case passkeyMismatch
+    case noBackupFound
+    case filesUnavailable
+    case cancelled
+    case restoreBusy
+    case confirmationExpired
+    case uploadNotConfirmed
+    case missingLocalKey
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudBackupFailureReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudBackupFailureReason: FfiConverterRustBuffer {
+    typealias SwiftType = CloudBackupFailureReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudBackupFailureReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .passkeyAccess
+
+        case 2: return .passkeyNotFound
+
+        case 3: return .passkeyFailed
+
+        case 4: return .unsupportedProvider
+
+        case 5: return .requestFailed
+
+        case 6: return .authorizationRequired
+
+        case 7: return .accountUnavailable
+
+        case 8: return .offline
+
+        case 9: return .syncPending
+
+        case 10: return .unavailable
+
+        case 11: return .notFound
+
+        case 12: return .quotaExceeded
+
+        case 13: return .cannotUnlock
+
+        case 14: return .unsupportedVersion
+
+        case 15: return .unsupportedWallet
+
+        case 16: return .passkeyIncomplete
+
+        case 17: return .needsPasskey
+
+        case 18: return .passkeyBusy
+
+        case 19: return .keychainUnavailable
+
+        case 20: return .passkeySetup
+
+        case 21: return .passkeyMismatch
+
+        case 22: return .noBackupFound
+
+        case 23: return .filesUnavailable
+
+        case 24: return .cancelled
+
+        case 25: return .restoreBusy
+
+        case 26: return .confirmationExpired
+
+        case 27: return .uploadNotConfirmed
+
+        case 28: return .missingLocalKey
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudBackupFailureReason, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .passkeyAccess:
+            writeInt(&buf, Int32(1))
+
+
+        case .passkeyNotFound:
+            writeInt(&buf, Int32(2))
+
+
+        case .passkeyFailed:
+            writeInt(&buf, Int32(3))
+
+
+        case .unsupportedProvider:
+            writeInt(&buf, Int32(4))
+
+
+        case .requestFailed:
+            writeInt(&buf, Int32(5))
+
+
+        case .authorizationRequired:
+            writeInt(&buf, Int32(6))
+
+
+        case .accountUnavailable:
+            writeInt(&buf, Int32(7))
+
+
+        case .offline:
+            writeInt(&buf, Int32(8))
+
+
+        case .syncPending:
+            writeInt(&buf, Int32(9))
+
+
+        case .unavailable:
+            writeInt(&buf, Int32(10))
+
+
+        case .notFound:
+            writeInt(&buf, Int32(11))
+
+
+        case .quotaExceeded:
+            writeInt(&buf, Int32(12))
+
+
+        case .cannotUnlock:
+            writeInt(&buf, Int32(13))
+
+
+        case .unsupportedVersion:
+            writeInt(&buf, Int32(14))
+
+
+        case .unsupportedWallet:
+            writeInt(&buf, Int32(15))
+
+
+        case .passkeyIncomplete:
+            writeInt(&buf, Int32(16))
+
+
+        case .needsPasskey:
+            writeInt(&buf, Int32(17))
+
+
+        case .passkeyBusy:
+            writeInt(&buf, Int32(18))
+
+
+        case .keychainUnavailable:
+            writeInt(&buf, Int32(19))
+
+
+        case .passkeySetup:
+            writeInt(&buf, Int32(20))
+
+
+        case .passkeyMismatch:
+            writeInt(&buf, Int32(21))
+
+
+        case .noBackupFound:
+            writeInt(&buf, Int32(22))
+
+
+        case .filesUnavailable:
+            writeInt(&buf, Int32(23))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(24))
+
+
+        case .restoreBusy:
+            writeInt(&buf, Int32(25))
+
+
+        case .confirmationExpired:
+            writeInt(&buf, Int32(26))
+
+
+        case .uploadNotConfirmed:
+            writeInt(&buf, Int32(27))
+
+
+        case .missingLocalKey:
+            writeInt(&buf, Int32(28))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupFailureReason_lift(_ buf: RustBuffer) throws -> CloudBackupFailureReason {
+    return try FfiConverterTypeCloudBackupFailureReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupFailureReason_lower(_ value: CloudBackupFailureReason) -> RustBuffer {
+    return FfiConverterTypeCloudBackupFailureReason.lower(value)
+}
+
+
+
+/**
  * Where a committed Turn Off stands
  */
 
@@ -29215,6 +29531,117 @@ public func FfiConverterTypeCloudBackupHealNotice_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeCloudBackupHealNotice_lower(_ value: CloudBackupHealNotice) -> RustBuffer {
     return FfiConverterTypeCloudBackupHealNotice.lower(value)
+}
+
+
+
+/**
+ * Background cloud backup health issues returned as typed diagnostics
+ */
+
+public enum CloudBackupIntegrityIssue: Equatable, Hashable {
+
+    case masterKeyMissing
+    case passkeyCredentialMissing
+    case passkeySaltMissing
+    case namespaceMissing
+    case remoteWalletListUnreadable
+    case remoteBackupFreshnessUnknown
+    case localWalletInventoryUnreadable
+    case walletsNotBackedUp
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudBackupIntegrityIssue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudBackupIntegrityIssue: FfiConverterRustBuffer {
+    typealias SwiftType = CloudBackupIntegrityIssue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudBackupIntegrityIssue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .masterKeyMissing
+
+        case 2: return .passkeyCredentialMissing
+
+        case 3: return .passkeySaltMissing
+
+        case 4: return .namespaceMissing
+
+        case 5: return .remoteWalletListUnreadable
+
+        case 6: return .remoteBackupFreshnessUnknown
+
+        case 7: return .localWalletInventoryUnreadable
+
+        case 8: return .walletsNotBackedUp
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudBackupIntegrityIssue, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .masterKeyMissing:
+            writeInt(&buf, Int32(1))
+
+
+        case .passkeyCredentialMissing:
+            writeInt(&buf, Int32(2))
+
+
+        case .passkeySaltMissing:
+            writeInt(&buf, Int32(3))
+
+
+        case .namespaceMissing:
+            writeInt(&buf, Int32(4))
+
+
+        case .remoteWalletListUnreadable:
+            writeInt(&buf, Int32(5))
+
+
+        case .remoteBackupFreshnessUnknown:
+            writeInt(&buf, Int32(6))
+
+
+        case .localWalletInventoryUnreadable:
+            writeInt(&buf, Int32(7))
+
+
+        case .walletsNotBackedUp:
+            writeInt(&buf, Int32(8))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupIntegrityIssue_lift(_ buf: RustBuffer) throws -> CloudBackupIntegrityIssue {
+    return try FfiConverterTypeCloudBackupIntegrityIssue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupIntegrityIssue_lower(_ value: CloudBackupIntegrityIssue) -> RustBuffer {
+    return FfiConverterTypeCloudBackupIntegrityIssue.lower(value)
 }
 
 
@@ -34462,7 +34889,7 @@ public enum CloudBackupVerificationPresentation: Equatable, Hashable {
     /**
      * Failure is a result, not another request to show the decision sheet
      */
-    case failed(source: CloudBackupVerificationSource, message: String
+    case failed(source: CloudBackupVerificationSource, failure: DeepVerificationFailure
     )
 
 
@@ -34503,7 +34930,7 @@ public struct FfiConverterTypeCloudBackupVerificationPresentation: FfiConverterR
         case 6: return .completed(source: try FfiConverterTypeCloudBackupVerificationSource.read(from: &buf)
         )
 
-        case 7: return .failed(source: try FfiConverterTypeCloudBackupVerificationSource.read(from: &buf), message: try FfiConverterString.read(from: &buf)
+        case 7: return .failed(source: try FfiConverterTypeCloudBackupVerificationSource.read(from: &buf), failure: try FfiConverterTypeDeepVerificationFailure.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -34545,10 +34972,10 @@ public struct FfiConverterTypeCloudBackupVerificationPresentation: FfiConverterR
             FfiConverterTypeCloudBackupVerificationSource.write(source, into: &buf)
 
 
-        case let .failed(source,message):
+        case let .failed(source,failure):
             writeInt(&buf, Int32(7))
             FfiConverterTypeCloudBackupVerificationSource.write(source, into: &buf)
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeDeepVerificationFailure.write(failure, into: &buf)
 
         }
     }
@@ -35115,6 +35542,86 @@ public func FfiConverterTypeCloudBackupWalletsControl_lift(_ buf: RustBuffer) th
 #endif
 public func FfiConverterTypeCloudBackupWalletsControl_lower(_ value: CloudBackupWalletsControl) -> RustBuffer {
     return FfiConverterTypeCloudBackupWalletsControl.lower(value)
+}
+
+
+
+
+public enum CloudCheckIssue: Equatable, Hashable {
+
+    case offline
+    case cloudUnavailable
+    case backupMetadataPending
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudCheckIssue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudCheckIssue: FfiConverterRustBuffer {
+    typealias SwiftType = CloudCheckIssue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudCheckIssue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .offline
+
+        case 2: return .cloudUnavailable
+
+        case 3: return .backupMetadataPending
+
+        case 4: return .unknown
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudCheckIssue, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .offline:
+            writeInt(&buf, Int32(1))
+
+
+        case .cloudUnavailable:
+            writeInt(&buf, Int32(2))
+
+
+        case .backupMetadataPending:
+            writeInt(&buf, Int32(3))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudCheckIssue_lift(_ buf: RustBuffer) throws -> CloudCheckIssue {
+    return try FfiConverterTypeCloudCheckIssue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudCheckIssue_lower(_ value: CloudCheckIssue) -> RustBuffer {
+    return FfiConverterTypeCloudCheckIssue.lower(value)
 }
 
 
@@ -36322,7 +36829,7 @@ public enum DeepVerificationFailure: Equatable, Hashable {
     /**
      * Transient iCloud/network/passkey error — safe to retry
      */
-    case retry(message: String, detail: CloudBackupDetail?, retryAction: CloudBackupRetryAction?
+    case retry(reason: CloudBackupFailureReason, detail: CloudBackupDetail?, retryAction: CloudBackupRetryAction?
     )
     /**
      * Manifest missing, master key verified intact — recreate from local wallets
@@ -36342,15 +36849,6 @@ public enum DeepVerificationFailure: Equatable, Hashable {
 
 
 
-public func message() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_deepverificationfailure_message(
-            FfiConverterTypeDeepVerificationFailure_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -36369,7 +36867,7 @@ public struct FfiConverterTypeDeepVerificationFailure: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .retry(message: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf), retryAction: try FfiConverterOptionTypeCloudBackupRetryAction.read(from: &buf)
+        case 1: return .retry(reason: try FfiConverterTypeCloudBackupFailureReason.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf), retryAction: try FfiConverterOptionTypeCloudBackupRetryAction.read(from: &buf)
         )
 
         case 2: return .recreateManifest(message: try FfiConverterString.read(from: &buf), warning: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf)
@@ -36389,9 +36887,9 @@ public struct FfiConverterTypeDeepVerificationFailure: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .retry(message,detail,retryAction):
+        case let .retry(reason,detail,retryAction):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCloudBackupFailureReason.write(reason, into: &buf)
             FfiConverterOptionTypeCloudBackupDetail.write(detail, into: &buf)
             FfiConverterOptionTypeCloudBackupRetryAction.write(retryAction, into: &buf)
 
@@ -43617,6 +44115,72 @@ public func FfiConverterTypeOnboardingCloudRestoreState_lower(_ value: Onboardin
 
 
 
+public enum OnboardingError: Equatable, Hashable {
+
+    case walletCreationFailed
+    case completionFailed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OnboardingError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOnboardingError: FfiConverterRustBuffer {
+    typealias SwiftType = OnboardingError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OnboardingError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .walletCreationFailed
+
+        case 2: return .completionFailed
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OnboardingError, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .walletCreationFailed:
+            writeInt(&buf, Int32(1))
+
+
+        case .completionFailed:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingError_lift(_ buf: RustBuffer) throws -> OnboardingError {
+    return try FfiConverterTypeOnboardingError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingError_lower(_ value: OnboardingError) -> RustBuffer {
+    return FfiConverterTypeOnboardingError.lower(value)
+}
+
+
+
+
 public enum OnboardingReconcileMessage: Equatable, Hashable {
 
     case step(OnboardingStep
@@ -43631,7 +44195,7 @@ public enum OnboardingReconcileMessage: Equatable, Hashable {
     )
     case cloudRestoreState(OnboardingCloudRestoreState
     )
-    case cloudRestoreMessageChanged(String?
+    case cloudRestoreIssueChanged(CloudCheckIssue?
     )
     case cloudRestoreProviderHintChanged(CloudRestoreProviderHint?
     )
@@ -43641,7 +44205,7 @@ public enum OnboardingReconcileMessage: Equatable, Hashable {
     )
     case restoreStateChanged(OnboardingRestoreState
     )
-    case errorMessageChanged(String?
+    case errorChanged(OnboardingError?
     )
     case complete
 
@@ -43683,7 +44247,7 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
         case 6: return .cloudRestoreState(try FfiConverterTypeOnboardingCloudRestoreState.read(from: &buf)
         )
 
-        case 7: return .cloudRestoreMessageChanged(try FfiConverterOptionString.read(from: &buf)
+        case 7: return .cloudRestoreIssueChanged(try FfiConverterOptionTypeCloudCheckIssue.read(from: &buf)
         )
 
         case 8: return .cloudRestoreProviderHintChanged(try FfiConverterOptionTypeCloudRestoreProviderHint.read(from: &buf)
@@ -43698,7 +44262,7 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
         case 11: return .restoreStateChanged(try FfiConverterTypeOnboardingRestoreState.read(from: &buf)
         )
 
-        case 12: return .errorMessageChanged(try FfiConverterOptionString.read(from: &buf)
+        case 12: return .errorChanged(try FfiConverterOptionTypeOnboardingError.read(from: &buf)
         )
 
         case 13: return .complete
@@ -43741,9 +44305,9 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
             FfiConverterTypeOnboardingCloudRestoreState.write(v1, into: &buf)
 
 
-        case let .cloudRestoreMessageChanged(v1):
+        case let .cloudRestoreIssueChanged(v1):
             writeInt(&buf, Int32(7))
-            FfiConverterOptionString.write(v1, into: &buf)
+            FfiConverterOptionTypeCloudCheckIssue.write(v1, into: &buf)
 
 
         case let .cloudRestoreProviderHintChanged(v1):
@@ -43766,9 +44330,9 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
             FfiConverterTypeOnboardingRestoreState.write(v1, into: &buf)
 
 
-        case let .errorMessageChanged(v1):
+        case let .errorChanged(v1):
             writeInt(&buf, Int32(12))
-            FfiConverterOptionString.write(v1, into: &buf)
+            FfiConverterOptionTypeOnboardingError.write(v1, into: &buf)
 
 
         case .complete:
@@ -43796,6 +44360,75 @@ public func FfiConverterTypeOnboardingReconcileMessage_lower(_ value: Onboarding
 
 
 
+public enum OnboardingRestoreFailure: Equatable, Hashable {
+
+    case interrupted
+    case failed(CloudBackupFailureReason
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OnboardingRestoreFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOnboardingRestoreFailure: FfiConverterRustBuffer {
+    typealias SwiftType = OnboardingRestoreFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OnboardingRestoreFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .interrupted
+
+        case 2: return .failed(try FfiConverterTypeCloudBackupFailureReason.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OnboardingRestoreFailure, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .interrupted:
+            writeInt(&buf, Int32(1))
+
+
+        case let .failed(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeCloudBackupFailureReason.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingRestoreFailure_lift(_ buf: RustBuffer) throws -> OnboardingRestoreFailure {
+    return try FfiConverterTypeOnboardingRestoreFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingRestoreFailure_lower(_ value: OnboardingRestoreFailure) -> RustBuffer {
+    return FfiConverterTypeOnboardingRestoreFailure.lower(value)
+}
+
+
+
+
 public enum OnboardingRestoreState: Equatable, Hashable {
 
     case idle
@@ -43803,7 +44436,7 @@ public enum OnboardingRestoreState: Equatable, Hashable {
     )
     case complete(CloudBackupRestoreReport
     )
-    case failed(message: String
+    case failed(failure: OnboardingRestoreFailure
     )
 
 
@@ -43834,7 +44467,7 @@ public struct FfiConverterTypeOnboardingRestoreState: FfiConverterRustBuffer {
         case 3: return .complete(try FfiConverterTypeCloudBackupRestoreReport.read(from: &buf)
         )
 
-        case 4: return .failed(message: try FfiConverterString.read(from: &buf)
+        case 4: return .failed(failure: try FfiConverterTypeOnboardingRestoreFailure.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -43859,9 +44492,9 @@ public struct FfiConverterTypeOnboardingRestoreState: FfiConverterRustBuffer {
             FfiConverterTypeCloudBackupRestoreReport.write(v1, into: &buf)
 
 
-        case let .failed(message):
+        case let .failed(failure):
             writeInt(&buf, Int32(4))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeOnboardingRestoreFailure.write(failure, into: &buf)
 
         }
     }
@@ -44540,6 +45173,138 @@ public func FfiConverterTypePendingWalletManagerReconcileMessage_lower(_ value: 
 
 
 /**
+ * Why updating a PIN could not proceed
+ */
+
+public enum PinUpdateFailure: Equatable, Hashable {
+
+    case updateFailed
+    case sameAsWipeDataPin
+    case sameAsDecoyPin
+    case wipeDataPinNotEnabled
+    case wipeDataSameAsCurrentPin
+    case wipeDataSameAsAnotherPin
+    case wipeDataBiometricsEnabled
+    case decoyPinNotEnabled
+    case decoySameAsCurrentPin
+    case decoySameAsAnotherPin
+    case decoyBiometricsEnabled
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PinUpdateFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePinUpdateFailure: FfiConverterRustBuffer {
+    typealias SwiftType = PinUpdateFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PinUpdateFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .updateFailed
+
+        case 2: return .sameAsWipeDataPin
+
+        case 3: return .sameAsDecoyPin
+
+        case 4: return .wipeDataPinNotEnabled
+
+        case 5: return .wipeDataSameAsCurrentPin
+
+        case 6: return .wipeDataSameAsAnotherPin
+
+        case 7: return .wipeDataBiometricsEnabled
+
+        case 8: return .decoyPinNotEnabled
+
+        case 9: return .decoySameAsCurrentPin
+
+        case 10: return .decoySameAsAnotherPin
+
+        case 11: return .decoyBiometricsEnabled
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PinUpdateFailure, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .updateFailed:
+            writeInt(&buf, Int32(1))
+
+
+        case .sameAsWipeDataPin:
+            writeInt(&buf, Int32(2))
+
+
+        case .sameAsDecoyPin:
+            writeInt(&buf, Int32(3))
+
+
+        case .wipeDataPinNotEnabled:
+            writeInt(&buf, Int32(4))
+
+
+        case .wipeDataSameAsCurrentPin:
+            writeInt(&buf, Int32(5))
+
+
+        case .wipeDataSameAsAnotherPin:
+            writeInt(&buf, Int32(6))
+
+
+        case .wipeDataBiometricsEnabled:
+            writeInt(&buf, Int32(7))
+
+
+        case .decoyPinNotEnabled:
+            writeInt(&buf, Int32(8))
+
+
+        case .decoySameAsCurrentPin:
+            writeInt(&buf, Int32(9))
+
+
+        case .decoySameAsAnotherPin:
+            writeInt(&buf, Int32(10))
+
+
+        case .decoyBiometricsEnabled:
+            writeInt(&buf, Int32(11))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePinUpdateFailure_lift(_ buf: RustBuffer) throws -> PinUpdateFailure {
+    return try FfiConverterTypePinUpdateFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePinUpdateFailure_lower(_ value: PinUpdateFailure) -> RustBuffer {
+    return FfiConverterTypePinUpdateFailure.lower(value)
+}
+
+
+
+/**
  * Why a signed PSBT could not become a transaction ready to broadcast
  *
  * Its text is the body of the finalize alert, so each variant says what the user can do
@@ -44863,82 +45628,6 @@ public func FfiConverterTypeReceiveAddressStatus_lower(_ value: ReceiveAddressSt
 
 
 
-/**
- * Whether the user should check the recipient's address on its device before sending
- */
-
-public enum RecipientAddressCheck: Equatable, Hashable {
-
-    /**
-     * Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-     */
-    case notNeeded
-    /**
-     * Cove derived the address from a hardware wallet's public key, and that device can show
-     * the address to compare
-     */
-    case onDevice
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension RecipientAddressCheck: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeRecipientAddressCheck: FfiConverterRustBuffer {
-    typealias SwiftType = RecipientAddressCheck
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RecipientAddressCheck {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-
-        case 1: return .notNeeded
-
-        case 2: return .onDevice
-
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: RecipientAddressCheck, into buf: inout [UInt8]) {
-        switch value {
-
-
-        case .notNeeded:
-            writeInt(&buf, Int32(1))
-
-
-        case .onDevice:
-            writeInt(&buf, Int32(2))
-
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lift(_ buf: RustBuffer) throws -> RecipientAddressCheck {
-    return try FfiConverterTypeRecipientAddressCheck.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lower(_ value: RecipientAddressCheck) -> RustBuffer {
-    return FfiConverterTypeRecipientAddressCheck.lower(value)
-}
-
-
-
 
 public enum Route {
 
@@ -45199,30 +45888,6 @@ public enum ScanProgress: Equatable, Hashable {
     )
 
 
-
-    /**
-     * Detail text for the progress (e.g., "7 parts left"), or None for UR
-     */
-public func detailText() -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_scanprogress_detail_text(
-            FfiConverterTypeScanProgress_lower(self),uniffiCallStatus
-    )
-})
-}
-
-    /**
-     * Display text for the progress (e.g., "Scanned 3 of 10" or "Scanned 45%")
-     */
-public func displayText() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_scanprogress_display_text(
-            FfiConverterTypeScanProgress_lower(self),uniffiCallStatus
-    )
-})
-}
 
 
 
@@ -45644,7 +46309,7 @@ public enum SecurityAlertState: Equatable, Hashable {
      * Disabling biometric, then show confirm for decoy PIN
      */
     case noteFaceIdDisablingForDecoyPin
-    case extraSetPinError(message: String
+    case extraSetPinError(failure: PinUpdateFailure
     )
 
 
@@ -45694,7 +46359,7 @@ public struct FfiConverterTypeSecurityAlertState: FfiConverterRustBuffer {
 
         case 13: return .noteFaceIdDisablingForDecoyPin
 
-        case 14: return .extraSetPinError(message: try FfiConverterString.read(from: &buf)
+        case 14: return .extraSetPinError(failure: try FfiConverterTypePinUpdateFailure.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -45758,9 +46423,9 @@ public struct FfiConverterTypeSecurityAlertState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(13))
 
 
-        case let .extraSetPinError(message):
+        case let .extraSetPinError(failure):
             writeInt(&buf, Int32(14))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypePinUpdateFailure.write(failure, into: &buf)
 
         }
     }
@@ -46336,7 +47001,12 @@ public enum SendFlowAlertState: Equatable, Hashable {
     )
     case general(title: String, message: String
     )
-    case warning(kind: SendFlowWarningKind, title: String, message: String
+    case unableToLoadFees
+    case feeTooHigh
+    case feeEstimateStillLoading
+    case unableToReadLockedCoins
+    case balanceStillLoading
+    case warning(SendFlowWarning
     )
 
 
@@ -46365,7 +47035,17 @@ public struct FfiConverterTypeSendFlowAlertState: FfiConverterRustBuffer {
         case 2: return .general(title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
         )
 
-        case 3: return .warning(kind: try FfiConverterTypeSendFlowWarningKind.read(from: &buf), title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
+        case 3: return .unableToLoadFees
+
+        case 4: return .feeTooHigh
+
+        case 5: return .feeEstimateStillLoading
+
+        case 6: return .unableToReadLockedCoins
+
+        case 7: return .balanceStillLoading
+
+        case 8: return .warning(try FfiConverterTypeSendFlowWarning.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -46387,11 +47067,29 @@ public struct FfiConverterTypeSendFlowAlertState: FfiConverterRustBuffer {
             FfiConverterString.write(message, into: &buf)
 
 
-        case let .warning(kind,title,message):
+        case .unableToLoadFees:
             writeInt(&buf, Int32(3))
-            FfiConverterTypeSendFlowWarningKind.write(kind, into: &buf)
-            FfiConverterString.write(title, into: &buf)
-            FfiConverterString.write(message, into: &buf)
+
+
+        case .feeTooHigh:
+            writeInt(&buf, Int32(4))
+
+
+        case .feeEstimateStillLoading:
+            writeInt(&buf, Int32(5))
+
+
+        case .unableToReadLockedCoins:
+            writeInt(&buf, Int32(6))
+
+
+        case .balanceStillLoading:
+            writeInt(&buf, Int32(7))
+
+
+        case let .warning(v1):
+            writeInt(&buf, Int32(8))
+            FfiConverterTypeSendFlowWarning.write(v1, into: &buf)
 
         }
     }
@@ -46500,8 +47198,7 @@ enum SendFlowError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError 
     )
     case NoBalance
     case ZeroAmount
-    case UnableToGetMaxSend(String
-    )
+    case UnableToGetMaxSend
     case InsufficientFunds
     /**
      * The amount plus the selected network fee is more than the wallet can spend
@@ -46519,14 +47216,11 @@ enum SendFlowError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError 
      * A custom rate under the relay floor, including zero, negative, and NaN input
      */
     case FeeRateBelowMinimum
-    case UnableToBuildTxn(String
-    )
-    case UnableToSaveUnsignedTransaction(String
-    )
-    case WalletManager(WalletManagerError
-    )
-    case UnableToGetFeeDetails(String
-    )
+    case UnableToBuildTxn
+    case UnableToSaveUnsignedTransaction
+    case LockedOutputsSelected
+    case WalletManager
+    case UnableToGetFeeDetails
 
 
 
@@ -46579,9 +47273,7 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
             )
         case 5: return .NoBalance
         case 6: return .ZeroAmount
-        case 7: return .UnableToGetMaxSend(
-            try FfiConverterString.read(from: &buf)
-            )
+        case 7: return .UnableToGetMaxSend
         case 8: return .InsufficientFunds
         case 9: return .SpendExceedsBalance(
             shortfallSats: try FfiConverterUInt64.read(from: &buf)
@@ -46592,18 +47284,11 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
         case 11: return .SendBelowDustLimit
         case 12: return .UnableToGetFeeRate
         case 13: return .FeeRateBelowMinimum
-        case 14: return .UnableToBuildTxn(
-            try FfiConverterString.read(from: &buf)
-            )
-        case 15: return .UnableToSaveUnsignedTransaction(
-            try FfiConverterString.read(from: &buf)
-            )
-        case 16: return .WalletManager(
-            try FfiConverterTypeWalletManagerError.read(from: &buf)
-            )
-        case 17: return .UnableToGetFeeDetails(
-            try FfiConverterString.read(from: &buf)
-            )
+        case 14: return .UnableToBuildTxn
+        case 15: return .UnableToSaveUnsignedTransaction
+        case 16: return .LockedOutputsSelected
+        case 17: return .WalletManager
+        case 18: return .UnableToGetFeeDetails
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -46644,9 +47329,8 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(6))
 
 
-        case let .UnableToGetMaxSend(v1):
+        case .UnableToGetMaxSend:
             writeInt(&buf, Int32(7))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case .InsufficientFunds:
@@ -46675,24 +47359,24 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(13))
 
 
-        case let .UnableToBuildTxn(v1):
+        case .UnableToBuildTxn:
             writeInt(&buf, Int32(14))
-            FfiConverterString.write(v1, into: &buf)
 
 
-        case let .UnableToSaveUnsignedTransaction(v1):
+        case .UnableToSaveUnsignedTransaction:
             writeInt(&buf, Int32(15))
-            FfiConverterString.write(v1, into: &buf)
 
 
-        case let .WalletManager(v1):
+        case .LockedOutputsSelected:
             writeInt(&buf, Int32(16))
-            FfiConverterTypeWalletManagerError.write(v1, into: &buf)
 
 
-        case let .UnableToGetFeeDetails(v1):
+        case .WalletManager:
             writeInt(&buf, Int32(17))
-            FfiConverterString.write(v1, into: &buf)
+
+
+        case .UnableToGetFeeDetails:
+            writeInt(&buf, Int32(18))
 
         }
     }
@@ -46717,10 +47401,10 @@ public func FfiConverterTypeSendFlowError_lower(_ value: SendFlowError) -> RustB
 
 public enum SendFlowErrorAlert: Equatable, Hashable {
 
-    case signAndBroadcast(String
-    )
-    case confirmDetails(String
-    )
+    case signAndBroadcast
+    case recoveryStateNotSaved
+    case broadcastNeedsRestart
+    case confirmDetails
 
 
 
@@ -46742,11 +47426,13 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .signAndBroadcast(try FfiConverterString.read(from: &buf)
-        )
+        case 1: return .signAndBroadcast
 
-        case 2: return .confirmDetails(try FfiConverterString.read(from: &buf)
-        )
+        case 2: return .recoveryStateNotSaved
+
+        case 3: return .broadcastNeedsRestart
+
+        case 4: return .confirmDetails
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -46756,14 +47442,20 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .signAndBroadcast(v1):
+        case .signAndBroadcast:
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(v1, into: &buf)
 
 
-        case let .confirmDetails(v1):
+        case .recoveryStateNotSaved:
             writeInt(&buf, Int32(2))
-            FfiConverterString.write(v1, into: &buf)
+
+
+        case .broadcastNeedsRestart:
+            writeInt(&buf, Int32(3))
+
+
+        case .confirmDetails:
+            writeInt(&buf, Int32(4))
 
         }
     }
@@ -47373,6 +48065,100 @@ public func FfiConverterTypeSendFlowManagerReconcileMessage_lift(_ buf: RustBuff
 #endif
 public func FfiConverterTypeSendFlowManagerReconcileMessage_lower(_ value: SendFlowManagerReconcileMessage) -> RustBuffer {
     return FfiConverterTypeSendFlowManagerReconcileMessage.lower(value)
+}
+
+
+
+/**
+ * A warning with only the values needed for its localized explanation
+ */
+
+public enum SendFlowWarning: Equatable, Hashable {
+
+    case smallAmount
+    case highFee(percentage: String
+    )
+    case veryHighFee(percentage: String
+    )
+
+
+
+    /**
+     * The acknowledgement applies to the warning category, not the displayed percentage
+     */
+public func kind() -> SendFlowWarningKind  {
+    return try!  FfiConverterTypeSendFlowWarningKind_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_sendflowwarning_kind(
+            FfiConverterTypeSendFlowWarning_lower(self),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension SendFlowWarning: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSendFlowWarning: FfiConverterRustBuffer {
+    typealias SwiftType = SendFlowWarning
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SendFlowWarning {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .smallAmount
+
+        case 2: return .highFee(percentage: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .veryHighFee(percentage: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SendFlowWarning, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .smallAmount:
+            writeInt(&buf, Int32(1))
+
+
+        case let .highFee(percentage):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(percentage, into: &buf)
+
+
+        case let .veryHighFee(percentage):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(percentage, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSendFlowWarning_lift(_ buf: RustBuffer) throws -> SendFlowWarning {
+    return try FfiConverterTypeSendFlowWarning.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSendFlowWarning_lower(_ value: SendFlowWarning) -> RustBuffer {
+    return FfiConverterTypeSendFlowWarning.lower(value)
 }
 
 
@@ -51900,6 +52686,82 @@ public func FfiConverterTypeWalletDeletionStage_lower(_ value: WalletDeletionSta
 
 
 
+/**
+ * The backup precaution to show before deleting this wallet
+ */
+
+public enum WalletDeletionWarning: Equatable, Hashable {
+
+    case irreversible
+    case saveRecoveryWords
+    case saveExtendedPrivateKey
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WalletDeletionWarning: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWalletDeletionWarning: FfiConverterRustBuffer {
+    typealias SwiftType = WalletDeletionWarning
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WalletDeletionWarning {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .irreversible
+
+        case 2: return .saveRecoveryWords
+
+        case 3: return .saveExtendedPrivateKey
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WalletDeletionWarning, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .irreversible:
+            writeInt(&buf, Int32(1))
+
+
+        case .saveRecoveryWords:
+            writeInt(&buf, Int32(2))
+
+
+        case .saveExtendedPrivateKey:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWalletDeletionWarning_lift(_ buf: RustBuffer) throws -> WalletDeletionWarning {
+    return try FfiConverterTypeWalletDeletionWarning.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWalletDeletionWarning_lower(_ value: WalletDeletionWarning) -> RustBuffer {
+    return FfiConverterTypeWalletDeletionWarning.lower(value)
+}
+
+
+
 public
 enum WalletError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -52094,8 +52956,7 @@ public func FfiConverterTypeWalletError_lower(_ value: WalletError) -> RustBuffe
 
 public enum WalletErrorAlert: Equatable, Hashable {
 
-    case nodeConnectionFailed(String
-    )
+    case nodeConnectionFailed
     case noBalance
 
 
@@ -52118,8 +52979,7 @@ public struct FfiConverterTypeWalletErrorAlert: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .nodeConnectionFailed(try FfiConverterString.read(from: &buf)
-        )
+        case 1: return .nodeConnectionFailed
 
         case 2: return .noBalance
 
@@ -52131,9 +52991,8 @@ public struct FfiConverterTypeWalletErrorAlert: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .nodeConnectionFailed(v1):
+        case .nodeConnectionFailed:
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case .noBalance:
@@ -52724,7 +53583,7 @@ enum WalletManagerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     )
     case OutputLabelsError(String
     )
-    case DatabaseCorruption(id: WalletId, error: String
+    case DatabaseCorruption(id: WalletId
     )
     case PendingUnsignedTransactionsLoadError(String
     )
@@ -52871,8 +53730,7 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             try FfiConverterString.read(from: &buf)
             )
         case 37: return .DatabaseCorruption(
-            id: try FfiConverterTypeWalletId.read(from: &buf),
-            error: try FfiConverterString.read(from: &buf)
+            id: try FfiConverterTypeWalletId.read(from: &buf)
             )
         case 38: return .PendingUnsignedTransactionsLoadError(
             try FfiConverterString.read(from: &buf)
@@ -53074,10 +53932,9 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .DatabaseCorruption(id,error):
+        case let .DatabaseCorruption(id):
             writeInt(&buf, Int32(37))
             FfiConverterTypeWalletId.write(id, into: &buf)
-            FfiConverterString.write(error, into: &buf)
 
 
         case let .PendingUnsignedTransactionsLoadError(v1):
@@ -53141,16 +53998,14 @@ public enum WalletManagerReconcileMessage {
     )
     case transactionDetailsUpdated(TransactionDetailsPresentation
     )
-    case nodeConnectionFailed(String
-    )
+    case nodeConnectionFailed
     case walletMetadataChanged(WalletMetadata
     )
     case walletBalanceChanged(Balance
     )
     case walletError(WalletManagerError
     )
-    case unknownError(String
-    )
+    case unknownError
     case walletScannerResponse(ScannerResponse
     )
     case unsignedTransactionsChanged
@@ -53164,8 +54019,7 @@ public enum WalletManagerReconcileMessage {
     )
     case receiveAddressLoadingChanged(Bool
     )
-    case receiveAddressError(String
-    )
+    case receiveAddressError
     case receiveAddressClosed(UInt64
     )
     case payjoinTxBroadcast
@@ -53211,8 +54065,7 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
         case 7: return .transactionDetailsUpdated(try FfiConverterTypeTransactionDetailsPresentation.read(from: &buf)
         )
 
-        case 8: return .nodeConnectionFailed(try FfiConverterString.read(from: &buf)
-        )
+        case 8: return .nodeConnectionFailed
 
         case 9: return .walletMetadataChanged(try FfiConverterTypeWalletMetadata.read(from: &buf)
         )
@@ -53223,8 +54076,7 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
         case 11: return .walletError(try FfiConverterTypeWalletManagerError.read(from: &buf)
         )
 
-        case 12: return .unknownError(try FfiConverterString.read(from: &buf)
-        )
+        case 12: return .unknownError
 
         case 13: return .walletScannerResponse(try FfiConverterTypeScannerResponse.read(from: &buf)
         )
@@ -53246,8 +54098,7 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
         case 19: return .receiveAddressLoadingChanged(try FfiConverterBool.read(from: &buf)
         )
 
-        case 20: return .receiveAddressError(try FfiConverterString.read(from: &buf)
-        )
+        case 20: return .receiveAddressError
 
         case 21: return .receiveAddressClosed(try FfiConverterUInt64.read(from: &buf)
         )
@@ -53297,9 +54148,8 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
             FfiConverterTypeTransactionDetailsPresentation.write(v1, into: &buf)
 
 
-        case let .nodeConnectionFailed(v1):
+        case .nodeConnectionFailed:
             writeInt(&buf, Int32(8))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case let .walletMetadataChanged(v1):
@@ -53317,9 +54167,8 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
             FfiConverterTypeWalletManagerError.write(v1, into: &buf)
 
 
-        case let .unknownError(v1):
+        case .unknownError:
             writeInt(&buf, Int32(12))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case let .walletScannerResponse(v1):
@@ -53356,9 +54205,8 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
             FfiConverterBool.write(v1, into: &buf)
 
 
-        case let .receiveAddressError(v1):
+        case .receiveAddressError:
             writeInt(&buf, Int32(20))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case let .receiveAddressClosed(v1):
@@ -53724,15 +54572,6 @@ public enum WalletSecretType: Equatable, Hashable {
 
 
 
-public func displayName() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_walletsecrettype_display_name(
-            FfiConverterTypeWalletSecretType_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -53992,15 +54831,6 @@ public enum WalletType: Equatable, Hashable, CustomStringConvertible {
     case watchOnly
 
 
-
-public func displayName() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_wallettype_display_name(
-            FfiConverterTypeWalletType_lower(self),uniffiCallStatus
-    )
-})
-}
 
 
 
@@ -57436,6 +58266,30 @@ fileprivate struct FfiConverterOptionTypeCloudBackupVerificationSource: FfiConve
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCloudCheckIssue: FfiConverterRustBuffer {
+    typealias SwiftType = CloudCheckIssue?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCloudCheckIssue.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCloudCheckIssue.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeDuplicateTrickPin: FfiConverterRustBuffer {
     typealias SwiftType = DuplicateTrickPin?
 
@@ -57524,6 +58378,30 @@ fileprivate struct FfiConverterOptionTypeOnboardingBranch: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeOnboardingBranch.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeOnboardingError: FfiConverterRustBuffer {
+    typealias SwiftType = OnboardingError?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOnboardingError.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOnboardingError.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -58512,6 +59390,31 @@ fileprivate struct FfiConverterSequenceTypeBlockExplorerOption: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeBlockExplorerOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCloudBackupIntegrityIssue: FfiConverterRustBuffer {
+    typealias SwiftType = [CloudBackupIntegrityIssue]
+
+    public static func write(_ value: [CloudBackupIntegrityIssue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCloudBackupIntegrityIssue.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CloudBackupIntegrityIssue] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CloudBackupIntegrityIssue]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCloudBackupIntegrityIssue.read(from: &buf))
         }
         return seq
     }
@@ -59586,6 +60489,17 @@ public func pricesAreEqual(lhs: PriceResponse, rhs: PriceResponse) -> Bool  {
     )
 })
 }
+/**
+ * Preserves the failed PIN operation and its reason without sending diagnostic text to the UI
+ */
+public func pinUpdateAlert(error: AuthManagerError) -> SecurityAlertState  {
+    return try!  FfiConverterTypeSecurityAlertState_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_func_pin_update_alert(
+        FfiConverterTypeAuthManagerError_lower(error),uniffiCallStatus
+    )
+})
+}
 public func checkCatastrophicCloudRestoreBackup(provider: CatastrophicCloudRestoreProvider)async  -> CatastrophicCloudRestoreResult  {
     return
         try!  await uniffiRustCallAsync(
@@ -60142,6 +61056,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_prices_are_equal() != 29733) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_func_pin_update_alert() != 26184) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456) {
@@ -60828,7 +61745,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustcloudbackupmanager_sync_persisted_state() != 19758) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustcloudbackupmanager_verify_backup_integrity() != 35162) {
+    if (uniffi_cove_checksum_method_rustcloudbackupmanager_verify_backup_integrity() != 2262) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustcloudbackupmanager_dispatch() != 7867) {
@@ -61092,7 +62009,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_delete_wallet() != 46643) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_deletion_warning_message() != 56716) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_deletion_warning() != 18312) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_dispatch() != 12354) {
@@ -61344,7 +62261,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_routefactory_qr_import() != 52134) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 33032) {
+    if (uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 55401) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_routefactory_secret_words() != 29505) {

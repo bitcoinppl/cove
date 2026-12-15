@@ -128,6 +128,7 @@ fun NodeSettingsScreen(
     val errorUnknown = stringResource(R.string.node_error_unknown)
     val errorUrlEmpty = stringResource(R.string.node_error_url_empty)
     val errorParseTitle = stringResource(R.string.node_error_parse_title)
+    val errorParseMessage = stringResource(R.string.node_error_url_invalid)
 
     val customElectrumRow = NodeRowSelection.Custom(ApiType.ELECTRUM)
     val customEsploraRow = NodeRowSelection.Custom(ApiType.ESPLORA)
@@ -219,14 +220,15 @@ fun NodeSettingsScreen(
                     snackbarHostState.showSnackbar(message.format(node.url))
                 }
             } catch (e: NodeSelectorException.NodeNotFound) {
+                Log.e("NodeSettingsScreen", "Node not found", e)
                 errorTitle = errorTitleDefault
-                errorMessage = errorNotFound.format(e.v1)
+                errorMessage = errorNotFound
                 showErrorDialog = true
             } catch (e: NodeSelectorException.NodeAccessException) {
                 // checkSelectedNode returns the failure without logging it, unlike checkAndSaveNode
                 Log.w(TAG, "Preset node check failed for $nodeName: ${e.v1}")
                 errorTitle = errorConnectionFailed
-                errorMessage = errorConnectionMessage.format(e.v1)
+                errorMessage = errorConnectionMessage
                 showErrorDialog = true
             } catch (e: CancellationException) {
                 throw e
@@ -322,12 +324,14 @@ fun NodeSettingsScreen(
                     snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.ParseNodeUrlException) {
+                Log.e("NodeSettingsScreen", "Unable to parse node URL", e)
                 errorTitle = errorParseTitle
-                errorMessage = e.v1
+                errorMessage = errorParseMessage
                 showErrorDialog = true
             } catch (e: NodeSelectorException.NodeAccessException) {
+                Log.e("NodeSettingsScreen", "Unable to connect to custom node", e)
                 errorTitle = errorConnectionFailed
-                errorMessage = errorConnectionMessage.format(e.v1)
+                errorMessage = errorConnectionMessage
                 showErrorDialog = true
             } catch (e: NodeSelectorException.TorUnavailable) {
                 errorTitle = errorTorTitle
@@ -336,6 +340,7 @@ fun NodeSettingsScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.e("NodeSettingsScreen", "Unable to save custom node", e)
                 errorTitle = errorTitleDefault
                 errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
                 showErrorDialog = true
@@ -432,7 +437,7 @@ fun NodeSettingsScreen(
                 if (showCustomFields) {
                     Spacer(modifier = Modifier.height(MaterialSpacing.medium))
 
-                    SectionHeader("Custom node")
+                    SectionHeader(stringResource(R.string.settings_node_custom_section))
                     MaterialSection {
                         Column(
                             modifier =

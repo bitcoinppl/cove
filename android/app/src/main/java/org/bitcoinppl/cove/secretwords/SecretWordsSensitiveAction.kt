@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.AuthManager
 import org.bitcoinppl.cove.QrCodeGenerator
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.views.ColumnMajorGrid
 import org.bitcoinppl.cove.views.MainCredentialVerificationDialog
@@ -199,7 +201,7 @@ internal fun SecretWordsToolbarMenu(
         onDismissRequest = { isExpanded = false },
     ) {
         DropdownMenuItem(
-            text = { Text("Seed QR") },
+            text = { Text(stringResource(R.string.common_remaining_seed_qr_title)) },
             leadingIcon = {
                 Icon(Icons.Default.QrCode, contentDescription = null)
             },
@@ -280,7 +282,7 @@ internal fun SeedQrSheetContent(seedQrString: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Seed QR",
+            text = stringResource(R.string.common_remaining_seed_qr_title),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
         )
@@ -288,7 +290,7 @@ internal fun SeedQrSheetContent(seedQrString: String) {
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Scan with a SeedQR-compatible device",
+            text = stringResource(R.string.common_remaining_seed_qr_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -320,7 +322,7 @@ internal fun SeedQrSheetContent(seedQrString: String) {
             ) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Seed QR Code",
+                    contentDescription = stringResource(R.string.common_remaining_seed_qr_code_content_description),
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.FillBounds,
                 )

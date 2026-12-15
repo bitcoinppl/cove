@@ -36,7 +36,7 @@ private struct OnboardingTermsStep: View {
     let manager: OnboardingManager
 
     var body: some View {
-        TermsAndConditionsView(errorMessage: manager.state.errorMessage) {
+        TermsAndConditionsView(errorMessage: manager.state.error?.localizedMessage) {
             manager.dispatch(.acceptTerms)
         }
     }
@@ -58,7 +58,7 @@ private struct OnboardingRestoreOfferStep: View {
     private var warningMessage: String? {
         guard manager.state.cloudRestoreState == .inconclusive else { return nil }
 
-        return manager.state.cloudRestoreMessage
+        return manager.state.cloudRestoreIssue?.localizedMessage
     }
 
     var body: some View {
@@ -66,7 +66,7 @@ private struct OnboardingRestoreOfferStep: View {
             onRestore: { manager.dispatch(.startRestore) },
             onSkip: { manager.dispatch(.skipRestore) },
             warningMessage: warningMessage,
-            errorMessage: manager.state.errorMessage,
+            errorMessage: manager.state.error?.localizedMessage,
             providerHint: manager.state.cloudRestoreProviderHint
         )
     }

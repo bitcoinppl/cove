@@ -184,7 +184,7 @@ enum WalletManagerPreview {
         refreshState: .idle
     )
     var receiveAddressIsLoading = false
-    var receiveAddressError: TaggedString?
+    var receiveAddressError: TaggedItem<Void>?
 
     /// scroll position for transaction list (persists across navigation)
     var scrolledTransactionId: String?
@@ -443,7 +443,9 @@ enum WalletManagerPreview {
     }
 
     func deletionWarningMessage() -> String {
-        withRustOr("This action cannot be undone.") { try $0.deletionWarningMessage() }
+        withRustOr(String(localized: "Make sure you have a backup before deleting this wallet.")) {
+            try $0.deletionWarning().localizedMessage
+        }
     }
 
     func masterFingerprint() -> String? {
@@ -910,17 +912,14 @@ extension WalletManager {
                 logger.debug("walletScannerResponse: noneFound")
             }
 
-        case let .nodeConnectionFailed(error):
-            errorAlert = TaggedItem(WalletErrorAlert.nodeConnectionFailed(error))
-            logger.error(error)
-            logger.error("set errorAlert")
+        case .nodeConnectionFailed:
+            errorAlert = TaggedItem(WalletErrorAlert.nodeConnectionFailed)
 
         case let .walletError(error):
             logger.error("WalletError \(error)")
 
-        case let .unknownError(error):
-            // TODO: show to user
-            logger.error("Unknown error \(error)")
+        case .unknownError:
+            logger.error("Unknown wallet actor error")
 
         case let .sendFlowError(error):
             sendFlowErrorAlert = TaggedItem(error)
@@ -947,8 +946,8 @@ extension WalletManager {
         case let .receiveAddressLoadingChanged(isLoading):
             receiveAddressIsLoading = isLoading
 
-        case let .receiveAddressError(error):
-            receiveAddressError = TaggedString(error)
+        case .receiveAddressError:
+            receiveAddressError = TaggedItem(())
 
         case let .receiveAddressClosed(requestId):
             if receiveAddressState?.requestId == requestId {

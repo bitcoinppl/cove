@@ -5,8 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
@@ -47,12 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.cloudbackup.ForegroundUiBridge
 import org.bitcoinppl.cove.cloudbackup.clearCloudBackupDriveAccountBinding
@@ -60,16 +60,13 @@ import org.bitcoinppl.cove.nfc.TapCardNfcManager
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.lockaware.AppLockScope
 import org.bitcoinppl.cove.views.lockaware.Dialog
-import org.bitcoinppl.cove_core.bootstrapProgress
-import org.bitcoinppl.cove_core.checkCatastrophicCloudRestoreBackup
-import org.bitcoinppl.cove_core.resetBootstrapForRestore
-import org.bitcoinppl.cove_core.resetLocalDataForCatastrophicRecovery
 import org.bitcoinppl.cove_core.AfterPinAction
-import org.bitcoinppl.cove_core.AppInitException
-import org.bitcoinppl.cove_core.BootstrapStep
 import org.bitcoinppl.cove_core.AlertDisplayType
 import org.bitcoinppl.cove_core.AppAction
 import org.bitcoinppl.cove_core.AppAlertState
+import org.bitcoinppl.cove_core.AppInitException
+import org.bitcoinppl.cove_core.BootstrapStep
+import org.bitcoinppl.cove_core.CatastrophicCloudRestoreInconclusiveReason
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreProvider
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreResult
 import org.bitcoinppl.cove_core.ColdWalletRoute
@@ -83,11 +80,16 @@ import org.bitcoinppl.cove_core.SettingsRoute
 import org.bitcoinppl.cove_core.TapSignerRoute
 import org.bitcoinppl.cove_core.Wallet
 import org.bitcoinppl.cove_core.WalletType
+import org.bitcoinppl.cove_core.bootstrapProgress
+import org.bitcoinppl.cove_core.checkCatastrophicCloudRestoreBackup
+import org.bitcoinppl.cove_core.resetBootstrapForRestore
+import org.bitcoinppl.cove_core.resetLocalDataForCatastrophicRecovery
 
 class MainActivity : FragmentActivity() {
     // view-based privacy cover - updates synchronously (unlike Compose state)
     private var privacyCoverView: View? = null
     private var isBootstrapped = false
+    private var pendingIntent by mutableStateOf<Intent?>(null)
     private var authorizationLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     private var isPrivacyCoverVisible by mutableStateOf(false)
     private val onboardingManagerViewModel by viewModels<OnboardingManagerViewModel>()
@@ -162,6 +164,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingIntent = initialExternalIntent(intent, savedInstanceState)
         resetLocalDataForUiTestsIfRequested()
         enableEdgeToEdge(
             statusBarStyle =
@@ -221,7 +224,7 @@ class MainActivity : FragmentActivity() {
                     Log.e(TAG, "[STARTUP] catastrophic recovery $logContext failed", e)
                     needsCatastrophicRecovery = false
                     bootstrapFailure =
-                        BootstrapFailure.Fatal("Failed to reset local data: ${e.displayMessage("Unknown error")}")
+                        BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_failed_to_reset_local_data))
                 }
             }
 
@@ -236,32 +239,35 @@ class MainActivity : FragmentActivity() {
                     Log.e(TAG, "[STARTUP] continuing wallet restore recovery failed", e)
                     bootstrapFailure =
                         BootstrapFailure.Fatal(
-                            "Failed to continue startup recovery. Please force-quit and try again.\n\n" +
-                                "Please contact feedback@covebitcoinwallet.com",
+                            UiText.resource(R.string.startup_recovery_failed),
                         )
                 }
             }
 
             fun copyStartupDiagnostics(message: String) {
-                val report = startupDiagnosticsReport(message)
+                val report = startupDiagnosticsReport(this, message)
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("Cove diagnostics", report))
                 // Android 13+ shows its own clipboard confirmation chip
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        getString(R.string.common_remaining_diagnostics_copied),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
 
             fun shareStartupDiagnostics(message: String) {
-                val report = startupDiagnosticsReport(message)
+                val report = startupDiagnosticsReport(this, message)
                 val intent =
                     Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Cove startup diagnostics")
+                        putExtra(Intent.EXTRA_SUBJECT, getString(R.string.common_remaining_startup_diagnostics_subject))
                         putExtra(Intent.EXTRA_TEXT, report)
                     }
                 runCatching {
-                    startActivity(Intent.createChooser(intent, "Share Diagnostics"))
+                    startActivity(Intent.createChooser(intent, getString(R.string.common_remaining_share_diagnostics)))
                 }.onFailure { error ->
                     Log.w(TAG, "[STARTUP] failed to share diagnostics", error)
                 }
@@ -311,7 +317,8 @@ class MainActivity : FragmentActivity() {
                         catastrophicCloudRestoreCheck =
                             CatastrophicCloudRestoreCheck.Complete(
                                 CatastrophicCloudRestoreResult.Inconclusive(
-                                    "Cove could not check for a Cloud Backup.",
+                                    CatastrophicCloudRestoreProvider.GOOGLE_DRIVE,
+                                    CatastrophicCloudRestoreInconclusiveReason.UNKNOWN,
                                 ),
                             )
                     } finally {
@@ -394,7 +401,6 @@ class MainActivity : FragmentActivity() {
                             isBootstrapped = true
                             bootstrapped = true
                             bdkMigrationWarning = warning
-                            externalKeyTeleportIntents.handle(intent)
 
                             // non-blocking — initData preloads caches and prices but is not
                             // required for core functionality, failures are logged but not surfaced to the user
@@ -407,7 +413,7 @@ class MainActivity : FragmentActivity() {
                         val warning: String?
 
                         try {
-                            warning = runBootstrapWithWatchdog { status, progress ->
+                            warning = runBootstrapWithWatchdog(this@MainActivity) { status, progress ->
                                 splashStatus = status
                                 encryptionProgress = progress
                             }
@@ -422,8 +428,7 @@ class MainActivity : FragmentActivity() {
                                 Log.e(TAG, "[STARTUP] bootstrap timed out, last step: $step")
                                 bootstrapFailure =
                                     BootstrapFailure.Fatal(
-                                        "App startup timed out. Please force-quit and try again.\n\n" +
-                                            "Please contact feedback@covebitcoinwallet.com",
+                                        UiText.resource(R.string.common_remaining_startup_timeout_error),
                                     )
                             }
 
@@ -507,10 +512,11 @@ class MainActivity : FragmentActivity() {
                         }
 
                         is BootstrapFailure.Fatal -> {
+                            val message = failure.message.asString()
                             BootstrapErrorView(
-                                errorMessage = failure.message,
-                                onCopyDiagnostics = { copyStartupDiagnostics(failure.message) },
-                                onShareDiagnostics = { shareStartupDiagnostics(failure.message) },
+                                errorMessage = message,
+                                onCopyDiagnostics = { copyStartupDiagnostics(message) },
+                                onShareDiagnostics = { shareStartupDiagnostics(message) },
                             )
                         }
                     }
@@ -527,10 +533,10 @@ class MainActivity : FragmentActivity() {
                 if (bdkMigrationWarning != null && auth.wipePresentationState != WipePresentationState.Running) {
                     AlertDialog(
                         onDismissRequest = { bdkMigrationWarning = null },
-                        title = { Text("Encryption Migration Issue") },
+                        title = { Text(stringResource(R.string.common_remaining_encryption_migration_issue_title)) },
                         text = {
                             Text(
-                                "Some wallet databases couldn't be encrypted. Your wallets still work and encryption will retry on next launch.\n\nIf this persists, please contact feedback@covebitcoinwallet.com"
+                                stringResource(R.string.common_remaining_encryption_migration_issue_message)
                             )
                         },
                         confirmButton = {
@@ -546,6 +552,17 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(app.needsOnboarding) {
                     startupMode = resolveStartupMode(app.needsOnboarding)
                 }
+
+                LaunchedEffect(startupMode, pendingIntent) {
+                    if (startupMode != StartupMode.READY) return@LaunchedEffect
+                    val incoming = pendingIntent ?: return@LaunchedEffect
+                    pendingIntent = null
+
+                    if (!ScanManager.getInstance().handlePaymentIntent(incoming)) {
+                        externalKeyTeleportIntents.handle(incoming)
+                    }
+                }
+
                 val onboardingManager =
                     remember(startupMode) {
                         if (startupMode == StartupMode.ONBOARDING) {
@@ -574,12 +591,17 @@ class MainActivity : FragmentActivity() {
         privacyCoverView = setupPrivacyCover()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingIntent?.takeIf { it.action == Intent.ACTION_VIEW }?.let {
+            outState.putParcelable(PENDING_VIEW, it.cloneFilter())
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (isBootstrapped) {
-            externalKeyTeleportIntents.handle(intent)
-        }
+        pendingIntent = intent
     }
 
     private fun resetLocalDataForUiTestsIfRequested() {
@@ -614,3 +636,13 @@ class MainActivity : FragmentActivity() {
         private const val TAG = "MainActivity"
     }
 }
+
+private const val PENDING_VIEW = "org.bitcoinppl.cove.pendingView"
+
+/** Android retains the original launch intent even after Cove has handled it */
+internal fun initialExternalIntent(launch: Intent, savedState: Bundle?): Intent? =
+    when {
+        savedState != null -> savedState.getParcelable(PENDING_VIEW, Intent::class.java)
+        launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 -> null
+        else -> launch
+    }

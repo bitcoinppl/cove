@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.views
 
+import org.bitcoinppl.cove.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 
@@ -60,7 +63,7 @@ fun MaterialSettingsItem(
                 {
                     Icon(
                         imageVector = Icons.AutoMirrored.Default.ArrowForward,
-                        contentDescription = "Navigate",
+                        contentDescription = stringResource(R.string.common_remaining_navigate_content_description),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

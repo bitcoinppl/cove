@@ -305,9 +305,10 @@ impl App {
             }
 
             AppAction::PushRoute(route) => {
-                self.state.write().router.routes.push(route);
-                let routes = self.state.read().router.routes.clone();
-                Updater::send_update(AppMessage::RouteUpdated(routes));
+                let updated = self.state.write().router.push(route);
+                if let Some(routes) = updated {
+                    Updater::send_update(AppMessage::RouteUpdated(routes));
+                }
             }
 
             AppAction::PopRoute => {

@@ -39,7 +39,7 @@ struct TapSignerImportRetry: View {
 
     private func retry() {
         guard let pin = manager.enteredPin else {
-            app.alertState = .init(.tapSignerDeriveFailed(message: "No PIN entered"))
+            app.alertState = .init(.tapSignerDeriveFailed)
             return
         }
 
@@ -58,9 +58,7 @@ struct TapSignerImportRetry: View {
                     )
                 } else {
                     app.alertState = .init(
-                        .tapSignerDeriveFailed(
-                            message: "TapSigner import failed. Please try again."
-                        )
+                        .tapSignerDeriveFailed
                     )
                 }
             }

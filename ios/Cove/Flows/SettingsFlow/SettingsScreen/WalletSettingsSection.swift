@@ -48,7 +48,7 @@ struct WalletSettingsSection: View {
 
             if wallets.count > topAmount {
                 SettingsRow(
-                    title: "More",
+                    title: String(localized: "More"),
                     route: .allWallets,
                     icon: SettingsIcon(
                         symbol: "ellipsis",

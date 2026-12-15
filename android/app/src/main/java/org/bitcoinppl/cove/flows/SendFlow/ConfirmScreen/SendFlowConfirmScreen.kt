@@ -65,7 +65,6 @@ import org.bitcoinppl.cove.views.AutoSizeText
 import org.bitcoinppl.cove.views.KeyValueRow
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove.views.FlexibleSpacer
-import org.bitcoinppl.cove_core.RecipientAddressCheck
 import org.bitcoinppl.cove_core.TransferRecipient
 import org.bitcoinppl.cove_core.WalletManagerAction
 import org.bitcoinppl.cove_core.WalletMetadata
@@ -309,7 +308,14 @@ private fun BalanceWidget(
             ) {
                 Icon(
                     imageVector = if (isHidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = if (isHidden) "Hidden" else "Visible",
+                    contentDescription =
+                        stringResource(
+                            if (isHidden) {
+                                R.string.wallet_send_hidden
+                            } else {
+                                R.string.wallet_send_visible
+                            },
+                        ),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -535,25 +541,13 @@ private fun TransferRecipientSummary(
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(10.dp))
-        // no line limit: the card asks the user to check this address, so it shows all of it
+        // no line limit: the user compares this address, so the card shows all of it
         AddressText(
             address = recipient.address.spacedOut(),
             modifier = Modifier.fillMaxWidth(),
             style = TextStyle(fontSize = 13.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        // cove derived a hardware wallet's address from its public key, so the device itself is
-        // the one place that can confirm it
-        if (recipient.addressCheck == RecipientAddressCheck.ON_DEVICE) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.label_check_address_on_device),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.testTag("sendFlowConfirm.transferRecipient.checkOnDevice"),
-            )
-        }
     }
 }
 
@@ -707,7 +701,7 @@ private fun SwipeToSendStub(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "sending",
+                        text = stringResource(R.string.wallet_send_sending_status),
                         color = Color.White,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -722,7 +716,7 @@ private fun SwipeToSendStub(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "sent",
+                        text = stringResource(R.string.wallet_send_sent_status),
                         color = Color.White,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -741,7 +735,7 @@ private fun SwipeToSendStub(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "error",
+                        text = stringResource(R.string.wallet_send_error_status),
                         color = Color.White,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,

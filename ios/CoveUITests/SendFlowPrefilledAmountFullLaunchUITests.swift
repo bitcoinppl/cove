@@ -32,6 +32,17 @@ final class SendFlowPrefilledAmountFullLaunchUITests: XCTestCase {
         super.tearDown()
     }
 
+    func testColdLaunchPaymentLinkOpensSendWithRequestedAmount() throws {
+        try app.launchFundedWallet(node: node)
+        app.useSatsOnWalletScreen()
+        app.terminate()
+
+        let url = try XCTUnwrap(URL(string: "cove:\(XCUIApplication.externalAddress)?amount=0.0005"))
+        app.open(url)
+        app.tapButton(named: "Send To Address")
+        app.waitForSendAmountText("50000", "the link must open Send with 50,000 sats")
+    }
+
     /// Send opened at a scanned amount in sats shows it in sats with its fiat price, checks that
     /// amount while its fee is still being calculated, and must not alert that the fee is still
     /// loading, since the fee shows a moment later and the alert only covers Next

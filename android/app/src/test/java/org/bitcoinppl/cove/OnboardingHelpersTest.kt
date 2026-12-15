@@ -5,12 +5,15 @@ import org.bitcoinppl.cove.flows.OnboardingFlow.isOnboardingCloudBackupEnableCom
 import org.bitcoinppl.cove.flows.OnboardingFlow.shouldCompleteOnboardingCloudBackupFromPersistedState
 import org.bitcoinppl.cove_core.AppInitException
 import org.bitcoinppl.cove_core.CloudBackupEnableContext
+import org.bitcoinppl.cove_core.CloudBackupFailureReason
 import org.bitcoinppl.cove_core.CloudBackupOnboardingCompletionReadiness
 import org.bitcoinppl.cove_core.CloudBackupRestoreFlow
 import org.bitcoinppl.cove_core.CloudBackupVerificationSource
 import org.bitcoinppl.cove_core.OnboardingBranch
 import org.bitcoinppl.cove_core.OnboardingCloudRestoreState
+import org.bitcoinppl.cove_core.OnboardingError
 import org.bitcoinppl.cove_core.OnboardingReconcileMessage
+import org.bitcoinppl.cove_core.OnboardingRestoreFailure
 import org.bitcoinppl.cove_core.OnboardingRestoreState
 import org.bitcoinppl.cove_core.OnboardingState
 import org.bitcoinppl.cove_core.OnboardingStep
@@ -67,7 +70,7 @@ class OnboardingHelpersTest {
         val failure = classifyBootstrapFailure(AppInitException.AlreadyCalled("already called"))
 
         assertEquals(
-            BootstrapFailure.Fatal("App initialization error. Please force-quit and restart."),
+            BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_startup_init_error)),
             failure,
         )
     }
@@ -94,9 +97,16 @@ class OnboardingHelpersTest {
             )
         assertEquals(listOf("alpha", "beta"), withWords.state.createdWords)
 
-        val complete =
+        val withError =
             reduceOnboardingSnapshot(
                 withWords,
+                OnboardingReconcileMessage.ErrorChanged(OnboardingError.WALLET_CREATION_FAILED),
+            )
+        assertEquals(OnboardingError.WALLET_CREATION_FAILED, withError.state.error)
+
+        val complete =
+            reduceOnboardingSnapshot(
+                withError,
                 OnboardingReconcileMessage.Complete,
             )
         assertTrue(complete.isComplete)
@@ -104,7 +114,9 @@ class OnboardingHelpersTest {
 
     @Test
     fun reduceOnboardingSnapshotAppliesRestoreStateUpdates() {
-        val failedState = OnboardingRestoreState.Failed("restore failed")
+        val failure = OnboardingRestoreFailure.Failed(CloudBackupFailureReason.PASSKEY_NOT_FOUND)
+        val failedState = OnboardingRestoreState.Failed(failure)
+        assertEquals(UiText.resource(R.string.backup_reason_passkey_not_found), failure.localizedMessage())
         val initial =
             OnboardingSnapshot(
                 state = defaultOnboardingState(),
@@ -180,11 +192,11 @@ class OnboardingHelpersTest {
             cloudBackupEnabled = false,
             secretWordsSaved = false,
             cloudRestoreState = OnboardingCloudRestoreState.CHECKING,
-            cloudRestoreMessage = null,
+            cloudRestoreIssue = null,
             cloudRestoreProviderHint = null,
             shouldOfferCloudRestore = false,
             cloudRestoreAlertVisible = false,
             restoreState = OnboardingRestoreState.Idle,
-            errorMessage = null,
+            error = null,
         )
 }

@@ -28,15 +28,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove.uitest.UiTestSeams
+import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.localizedUserMessage
 import org.bitcoinppl.cove_core.AfterPinAction
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.TapSignerConfirmPinArgs
@@ -57,7 +61,7 @@ fun TapSignerEnterPinView(
     var cvc by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val message = action.userMessage()
+    val message = action.localizedUserMessage().asString()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -101,13 +105,13 @@ fun TapSignerEnterPinView(
             horizontalArrangement = Arrangement.Start,
         ) {
             TextButton(onClick = { app.sheetState = null }) {
-                Text("Cancel", fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.scoped_common_cancel), fontWeight = FontWeight.SemiBold)
             }
         }
 
         Icon(
             imageVector = Icons.Default.Lock,
-            contentDescription = "Lock",
+            contentDescription = stringResource(R.string.tap_signer_lock),
             modifier = Modifier.size(100.dp).align(Alignment.CenterHorizontally),
             tint = MaterialTheme.colorScheme.primary,
         )
@@ -171,7 +175,7 @@ private suspend fun deriveAction(
     cvc: String,
 ) {
     val nfc = manager.getOrCreateNfc(tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to import the wallet")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_import_wallet))
     val result = try {
         runCatchingCancellable("TapSignerEnterPin", "TapSigner import failed") {
             nfc.derive(cvc, manager.operationCallbacks())
@@ -199,7 +203,7 @@ private suspend fun deriveAction(
         }
         error != null -> {
             Log.w("TapSignerEnterPin", "TapSigner import failed")
-            manager.errorMessage = "Connection failed, please try again"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_connection_failed)
         }
     }
 }
@@ -228,7 +232,7 @@ private suspend fun backupAction(
     cvc: String,
 ) {
     val nfc = manager.getOrCreateNfc(tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to back up the card")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_backup))
 
     val result = try {
         runCatchingCancellable("TapSignerEnterPin", "TapSigner backup failed") {
@@ -253,7 +257,7 @@ private suspend fun backupAction(
 
     when {
         error is TapSignerOperationRetryException -> {
-        manager.errorMessage = "The backup needs another card scan. Please try again"
+        manager.errorMessage = UiText.resource(R.string.tap_signer_retry_backup)
         }
         error != null && isAuthError(error) -> {
             app.sheetState = null
@@ -261,7 +265,7 @@ private suspend fun backupAction(
                 TaggedItem(AppAlertState.TapSignerWrongPin(tapSigner, AfterPinAction.Backup))
         }
         error != null -> {
-            manager.errorMessage = "Connection failed, please try again"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_connection_failed)
         }
     }
 }
@@ -274,7 +278,7 @@ private suspend fun signAction(
     cvc: String,
 ) {
     val nfc = manager.getOrCreateNfc(tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to sign")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_sign))
 
     val result = try {
         runCatchingCancellable("TapSignerEnterPin", "TapSigner signing failed") {
@@ -308,7 +312,7 @@ private suspend fun signAction(
             app.sheetState = null
             app.pushRoute(route)
         } else {
-            manager.errorMessage = "Signing completed, but the transaction could not be opened"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_retry_open_transaction)
         }
 
         return
@@ -316,7 +320,7 @@ private suspend fun signAction(
 
     when {
         error is TapSignerOperationRetryException -> {
-        manager.errorMessage = "Signing needs another card scan. Please try again"
+        manager.errorMessage = UiText.resource(R.string.tap_signer_retry_sign)
         }
         error != null && isAuthError(error) -> {
             app.sheetState = null
@@ -330,7 +334,7 @@ private suspend fun signAction(
         }
         error != null -> {
             UiTestSeams.recordTapSignerSignError(error)
-            manager.errorMessage = "Connection failed, please try again"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_connection_failed)
         }
     }
 }

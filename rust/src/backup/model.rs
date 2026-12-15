@@ -201,9 +201,8 @@ pub enum WalletSecretType {
     Unknown,
 }
 
-#[uniffi::export]
 impl WalletSecretType {
-    pub fn display_name(&self) -> String {
+    pub(crate) fn display_name(&self) -> String {
         match self {
             Self::Mnemonic => "Mnemonic",
             Self::Xprv => "Extended Private Key",

@@ -4,6 +4,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.bitcoinppl.cove_core.CloudBackupActions
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove_core.CloudBackupEnableContext
 import org.bitcoinppl.cove_core.CloudBackupEnablePromptChoice
 import org.bitcoinppl.cove_core.CloudBackupEnableFlow
@@ -19,6 +21,8 @@ import org.bitcoinppl.cove_core.CloudBackupScreenBody
 import org.bitcoinppl.cove_core.CloudBackupSettingsRowStatus
 import org.bitcoinppl.cove_core.CloudBackupVerificationPresentation
 import org.bitcoinppl.cove_core.CloudBackupVerificationSource
+import org.bitcoinppl.cove_core.CloudBackupFailureReason
+import org.bitcoinppl.cove_core.DeepVerificationFailure
 import org.bitcoinppl.cove_core.SavedPasskeyConfirmationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,11 +35,11 @@ class CloudBackupRegressionHelpersTest {
     fun everyEnableStateProjectsItsExpectedBusyPhase() {
         val context = manualEnableContext()
         val hidden = CloudBackupVerificationPresentation.Hidden(null)
-        val checkingPasskey = "Checking that your passkey is available..."
-        val checkingExistingBackups = "Checking for existing backups..."
-        val creatingBackup = "Creating your encrypted backup..."
+        val checkingPasskey = UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_title)
+        val checkingExistingBackups = UiText.resource(R.string.cloud_backup_busy_checking_existing)
+        val creatingBackup = UiText.resource(R.string.cloud_backup_enable_busy_creating_backup_title)
         val states =
-            listOf<Pair<CloudBackupEnableFlow?, String>>(
+            listOf<Pair<CloudBackupEnableFlow?, UiText>>(
                 CloudBackupEnableFlow.DiscoveringExistingBackup to checkingExistingBackups,
                 CloudBackupEnableFlow.AwaitingForceNewConfirmation(
                     context,
@@ -48,14 +52,18 @@ class CloudBackupRegressionHelpersTest {
                 CloudBackupEnableFlow.AwaitingPasskeyChoice(
                     CloudBackupPasskeyChoiceIntent.Enable(context, null),
                 ) to checkingExistingBackups,
-                CloudBackupEnableFlow.CreatingPasskey to "Creating your passkey...",
+                CloudBackupEnableFlow.CreatingPasskey to UiText.resource(
+                    R.string.cloud_backup_enable_busy_creating_passkey_title,
+                ),
                 CloudBackupEnableFlow.AwaitingSavedPasskeyConfirmation(
                     SavedPasskeyConfirmationMode.AUTOMATIC,
                 ) to checkingPasskey,
                 CloudBackupEnableFlow.AwaitingSavedPasskeyConfirmation(
                     SavedPasskeyConfirmationMode.MANUAL,
                 ) to checkingPasskey,
-                CloudBackupEnableFlow.ConfirmingSavedPasskey to "Confirming your passkey...",
+                CloudBackupEnableFlow.ConfirmingSavedPasskey to UiText.resource(
+                    R.string.cloud_backup_enable_busy_confirming_passkey_title,
+                ),
                 CloudBackupEnableFlow.UploadingInitialBackup(null) to creatingBackup,
                 CloudBackupEnableFlow.RetryingUploadWithStagedMaterial(null) to creatingBackup,
                 CloudBackupEnableFlow.WaitingForPasskeyAvailability to checkingPasskey,
@@ -78,8 +86,8 @@ class CloudBackupRegressionHelpersTest {
         ).forEach { flow ->
             val copy = cloudBackupEnableBusyCopy(flow, hidden)
 
-            assertEquals("Creating your encrypted backup...", copy.title)
-            assertEquals("Completed 2 of 5", copy.subtitle)
+            assertEquals(UiText.resource(R.string.cloud_backup_enable_busy_creating_backup_title), copy.title)
+            assertEquals(UiText.resource(R.string.cloud_backup_busy_progress, 2, 5), copy.subtitle)
             assertEquals(progress, copy.progress)
         }
     }
@@ -88,7 +96,7 @@ class CloudBackupRegressionHelpersTest {
     fun enableBusyCopyPreservesBackgroundConfirmationCopy() {
         val hidden = CloudBackupVerificationPresentation.Hidden(null)
         assertEquals(
-            "Cloud Backup will continue automatically",
+            UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             cloudBackupEnableBusyCopy(
                 CloudBackupEnableFlow.UploadingInitialBackup(null),
                 hidden,
@@ -102,9 +110,8 @@ class CloudBackupRegressionHelpersTest {
                     CloudBackupVerificationSource.ONBOARDING,
                 ),
             )
-        assertEquals("Confirming your encrypted backup...", background.title)
-        assertTrue(background.subtitle.contains("visible in Google Drive"))
-        assertTrue(background.subtitle.contains("continues in the background"))
+        assertEquals(UiText.resource(R.string.cloud_backup_busy_confirming_title), background.title)
+        assertEquals(UiText.resource(R.string.cloud_backup_busy_confirming_message), background.subtitle)
         assertNull(background.progress)
     }
 
@@ -229,7 +236,9 @@ class CloudBackupRegressionHelpersTest {
     @Test
     fun rootPromptVerificationResultsProduceFeedback() {
         assertEquals(
-            CloudBackupVerificationFeedback.SuccessFloater("Cloud Backup Verified"),
+            CloudBackupVerificationFeedback.SuccessFloater(
+                UiText.resource(R.string.cloud_backup_verified_floater),
+            ),
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Completed(
                     CloudBackupVerificationSource.ROOT_PROMPT,
@@ -238,13 +247,18 @@ class CloudBackupRegressionHelpersTest {
         )
         assertEquals(
             CloudBackupVerificationFeedback.FailureAlert(
-                title = "Cloud Backup Verification Failed",
-                message = "Drive unavailable",
+                title = UiText.resource(R.string.cloud_backup_verification_failed_title),
+                message = UiText.resource(R.string.backup_reason_quota_exceeded),
             ),
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Failed(
                     source = CloudBackupVerificationSource.ROOT_PROMPT,
-                    message = "Drive unavailable",
+                    failure =
+                        DeepVerificationFailure.Retry(
+                            detail = null,
+                            reason = CloudBackupFailureReason.QUOTA_EXCEEDED,
+                            retryAction = null,
+                        ),
                 ),
             ),
         )
@@ -263,7 +277,12 @@ class CloudBackupRegressionHelpersTest {
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Failed(
                     source = CloudBackupVerificationSource.ONBOARDING,
-                    message = "Drive unavailable",
+                    failure =
+                        DeepVerificationFailure.Retry(
+                            detail = null,
+                            reason = CloudBackupFailureReason.QUOTA_EXCEEDED,
+                            retryAction = null,
+                        ),
                 ),
             ),
         )

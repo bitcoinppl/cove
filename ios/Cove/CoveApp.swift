@@ -119,6 +119,7 @@ struct CoveApplicationRoot: View {
     }
 
     @State private var startupState: StartupState = .loading
+    @State private var pendingURL: URL?
     @State private var bdkMigrationWarning: String?
     @State private var bootstrapRequestID = 0
 
@@ -147,6 +148,7 @@ struct CoveApplicationRoot: View {
     var body: some View {
         startupContent
             .capturesSafeAreaInsets()
+            .onOpenURL { pendingURL = $0 }
             .task(id: bootstrapRequestID) {
                 await runBootstrap()
             }
@@ -184,6 +186,11 @@ extension CoveApplicationRoot {
             CoverView(errorMessage: nil)
         case let .ready(app, auth):
             CoveMainView(app: app, auth: auth)
+                .onChange(of: pendingURL, initial: true) { _, url in
+                    guard let url else { return }
+                    pendingURL = nil
+                    ScanManager.shared.handleOpenURL(url)
+                }
         case let .onboarding(app, auth, manager):
             OnboardingContainer(manager: manager, auth: auth) {
                 startupState = .ready(app, auth)
@@ -245,7 +252,10 @@ extension CoveApplicationRoot {
             try resetLocalDataForCatastrophicRecovery()
             rebootstrap()
         } catch {
-            startupState = .fatalError("Failed to reset local data: \(error.localizedDescription)")
+            Log.error("[STARTUP] failed to reset local data for catastrophic recovery: \(error)")
+            startupState = .fatalError(
+                String(localized: "Cove couldn't reset local data. Please contact feedback@covebitcoinwallet.com.")
+            )
         }
     }
 
@@ -302,7 +312,7 @@ extension CoveApplicationRoot {
             } else {
                 Log.error("[STARTUP] bootstrap timed out, last step: \(step)")
                 startupState = .fatalError(
-                    "App startup timed out. Please force-quit and try again.\n\nPlease contact feedback@covebitcoinwallet.com"
+                    String(localized: "App startup timed out. Please force-quit and try again.\n\nPlease contact feedback@covebitcoinwallet.com")
                 )
             }
         } else if error is CancellationError {
@@ -409,8 +419,8 @@ extension CoveApplicationRoot {
             let isICloudAvailable = await MainActor.run { FileManager.default.ubiquityIdentityToken != nil }
             guard isICloudAvailable else { return }
 
-            let warning = await CloudBackupManager.shared.rust.verifyBackupIntegrity()
-            if let warning { Log.error("[STARTUP] backup integrity warning: \(warning)") }
+            let issues = await CloudBackupManager.shared.rust.verifyBackupIntegrity()
+            if !issues.isEmpty { Log.error("[STARTUP] backup integrity issues: \(issues)") }
         }
     }
 }

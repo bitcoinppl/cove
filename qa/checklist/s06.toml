@@ -282,12 +282,11 @@ coverage = [
     "ios-ui:ios/CoveUITests/SendToMyWalletFullLaunchUITests.swift::testPickingAnotherWalletFillsItsNextAddressAndSendsThere",
     "android-instrumented:android/app/src/androidTestUiTest/java/org/bitcoinppl/cove/flows/SendFlow/SendToMyWalletFullLaunchTest.kt::pickingAnotherWalletFillsItsNextAddressAndSendsThere",
     "rust:rust/src/manager/send_flow_manager/address_input.rs::picking_another_wallet_fills_its_next_receive_address",
-    "rust:rust/src/transfer_destination.rs::only_a_hardware_wallet_with_a_screen_is_checked_on_device",
 ]
 # the tests open Your Wallets from Send between wallets, check its rows, pick a TAPSIGNER and check
-# no address ownership note repeats its name, drop the pick by editing its address, pick it again for Confirm's TO WALLET card without the device note,
-# swap it for a hardware wallet with Change, and check the note on Confirm and the address the
-# broadcast pays
+# no address ownership note repeats its name, drop the pick by editing its address, pick it again
+# for Confirm's TO WALLET card, swap it for a hardware wallet with Change, and check Confirm's card
+# and the address the broadcast pays
 
 [[row]]
 id = "s06-send-to-my-wallet-unscanned-wallet-not-pickable"
