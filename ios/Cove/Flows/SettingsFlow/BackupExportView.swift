@@ -287,7 +287,7 @@ struct BackupExportView: View {
                     Log.error("Unable to export backup: \(error.localizedDescription)")
                     tempFileURL = nil
                     isExporting = false
-                    errorMessage = (error as? BackupError)?.userMessage() ?? error.localizedDescription
+                    errorMessage = BackupError.localizedMessage(for: error)
                 }
             }
         }

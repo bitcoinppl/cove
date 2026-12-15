@@ -115,7 +115,7 @@ struct BackupVerifyView: View {
                 logUnexpectedBackupFailure(logger, "file read", error)
                 fileData = nil
                 fileName = nil
-                errorMessage = (error as? BackupError)?.userMessage() ?? error.localizedDescription
+                errorMessage = BackupError.localizedMessage(for: error)
             }
 
         case let .failure(error):
@@ -140,7 +140,7 @@ struct BackupVerifyView: View {
                 await MainActor.run {
                     Log.error("Unable to verify backup: \(error.localizedDescription)")
                     isVerifying = false
-                    errorMessage = (error as? BackupError)?.userMessage() ?? error.localizedDescription
+                    errorMessage = BackupError.localizedMessage(for: error)
                 }
             }
         }

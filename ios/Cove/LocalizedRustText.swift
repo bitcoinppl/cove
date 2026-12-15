@@ -305,6 +305,10 @@ extension DeepVerificationFailure {
 }
 
 extension BackupError {
+    static func localizedMessage(for error: Error) -> String {
+        (error as? BackupError)?.localizedMessage ?? error.localizedDescription
+    }
+
     var localizedMessage: String {
         switch self {
         case .PasswordTooShort:
@@ -318,9 +322,19 @@ extension BackupError {
         case .UnsupportedVersion, .UnsupportedPayloadVersion:
             String(localized: "This backup was created by a newer version of Cove. Please update Cove and try again.")
         case .Truncated:
-            String(localized: "This backup file is incomplete.")
-        case .Encryption, .Serialization, .Deserialization, .Gather, .Restore, .Keychain, .Database, .Decompression, .WalletIdOccupied, .InvalidWalletId, .ImportApprovalStale, .ImportApprovalUsed, .ImportApprovalRequired:
-            String(localized: "Unable to process this backup. Please try again.")
+            String(localized: "The backup file is incomplete. Select the original backup and try again.")
+        case .ImportApprovalStale:
+            String(localized: "The existing wallet data changed while the import was waiting for approval. Review the backup again and try again.")
+        case .ImportApprovalRequired:
+            String(localized: "This import needs approval before existing wallet data can be removed. Review the backup again and try again.")
+        case .ImportApprovalUsed:
+            String(localized: "This import review has expired. Review the backup again and try again.")
+        case .InvalidWalletId:
+            String(localized: "The backup contains an invalid wallet record and cannot be imported.")
+        case .WalletIdOccupied:
+            String(localized: "A wallet changed while the import was waiting. Review the backup again and try again.")
+        case .Encryption, .Serialization, .Deserialization, .Gather, .Restore, .Keychain, .Database, .Decompression:
+            String(localized: "Cove could not complete this backup operation. Review it and try again.")
         }
     }
 }
