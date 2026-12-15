@@ -12,6 +12,7 @@ pub mod receive_address;
 mod send_transactions;
 mod transaction_locks;
 mod unsigned_transactions;
+pub(crate) use unsigned_transactions::DraftSave;
 mod wallet_admin;
 
 use std::sync::Arc;
@@ -722,8 +723,7 @@ impl RustWalletManager {
 
     #[uniffi::method]
     pub fn save_unsigned_transaction(&self, details: Arc<ConfirmDetails>) -> Result<(), Error> {
-        self.ensure_active()?;
-        self.save_unsigned_transaction_internal(details)
+        self.save_draft(details).map(|_| ())
     }
 
     #[uniffi::method]

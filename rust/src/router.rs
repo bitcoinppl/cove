@@ -279,6 +279,22 @@ fn startup_route(database: &Database) -> Route {
 
 impl_default_for!(Router);
 impl Router {
+    /// A second Next can arrive after the first export opened but before the UI updated
+    pub(crate) fn push(&mut self, route: Route) -> Option<Vec<Route>> {
+        if let (
+            Some(Route::Send(SendRoute::HardwareExport { id, details })),
+            Route::Send(SendRoute::HardwareExport { id: next_id, details: next }),
+        ) = (self.routes.last(), &route)
+            && id == next_id
+            && details.psbt.tx_id() == next.psbt.tx_id()
+        {
+            return None;
+        }
+
+        self.routes.push(route);
+        Some(self.routes.clone())
+    }
+
     pub fn new() -> Self {
         Self { app: FfiApp::global(), default: startup_route(&Database::global()), routes: vec![] }
     }
