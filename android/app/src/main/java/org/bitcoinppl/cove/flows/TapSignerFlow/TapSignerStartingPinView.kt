@@ -84,7 +84,11 @@ fun TapSignerStartingPinView(
                             contentDescription = stringResource(R.string.scoped_common_back),
                             tint = Color.White,
                         )
-                        Text(stringResource(R.string.scoped_common_back), fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text(
+                            stringResource(R.string.scoped_common_back),
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
                     }
                 }
 

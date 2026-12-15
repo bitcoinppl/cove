@@ -60,13 +60,13 @@ class NfcReader(
         when {
             UiTestSeams.tapSignerBridgeConfigured -> scanBridge()
             scriptedMessages != null -> scanScriptedMessage(scriptedMessages)
-            nfcAdapter == null -> scanFailed("NFC is not supported on this device")
-            !nfcAdapter.isEnabled -> scanFailed("NFC is disabled. Please enable it in Settings")
+            nfcAdapter == null -> scanFailed(UiText.resource(R.string.nfc_not_supported))
+            !nfcAdapter.isEnabled -> scanFailed(UiText.resource(R.string.nfc_disabled))
             else -> scanTag(nfcAdapter)
         }
     }
 
-    private fun scanFailed(message: String) {
+    private fun scanFailed(message: UiText) {
         _scanResults.trySend(NfcScanResult.Error(message))
     }
 
@@ -109,7 +109,7 @@ class NfcReader(
     @Suppress("InjectDispatcher")
     private fun scanBridge() {
         isScanning = true
-        message = "Hold your phone near the NFC tag"
+        message = UiText.resource(R.string.nfc_hold_near_tag)
         readingState = NfcReadingState.WAITING
 
         CoroutineScope(Dispatchers.IO).launch {
@@ -118,7 +118,7 @@ class NfcReader(
                     .map { NfcScanResult.Success(it, null) }
                     .getOrElse {
                         Log.e("NfcReader", "UI test bridge read failed", it)
-                        NfcScanResult.Error("Error reading tag: ${it.displayMessage()}")
+                        NfcScanResult.Error(UiText.resource(R.string.nfc_error_reading_tag))
                     }
 
             mainHandler.post {
@@ -138,7 +138,7 @@ class NfcReader(
     @Suppress("InjectDispatcher")
     private fun scanScriptedMessage(messages: Flow<ByteArray>) {
         isScanning = true
-        message = "Hold your phone near the NFC tag"
+        message = UiText.resource(R.string.nfc_hold_near_tag)
         readingState = NfcReadingState.WAITING
 
         scriptedScan?.cancel()
@@ -147,14 +147,14 @@ class NfcReader(
                 val bytes = messages.first()
                 mainHandler.post {
                     readingState = NfcReadingState.READING
-                    message = "Reading"
+                    message = UiText.resource(R.string.nfc_reading)
                 }
 
                 try {
                     processNdefMessage(NdefMessage(bytes))
                 } catch (e: FormatException) {
                     Log.e("NfcReader", "UI test NDEF message is not valid", e)
-                    _scanResults.trySend(NfcScanResult.Error("Error reading tag: ${e.displayMessage()}"))
+                    _scanResults.trySend(NfcScanResult.Error(UiText.resource(R.string.nfc_error_reading_tag)))
                 }
             }
     }
@@ -197,7 +197,7 @@ class NfcReader(
             _scanResults.trySend(NfcScanResult.Error(UiText.resource(R.string.nfc_unable_to_read_tag)))
         } catch (e: Exception) {
             Log.e("NfcReader", "Error reading NFC tag", e)
-            _scanResults.trySend(NfcScanResult.Error("Error reading tag: ${e.displayMessage()}"))
+            _scanResults.trySend(NfcScanResult.Error(UiText.resource(R.string.nfc_error_reading_tag)))
         }
     }
 

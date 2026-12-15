@@ -114,7 +114,6 @@ impl SendFlowError {
             _ => Self::InvalidAddress(address),
         }
     }
-
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.flows.SettingsFlow
 
+import org.bitcoinppl.cove_core.NewPinException
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Column
@@ -104,8 +105,15 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
 
         try {
             auth.setPin(pin)
+        } catch (e: AuthManagerException.PinSet) {
+            val failure = when (e.v1) {
+                is NewPinException.SameAsWipeDataPin -> PinUpdateFailure.SAME_AS_WIPE_DATA_PIN
+                is NewPinException.SameAsDecoyPin -> PinUpdateFailure.SAME_AS_DECOY_PIN
+            }
+            alertState = SecurityAlertState.ExtraSetPinError(failure)
         } catch (e: AuthManagerException) {
-            alertState = SecurityAlertState.ExtraSetPinError(e.displayMessage("Unknown error"))
+            Log.e("SecuritySection", "PIN update failed", e)
+            alertState = SecurityAlertState.ExtraSetPinError(PinUpdateFailure.UPDATE_FAILED)
         }
     }
 
@@ -122,7 +130,8 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
             // a backup failed while the PIN sheet was open, so say why as the toggle does
             alertState = e.v1
         } catch (e: AuthManagerException) {
-            alertState = SecurityAlertState.ExtraSetPinError(e.displayMessage("Unknown error"))
+            Log.e("SecuritySection", "PIN update failed", e)
+            alertState = SecurityAlertState.ExtraSetPinError(PinUpdateFailure.UPDATE_FAILED)
         }
     }
 
@@ -136,7 +145,8 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
         try {
             auth.setDecoyPin(pin)
         } catch (e: AuthManagerException) {
-            alertState = SecurityAlertState.ExtraSetPinError(e.displayMessage("Unknown error"))
+            Log.e("SecuritySection", "PIN update failed", e)
+            alertState = SecurityAlertState.ExtraSetPinError(PinUpdateFailure.UPDATE_FAILED)
         }
     }
 
@@ -158,7 +168,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
     val disableBiometricPromptInfo =
         remember(disableBiometricTitle, disableBiometricSubtitle, actionCancel) {
             BiometricPolicy.promptInfo(
-                title = "Disable Biometric",
+                title = context.getString(R.string.settings_action_disable_biometric),
                 subtitle = "Authenticate to disable biometric unlock",
                 negativeButtonText = "Cancel",
             )

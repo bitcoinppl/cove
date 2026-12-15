@@ -214,8 +214,12 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.setPin(pin) } catch {
-            alertState = .init(.extraSetPinError(error.localizedDescription))
+        do { try auth.setPin(pin) } catch AuthManagerError.PinSet(.SameAsWipeDataPin) {
+            alertState = .init(.extraSetPinError(.sameAsWipeDataPin))
+        } catch AuthManagerError.PinSet(.SameAsDecoyPin) {
+            alertState = .init(.extraSetPinError(.sameAsDecoyPin))
+        } catch {
+            alertState = .init(.extraSetPinError(.updateFailed))
         }
     }
 
@@ -230,7 +234,7 @@ struct MainSettingsScreen: View {
             // a backup failed while the PIN sheet was open, so say why as the toggle does
             alertState = .init(MainSettingsAlertState(reason))
         } catch {
-            alertState = .init(.extraSetPinError(error.localizedDescription))
+            alertState = .init(.extraSetPinError(.updateFailed))
         }
     }
 
@@ -242,7 +246,7 @@ struct MainSettingsScreen: View {
         }
 
         do { try auth.rust.setDecoyPin(pin: pin) } catch {
-            alertState = .init(.extraSetPinError(error.localizedDescription))
+            alertState = .init(.extraSetPinError(.updateFailed))
         }
     }
 }
@@ -305,7 +309,7 @@ private struct MainSettingsForm: View {
 private struct MainSettingsAboutSection: View {
     var body: some View {
         Section {
-            SettingsRow(title: "About", route: .about, symbol: "info.circle")
+            SettingsRow(title: String(localized: "About"), route: .about, symbol: "info.circle")
         }
     }
 }

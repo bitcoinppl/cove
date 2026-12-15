@@ -153,8 +153,14 @@ class SendFlowManager internal constructor(
     private fun alertKind(alert: SendFlowAlertState): String =
         when (alert) {
             is SendFlowAlertState.Error -> "error: ${alert.v1}"
-            is SendFlowAlertState.General -> "general"
-            is SendFlowAlertState.Warning -> "warning: ${alert.kind}"
+            is SendFlowAlertState.General,
+            SendFlowAlertState.UnableToLoadFees,
+            SendFlowAlertState.FeeTooHigh,
+            SendFlowAlertState.FeeEstimateStillLoading,
+            SendFlowAlertState.UnableToReadLockedCoins,
+            SendFlowAlertState.BalanceStillLoading,
+            -> "general"
+            is SendFlowAlertState.Warning -> "warning: ${alert.v1.kind()}"
         }
 
     private fun logWarn(message: String) {

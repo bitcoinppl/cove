@@ -41,7 +41,8 @@ class CloudBackupVerificationSectionTest {
 
         compose.setVerificationSection(screen)
 
-        val errorBottom = compose.onNodeWithText(error).getUnclippedBoundsInRoot().bottom
+        compose.onAllNodesWithText(error).assertCountEquals(0)
+        val errorBottom = compose.onNodeWithText("Cloud Backup verification failed. Try again.").getUnclippedBoundsInRoot().bottom
         val retryTop = compose.onNodeWithText("Try Again").getUnclippedBoundsInRoot().top
 
         assertTrue("retry action should appear below the error", retryTop >= errorBottom)

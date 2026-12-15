@@ -89,10 +89,10 @@ struct NumberPadPinView: View {
 }
 
 private struct NumberPadPinTitle: View {
-    let title: String
+    let title: Text
 
     var body: some View {
-        Text(title)
+        title
             .font(.title.bold())
             .uiTestTruncationProbe()
             .multilineTextAlignment(.center)

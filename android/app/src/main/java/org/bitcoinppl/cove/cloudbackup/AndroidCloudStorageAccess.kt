@@ -341,7 +341,7 @@ class AndroidCloudStorageAccess internal constructor(
                 is CloudStorageException.AccountUnavailable ->
                     CloudSyncHealth.AccountUnavailable(GOOGLE_DRIVE_ACCOUNT_UNAVAILABLE_MESSAGE)
                 is CloudStorageException.Offline -> CloudSyncHealth.Failed(GOOGLE_DRIVE_OFFLINE_MESSAGE)
-                is CloudStorageException.NotAvailable -> CloudSyncHealth.UNAVAILABLE
+                is CloudStorageException.NotAvailable -> CloudSyncHealth.Unavailable
                 else -> CloudSyncHealth.Failed(GOOGLE_DRIVE_SYNC_FAILED_MESSAGE)
             }
         }

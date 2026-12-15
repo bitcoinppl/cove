@@ -107,7 +107,7 @@ class CloudBackupLargeFontLayoutTest {
             ),
         )
 
-        assertTextReachable("failed to download master key backup")
+        assertTextReachable("Cloud Backup verification failed. Try again.")
         listOf("Try Again", "Add Passkey").forEach { action ->
             assertActionReachable(action, compose.onNodeWithText(action))
         }

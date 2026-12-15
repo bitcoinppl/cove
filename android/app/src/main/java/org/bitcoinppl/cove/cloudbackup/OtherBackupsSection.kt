@@ -43,9 +43,6 @@ import org.bitcoinppl.cove_core.CloudBackupScreenAction
 import org.bitcoinppl.cove_core.CloudBackupVerificationSource
 import org.bitcoinppl.cove_core.OtherBackupsOperation
 
-// the subtitles under the controls while they can run; one that can't shows Rust's reason instead
-private const val RECOVER_SUBTITLE = "Decrypt these backups once without changing your current Cloud Backup passkey"
-private const val DELETE_SUBTITLE = "Permanently remove the backups protected by the other passkey"
 
 /**
  * Backup sets made with another passkey, or why Cove couldn't check for them, with the controls
@@ -195,8 +192,14 @@ private fun OtherBackupsLoadedSection(
                         recover?.let { availability ->
                             MaterialDivider()
                             MaterialSettingsItem(
-                                title = if (isRecovering) "Trying Passkey..." else "Try Another Passkey",
-                                subtitle = availability.subtitle(RECOVER_SUBTITLE),
+                                title = if (isRecovering) {
+                                    stringResource(R.string.cloud_backup_other_recover_progress)
+                                } else {
+                                    stringResource(R.string.cloud_backup_other_recover_button)
+                                },
+                                subtitle = availability.subtitle(
+                                    stringResource(R.string.cloud_backup_other_recover_subtitle),
+                                ),
                                 onClick = if (!availability.isAvailable) null else {
                                     { showRecoverConfirmation = true }
                                 },
@@ -218,8 +221,14 @@ private fun OtherBackupsLoadedSection(
                         delete?.let { availability ->
                             MaterialDivider()
                             MaterialSettingsItem(
-                                title = if (isDeleting) "Deleting..." else "Delete These Backups",
-                                subtitle = availability.subtitle(DELETE_SUBTITLE),
+                                title = if (isDeleting) {
+                                    stringResource(R.string.cloud_backup_other_delete_progress)
+                                } else {
+                                    stringResource(R.string.cloud_backup_other_delete_button)
+                                },
+                                subtitle = availability.subtitle(
+                                    stringResource(R.string.cloud_backup_other_delete_subtitle),
+                                ),
                                 onClick = if (!availability.isAvailable) null else {
                                     { showDeleteConfirmation = true }
                                 },
@@ -281,7 +290,9 @@ private fun OtherBackupsLoadedSection(
                 ) { Text(stringResource(R.string.settings_action_try_passkey)) }
             },
             dismissButton = {
-                TextButton(onClick = { showRecoverConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = { showRecoverConfirmation = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }
@@ -324,7 +335,9 @@ private fun OtherBackupsLoadedSection(
                 ) { Text(stringResource(R.string.settings_action_continue)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = { showDeleteConfirmation = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }
@@ -345,7 +358,9 @@ private fun OtherBackupsLoadedSection(
                 ) { Text(stringResource(R.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showFinalDeleteConfirmation = false }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = { showFinalDeleteConfirmation = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }

@@ -83,7 +83,10 @@ internal fun HardwareConfirmationDialogs(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Default.QrCode, contentDescription = null)
-                            Text(stringResource(R.string.wallet_send_qr_code), modifier = Modifier.padding(start = 8.dp))
+                            Text(
+                                stringResource(R.string.wallet_send_qr_code),
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
                         }
 
                         TextButton(

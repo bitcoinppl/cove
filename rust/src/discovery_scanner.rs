@@ -828,9 +828,7 @@ impl From<ScannerResponse> for WalletManagerReconcileMessage {
 impl From<WalletScannerError> for WalletManagerReconcileMessage {
     fn from(error: WalletScannerError) -> Self {
         match error {
-            WalletScannerError::NoAddressTypes => {
-                Self::UnknownError("No alternate wallet address types to scan".to_string())
-            }
+            WalletScannerError::NoAddressTypes => Self::UnknownError,
             WalletScannerError::WalletCreationError(WalletError::Keychain(error)) => {
                 Self::WalletError(WalletManagerError::SecretRetrievalError(error))
             }

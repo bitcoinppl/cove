@@ -183,7 +183,7 @@ private struct KeyTeleportLoadedView: View {
     }
 
     private func showRejectedInput() {
-        app.alertState = .init(.invalidFormat(message: route.flowDirection.rejectedInputMessage))
+        app.alertState = .init(.general(title: String(localized: "Invalid Format"), message: route.flowDirection.rejectedInputMessage))
     }
 
     private func canIngestPacket(requiring requiredDirection: KeyTeleportFlowDirection) -> Bool {

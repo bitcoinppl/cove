@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.cloudbackup
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -148,14 +149,46 @@ internal fun CloudBackupHeaderSection(
 
     val (icon, tint, label) =
         when (syncHealth) {
-            is CloudSyncHealth.Unknown -> Triple(Icons.Default.CloudOff, colors.secondaryText, "Checking sync status")
-            is CloudSyncHealth.AllUploaded -> Triple(Icons.Default.CloudDone, colors.success, "All files confirmed")
-            is CloudSyncHealth.Uploading -> Triple(Icons.Default.CloudUpload, colors.cloudBlue, "Syncing to cloud...")
-            is CloudSyncHealth.Failed -> Triple(Icons.Default.WarningAmber, colors.danger, "Sync error: ${syncHealth.v1}")
-            is CloudSyncHealth.NoFiles -> Triple(Icons.Default.CloudOff, colors.secondaryText, "No cloud backup files uploaded yet")
-            is CloudSyncHealth.AuthorizationRequired -> Triple(Icons.Default.WarningAmber, colors.danger, "Google Drive access needs to be reconnected: ${syncHealth.v1}")
-            is CloudSyncHealth.AccountUnavailable -> Triple(Icons.Default.WarningAmber, colors.danger, syncHealth.v1)
-            is CloudSyncHealth.Unavailable -> Triple(Icons.Default.CloudOff, colors.secondaryText, "Google Drive is unavailable")
+            is CloudSyncHealth.Unknown -> Triple(
+                Icons.Default.CloudOff,
+                colors.secondaryText,
+                stringResource(R.string.cloud_backup_health_checking),
+            )
+            is CloudSyncHealth.AllUploaded -> Triple(
+                Icons.Default.CloudDone,
+                colors.success,
+                stringResource(R.string.cloud_backup_health_all_confirmed),
+            )
+            is CloudSyncHealth.Uploading -> Triple(
+                Icons.Default.CloudUpload,
+                colors.cloudBlue,
+                stringResource(R.string.cloud_backup_health_uploading),
+            )
+            is CloudSyncHealth.Failed -> Triple(
+                Icons.Default.WarningAmber,
+                colors.danger,
+                stringResource(R.string.cloud_backup_health_failed),
+            )
+            is CloudSyncHealth.NoFiles -> Triple(
+                Icons.Default.CloudOff,
+                colors.secondaryText,
+                stringResource(R.string.cloud_backup_health_no_files),
+            )
+            is CloudSyncHealth.AuthorizationRequired -> Triple(
+                Icons.Default.WarningAmber,
+                colors.danger,
+                stringResource(R.string.cloud_backup_health_authorization_required),
+            )
+            is CloudSyncHealth.AccountUnavailable -> Triple(
+                Icons.Default.WarningAmber,
+                colors.danger,
+                stringResource(R.string.cloud_backup_status_drive_account_unavailable),
+            )
+            is CloudSyncHealth.Unavailable -> Triple(
+                Icons.Default.CloudOff,
+                colors.secondaryText,
+                stringResource(R.string.cloud_backup_health_unavailable),
+            )
         }
 
     CloudBackupGlassCard(
@@ -207,7 +240,7 @@ internal fun CloudBackupHeaderSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (syncHealth == CloudSyncHealth.UPLOADING) {
+                    if (syncHealth == CloudSyncHealth.Uploading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             color = colors.cloudBlue,
@@ -235,14 +268,14 @@ internal fun cloudBackupHeaderTitle(syncHealth: CloudSyncHealth): String =
 
 internal fun cloudBackupHeaderTitleText(syncHealth: CloudSyncHealth): UiText =
     when (syncHealth) {
-        CloudSyncHealth.ALL_UPLOADED -> UiText.resource(R.string.cloud_backup_header_active)
-        CloudSyncHealth.UPLOADING -> UiText.resource(R.string.cloud_backup_header_syncing)
-        CloudSyncHealth.UNKNOWN -> UiText.resource(R.string.cloud_backup_header_checking)
-        CloudSyncHealth.NO_FILES,
-        CloudSyncHealth.AUTHORIZATION_REQUIRED,
+        CloudSyncHealth.AllUploaded -> UiText.resource(R.string.cloud_backup_header_active)
+        CloudSyncHealth.Uploading -> UiText.resource(R.string.cloud_backup_header_syncing)
+        CloudSyncHealth.Unknown -> UiText.resource(R.string.cloud_backup_header_checking)
+        CloudSyncHealth.NoFiles,
+        is CloudSyncHealth.AuthorizationRequired,
         is CloudSyncHealth.AccountUnavailable,
-        CloudSyncHealth.UNAVAILABLE,
-        CloudSyncHealth.FAILED,
+        CloudSyncHealth.Unavailable,
+        is CloudSyncHealth.Failed,
         -> UiText.resource(R.string.cloud_backup_header_attention)
     }
 
@@ -252,11 +285,9 @@ internal fun WalletSections(
     rows: List<CloudBackupOwnRow>,
 ) {
     val upToDateTitle = stringResource(R.string.cloud_backup_wallet_section_up_to_date)
-    val bitcoinTitle = Network.BITCOIN.localizedDisplayText().asString()
-    val unsupportedTitle = stringResource(R.string.cloud_backup_wallet_unsupported_network)
     val grouped =
         rows
-            .groupBy { GroupKey(it.wallet.network?.cloudBackupDisplayName() ?: "Unsupported", it.wallet.walletMode) }
+            .groupBy { GroupKey(it.wallet.network, it.wallet.walletMode) }
             .toSortedMap()
 
     Column(verticalArrangement = Arrangement.spacedBy(CloudBackupSectionTitleContentSpacing)) {
@@ -272,15 +303,15 @@ internal fun WalletSections(
                 title = sectionTitle,
                 wallets = items.map { it.wallet },
                 ownRecords = items.associate { it.wallet.recordId to it.record },
-                icon = if (group.network == bitcoinTitle) null else Icons.Default.AccountBalanceWallet,
-                bitcoinIcon = group.network == bitcoinTitle,
+                icon = if (group.network == Network.BITCOIN) null else Icons.Default.AccountBalanceWallet,
+                bitcoinIcon = group.network == Network.BITCOIN,
             )
         }
     }
 }
 
 private data class GroupKey(
-    val network: String,
+    val network: Network?,
     val walletMode: WalletMode?,
 ) : Comparable<GroupKey> {
     override fun compareTo(other: GroupKey): Int =
@@ -288,12 +319,16 @@ private data class GroupKey(
 }
 
 @Composable
-private fun GroupKey.localizedTitle(): String =
-    if (walletMode == WalletMode.DECOY) {
-        stringResource(R.string.cloud_backup_wallet_group_decoy, network)
+private fun GroupKey.localizedTitle(): String {
+    val title = network?.localizedDisplayText()?.asString()
+        ?: stringResource(R.string.cloud_backup_wallet_unsupported_network)
+
+    return if (walletMode == WalletMode.DECOY) {
+        stringResource(R.string.cloud_backup_wallet_group_decoy, title)
     } else {
-        network
+        title
     }
+}
 
 internal fun cloudBackupWalletRowActionLabel(item: CloudBackupWalletItem): String =
     when (item.syncStatus) {
@@ -490,35 +525,7 @@ private fun SecretMissingLocallyNotice() {
 private fun StatusBadge(
     status: CloudBackupWalletStatus,
 ) {
-    val colors = cloudBackupVisualColors()
-    val style =
-        when (status) {
-            CloudBackupWalletStatus.DIRTY -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_dirty), colors.warning, colors.warningFill, colors.warningBorder, Icons.Default.WarningAmber)
-            CloudBackupWalletStatus.UPLOADING,
-            CloudBackupWalletStatus.UPLOADED_PENDING_CONFIRMATION,
-            -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_syncing), colors.cloudBlue, colors.cloudBlueFill, colors.cloudBlue.copy(alpha = 0.48f), Icons.Default.Refresh)
-            CloudBackupWalletStatus.CONFIRMED -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_confirmed), colors.success, colors.successFill, colors.successBorder, Icons.Default.Check)
-            CloudBackupWalletStatus.FAILED -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_failed), colors.danger, colors.dangerFill, colors.dangerBorder, Icons.Default.WarningAmber)
-            CloudBackupWalletStatus.DELETED_FROM_DEVICE -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_not_on_device), colors.warning, colors.warningFill, colors.warningBorder, Icons.Default.DoNotDisturbOn)
-            CloudBackupWalletStatus.ALREADY_ON_DEVICE ->
-                StatusBadgeStyle(
-                    "Already on this device",
-                    colors.cloudBlue,
-                    colors.cloudBlueFill,
-                    colors.cloudBlue.copy(alpha = 0.48f),
-                    Icons.Default.PhoneAndroid,
-                )
-            CloudBackupWalletStatus.UNSUPPORTED_VERSION -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_unsupported), colors.warning, colors.warningFill, colors.warningBorder, Icons.Default.WarningAmber)
-            CloudBackupWalletStatus.REMOTE_STATE_UNKNOWN -> StatusBadgeStyle(stringResource(R.string.cloud_backup_wallet_status_unknown), colors.secondaryText, colors.cardFill, colors.cardBorder, Icons.Default.WarningAmber)
-            CloudBackupWalletStatus.SECRET_MISSING_LOCALLY ->
-                StatusBadgeStyle(
-                    "Key not on device",
-                    colors.warning,
-                    colors.warningFill,
-                    colors.warningBorder,
-                    Icons.Default.WarningAmber,
-                )
-        }
+    val style = StatusBadgeStyle.forStatus(status, cloudBackupVisualColors())
 
     Surface(
         color = style.fill,
@@ -532,7 +539,7 @@ private fun StatusBadge(
         ) {
             Icon(style.icon, contentDescription = null, tint = style.color, modifier = Modifier.size(12.dp))
             Text(
-                style.label,
+                stringResource(style.label),
                 style = MaterialTheme.typography.caption,
                 color = style.color,
                 maxLines = 1,
@@ -543,9 +550,63 @@ private fun StatusBadge(
 }
 
 private data class StatusBadgeStyle(
-    val label: String,
+    @param:StringRes val label: Int,
     val color: Color,
     val fill: Color,
     val border: Color,
     val icon: ImageVector,
-)
+) {
+    companion object {
+        fun forStatus(
+            status: CloudBackupWalletStatus,
+            colors: CloudBackupVisualColors,
+        ): StatusBadgeStyle {
+            fun warning(@StringRes label: Int, icon: ImageVector = Icons.Default.WarningAmber) =
+                StatusBadgeStyle(label, colors.warning, colors.warningFill, colors.warningBorder, icon)
+
+            fun cloud(@StringRes label: Int, icon: ImageVector) =
+                StatusBadgeStyle(
+                    label,
+                    colors.cloudBlue,
+                    colors.cloudBlueFill,
+                    colors.cloudBlue.copy(alpha = 0.48f),
+                    icon,
+                )
+
+            return when (status) {
+                CloudBackupWalletStatus.DIRTY -> warning(R.string.cloud_backup_wallet_status_dirty)
+                CloudBackupWalletStatus.UPLOADING,
+                CloudBackupWalletStatus.UPLOADED_PENDING_CONFIRMATION,
+                -> cloud(R.string.cloud_backup_wallet_status_syncing, Icons.Default.Refresh)
+                CloudBackupWalletStatus.CONFIRMED -> StatusBadgeStyle(
+                    R.string.cloud_backup_wallet_status_confirmed,
+                    colors.success,
+                    colors.successFill,
+                    colors.successBorder,
+                    Icons.Default.Check,
+                )
+                CloudBackupWalletStatus.FAILED -> StatusBadgeStyle(
+                    R.string.cloud_backup_wallet_status_failed,
+                    colors.danger,
+                    colors.dangerFill,
+                    colors.dangerBorder,
+                    Icons.Default.WarningAmber,
+                )
+                CloudBackupWalletStatus.DELETED_FROM_DEVICE ->
+                    warning(R.string.cloud_backup_wallet_status_not_on_device, Icons.Default.DoNotDisturbOn)
+                CloudBackupWalletStatus.ALREADY_ON_DEVICE ->
+                    cloud(R.string.cloud_backup_wallet_status_already_on_device, Icons.Default.PhoneAndroid)
+                CloudBackupWalletStatus.UNSUPPORTED_VERSION -> warning(R.string.cloud_backup_wallet_status_unsupported)
+                CloudBackupWalletStatus.REMOTE_STATE_UNKNOWN -> StatusBadgeStyle(
+                    R.string.cloud_backup_wallet_status_unknown,
+                    colors.secondaryText,
+                    colors.cardFill,
+                    colors.cardBorder,
+                    Icons.Default.WarningAmber,
+                )
+                CloudBackupWalletStatus.SECRET_MISSING_LOCALLY ->
+                    warning(R.string.cloud_backup_wallet_status_missing_key)
+            }
+        }
+    }
+}

@@ -34,10 +34,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove_core.types.WalletId
-import org.bitcoinppl.cove.Log
 
 /**
  * setup success screen
@@ -140,13 +140,13 @@ private fun SetupCompleteMessage() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "Setup Complete",
+            text = stringResource(R.string.tap_signer_setup_complete_title),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
         )
 
         Text(
-            text = "Your TAPSIGNER is ready to use.",
+            text = stringResource(R.string.tap_signer_setup_complete_body),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
         )
@@ -156,7 +156,7 @@ private fun SetupCompleteMessage() {
 
     Text(
         text =
-            "If you haven't already done so please download your backup and store it in a safe place. You will need this and the backup password on the back of the card to restore your wallet.",
+            stringResource(R.string.tap_signer_setup_backup_notice),
         style = MaterialTheme.typography.bodySmall,
         textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
@@ -178,13 +178,13 @@ private fun DownloadBackupRow(onClick: () -> Unit) {
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Download Backup",
+                    text = stringResource(R.string.tap_signer_download_backup),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
 
                 Text(
-                    text = "You need this backup to restore your wallet.",
+                    text = stringResource(R.string.tap_signer_download_backup_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -192,7 +192,7 @@ private fun DownloadBackupRow(onClick: () -> Unit) {
 
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Next",
+                contentDescription = stringResource(R.string.scoped_common_next),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

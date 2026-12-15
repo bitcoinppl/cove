@@ -96,9 +96,7 @@ fun ColdWalletQrScanScreen(app: AppManager, modifier: Modifier = Modifier) {
                                 app.popRoute()
                                 app.alertState =
                                     TaggedItem(
-                                        AppAlertState.ErrorImportingHardwareWallet(
-                                            message = e.displayMessage("Unknown error"),
-                                        ),
+                                        AppAlertState.ErrorImportingHardwareWallet,
                                     )
                             }
                         }

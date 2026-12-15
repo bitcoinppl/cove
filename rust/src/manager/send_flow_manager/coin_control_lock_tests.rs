@@ -173,10 +173,7 @@ async fn alert_after_next(send: &Arc<RustSendFlowManager>) -> SendFlowAlertState
 }
 
 fn assert_locked_coin_alert(alert: SendFlowAlertState) {
-    assert_eq!(
-        alert,
-        SendFlowAlertState::Error(SendFlowError::LockedOutputsSelected)
-    );
+    assert_eq!(alert, SendFlowAlertState::Error(SendFlowError::LockedOutputsSelected));
 }
 
 #[tokio::test(flavor = "current_thread")]

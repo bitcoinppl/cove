@@ -199,7 +199,7 @@
     <string name="onboarding_restore_failed_title">Restore Failed</string>
     <string name="onboarding_restore_failed_body">Something went wrong while restoring your wallets</string>
     <string name="onboarding_restore_failure_failed">Unable to restore from Cloud Backup. Please try again.</string>
-    <string name="onboarding_restore_failure_timed_out">Restore timed out. Please try again.</string>
+    <string name="onboarding_restore_failure_interrupted">The restore stopped before it finished. Please try again.</string>
     <string name="onboarding_error_wallet_creation_failed">Unable to continue setup. Please try again.</string>
     <string name="onboarding_error_completion_failed">Unable to complete onboarding. Please try again.</string>
     <plurals name="onboarding_restore_wallets_failed_inline">

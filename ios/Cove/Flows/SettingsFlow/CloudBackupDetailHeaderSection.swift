@@ -68,7 +68,7 @@ private struct CloudBackupSyncHealthLabel: View {
         case .uploading:
             CloudBackupSyncProgressLabel(title: "Syncing to iCloud...")
         case .failed:
-            ProbedLabel("Sync error: \(message)", systemImage: "exclamationmark.triangle.fill")
+            ProbedLabel("Cloud Backup sync failed", systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(Color.statusError)
         case .authorizationRequired, .accountUnavailable:

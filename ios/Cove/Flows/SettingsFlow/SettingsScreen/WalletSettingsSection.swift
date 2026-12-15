@@ -39,7 +39,7 @@ struct WalletSettingsSection: View {
         Section("Wallet Settings") {
             ForEach(top5Wallets) { wallet in
                 SettingsRow(
-                    verbatimTitle: wallet.name,
+                    title: wallet.name,
                     route: .wallet(id: wallet.id, route: .main),
                     icon: WalletIcon(wallet)
                 )
@@ -48,7 +48,7 @@ struct WalletSettingsSection: View {
 
             if wallets.count > topAmount {
                 SettingsRow(
-                    title: "More",
+                    title: String(localized: "More"),
                     route: .allWallets,
                     icon: SettingsIcon(
                         symbol: "ellipsis",

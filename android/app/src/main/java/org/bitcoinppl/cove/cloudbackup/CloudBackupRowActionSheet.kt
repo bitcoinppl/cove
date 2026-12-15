@@ -32,8 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.CoveTheme
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove_core.CloudBackupActionAvailability
@@ -154,6 +156,7 @@ private data class CloudBackupRowActionCopy(
     val destructive: Boolean = false,
 )
 
+@Composable
 private fun CloudBackupRowActionKind.copy(isRestoreRetry: Boolean): CloudBackupRowActionCopy =
     when (this) {
         CloudBackupRowActionKind.Restore ->
@@ -165,15 +168,15 @@ private fun CloudBackupRowActionKind.copy(isRestoreRetry: Boolean): CloudBackupR
                 )
             } else {
                 CloudBackupRowActionCopy(
-                    "Restore to this device",
-                    "Download and decrypt this backup",
+                    stringResource(R.string.cloud_backup_cloud_only_restore_to_device),
+                    stringResource(R.string.cloud_backup_cloud_only_restore_supporting),
                     Icons.Default.Restore,
                 )
             }
         is CloudBackupRowActionKind.Delete ->
             CloudBackupRowActionCopy(
-                "Delete from Cloud Backup",
-                "Remove the cloud copy permanently",
+                stringResource(R.string.settings_action_delete_from_cloud_backup),
+                stringResource(R.string.cloud_backup_cloud_only_delete_supporting),
                 Icons.Default.Delete,
                 destructive = true,
             )

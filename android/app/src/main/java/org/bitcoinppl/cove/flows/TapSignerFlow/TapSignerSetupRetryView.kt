@@ -97,7 +97,7 @@ fun TapSignerSetupRetryView(
                     scope.launch {
                         try {
                             val nfc = manager.getOrCreateNfc(tapSigner)
-                            manager.beginScan("Hold your phone near the TapSigner to continue setup")
+                            manager.beginScan(UiText.resource(R.string.tap_signer_hold_continue_setup))
 
                             val nextResponse =
                                 nfc.continueSetup(response, manager.operationCallbacks())
@@ -120,9 +120,7 @@ fun TapSignerSetupRetryView(
                             app.sheetState = null
                             app.alertState =
                                 TaggedItem(
-                                    AppAlertState.TapSignerSetupFailed(
-                                        "TapSigner setup failed. Please try again.",
-                                    ),
+                                    AppAlertState.TapSignerSetupFailed,
                                 )
                         } finally {
                             manager.endScan()

@@ -35,6 +35,8 @@ extension WalletSecretType {
         switch self {
         case .mnemonic:
             String(localized: "Recovery Words")
+        case .xprv:
+            String(localized: "Extended Private Key")
         case .tapSignerBackup:
             String(localized: "TAPSIGNER")
         case .none:
@@ -78,6 +80,10 @@ extension CatastrophicCloudRestoreInconclusiveReason {
             "\(provider.localizedStorageName) quota is exceeded. Cove couldn't check for a Cloud Backup."
         case .providerUnavailable:
             "\(provider.localizedStorageName) is unavailable. Cove couldn't check for a Cloud Backup."
+        case .accountUnavailable:
+            "The account used for \(provider.localizedStorageName) is no longer on this device. Cove could not check for a Cloud Backup."
+        case .syncPending:
+            "\(provider.localizedStorageName) is still loading Cove backup files. Keep Cove open, then try again."
         case .unknown:
             "Cove couldn't check for a Cloud Backup."
         }
@@ -91,6 +97,8 @@ extension CloudCheckIssue {
             String(localized: "You're offline, so Cove can't check for a cloud backup right now. You can continue onboarding now and check Cloud Backup later in Settings.")
         case .cloudUnavailable:
             String(localized: "Cove couldn't confirm whether a cloud backup is available because cloud storage may be unavailable. You can still try restoring with your passkey if you're reinstalling this device.")
+        case .backupMetadataPending:
+            String(localized: "Cove found cloud backup data, but its recovery files are still loading. You can try restoring now or check again in a moment.")
         case .unknown:
             String(localized: "Cove couldn't confirm whether a cloud backup is available. You can still try restoring with your passkey if you're reinstalling this device.")
         }
@@ -100,8 +108,8 @@ extension CloudCheckIssue {
 extension OnboardingRestoreFailure {
     var localizedMessage: String {
         switch self {
-        case .timedOut:
-            String(localized: "Restore timed out. Please try again.")
+        case .interrupted:
+            String(localized: "The restore stopped before it finished. Please try again.")
         case .failed:
             String(localized: "Unable to restore from Cloud Backup. Please try again.")
         }
@@ -178,13 +186,16 @@ private extension UInt32 {
     }
 }
 
-extension WalletMetadata {
-    var localizedDeletionWarningMessage: String {
-        if walletType == .hot, !verified {
-            return String(localized: "This wallet is not backed up. Make sure you have your recovery words saved before deleting.")
+extension WalletDeletionWarning {
+    var localizedMessage: String {
+        switch self {
+        case .irreversible:
+            String(localized: "This action cannot be undone.")
+        case .saveRecoveryWords:
+            String(localized: "This wallet is not backed up. Make sure you have your secret words saved before deleting.")
+        case .saveExtendedPrivateKey:
+            String(localized: "This wallet is not backed up. Make sure you have your extended private key saved before deleting.")
         }
-
-        return String(localized: "This action cannot be undone.")
     }
 }
 
@@ -194,9 +205,9 @@ extension DeepVerificationFailure {
         case .retry:
             String(localized: "Cloud Backup verification failed. Try again.")
         case .recreateManifest:
-            String(localized: "Cloud Backup needs to repair its manifest.")
+            String(localized: "Some wallet backups are missing from your cloud backup.")
         case .reinitializeBackup:
-            String(localized: "Cloud Backup needs to be set up again.")
+            String(localized: "Cove could not verify the key needed to unlock this cloud backup.")
         case .unsupportedVersion:
             String(localized: "This Cloud Backup uses a newer format. Update Cove before continuing.")
         }
@@ -207,16 +218,10 @@ extension DeepVerificationFailure {
         case .retry, .unsupportedVersion:
             nil
         case .recreateManifest:
-            String(localized: "Cove will rebuild the cloud backup manifest from the wallets on this device.")
+            String(localized: "Recreating from this device will remove references to wallets that only exist in the cloud backup.")
         case .reinitializeBackup:
-            String(localized: "Existing cloud backup data cannot be trusted. Set up Cloud Backup again to continue.")
+            String(localized: "This will replace your entire cloud backup set. Wallets that only exist in the cloud backup will be lost.")
         }
-    }
-}
-
-extension CloudBackupFailure {
-    var localizedMessage: String {
-        String(localized: "Cloud Backup failed. Please try again.")
     }
 }
 
@@ -235,7 +240,7 @@ extension BackupError {
             String(localized: "This backup was created by a newer version of Cove. Please update Cove and try again.")
         case .Truncated:
             String(localized: "This backup file is incomplete.")
-        case .Encryption, .Serialization, .Deserialization, .Gather, .Restore, .Keychain, .Database, .Decompression:
+        case .Encryption, .Serialization, .Deserialization, .Gather, .Restore, .Keychain, .Database, .Decompression, .WalletIdOccupied, .InvalidWalletId, .ImportApprovalStale, .ImportApprovalUsed, .ImportApprovalRequired:
             String(localized: "Unable to process this backup. Please try again.")
         }
     }
@@ -248,10 +253,12 @@ extension SendFlowError {
             String(localized: "Invalid Address")
         case .InvalidNumber, .ZeroAmount:
             String(localized: "Invalid Amount")
-        case .InsufficientFunds, .NoBalance:
+        case .InsufficientFunds, .NoBalance, .SpendExceedsBalance, .AmountExceedsBalance, .LockedOutputsSelected:
             String(localized: "Insufficient Funds")
-        case .SendAmountToLow:
-            String(localized: "Send Amount Too Low")
+        case .SendBelowDustLimit:
+            String(localized: "Amount Below Dust Limit")
+        case .FeeRateBelowMinimum:
+            String(localized: "Fee Rate Too Low")
         case .UnableToGetFeeRate:
             String(localized: "Unable to Get Fee Rate")
         case .UnableToBuildTxn:
@@ -283,8 +290,16 @@ extension SendFlowError {
             String(localized: "The address \(address) is for \(validFor.localizedDisplayName), but your wallet is on \(current.localizedDisplayName).")
         case .InsufficientFunds:
             String(localized: "You do not have enough bitcoin to cover the amount plus fees.")
-        case .SendAmountToLow:
-            String(localized: "Send amount is too low. Please send at least 5000 sats.")
+        case let .SpendExceedsBalance(shortfall):
+            String(localized: "The amount plus the network fee is \(shortfall) sats more than your spendable balance. Lower the amount or the fee.")
+        case let .AmountExceedsBalance(excess):
+            String(localized: "The amount is \(excess) sats more than your spendable balance, before the network fee. Lower the amount.")
+        case .SendBelowDustLimit:
+            String(localized: "This amount is below Bitcoin's dust limit for this address type. The network would reject it. Please send a bit more.")
+        case .FeeRateBelowMinimum:
+            String(localized: "The network fee rate must be at least 1 sat/vB")
+        case .LockedOutputsSelected:
+            String(localized: "Selected coins include locked coins. Unlock them or choose different coins.")
         case .UnableToGetFeeRate:
             String(localized: "Check your internet connection and try again.")
         case .WalletManager:
@@ -306,6 +321,10 @@ extension SendFlowErrorAlert {
         switch self {
         case .signAndBroadcast:
             String(localized: "Unable to broadcast this transaction. Please try again.")
+        case .recoveryStateNotSaved:
+            String(localized: "Failed to persist recovery state. Please restart the app.")
+        case .broadcastNeedsRestart:
+            String(localized: "Transaction was broadcast. Restart the app to unlock sending.")
         case .confirmDetails:
             String(localized: "Unable to prepare the transaction. Please try again.")
         }
@@ -323,8 +342,14 @@ extension SendFlowAlertState {
             String(localized: "Unable to Load Fees")
         case .feeTooHigh:
             String(localized: "Fee Too High")
-        case .highFeeWarning:
-            String(localized: "High Fee Warning")
+        case .feeEstimateStillLoading:
+            String(localized: "Fee Estimate Still Loading")
+        case .warning(.smallAmount):
+            String(localized: "Small On-chain Payment")
+        case .warning(.highFee):
+            String(localized: "High Network Fee")
+        case .warning(.veryHighFee):
+            String(localized: "Very High Network Fee")
         case .unableToReadLockedCoins:
             String(localized: "Unable to Read Locked Coins")
         case .balanceStillLoading:
@@ -342,8 +367,14 @@ extension SendFlowAlertState {
             String(localized: "Cannot create a transaction without fee information. Check your internet connection and try again.")
         case .feeTooHigh:
             String(localized: "The fee is higher than the amount you are sending.")
-        case .highFeeWarning:
-            String(localized: "The fee is higher than 20% of the amount you are sending.")
+        case .feeEstimateStillLoading:
+            String(localized: "Cove is still calculating the network fee for this send. Please try again shortly.")
+        case .warning(.smallAmount):
+            String(localized: "On-chain payments always pay a network fee, so they are usually best for larger amounts. If you are making lots of small payments, Lightning may be a better fit outside Cove because it is built for fast, low-fee microtransactions.")
+        case let .warning(.highFee(percentage)):
+            String(localized: "The network fee is \(percentage)% of the amount you are sending. On-chain fees are per transaction, so they take a bigger bite out of small payments. Consider a larger amount or an external Lightning option.")
+        case let .warning(.veryHighFee(percentage)):
+            String(localized: "The network fee is \(percentage)% of the amount you are sending. That is unusually high for an on-chain payment. Consider sending a larger amount, lowering the fee rate if timing allows, or using an external Lightning option for small payments.")
         case .unableToReadLockedCoins:
             String(localized: "Cove could not read locked coin selections. Try again before sending.")
         case .balanceStillLoading:
@@ -371,7 +402,7 @@ extension AppAlertState {
             String(localized: "Error Importing Hardware Wallet")
         case .invalidFileFormat:
             String(localized: "Invalid File Format")
-        case .invalidFormat:
+        case .invalidFormat, .invalidPaymentRequest, .invalidKeyTeleportPacket, .unsupportedKeyTeleportPsbt:
             String(localized: "Invalid Format")
         case .addressWrongNetwork:
             String(localized: "Wrong Network")
@@ -423,7 +454,11 @@ extension AppAlertState {
         case .duplicateWallet:
             String(localized: "This wallet has already been imported. Taking you there now...")
         case .hotWalletKeyMissing:
-            String(localized: "This wallet's private key is no longer available on this device. It has been converted to watch-only. To restore full access, recover it from Cloud Backup or import your seed words.\n\nThis can happen when restoring from a backup to a new phone. For security reasons, private keys are not included in regular iOS device backups.")
+            if canOfferCloudRecovery() {
+                String(localized: "This wallet's private key is no longer available on this device. It has been converted to watch-only. To restore full access, recover it from Cloud Backup or import your seed words.\n\nThis can happen when restoring from a backup to a new phone. For security reasons, private keys are not included in regular iOS device backups.")
+            } else {
+                String(localized: "This wallet's private key is no longer available on this device. It has been converted to watch-only. To restore full access, import your seed words.\n\nThis can happen when restoring from a backup to a new phone. For security reasons, private keys are not included in regular iOS device backups.")
+            }
         case .confirmWatchOnly:
             String(localized: "You will not be able to send bitcoin with this wallet. You will only be able to create receive addresses and view transactions.")
         case .errorImportingHotWallet:
@@ -438,13 +473,19 @@ extension AppAlertState {
             String(localized: "Unable to import this hardware wallet. Please try again.")
         case .invalidFileFormat:
             String(localized: "This file is not in a format Cove can import.")
+        case .invalidPaymentRequest:
+            String(localized: "Invalid Bitcoin payment request.")
+        case .invalidKeyTeleportPacket:
+            String(localized: "This KeyTeleport packet could not be read.")
+        case .unsupportedKeyTeleportPsbt:
+            String(localized: "KeyTeleport PSBT packets are not supported yet.")
         case .invalidFormat:
             String(localized: "This data is not in a format Cove can import.")
         case let .addressWrongNetwork(address, network, currentNetwork):
             String(localized: "The address \(address.spacedOut()) is for \(network.localizedDisplayName), but your wallet is on \(currentNetwork.localizedDisplayName).")
         case .noWalletSelected:
             String(localized: "Please select a wallet to send to this address.")
-        case let .foundAddress(address, _):
+        case let .foundAddress(address, _, _):
             String(localized: "Address: \(address.spacedOut())")
         case .noCameraPermission:
             String(localized: "Please allow camera access in Settings to use this feature.")

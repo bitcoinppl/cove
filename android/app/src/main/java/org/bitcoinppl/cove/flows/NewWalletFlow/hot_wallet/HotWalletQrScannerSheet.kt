@@ -55,7 +55,8 @@ internal fun QrScannerSheet(
                                         TaggedItem(
                                             AppAlertState.General(
                                                 title = context.getString(R.string.new_wallet_flow_invalid_qr_code),
-                                                message = context.getString(R.string.new_wallet_flow_invalid_seed_phrase_qr),
+                                                message =
+                                                    context.getString(R.string.new_wallet_flow_invalid_seed_phrase_qr),
                                             ),
                                         )
                                 }

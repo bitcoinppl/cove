@@ -134,9 +134,9 @@ impl RustSendFlowManager {
                         }
                         Err(error) => {
                             return me
-                                .send_alert_async(SendFlowError::unable_to_get_fee_details(format!(
-                                    "selected fee total unavailable: {error}"
-                                )))
+                                .send_alert_async(SendFlowError::unable_to_get_fee_details(
+                                    format!("selected fee total unavailable: {error}"),
+                                ))
                                 .await;
                         }
                     }
@@ -322,9 +322,7 @@ mod tests {
         wallet::Address,
     };
 
-    use super::super::{
-        FeeSelection, RustSendFlowManager, SendFlowAlertState, SendFlowWarningKind,
-    };
+    use super::super::{FeeSelection, RustSendFlowManager, SendFlowAlertState, SendFlowWarning};
     use super::*;
 
     fn manager_for_finalize() -> Arc<RustSendFlowManager> {
@@ -450,10 +448,9 @@ mod tests {
 
         assert!(matches!(
             message,
-            super::super::SendFlowManagerReconcileMessage::SetAlert(SendFlowAlertState::Warning {
-                kind: SendFlowWarningKind::VeryHighFee,
-                ..
-            })
+            super::super::SendFlowManagerReconcileMessage::SetAlert(SendFlowAlertState::Warning(
+                SendFlowWarning::VeryHighFee { .. }
+            ))
         ));
 
         assert_eq!(manager.selected_fee_rate().and_then(|fee| fee.total_fee), Some(total_fee));

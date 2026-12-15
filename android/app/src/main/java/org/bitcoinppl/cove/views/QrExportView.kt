@@ -198,8 +198,17 @@ fun QrExportView(
                             try {
                                 val data = onCopy()
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.wallet_send_qr_data_clip_label), data))
-                                Toast.makeText(context, context.getString(R.string.wallet_send_copied), Toast.LENGTH_SHORT).show()
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText(
+                                        context.getString(R.string.wallet_send_qr_data_clip_label),
+                                        data,
+                                    ),
+                                )
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.wallet_send_copied),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             } catch (e: Exception) {
                                 Log.e("QrExportView", "Failed to copy data", e)
                             }
@@ -294,7 +303,8 @@ fun QrExportView(
                     ) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
-                            contentDescription = stringResource(R.string.wallet_send_qr_transaction_signing_content_description),
+                            contentDescription =
+                                stringResource(R.string.wallet_send_qr_transaction_signing_content_description),
                             modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                             contentScale = ContentScale.FillBounds,
                         )

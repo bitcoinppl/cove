@@ -19,7 +19,11 @@
     <string name="action_paste">Paste</string>
     <string name="action_delete_wallet">Delete Wallet</string>
     <string name="action_delete_forever">Delete Forever</string>
-    <string name="wallet_delete_warning_not_backed_up">This wallet is not backed up. Make sure you have your recovery words saved before deleting.</string>
+    <string name="wallet_delete_warning_not_backed_up">This wallet is not backed up. Make sure you have your secret words saved before deleting.</string>
+    <string name="wallet_delete_warning_save_extended_private_key">This wallet is not backed up. Make sure you have your extended private key saved before deleting.</string>
+    <string name="wallet_delete_warning_backup">Make sure you have a backup before deleting this wallet.</string>
+    <string name="wallet_delete_confirm_cloud">This wallet will be deleted from this device. You can recover it from the Cloud Backup screen, or permanently delete it from there.</string>
+    <string name="wallet_delete_confirm_no_backup">This wallet is not backed up and contains funds. You will lose access to these funds forever.</string>
     <string name="wallet_delete_warning_action_cannot_be_undone">This action cannot be undone.</string>
     <string name="wallet_delete_final_cloud_backup">This wallet will be deleted from this device. You can recover it from the Cloud Backup screen, or permanently delete it from there.</string>
     <string name="wallet_delete_final_not_backed_up">This wallet is not backed up and contains funds. You will lose access to these funds forever.</string>
@@ -35,6 +39,10 @@
     <string name="wallet_type_watch_only">Watch Only</string>
 
     <string name="wallet_secret_mnemonic">Recovery Words</string>
+    <string name="wallet_secret_xprv">Extended Private Key</string>
+    <string name="restore_account_unavailable">The %1$s Cloud Backup used is no longer on this device. Cove could not check for a Cloud Backup.</string>
+    <string name="restore_sync_pending">%1$s is still loading Cove backup files. Keep Cove open, then try again.</string>
+    <string name="cloud_restore_issue_metadata_pending">Cove found cloud backup data, but its recovery files are still loading. You can try restoring now or check again in a moment.</string>
     <string name="wallet_secret_tap_signer_backup">TAPSIGNER</string>
     <string name="wallet_secret_none">Xpub Only</string>
     <string name="wallet_secret_unknown">Unknown</string>
@@ -54,11 +62,11 @@
     <string name="scan_progress_parts_left">%1$d parts left</string>
 
     <string name="deep_verification_retry">Cloud Backup verification failed. Try again.</string>
-    <string name="deep_verification_recreate_manifest">Cloud Backup needs to repair its manifest.</string>
-    <string name="deep_verification_reinitialize_backup">Cloud Backup needs to be set up again.</string>
+    <string name="deep_verification_recreate_manifest">Some wallet backups are missing from your cloud backup.</string>
+    <string name="deep_verification_reinitialize_backup">Cove could not verify the key needed to unlock this cloud backup.</string>
     <string name="deep_verification_unsupported_version">This Cloud Backup uses a newer format. Update Cove before continuing.</string>
-    <string name="deep_verification_recreate_manifest_warning">Cove will rebuild the cloud backup manifest from the wallets on this device.</string>
-    <string name="deep_verification_reinitialize_backup_warning">Existing cloud backup data cannot be trusted. Set up Cloud Backup again to continue.</string>
+    <string name="deep_verification_recreate_manifest_warning">Recreating from this device will remove references to wallets that only exist in the cloud backup.</string>
+    <string name="deep_verification_reinitialize_backup_warning">This will replace your entire cloud backup set. Wallets that only exist in the cloud backup will be lost.</string>
     <string name="cloud_backup_lifecycle_failed">Cloud Backup failed. Please try again.</string>
     <string name="cloud_restore_issue_offline">You\'re offline, so Cove can\'t check for a cloud backup right now. You can continue onboarding now and check Cloud Backup later in Settings.</string>
     <string name="cloud_restore_issue_cloud_unavailable">Cove couldn\'t confirm whether a cloud backup is available because cloud storage may be unavailable. You can still try restoring with your passkey if you\'re reinstalling this device.</string>
@@ -67,7 +75,8 @@
     <string name="send_alert_invalid_address">Invalid Address</string>
     <string name="send_alert_invalid_amount">Invalid Amount</string>
     <string name="send_alert_insufficient_funds">Insufficient Funds</string>
-    <string name="send_alert_send_amount_too_low">Send Amount Too Low</string>
+    <string name="send_alert_dust_limit">Amount Below Dust Limit</string>
+    <string name="send_alert_fee_below_minimum">Fee Rate Too Low</string>
     <string name="send_alert_unable_get_fee_rate">Unable to Get Fee Rate</string>
     <string name="send_alert_unable_build_transaction">Unable to Build Transaction</string>
     <string name="send_alert_unable_get_max_send">Unable to Get Max Send</string>
@@ -76,7 +85,7 @@
     <string name="send_alert_fee_details_error">Fee Details Error</string>
     <string name="send_alert_unable_load_fees">Unable to Load Fees</string>
     <string name="send_alert_fee_too_high">Fee Too High</string>
-    <string name="send_alert_high_fee_warning">High Fee Warning</string>
+    <string name="send_alert_fee_still_loading">Fee Estimate Still Loading</string>
     <string name="send_alert_unable_read_locked_coins">Unable to Read Locked Coins</string>
     <string name="send_alert_balance_still_loading">Balance Still Loading</string>
     <string name="send_message_enter_address">Please enter an address.</string>
@@ -86,7 +95,10 @@
     <string name="send_message_invalid_address">The address %1$s is invalid.</string>
     <string name="send_message_wrong_network">The address %1$s is for %2$s, but your wallet is on %3$s.</string>
     <string name="send_message_insufficient_funds">You do not have enough bitcoin to cover the amount plus fees.</string>
-    <string name="send_message_amount_too_low">Send amount is too low. Please send at least 5000 sats.</string>
+    <string name="send_message_dust_limit">This amount is below Bitcoin\'s dust limit for this address type. The network would reject it. Please send a bit more.</string>
+    <string name="send_message_fee_below_minimum">The network fee rate must be at least 1 sat/vB</string>
+    <string name="send_message_spend_exceeds_balance">The amount plus the network fee is %1$s sats more than your spendable balance. Lower the amount or the fee.</string>
+    <string name="send_message_amount_exceeds_balance">The amount is %1$s sats more than your spendable balance, before the network fee. Lower the amount.</string>
     <string name="send_message_get_fee_rate">Check your internet connection and try again.</string>
     <string name="send_message_wallet_manager">Unable to complete the wallet operation. Please try again.</string>
     <string name="send_message_locked_outputs_selected">Selected coins include locked coins. Unlock them or choose different coins.</string>
@@ -96,7 +108,8 @@
     <string name="send_message_save_unsigned_transaction">Unable to save the unsigned transaction. Please try again.</string>
     <string name="send_message_unable_load_fees">Cannot create a transaction without fee information. Check your internet connection and try again.</string>
     <string name="send_message_fee_too_high">The fee is higher than the amount you are sending.</string>
-    <string name="send_message_high_fee_warning" formatted="false">The fee is higher than 20% of the amount you are sending.</string>
+    <string name="send_message_fee_still_loading">Cove is still calculating the network fee for this send. Please try again shortly.</string>
+    <string name="app_alert_hot_wallet_key_missing_decoy_message">This wallet\'s private key is no longer available on this device. It has been converted to watch-only. To restore full access, import your seed words.\n\nThis can happen when restoring from a backup to a new phone. For security reasons, private keys are not included in regular Android device backups.</string>
     <string name="send_message_unable_read_locked_coins">Cove could not read the lock state for this wallet. Locked coins are excluded for safety. Please try again shortly.</string>
     <string name="send_message_balance_still_loading">Cove is still checking which coins are unlocked. Please try again shortly.</string>
 
@@ -156,4 +169,33 @@
     <string name="app_alert_initialized_tapsigner_message">Would you like to start using this TAPSIGNER with Cove?</string>
     <string name="app_alert_tapsigner_no_backup_message">You need to back up this wallet before changing the PIN. Would you like to take a backup now?</string>
     <string name="app_alert_wallet_database_corrupted_message">The wallet database is corrupted and cannot be opened. You can delete this wallet and re-import it to fix the issue.</string>
+    <string name="wallet_shutdown_blocked">Cove could not stop all wallet work. Retry or cancel the deletion.</string>
+    <string name="startup_recovery_failed">Failed to continue startup recovery. Please force-quit and try again.\n\nPlease contact feedback@covebitcoinwallet.com</string>
+    <string name="node_error_url_invalid">Please enter a valid node URL.</string>
+    <string name="tap_signer_hold_continue_import">Hold your phone near the TapSigner to continue import</string>
+    <string name="tap_signer_hold_change_cvc">Hold your phone near the TapSigner to change its CVC</string>
+    <string name="tap_signer_retry_change_cvc">The CVC change needs another scan of the same card. Please try again</string>
+    <string name="tap_signer_retry_backup">The backup needs another card scan. Please try again</string>
+    <string name="tap_signer_retry_open_transaction">Signing completed, but the transaction could not be opened</string>
+    <string name="tap_signer_retry_sign">Signing needs another card scan. Please try again</string>
+    <string name="tap_signer_import_needs_scan">Import still needs another card scan</string>
+    <string name="cloud_backup_busy_confirming_title">Confirming your encrypted backup...</string>
+    <string name="cloud_backup_busy_confirming_message">Cove is still confirming that your encrypted backup is visible in Google Drive. You can leave this screen while confirmation continues in the background.</string>
+    <string name="cloud_backup_busy_checking_existing">Checking for existing backups...</string>
+    <string name="cloud_backup_busy_progress">Completed %1$d of %2$d</string>
+    <string name="send_recovery_not_saved">Failed to persist recovery state. Please restart the app.</string>
+    <string name="send_broadcast_needs_restart">Transaction was broadcast. Restart the app to unlock sending.</string>
+    <string name="send_anyway">Send Anyway</string>
+    <string name="send_alert_small_amount">Small On-chain Payment</string>
+    <string name="send_alert_high_fee">High Network Fee</string>
+    <string name="send_alert_very_high_fee">Very High Network Fee</string>
+    <string name="send_message_small_amount">On-chain payments always pay a network fee, so they are usually best for larger amounts. If you are making lots of small payments, Lightning may be a better fit outside Cove because it is built for fast, low-fee microtransactions.</string>
+    <string name="send_message_high_fee">The network fee is %1$s%% of the amount you are sending. On-chain fees are per transaction, so they take a bigger bite out of small payments. Consider a larger amount or an external Lightning option.</string>
+    <string name="send_message_very_high_fee">The network fee is %1$s%% of the amount you are sending. That is unusually high for an on-chain payment. Consider sending a larger amount, lowering the fee rate if timing allows, or using an external Lightning option for small payments.</string>
+    <string name="wallet_node_connection_failed">Node Connection Failed</string>
+    <string name="wallet_change_node_prompt">Would you like to select a different node?</string>
+    <string name="wallet_change_node">Yes, Change Node</string>
+    <string name="invalid_bitcoin_payment_request">Invalid Bitcoin payment request.</string>
+    <string name="invalid_key_teleport_packet">This KeyTeleport packet could not be read.</string>
+    <string name="unsupported_key_teleport_psbt">KeyTeleport PSBT packets are not supported yet.</string>
 </resources>

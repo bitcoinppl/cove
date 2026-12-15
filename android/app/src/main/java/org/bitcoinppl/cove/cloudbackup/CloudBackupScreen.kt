@@ -43,9 +43,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.localizedMessage
-import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.views.lockaware.DropdownMenu
 import org.bitcoinppl.cove_core.CloudBackupActionAvailability
 import org.bitcoinppl.cove_core.CloudBackupDriveAccountSwitchScreen
@@ -195,7 +195,10 @@ internal fun CloudBackupScreenFrame(
                 },
                 navigationIcon = {
                     IconButton(onClick = actions.onBack) {
-                        Icon(Icons.AutoMirrored.Default.ArrowBack, contentDescription = stringResource(R.string.content_description_back))
+                        Icon(
+                            Icons.AutoMirrored.Default.ArrowBack,
+                            contentDescription = stringResource(R.string.content_description_back),
+                        )
                     }
                 },
                 actions = {
@@ -283,7 +286,10 @@ private fun CloudBackupOptionsMenu(
     var isMenuOpen by remember { mutableStateOf(false) }
 
     IconButton(onClick = { isMenuOpen = true }, modifier = Modifier.testTag(CloudBackupTags.MENU)) {
-        Icon(Icons.Default.MoreVert, contentDescription = "Cloud Backup options")
+        Icon(
+            Icons.Default.MoreVert,
+            contentDescription = stringResource(R.string.cloud_backup_options_content_description),
+        )
     }
     DropdownMenu(
         expanded = isMenuOpen,
@@ -327,12 +333,12 @@ private fun CloudBackupRestoringContent(
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f)) {
             CloudBackupProgressContent(
-                title = "Restoring from cloud backup",
+                title = stringResource(R.string.cloud_backup_restore_progress_title),
                 message =
                     when (flow) {
                         is CloudBackupRestoreFlow.Downloading ->
                             "Downloading and restoring your encrypted backups (${flow.completed} of ${flow.total})"
-                        else -> "Downloading and restoring your encrypted backups"
+                        else -> stringResource(R.string.cloud_backup_restore_progress_message)
                     },
             )
         }
@@ -406,7 +412,7 @@ private fun CloudBackupCorruptedContent(
         CloudBackupConfirmationDialog(
             title = "Reset Cloud Backup on This Device?",
             message = "Your backups stay in Google Drive. You can turn Cloud Backup on again afterwards.",
-            confirmTitle = "Reset",
+            confirmTitle = stringResource(R.string.settings_action_reset),
             availability = screen.actions.lookup(CloudBackupScreenAction.RESET_ON_THIS_DEVICE),
             onConfirm = {
                 showConfirmation = false

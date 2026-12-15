@@ -97,33 +97,33 @@ private const val WALLET_SETTINGS_VISIBLE_LIMIT = 5
 
 @Composable
 private fun cloudBackupSettingsSubtitle(manager: CloudBackupManager): String =
-    when (val status = manager.screen.settingsRow) {
-        CloudBackupSettingsRowStatus.DISABLED -> stringResource(R.string.cloud_backup_status_off)
+    when (manager.screen.settingsRow) {
+        CloudBackupSettingsRowStatus.Disabled -> stringResource(R.string.cloud_backup_status_off)
         is CloudBackupSettingsRowStatus.Disabling -> stringResource(R.string.cloud_backup_status_turning_off)
         is CloudBackupSettingsRowStatus.TurnOffIncomplete ->
             stringResource(R.string.cloud_backup_status_turn_off_incomplete)
         is CloudBackupSettingsRowStatus.TurnedOnAgain -> stringResource(R.string.cloud_backup_status_turned_on_again)
-        CloudBackupSettingsRowStatus.SETTING_UP -> stringResource(R.string.cloud_backup_status_setting_up)
-        CloudBackupSettingsRowStatus.RESTORING -> stringResource(R.string.cloud_backup_status_restoring)
-        CloudBackupSettingsRowStatus.ACTIVE -> stringResource(R.string.cloud_backup_status_active)
-        CloudBackupSettingsRowStatus.PASSKEY_MISSING -> stringResource(R.string.cloud_backup_status_passkey_missing)
-        CloudBackupSettingsRowStatus.PASSKEY_PROVIDER_UNSUPPORTED ->
+        CloudBackupSettingsRowStatus.SettingUp -> stringResource(R.string.cloud_backup_status_setting_up)
+        CloudBackupSettingsRowStatus.Restoring -> stringResource(R.string.cloud_backup_status_restoring)
+        CloudBackupSettingsRowStatus.Active -> stringResource(R.string.cloud_backup_status_active)
+        CloudBackupSettingsRowStatus.PasskeyMissing -> stringResource(R.string.cloud_backup_status_passkey_missing)
+        CloudBackupSettingsRowStatus.PasskeyProviderUnsupported ->
             stringResource(R.string.cloud_backup_status_passkey_provider_unsupported)
-        CloudBackupSettingsRowStatus.UNVERIFIED -> stringResource(R.string.cloud_backup_status_unverified)
-        CloudBackupSettingsRowStatus.CONFIRMING -> stringResource(R.string.cloud_backup_status_confirming)
-        CloudBackupSettingsRowStatus.VERIFICATION_RECOMMENDED ->
+        CloudBackupSettingsRowStatus.Unverified -> stringResource(R.string.cloud_backup_status_unverified)
+        CloudBackupSettingsRowStatus.Confirming -> stringResource(R.string.cloud_backup_status_confirming)
+        CloudBackupSettingsRowStatus.VerificationRecommended ->
             stringResource(R.string.cloud_backup_status_verification_recommended)
-        CloudBackupSettingsRowStatus.CHECKING_SYNC -> stringResource(R.string.cloud_backup_status_checking_sync)
-        CloudBackupSettingsRowStatus.SYNCING -> stringResource(R.string.cloud_backup_status_syncing)
-        CloudBackupSettingsRowStatus.NO_FILES -> stringResource(R.string.cloud_backup_status_no_files)
-        CloudBackupSettingsRowStatus.DRIVE_UNAVAILABLE -> stringResource(R.string.cloud_backup_status_drive_unavailable)
+        CloudBackupSettingsRowStatus.CheckingSync -> stringResource(R.string.cloud_backup_status_checking_sync)
+        CloudBackupSettingsRowStatus.Syncing -> stringResource(R.string.cloud_backup_status_syncing)
+        CloudBackupSettingsRowStatus.NoFiles -> stringResource(R.string.cloud_backup_status_no_files)
+        CloudBackupSettingsRowStatus.DriveUnavailable -> stringResource(R.string.cloud_backup_status_drive_unavailable)
         is CloudBackupSettingsRowStatus.RecoveryRequired ->
             stringResource(R.string.cloud_backup_status_recovery_required)
-        CloudBackupSettingsRowStatus.AUTHORIZATION_REQUIRED ->
+        is CloudBackupSettingsRowStatus.AuthorizationRequired ->
             stringResource(R.string.cloud_backup_status_drive_authorization_required)
         is CloudBackupSettingsRowStatus.AccountUnavailable ->
             stringResource(R.string.cloud_backup_status_drive_account_unavailable)
-        CloudBackupSettingsRowStatus.ERROR -> stringResource(R.string.cloud_backup_status_error)
+        is CloudBackupSettingsRowStatus.Error -> stringResource(R.string.cloud_backup_status_error)
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -542,7 +542,7 @@ private fun walletSettingsWalletItem(
 @Composable
 private fun walletSettingsMoreItem(app: AppManager) {
     MaterialSettingsItem(
-        title = "More",
+        title = stringResource(R.string.settings_title_more),
         icon = Icons.Default.MoreHoriz,
         onClick = {
             app.pushRoute(
@@ -583,8 +583,8 @@ private fun BackupExportAuthDialog(
             )
             biometricPrompt.authenticate(
                 BiometricPolicy.promptInfo(
-                    title = "Unlock Backup Export",
-                    subtitle = "Verify your identity to export",
+                    title = context.getString(R.string.settings_backup_export_auth_title),
+                    subtitle = context.getString(R.string.settings_backup_export_auth_subtitle),
                     negativeButtonText = "Cancel",
                 )
             )
@@ -615,9 +615,9 @@ private fun BackupExportAuthDialog(
             )
             biometricPrompt.authenticate(
                 BiometricPolicy.promptInfo(
-                    title = "Unlock Backup Export",
-                    subtitle = "Verify your identity to export",
-                    negativeButtonText = "Use PIN",
+                    title = context.getString(R.string.settings_backup_export_auth_title),
+                    subtitle = context.getString(R.string.settings_backup_export_auth_subtitle),
+                    negativeButtonText = context.getString(R.string.settings_action_use_pin),
                 )
             )
         }

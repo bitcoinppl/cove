@@ -26,8 +26,7 @@ import org.bitcoinppl.cove_core.types.*
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal const val WALLET_DELETION_WARNING_FALLBACK =
-    "Make sure you have a backup before deleting this wallet."
+private val walletDeletionWarningFallback = UiText.resource(R.string.wallet_delete_warning_backup)
 private const val WALLET_MANAGER_CLOSE_RETRY_DELAY_MILLIS = 50L
 
 internal enum class WalletAddressTypeSwitchResult {
@@ -512,13 +511,20 @@ class WalletManager :
         }
     }
 
-    fun deletionWarningMessage(): String =
+    fun deletionWarningMessage(): UiText =
         walletManagerValueOr(
-            WALLET_DELETION_WARNING_FALLBACK,
+            walletDeletionWarningFallback,
             { logError("Unable to load the wallet deletion warning", it) },
         ) {
-            withRustOr(WALLET_DELETION_WARNING_FALLBACK) {
-                deletionWarningMessage()
+            withRustOr(walletDeletionWarningFallback) {
+                when (deletionWarning()) {
+                    WalletDeletionWarning.IRREVERSIBLE ->
+                        UiText.resource(R.string.wallet_delete_warning_action_cannot_be_undone)
+                    WalletDeletionWarning.SAVE_RECOVERY_WORDS ->
+                        UiText.resource(R.string.wallet_delete_warning_not_backed_up)
+                    WalletDeletionWarning.SAVE_EXTENDED_PRIVATE_KEY ->
+                        UiText.resource(R.string.wallet_delete_warning_save_extended_private_key)
+                }
             }
         }
 
@@ -915,7 +921,7 @@ class WalletManager :
 
             is WalletManagerReconcileMessage.NodeConnectionFailed -> {
                 logError("Node connection failed")
-                errorAlert = TaggedItem(WalletErrorAlert.NodeConnectionFailed(message.v1))
+                errorAlert = TaggedItem(WalletErrorAlert.NODE_CONNECTION_FAILED)
             }
 
             is WalletManagerReconcileMessage.WalletException -> {

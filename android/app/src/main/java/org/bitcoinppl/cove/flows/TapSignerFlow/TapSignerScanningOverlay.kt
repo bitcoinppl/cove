@@ -89,7 +89,7 @@ fun TapSignerScanningOverlay(
 
                 Text(
                     text =
-                        errorMessage
+                        errorMessage?.asString()
                             ?: if (isTagDetected) {
                                 stringResource(R.string.tap_signer_overlay_scanning, ".".repeat(dotCount))
                             } else {

@@ -143,6 +143,9 @@ fun SelectedWalletContainer(
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val initialScanIncompleteTitle = stringResource(R.string.common_remaining_initial_scan_incomplete_title)
+    val initialScanIncompleteMessage = stringResource(R.string.common_remaining_initial_scan_incomplete_message)
+    val noFundsAvailableMessage = stringResource(R.string.wallet_send_no_funds_available)
     val labelRefreshFailed = manager?.labelRefreshFailed
     val labelRefreshFailedMessage = stringResource(R.string.snackbar_label_refresh_failed)
 

@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.backupErrorMessage
 import org.bitcoinppl.cove.ui.theme.caption
 import org.bitcoinppl.cove.findActivity
 import androidx.credentials.CredentialManager
@@ -160,7 +161,7 @@ fun BackupVerifyScreen(
                 }.onFailure { e ->
                     fileData = null
                     fileName = null
-                    errorMessage = backupVerifyErrorMessage(e as Exception)
+                    errorMessage = backupErrorMessage(e)
                 }
             }
         }
@@ -204,7 +205,10 @@ fun BackupVerifyScreen(
                 }
 
                 if (fileData != null) {
-                    Text(stringResource(R.string.settings_backup_password_label), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        stringResource(R.string.settings_backup_password_label),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
 
                     OutlinedTextField(
                         value = password,
@@ -283,7 +287,7 @@ fun BackupVerifyScreen(
                                 } catch (e: Exception) {
                                     logUnexpectedBackupFailure("verify", e)
                                     isVerifying = false
-                                    errorMessage = backupVerifyErrorMessage(e)
+                                    errorMessage = backupErrorMessage(e)
                                 }
                             }
                         },
@@ -373,12 +377,18 @@ fun VerifyResultContent(report: BackupVerifyReport) {
     Card {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.settings_backup_verify_result_created), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(R.string.settings_backup_verify_result_created),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(formatTimestamp(report.createdAt))
             }
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.settings_backup_verify_result_wallets), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(R.string.settings_backup_verify_result_wallets),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text("${report.walletCount}")
             }
         }
@@ -394,20 +404,29 @@ fun VerifyResultContent(report: BackupVerifyReport) {
         Column(modifier = Modifier.padding(16.dp)) {
             report.fiatCurrency?.let { fiat ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.settings_backup_verify_result_fiat_currency), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.settings_backup_verify_result_fiat_currency),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(fiat)
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             }
             report.colorScheme?.let { scheme ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.settings_backup_verify_result_color_scheme), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.settings_backup_verify_result_color_scheme),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(scheme)
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.settings_backup_verify_result_node_configs), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(R.string.settings_backup_verify_result_node_configs),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text("${report.nodeConfigCount}")
             }
         }
@@ -533,9 +552,4 @@ fun formatTimestamp(timestamp: ULong): String {
     val date = Date(timestamp.toLong() * 1000)
     val format = SimpleDateFormat("MMM d, yyyy h:mm a", Locale.getDefault())
     return format.format(date)
-}
-
-private fun backupVerifyErrorMessage(e: Exception): String = when (e) {
-    is BackupException -> e.userMessage()
-    else -> e.displayMessage("Unknown error")
 }

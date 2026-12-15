@@ -82,9 +82,7 @@ struct TapSignerConfirmPinView: View {
                     Log.error("TapSigner setup failed")
                     app.sheetState = .none
                     app.alertState = .init(
-                        .tapSignerSetupFailed(
-                            message: "TapSigner setup failed. Please try again."
-                        )
+                        .tapSignerSetupFailed
                     )
                 }
             }

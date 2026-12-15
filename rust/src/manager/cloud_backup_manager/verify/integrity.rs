@@ -10,7 +10,8 @@ use crate::manager::cloud_backup_manager::cloud_inventory::CloudWalletInventory;
 use crate::manager::cloud_backup_manager::keychain::CloudBackupKeychainError;
 use crate::manager::cloud_backup_manager::owner::inventory::InventoryReadAt;
 use crate::manager::cloud_backup_manager::{
-    CloudBackupDetailOutcome, CloudBackupError, CloudBackupIntegrityIssue, CloudBackupKeychain, CloudBackupStore,
+    CloudBackupDetailOutcome, CloudBackupError, CloudBackupIntegrityIssue, CloudBackupKeychain,
+    CloudBackupStore,
 };
 
 impl CloudBackupIntegrityIssue {

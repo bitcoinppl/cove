@@ -260,7 +260,7 @@ final class CloudBackupPresentationCoordinatorTests: XCTestCase {
     func testRootPromptFailureShowsAlertFeedback() {
         XCTAssertEqual(
             cloudBackupVerificationFeedback(
-                for: .failed(source: .rootPrompt, message: "verification failed")
+                for: .failed(source: .rootPrompt, failure: .retry(message: "verification failed", detail: nil, retryAction: nil))
             ),
             .failureAlert(
                 title: "Cloud Backup Verification Failed",
@@ -283,7 +283,7 @@ final class CloudBackupPresentationCoordinatorTests: XCTestCase {
             )
             XCTAssertNil(
                 cloudBackupVerificationFeedback(
-                    for: .failed(source: source, message: "verification failed")
+                    for: .failed(source: source, failure: .retry(message: "verification failed", detail: nil, retryAction: nil))
                 ),
                 "failed source \(source) should use its local UI"
             )

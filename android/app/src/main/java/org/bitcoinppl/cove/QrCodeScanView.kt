@@ -226,7 +226,7 @@ private fun QrScannerContent(
 
             // ui tests read progress through accessibility, so log where the scan got to for when
             // the screen they see disagrees
-            Log.d("QrCodeScanView", "Scanned a scripted frame, progress: ${progress?.displayText()}")
+            Log.d("QrCodeScanView", "Scanned a scripted frame, progress: ${progress}")
         }
     }
 

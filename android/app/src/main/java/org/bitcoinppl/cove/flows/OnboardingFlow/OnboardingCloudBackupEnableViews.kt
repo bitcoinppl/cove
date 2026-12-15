@@ -356,8 +356,8 @@ private fun OnboardingCloudBackupDetailsStepView(
     val primaryButtonTitle =
         when (primaryAction) {
             CloudBackupScreenAction.VERIFY -> "Try Again"
-            CloudBackupScreenAction.CONFIRM_SAVED_PASSKEY -> "Confirm Passkey"
-            else -> "Enable Cloud Backup"
+            CloudBackupScreenAction.CONFIRM_SAVED_PASSKEY -> stringResource(R.string.onboarding_confirm_passkey)
+            else -> stringResource(R.string.cloud_backup_enable_enable_cloud_backup)
         }
 
     // the root prompt is answering the enable, so nothing covers it

@@ -38,7 +38,7 @@ struct WalletSettingsView: View {
     }
 
     private var finalDeleteButtonTitle: String {
-        isBackedUpByCloudBackup ? "Delete" : "Delete Forever"
+        isBackedUpByCloudBackup ? String(localized: "Delete") : String(localized: "Delete Forever")
     }
 
     private var showLabels: Binding<Bool> {

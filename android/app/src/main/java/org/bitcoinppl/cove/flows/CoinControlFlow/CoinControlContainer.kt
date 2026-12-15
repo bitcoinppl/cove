@@ -65,7 +65,7 @@ fun CoinControlContainer(
             app.showInitialScanIncompleteAlert(initialScanIncompleteTitle, initialScanIncompleteMessage)
             app.popRoute()
         } catch (e: WalletManagerException.DatabaseCorruption) {
-            Log.e(tag, "wallet database corrupted for ${e.`id`}: ${e.`error`}", e)
+            Log.e(tag, "wallet database corrupted for ${e.`id`}", e)
             app.alertState =
                 TaggedItem(
                     AppAlertState.WalletDatabaseCorrupted(walletId = e.`id`),

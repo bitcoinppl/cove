@@ -336,7 +336,7 @@ private struct CatastrophicRestoreButton: View {
 private struct CatastrophicCloudStatusCard: View {
     let icon: String
     let color: Color
-    let text: String
+    let text: LocalizedStringKey
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {

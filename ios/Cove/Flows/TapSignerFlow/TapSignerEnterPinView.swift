@@ -63,9 +63,7 @@ struct TapSignerEnterPin: View {
                     manager.resetRoute(to: .importRetry(tapSigner))
                 } else {
                     app.alertState = .init(
-                        .tapSignerDeriveFailed(
-                            message: "TapSigner import failed. Please try again."
-                        )
+                        .tapSignerDeriveFailed
                     )
                 }
             }

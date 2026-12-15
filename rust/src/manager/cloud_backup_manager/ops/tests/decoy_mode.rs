@@ -88,7 +88,10 @@ async fn root_prompt_verification_results_stay_hidden_in_decoy_mode() {
 
     let results = [
         Presentation::Completed { source: RootPrompt },
-        Presentation::Failed { source: RootPrompt, message: "verification failed".into() },
+        Presentation::Failed {
+            source: RootPrompt,
+            failure: DeepVerificationFailure::retry("verification failed", None, None),
+        },
     ];
 
     for result in results {

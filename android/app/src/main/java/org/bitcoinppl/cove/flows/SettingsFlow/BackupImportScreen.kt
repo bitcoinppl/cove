@@ -3,7 +3,6 @@ package org.bitcoinppl.cove.flows.SettingsFlow
 
 import android.content.Context
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.documentfile.provider.DocumentFile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,9 +23,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,30 +57,32 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import org.bitcoinppl.cove.findActivity
-import org.bitcoinppl.cove.R
-import org.bitcoinppl.cove.UiText
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPasswordOption
 import androidx.credentials.PasswordCredential
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.documentfile.provider.DocumentFile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.backupErrorMessage
+import org.bitcoinppl.cove.findActivity
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.rememberLockAwareLauncherForActivityResult
 import org.bitcoinppl.cove_core.AppAction
 import org.bitcoinppl.cove_core.BackupException
 import org.bitcoinppl.cove_core.BackupImportApproval
-import org.bitcoinppl.cove_core.BackupImportReport
 import org.bitcoinppl.cove_core.BackupImportPreparation
+import org.bitcoinppl.cove_core.BackupImportReport
 import org.bitcoinppl.cove_core.BackupManager
 import org.bitcoinppl.cove_core.BackupVerifyReport
-import org.bitcoinppl.cove.Log
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -172,7 +173,7 @@ fun BackupImportScreen(
     fun prepareImportForImport() {
         val data = fileData
         if (data == null) {
-            errorMessage = "No backup file loaded, please select a file first"
+            errorMessage = UiText.resource(R.string.settings_backup_error_no_file_loaded)
             return
         }
 
@@ -340,7 +341,7 @@ fun BackupImportScreen(
             .padding(WindowInsets.safeDrawing.asPaddingValues()),
         topBar = {
             SettingsTopAppBar(
-                title = "Import Backup",
+                title = stringResource(R.string.settings_backup_import_title),
                 onBack = ::handleDismiss,
             )
         },
@@ -396,7 +397,10 @@ fun BackupImportScreen(
                 }
 
                 if (fileData != null) {
-                    Text(stringResource(R.string.settings_backup_password_label), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        stringResource(R.string.settings_backup_password_label),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
 
                     OutlinedTextField(
                         value = password,
@@ -459,7 +463,7 @@ fun BackupImportScreen(
                         onClick = {
                             val data = fileData
                             if (data == null) {
-                                errorMessage = "No backup file loaded, please select a file first"
+                                errorMessage = UiText.resource(R.string.settings_backup_error_no_file_loaded)
                                 return@Button
                             }
 
@@ -544,7 +548,13 @@ fun BackupImportScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     CircularProgressIndicator()
-                    Text(if (isPreparing) "Preparing import..." else "Importing backup...")
+                    Text(
+                        if (isPreparing) {
+                            stringResource(R.string.onboarding_preparing_import)
+                        } else {
+                            stringResource(R.string.settings_backup_import_progress)
+                        },
+                    )
                 }
             }
         }
@@ -700,18 +710,12 @@ private fun ImportConflictSummary(count: Int) {
 private fun loggedBackupErrorMessage(
     operation: String,
     error: Throwable,
-): String {
+): UiText {
     logUnexpectedBackupFailure(operation, error)
 
     return backupErrorMessage(error)
 }
 
-private fun backupErrorMessage(error: Throwable): String {
-    // a non-BackupException carries an arbitrary Throwable.message, which must never reach the user
-    if (error !is BackupException) return "Backup operation failed"
-
-    return error.userMessage()
-}
 
 private fun formatReport(
     context: Context,
@@ -746,6 +750,16 @@ private fun formatReport(
             ),
         )
     }
+    lines.addAll(formatImportDetails(context, report))
+    return lines.joinToString("\n")
+}
+
+private fun formatImportDetails(
+    context: Context,
+    report: BackupImportReport,
+): List<String> {
+    val resources = context.resources
+    val lines = mutableListOf<String>()
     if (report.walletsWithLabelsImported > 0u) {
         lines.add(
             resources.getQuantityString(
@@ -786,5 +800,5 @@ private fun formatReport(
             ),
         )
     }
-    return lines.joinToString("\n")
+    return lines
 }

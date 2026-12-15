@@ -12,17 +12,17 @@ class CloudBackupWalletRowsHelpersTest {
     fun headerTitleUsesActiveOnlyForConfirmedUploads() {
         assertEquals(
             UiText.resource(R.string.cloud_backup_header_active),
-            cloudBackupHeaderTitleText(CloudSyncHealth.ALL_UPLOADED),
+            cloudBackupHeaderTitleText(CloudSyncHealth.AllUploaded),
         )
 
         val unhealthyStates =
             listOf(
-                CloudSyncHealth.UNKNOWN,
-                CloudSyncHealth.UPLOADING,
-                CloudSyncHealth.NO_FILES,
-                CloudSyncHealth.AUTHORIZATION_REQUIRED,
-                CloudSyncHealth.UNAVAILABLE,
-                CloudSyncHealth.FAILED,
+                CloudSyncHealth.Unknown,
+                CloudSyncHealth.Uploading,
+                CloudSyncHealth.NoFiles,
+                CloudSyncHealth.AuthorizationRequired("reconnect"),
+                CloudSyncHealth.Unavailable,
+                CloudSyncHealth.Failed("failed"),
             )
 
         unhealthyStates.forEach { health ->

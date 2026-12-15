@@ -71,13 +71,13 @@ struct QrExportView: View {
         title: LocalizedStringKey,
         subtitle: LocalizedStringKey,
         generateBbqrStrings: @escaping (QrDensity) async throws -> [String],
-        generateUrStrings: ((QrDensity) async throws -> [String])?,
+        generateUr: ((QrDensity) async throws -> UrFountain)?,
         copyData: (() async throws -> String)?
     ) {
         self.title = Text(title)
         self.subtitle = Text(subtitle)
         self.generateBbqrStrings = generateBbqrStrings
-        self.generateUrStrings = generateUrStrings
+        self.generateUr = generateUr
         self.copyData = copyData
     }
 
@@ -170,7 +170,7 @@ struct QrExportView: View {
 /// sizes the title wraps short of the button instead of running under it. The title keeps the
 /// height of its wrapped lines, since the QR code below takes every point the sheet offers
 private struct QrExportHeader: View {
-    let title: String
+    let title: Text
     let canCopy: Bool
     let copy: () async -> Void
 
@@ -180,7 +180,7 @@ private struct QrExportHeader: View {
                 copyButton.hidden().accessibilityHidden(true)
             }
 
-            Text(title)
+            title
                 .font(.title3)
                 .fontWeight(.semibold)
                 .uiTestTruncationProbe()

@@ -33,7 +33,6 @@ import kotlin.math.roundToLong
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.CoinControlFlow.displayDate
-import org.bitcoinppl.cove.flows.CoinControlFlow.displayName
 import org.bitcoinppl.cove.flows.SendFlow.SendFlowManager
 import org.bitcoinppl.cove.flows.CoinControlFlow.localizedDisplayName
 import org.bitcoinppl.cove.ui.theme.CoveColor

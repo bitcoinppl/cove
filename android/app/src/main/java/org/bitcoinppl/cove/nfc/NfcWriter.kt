@@ -137,7 +137,7 @@ class NfcWriter(
             sendError(UiText.resource(R.string.nfc_tag_does_not_support_ndef))
         } catch (e: Exception) {
             Log.e(TAG, "Error writing NFC tag", e)
-            sendError("Error writing tag: ${e.displayMessage()}")
+            sendError(UiText.resource(R.string.nfc_error_writing_tag))
         }
     }
 
@@ -189,7 +189,7 @@ class NfcWriter(
             } catch (closeError: Exception) {
                 // ignore close errors
             }
-            sendError("Write failed: ${e.displayMessage()}")
+            sendError(UiText.resource(R.string.nfc_write_failed))
         }
     }
 
@@ -227,7 +227,7 @@ class NfcWriter(
             } catch (closeError: Exception) {
                 // ignore close errors
             }
-            sendError("Format failed: ${e.displayMessage()}")
+            sendError(UiText.resource(R.string.nfc_format_failed))
         }
     }
 

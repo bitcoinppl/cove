@@ -782,7 +782,7 @@ mod tests {
                 assert_eq!(haptic, HapticFeedback::Success);
             }
             ScanResult::InProgress { progress, .. } => {
-                panic!("single-frame UR stuck at {}", progress.display_text())
+                panic!("single-frame UR stuck at {progress:?}")
             }
         }
     }

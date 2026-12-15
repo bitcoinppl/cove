@@ -81,7 +81,9 @@ private fun GlobalAlertDialog(
 
     fun copyToClipboard(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.wallet_send_address_clip_label), text))
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(context.getString(R.string.wallet_send_address_clip_label), text),
+        )
     }
 
     when (val state = alert.item) {
@@ -245,7 +247,7 @@ private fun GlobalAlertDialog(
                 }
             ChoiceAlertDialog(
                 title = state.localizedTitle().asString(),
-                message = listOfNotNull(state.message(), owner?.description).joinToString("\n\n"),
+                message = listOfNotNull(state.localizedMessage().asString(), owner?.description).joinToString("\n\n"),
                 choices = choices,
                 onDismiss = onDismiss,
                 cancelText = stringResource(R.string.action_cancel),
@@ -479,11 +481,10 @@ private fun GlobalAlertDialog(
                                         app.resetRoute(Route.SelectedWallet(id))
                                     }
                                 } catch (e: Exception) {
+                                    Log.e("GlobalAlert", "Failed to import hardware wallet", e)
                                     app.alertState =
                                         TaggedItem(
-                                            AppAlertState.ErrorImportingHardwareWallet(
-                                                e.displayMessage("Unknown error"),
-                                            ),
+                                            AppAlertState.ErrorImportingHardwareWallet,
                                         )
                                 }
                             }
@@ -537,24 +538,31 @@ private fun GlobalAlertDialog(
             AlertDialog(
                 onDismissRequest = dismiss,
                 title = { Text(state.localizedTitle().asString()) },
-                text = { Text(state.localizedMessage().asString()) },
+                text = {
+                    val message = if (retry == null) {
+                        state.localizedMessage().asString()
+                    } else {
+                        stringResource(R.string.wallet_shutdown_blocked)
+                    }
+                    Text(message)
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         onDismiss()
                         if (retry == null) {
-                            app.deleteCorruptedWallet(state.walletId, state.error)
+                            app.deleteCorruptedWallet(state.walletId)
                         } else {
                             app.retryCorruptedWalletDeletion(retry)
                         }
                     }) {
                         Text(
-                            if (retry == null) "Delete Wallet" else "Retry",
+                            stringResource(if (retry == null) R.string.action_delete_wallet else R.string.btn_retry),
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = dismiss) { Text("Cancel") }
+                    TextButton(onClick = dismiss) { Text(stringResource(R.string.action_cancel)) }
                 },
             )
         }

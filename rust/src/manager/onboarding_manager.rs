@@ -39,9 +39,7 @@ mod progress;
 
 #[cfg(test)]
 use self::cloud_restore::{CloudRestoreBackupSnapshot, CloudRestoreInspectionError};
-pub(crate) use self::cloud_restore::{
-    determine_cloud_check_outcome, inspect_cloud_restore_backup,
-};
+pub(crate) use self::cloud_restore::{determine_cloud_check_outcome, inspect_cloud_restore_backup};
 #[cfg(test)]
 use self::flow_state::{CloudCheckState, RestoreOrigin};
 pub(crate) use self::flow_state::{
@@ -566,7 +564,10 @@ impl RustOnboardingManager {
                 }
                 CloudBackupRestoreEvent::Failed(message) => {
                     warn!("Cloud backup restore failed during onboarding: {message}");
-                    InternalEvent::RestoreFailed { attempt_id, failure: OnboardingRestoreFailure::Failed }
+                    InternalEvent::RestoreFailed {
+                        attempt_id,
+                        failure: OnboardingRestoreFailure::Failed,
+                    }
                 }
             };
             Self::apply_restore_event(state, reconciler, internal_event);
@@ -576,7 +577,7 @@ impl RustOnboardingManager {
         // dropped task), and Restoring has no user exit, so fail the attempt to offer retry
         let interrupted = InternalEvent::RestoreFailed {
             attempt_id,
-            failure: OnboardingRestoreFailure::Interrupted, 
+            failure: OnboardingRestoreFailure::Interrupted,
         };
 
         if Self::apply_restore_event(state, reconciler, interrupted) {
@@ -1410,11 +1411,9 @@ mod tests {
     fn user_actions_navigate_between_onboarding_screens() {
         type NavigationCase = (FlowState, OnboardingAction, fn(&FlowState) -> bool);
         let cases: [NavigationCase; 7] = [
-            (
-                FlowState::Welcome { error: None },
-                OnboardingAction::ContinueFromWelcome,
-                |flow| matches!(flow, FlowState::BitcoinChoice { error: None }),
-            ),
+            (FlowState::Welcome { error: None }, OnboardingAction::ContinueFromWelcome, |flow| {
+                matches!(flow, FlowState::BitcoinChoice { error: None })
+            }),
             (
                 FlowState::BitcoinChoice { error: None },
                 OnboardingAction::SelectHasBitcoin { has_bitcoin: true },
@@ -1547,8 +1546,7 @@ mod tests {
 
     #[test]
     fn start_restore_enters_restoring_finding() {
-        let mut flow =
-            FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None };
+        let mut flow = FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None };
 
         let command = flow.apply_user_action(
             OnboardingAction::StartRestore,
@@ -1733,8 +1731,10 @@ mod tests {
 
     #[test]
     fn skip_restore_from_failed_follows_original_origin() {
-        let mut flow =
-            FlowState::RestoreFailed { origin: RestoreOrigin::Welcome, failure: OnboardingRestoreFailure::Failed };
+        let mut flow = FlowState::RestoreFailed {
+            origin: RestoreOrigin::Welcome,
+            failure: OnboardingRestoreFailure::Failed,
+        };
 
         let command = flow.apply_user_action(
             OnboardingAction::SkipRestore,
@@ -2173,8 +2173,7 @@ mod tests {
 
     #[test]
     fn back_from_welcome_restore_offer_returns_to_welcome() {
-        let mut flow =
-            FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None };
+        let mut flow = FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None };
 
         let command = flow.apply_user_action(
             OnboardingAction::Back,
@@ -2188,8 +2187,7 @@ mod tests {
 
     #[test]
     fn skip_restore_from_welcome_check_returns_to_welcome() {
-        let mut flow =
-            FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None };
+        let mut flow = FlowState::RestoreOffer { origin: RestoreOrigin::Welcome, error: None };
 
         let command = flow.apply_user_action(
             OnboardingAction::SkipRestore,
@@ -2333,10 +2331,8 @@ mod tests {
     #[test]
     fn connectivity_reconnect_while_cloud_check_is_in_flight_retries_after_offline_finish() {
         let _guard = crate::test_support::global_state_test_lock().blocking_lock();
-        let manager = preview_manager(
-            FlowState::Welcome { error: None },
-            CloudRestoreDiscovery::Checking,
-        );
+        let manager =
+            preview_manager(FlowState::Welcome { error: None }, CloudRestoreDiscovery::Checking);
         manager.state.write().cloud_check = CloudCheckState::InFlight;
 
         manager.handle_connectivity_change(true);
@@ -2360,10 +2356,8 @@ mod tests {
     #[test]
     fn late_pending_connectivity_retry_after_offline_finish_is_taken_over() {
         let _guard = crate::test_support::global_state_test_lock().blocking_lock();
-        let manager = preview_manager(
-            FlowState::Welcome { error: None },
-            CloudRestoreDiscovery::Checking,
-        );
+        let manager =
+            preview_manager(FlowState::Welcome { error: None }, CloudRestoreDiscovery::Checking);
         manager.state.write().cloud_check = CloudCheckState::InFlight;
 
         assert_eq!(
@@ -2414,10 +2408,8 @@ mod tests {
     #[test]
     fn connectivity_reconnect_while_cloud_check_is_in_flight_does_not_retry_non_offline_finish() {
         let _guard = crate::test_support::global_state_test_lock().blocking_lock();
-        let manager = preview_manager(
-            FlowState::Welcome { error: None },
-            CloudRestoreDiscovery::Checking,
-        );
+        let manager =
+            preview_manager(FlowState::Welcome { error: None }, CloudRestoreDiscovery::Checking);
         manager.state.write().cloud_check = CloudCheckState::InFlight;
 
         manager.handle_connectivity_change(true);

@@ -101,7 +101,10 @@ internal fun NfcScannerSheet(
                             val wordCount = words.flatten().size
                             val expectedCount = numberOfWordsToWordCount(numberOfWords).toInt()
                             if (wordCount != expectedCount) {
-                                errorMessage = UiText.resource(R.string.new_wallet_flow_nfc_seed_invalid_word_count, wordCount)
+                                errorMessage = UiText.resource(
+                                    R.string.new_wallet_flow_nfc_seed_invalid_word_count,
+                                    wordCount,
+                                )
                                 return@collect
                             }
                             nfcReader.reset()
@@ -117,7 +120,10 @@ internal fun NfcScannerSheet(
                                 val wordCount = words.flatten().size
                                 val expectedCount = numberOfWordsToWordCount(numberOfWords).toInt()
                                 if (wordCount != expectedCount) {
-                                    errorMessage = UiText.resource(R.string.new_wallet_flow_nfc_seed_invalid_word_count, wordCount)
+                                    errorMessage = UiText.resource(
+                                        R.string.new_wallet_flow_nfc_seed_invalid_word_count,
+                                        wordCount,
+                                    )
                                     return@collect
                                 }
                                 nfcReader.reset()

@@ -150,6 +150,14 @@ pub enum WalletScanStatus {
     ScanningPendingProgress(WalletScanPhase),
 }
 
+/// The backup precaution to show before deleting this wallet
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WalletDeletionWarning {
+    Irreversible,
+    SaveRecoveryWords,
+    SaveExtendedPrivateKey,
+}
+
 /// Alert shapes the platforms present for wallet-level failures; Rust defines the type and iOS raises it
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum WalletErrorAlert {
@@ -544,7 +552,8 @@ impl WalletManagerDatabaseCorruptionError {
 
 impl From<WalletManagerDatabaseCorruptionError> for WalletManagerError {
     fn from(error: WalletManagerDatabaseCorruptionError) -> Self {
-        Self::DatabaseCorruption { id: error.id, error: error.source.to_string() }
+        error!("Database corruption for {}: {error}", error.id);
+        Self::DatabaseCorruption { id: error.id }
     }
 }
 
@@ -961,28 +970,24 @@ impl RustWalletManager {
         if verified { 2 } else { 3 }
     }
 
-    /// Returns the warning message for the first delete confirmation dialog
+    /// Returns the backup precaution for the first delete confirmation dialog
     #[uniffi::method]
-    pub fn deletion_warning_message(&self) -> Result<String, Error> {
+    pub fn deletion_warning(&self) -> Result<WalletDeletionWarning, Error> {
         self.ensure_active()?;
         let (wallet_type, verified) = {
             let metadata = self.metadata.read();
             (metadata.wallet_type, metadata.verified)
         };
 
-        if wallet_type == WalletType::Hot && !verified {
-            let message = if self.has_recovery_words()? {
-                "This wallet is not backed up. Make sure you have your secret words saved before deleting."
-                    .to_string()
-            } else {
-                "This wallet is not backed up. Make sure you have your extended private key saved before deleting."
-                    .to_string()
-            };
-
-            return Ok(message);
+        if wallet_type != WalletType::Hot || verified {
+            return Ok(WalletDeletionWarning::Irreversible);
         }
 
-        Ok("This action cannot be undone.".to_string())
+        if self.has_recovery_words()? {
+            Ok(WalletDeletionWarning::SaveRecoveryWords)
+        } else {
+            Ok(WalletDeletionWarning::SaveExtendedPrivateKey)
+        }
     }
 
     #[uniffi::method]

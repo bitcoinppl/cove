@@ -29,8 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -572,8 +572,8 @@ internal fun CloudBackupRootPromptDialog(
             CloudBackupPromptChoiceDialog(
                 prompt =
                     CloudBackupChoicePrompt(
-                        title = "Existing Cloud Backup Found",
-                        message = existingBackupMessage(presentation.passkeyHint),
+                        title = stringResource(R.string.cloud_backup_existing_backup_found_title),
+                        message = existingBackupMessage(presentation.passkeyHint).asString(),
                         testTag = CloudBackupTags.PROMPT_EXISTING_BACKUP_FOUND,
                         choices = existingBackupPromptChoices(),
                         dismissIntent = CloudBackupManagerAction.DiscardPendingEnableCloudBackup,
@@ -589,7 +589,7 @@ internal fun CloudBackupRootPromptDialog(
             CloudBackupPromptChoiceDialog(
                 prompt =
                     CloudBackupChoicePrompt(
-                        title = "Passkey Options",
+                        title = stringResource(R.string.cloud_backup_passkey_choice_title),
                         message = cloudBackupPasskeyChoicePresentation(presentation.intent).message,
                         testTag = CloudBackupTags.PROMPT_PASSKEY_CHOICE,
                         choices = passkeyChoicePromptChoices(presentation.intent),
@@ -632,10 +632,10 @@ private fun MissingPasskeyReminderDialog(host: CloudBackupRootPromptHost) {
                 host.onDispatch(CloudBackupManagerAction.DismissMissingPasskeyReminder)
             }
         },
-        title = { Text("Cloud Backup Passkey Missing") },
+        title = { Text(stringResource(R.string.cloud_backup_passkey_missing_reminder_title)) },
         text = {
             Text(
-                "Add a new passkey to restore access to your cloud backup. Until you do, your backups can't be restored.",
+                stringResource(R.string.cloud_backup_passkey_missing_reminder_message),
             )
         },
         confirmButton = {
@@ -644,7 +644,7 @@ private fun MissingPasskeyReminderDialog(host: CloudBackupRootPromptHost) {
                     host.onClose()
                     host.onOpenCloudBackup()
                 },
-            ) { Text("Open Cloud Backup") }
+            ) { Text(stringResource(R.string.settings_action_open_cloud_backup)) }
         },
         dismissButton = {
             TextButton(
@@ -756,23 +756,7 @@ internal fun CloudBackupVerificationPromptDialog(
         modifier = Modifier.testTag(CloudBackupTags.PROMPT_VERIFICATION),
         onDismissRequest = onDismissRequest,
         icon = {
-            if (isVerifying) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(24.dp),
-                )
-            } else {
-                Icon(
-                    imageVector = if (hasFailure) Icons.Default.Warning else Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint =
-                        if (hasFailure) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.coveColors.systemGreen
-                        },
-                )
-            }
+            VerificationPromptIcon(isVerifying, hasFailure)
         },
         title = { Text(title) },
         text = {
@@ -885,3 +869,22 @@ private fun CloudBackupVerificationPromptPreviewScaffold(
 }
 
 private const val SUCCESS_FLOATER_DURATION_MS = 2_000L
+
+@Composable
+private fun VerificationPromptIcon(
+    isVerifying: Boolean,
+    hasFailure: Boolean,
+) {
+    if (isVerifying) {
+        CircularProgressIndicator(
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(24.dp),
+        )
+    } else {
+        Icon(
+            imageVector = if (hasFailure) Icons.Default.Warning else Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = if (hasFailure) MaterialTheme.colorScheme.error else MaterialTheme.coveColors.systemGreen,
+        )
+    }
+}

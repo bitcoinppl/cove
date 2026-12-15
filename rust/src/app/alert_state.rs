@@ -52,9 +52,16 @@ pub enum AppAlertState {
     UnableToSelectWallet,
     ErrorImportingHardwareWallet,
     InvalidFileFormat,
-    NoWalletSelected { address: Arc<Address> },
+    NoWalletSelected {
+        address: Arc<Address>,
+    },
     InvalidFormat,
-    NoUnsignedTransactionFound { tx_id: Arc<TxId> },
+    InvalidPaymentRequest,
+    InvalidKeyTeleportPacket,
+    UnsupportedKeyTeleportPsbt,
+    NoUnsignedTransactionFound {
+        tx_id: Arc<TxId>,
+    },
     UnableToGetAddress,
     NoCameraPermission,
     FailedToScanQr,
@@ -71,7 +78,9 @@ pub enum AppAlertState {
     },
 
     // database corruption
-    WalletDatabaseCorrupted { wallet_id: WalletId },
+    WalletDatabaseCorrupted {
+        wallet_id: WalletId,
+    },
 
     // generic message or error
     General {

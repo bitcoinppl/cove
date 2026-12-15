@@ -157,12 +157,12 @@ private struct QrCodeLabelScanProgress: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(progress.displayText())
+            Text(progress.localizedDisplayText)
                 .font(.subheadline)
                 .fontWeight(.medium)
                 .padding(.top, 8)
 
-            if let detailText = progress.detailText() {
+            if let detailText = progress.localizedDetailText {
                 Text(detailText)
                     .font(.caption)
                     .foregroundStyle(.secondary)

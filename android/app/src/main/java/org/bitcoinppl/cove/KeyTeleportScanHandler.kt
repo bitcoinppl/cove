@@ -81,9 +81,7 @@ internal class KeyTeleportScanHandler(
             KeyTeleportTextParseResult.UnsupportedPsbt -> {
                 app.alertState =
                     TaggedItem(
-                        AppAlertState.InvalidFileFormat(
-                            "KeyTeleport PSBT packets are not supported yet.",
-                        ),
+                        AppAlertState.UnsupportedKeyTeleportPsbt,
                     )
                 KeyTeleportIngestOutcome.REJECTED
             }
@@ -91,9 +89,7 @@ internal class KeyTeleportScanHandler(
             KeyTeleportTextParseResult.InvalidPacket -> {
                 app.alertState =
                     TaggedItem(
-                        AppAlertState.InvalidFileFormat(
-                            "This KeyTeleport packet could not be read.",
-                        ),
+                        AppAlertState.InvalidKeyTeleportPacket,
                     )
                 KeyTeleportIngestOutcome.REJECTED
             }

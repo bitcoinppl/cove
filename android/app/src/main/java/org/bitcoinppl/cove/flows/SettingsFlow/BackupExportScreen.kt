@@ -54,9 +54,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import org.bitcoinppl.cove.findActivity
-import org.bitcoinppl.cove.R
-import org.bitcoinppl.cove.UiText
 import androidx.credentials.CreatePasswordRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -69,14 +66,17 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.backupErrorMessage
+import org.bitcoinppl.cove.displayMessage
+import org.bitcoinppl.cove.findActivity
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.rememberLockAwareLauncherForActivityResult
-import org.bitcoinppl.cove_core.BackupException
 import org.bitcoinppl.cove_core.BackupManager
 import org.bitcoinppl.cove_core.BackupResult
-import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,21 +138,26 @@ fun BackupExportScreen(
                         context.contentResolver.openOutputStream(uri)?.use { output ->
                             output.write(result.data)
                             output.flush()
-                        } ?: throw java.io.IOException(context.getString(R.string.settings_backup_error_open_output_stream))
+                        } ?: throw java.io.IOException(
+                            context.getString(R.string.settings_backup_error_open_output_stream),
+                        )
                     }
                 }.onSuccess {
                     isExporting = false
                     pendingResult = null
 
                     if (result.warnings.isNotEmpty()) {
-                        warningMessage = "Some data could not be exported:\n" + result.warnings.joinToString("\n")
+                        warningMessage = UiText.resource(
+                            R.string.settings_backup_export_warning_some_data_not_exported,
+                            result.warnings.joinToString("\n"),
+                        )
                     } else {
                         handleDismiss()
                     }
                 }.onFailure { e ->
                     isExporting = false
                     pendingResult = null
-                    errorMessage = "Failed to save backup: ${e.displayMessage()}"
+                    errorMessage = UiText.resource(R.string.settings_backup_export_save_failed)
                 }
             } catch (e: CancellationException) {
                 isExporting = false
@@ -167,7 +172,7 @@ fun BackupExportScreen(
             .padding(WindowInsets.safeDrawing.asPaddingValues()),
         topBar = {
             SettingsTopAppBar(
-                title = "Export Backup",
+                title = stringResource(R.string.settings_backup_export_title),
                 onBack = handleDismiss,
             )
         },
@@ -341,7 +346,7 @@ fun BackupExportScreen(
                         } catch (e: Exception) {
                             logUnexpectedBackupFailure("export", e)
                             isExporting = false
-                            errorMessage = backupExportErrorMessage(e)
+                            errorMessage = backupErrorMessage(e)
                         }
                     }
                 }) {
@@ -451,9 +456,4 @@ fun BackupExportScreen(
             },
         )
     }
-}
-
-private fun backupExportErrorMessage(e: Exception): UiText = when (e) {
-    is BackupException -> e.userMessage()
-    else -> e.displayMessage("Unknown error")
 }

@@ -251,15 +251,15 @@ private struct CloudBackupVerifiedSection: View {
         var parts: [String] = []
 
         if report.credentialRecovered {
-            parts.append("Passkey recovered")
+            parts.append(String(localized: "Passkey recovered"))
         }
 
         if report.masterKeyWrapperRepaired {
-            parts.append("Cloud master key protection repaired")
+            parts.append(String(localized: "Cloud master key protection repaired"))
         }
 
         if report.localMasterKeyRepaired {
-            parts.append("Local backup credentials repaired")
+            parts.append(String(localized: "Local backup credentials repaired"))
         }
 
         if report.walletsVerified > 0 {
@@ -322,34 +322,34 @@ private struct CloudBackupWalletIssueRows: View {
     var body: some View {
         CloudBackupWalletIssueLabel(
             count: issues.missing,
-            message: "wallet backup file(s) are missing from cloud storage"
+            message: "\(issues.missing) wallet backup file(s) are missing from cloud storage"
         )
         CloudBackupWalletIssueLabel(
             count: issues.downloadFailed,
-            message: "wallet backup(s) could not be downloaded"
+            message: "\(issues.downloadFailed) wallet backup(s) could not be downloaded"
         )
         CloudBackupWalletIssueLabel(
             count: issues.invalid,
-            message: "wallet backup file(s) contain invalid data"
+            message: "\(issues.invalid) wallet backup file(s) contain invalid data"
         )
         CloudBackupWalletIssueLabel(
             count: issues.unsupported,
-            message: "wallet backup(s) use a newer backup format"
+            message: "\(issues.unsupported) wallet backup(s) use a newer backup format"
         )
         CloudBackupWalletIssueLabel(
             count: issues.unreadable,
-            message: "wallet backup(s) could not be read"
+            message: "\(issues.unreadable) wallet backup(s) could not be read"
         )
     }
 }
 
 private struct CloudBackupWalletIssueLabel: View {
     let count: UInt32
-    let message: String
+    let message: LocalizedStringKey
 
     var body: some View {
         if count > 0 {
-            ProbedLabel("\(count) \(message)", systemImage: "exclamationmark.triangle.fill")
+            ProbedLabel(message, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(Color.statusError)
                 .font(.caption)
         }
@@ -391,22 +391,23 @@ private struct CloudBackupVerificationFailureSection: View {
     var body: some View {
         Section {
             switch failure {
-            case let .retry(message, _, _):
-                ProbedLabel(message, systemImage: "exclamationmark.triangle.fill")
+            case .retry:
+                ProbedLabel(failure.localizedMessage, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Color.statusWarning)
 
-            case let .recreateManifest(message, warning, _),
-                 let .reinitializeBackup(message, warning, _):
-                ProbedLabel(message, systemImage: "exclamationmark.triangle.fill")
+            case .recreateManifest, .reinitializeBackup:
+                ProbedLabel(failure.localizedMessage, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(Color.statusError)
 
-                Text(warning)
-                    .font(.caption)
-                    .uiTestTruncationProbe()
-                    .foregroundStyle(.secondary)
+                if let warning = failure.localizedWarning {
+                    Text(warning)
+                        .font(.caption)
+                        .uiTestTruncationProbe()
+                        .foregroundStyle(.secondary)
+                }
 
-            case let .unsupportedVersion(message, _):
-                CloudBackupUnsupportedVersionFailureContent(message: message)
+            case .unsupportedVersion:
+                CloudBackupUnsupportedVersionFailureContent(message: failure.localizedMessage)
             }
 
             controls
@@ -428,14 +429,14 @@ private struct CloudBackupRecoverControl: View {
         }
     }
 
-    private var title: String {
+    private var title: LocalizedStringKey {
         switch confirmation {
         case .recreate: "Recreate Backup Index"
         case .reinitialize: "Reinitialize Cloud Backup"
         }
     }
 
-    private var progressTitle: String {
+    private var progressTitle: LocalizedStringKey {
         switch confirmation {
         case .recreate: "Recreating..."
         case .reinitialize: "Reinitializing..."
@@ -538,11 +539,19 @@ struct CloudBackupSyncNowControl: View {
             }
         }
 
-        if case let .failed(error) = syncState {
+        if case .failed = syncState {
             Text("Unable to sync Cloud Backup. Please try again.")
                 .font(.caption)
                 .uiTestTruncationProbe()
                 .foregroundStyle(Color.statusError)
         }
     }
+}
+
+private func verifiedWalletsMessage(_ count: UInt32) -> String {
+    if count == 1 {
+        return String(localized: "1 wallet verified")
+    }
+
+    return String(localized: "\(count) wallets verified")
 }

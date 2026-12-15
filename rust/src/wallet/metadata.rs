@@ -192,6 +192,18 @@ pub enum WalletType {
     WatchOnly,
 }
 
+impl WalletType {
+    pub(crate) fn display_name(&self) -> String {
+        match self {
+            Self::Hot => "Hot",
+            Self::Cold => "Cold",
+            Self::XpubOnly => "Xpub Only",
+            Self::WatchOnly => "Watch Only",
+        }
+        .to_string()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum HardwareWalletMetadata {
     TapSigner(Arc<TapSigner>),

@@ -20,7 +20,6 @@ import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.utils.writeExportBytes
 import org.bitcoinppl.cove.views.rememberLockAwareLauncherForActivityResult
 import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
 
 // what a wallet file export writes
 sealed class ExportType {
@@ -53,7 +52,9 @@ fun rememberWalletExportLaunchers(
                     // capture manager at coroutine start to avoid null during suspension
                     val currentManager =
                         manager ?: run {
-                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_manager_not_available))
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.wallet_send_manager_not_available),
+                            )
                             return@launch
                         }
 
@@ -64,26 +65,27 @@ fun rememberWalletExportLaunchers(
                                 context.contentResolver.openInputStream(uri)?.use { input ->
                                     input.bufferedReader().use { it.readText() }
                                 }
-                            } ?: throw Exception(context.getString(R.string.wallet_send_unable_to_read_file))
+                            } ?: throw java.io.IOException(context.getString(R.string.wallet_send_unable_to_read_file))
 
                         // validate import was successful before showing success message
                         currentManager.labelManager().use { labelManager ->
                             labelManager.import(fileContents.trim())
                         }
 
-                        // refresh transactions with updated labels
-                        try {
-                            currentManager.refreshTransactions()
-                        } catch (refreshError: Exception) {
-                            android.util.Log.e(tag, "failed to refresh transactions after label import", refreshError)
-                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported_refresh_manual))
-                            return@launch
+                        val refreshed = AppManager.getInstance().reconcileAfterLabelImportAndWait(currentManager.id)
+                        val message = if (refreshed) {
+                            R.string.wallet_send_labels_imported
+                        } else {
+                            R.string.wallet_send_labels_imported_refresh_manual
                         }
-
-                        snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported))
+                        snackbarHostState.showSnackbar(context.getString(message))
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(tag, "error importing labels", e)
-                        snackbarHostState.showSnackbar("Unable to import labels: ${e.displayMessage()}")
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.common_remaining_failed_to_import_labels),
+                        )
                     } finally {
                         exportState.isImporting = false
                     }
@@ -117,8 +119,12 @@ private fun rememberExportFileLauncher(
     val scope = rememberCoroutineScope()
     val (exportName, successMessage) =
         when (exportType) {
-            is ExportType.Transactions -> "transactions" to "Transactions exported successfully"
-            is ExportType.Labels -> "labels" to "Labels exported successfully"
+            is ExportType.Transactions ->
+                context.getString(R.string.wallet_send_export_type_transactions) to
+                    context.getString(R.string.wallet_send_transactions_exported)
+            is ExportType.Labels ->
+                context.getString(R.string.wallet_send_export_type_labels) to
+                    context.getString(R.string.wallet_send_labels_exported)
         }
 
     return rememberLockAwareLauncherForActivityResult(
@@ -138,7 +144,9 @@ private fun rememberExportFileLauncher(
                     }
 
                 if (content == null) {
-                    snackbarHostState.showSnackbar("Unable to generate $exportName export data")
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.wallet_send_unable_to_generate_export_data, exportName),
+                    )
                     return@launch
                 }
 
@@ -151,7 +159,7 @@ private fun rememberExportFileLauncher(
                 throw e
             } catch (e: Exception) {
                 Log.e(tag, "error exporting file", e)
-                snackbarHostState.showSnackbar("Unable to export $exportName: ${e.displayMessage()}")
+                snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_unable_to_export, exportName))
             } finally {
                 exportState.isExporting = false
             }

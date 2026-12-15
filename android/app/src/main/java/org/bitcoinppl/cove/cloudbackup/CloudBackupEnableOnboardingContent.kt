@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove.flows.OnboardingFlow.OnboardingBackground
 import org.bitcoinppl.cove.flows.OnboardingFlow.OnboardingCardBorder
 import org.bitcoinppl.cove.flows.OnboardingFlow.OnboardingCardFill
@@ -249,6 +250,7 @@ internal fun CloudBackupEnableBusyOverlay(
 ) {
     val copy = cloudBackupEnableBusyCopy(enableFlow, verificationPresentation)
     val progressFraction = cloudBackupProgressFraction(copy.progress)
+    val subtitle = copy.subtitle.asString()
 
     Box(
         modifier =
@@ -268,7 +270,7 @@ internal fun CloudBackupEnableBusyOverlay(
                         .padding(horizontal = 24.dp, vertical = 20.dp)
                         .semantics {
                             copy.progress?.let {
-                                stateDescription = "Completed ${it.completed} of ${it.total}"
+                                stateDescription = subtitle
                             }
                         },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -283,14 +285,14 @@ internal fun CloudBackupEnableBusyOverlay(
                     )
                 }
                 Text(
-                    text = copy.title,
+                    text = copy.title.asString(),
                     color = Color.White,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = copy.subtitle,
+                    text = subtitle,
                     color = OnboardingTextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
@@ -301,8 +303,8 @@ internal fun CloudBackupEnableBusyOverlay(
 }
 
 internal data class CloudBackupEnableBusyCopy(
-    val title: String,
-    val subtitle: String,
+    val title: UiText,
+    val subtitle: UiText,
     val progress: CloudBackupProgress? = null,
 )
 
@@ -318,35 +320,34 @@ internal fun cloudBackupEnableBusyCopy(
 ): CloudBackupEnableBusyCopy {
     if (verificationPresentation is CloudBackupVerificationPresentation.BackgroundConfirming) {
         return CloudBackupEnableBusyCopy(
-            title = "Confirming your encrypted backup...",
+            title = UiText.resource(R.string.cloud_backup_busy_confirming_title),
             subtitle =
-                "Cove is still confirming that your encrypted backup is visible in Google Drive. " +
-                    "You can leave this screen while confirmation continues in the background.",
+                UiText.resource(R.string.cloud_backup_busy_confirming_message),
         )
     }
 
     return when (enableFlow) {
         CloudBackupEnableFlow.CreatingPasskey ->
             CloudBackupEnableBusyCopy(
-                title = "Creating your passkey...",
-                subtitle = "Cloud Backup will continue automatically",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_creating_passkey_title),
+                subtitle = UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             )
         CloudBackupEnableFlow.WaitingForPasskeyAvailability ->
             CloudBackupEnableBusyCopy(
-                title = "Checking that your passkey is available...",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_title),
                 subtitle =
-                    stringResource(R.string.cloud_backup_enable_busy_checking_passkey_message),
+                    UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_message),
             )
         is CloudBackupEnableFlow.AwaitingSavedPasskeyConfirmation ->
             CloudBackupEnableBusyCopy(
-                title = "Checking that your passkey is available...",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_title),
                 subtitle =
-                    stringResource(R.string.cloud_backup_enable_busy_checking_passkey_message),
+                    UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_message),
             )
         CloudBackupEnableFlow.ConfirmingSavedPasskey ->
             CloudBackupEnableBusyCopy(
-                title = "Confirming your passkey...",
-                subtitle = "Cloud Backup will continue automatically",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_confirming_passkey_title),
+                subtitle = UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             )
         is CloudBackupEnableFlow.UploadingInitialBackup -> uploadBusyCopy(enableFlow.progress)
         is CloudBackupEnableFlow.RetryingUploadWithStagedMaterial ->
@@ -357,17 +358,19 @@ internal fun cloudBackupEnableBusyCopy(
         null,
         ->
             CloudBackupEnableBusyCopy(
-                title = "Checking for existing backups...",
-                subtitle = "Cloud Backup will continue automatically",
+                title = UiText.resource(R.string.cloud_backup_busy_checking_existing),
+                subtitle = UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             )
     }
 }
 
 private fun uploadBusyCopy(progress: CloudBackupProgress?): CloudBackupEnableBusyCopy =
     CloudBackupEnableBusyCopy(
-        title = "Creating your encrypted backup...",
-        subtitle = progress?.let { "Completed ${it.completed} of ${it.total}" }
-            ?: "Cloud Backup will continue automatically",
+        title = UiText.resource(R.string.cloud_backup_enable_busy_creating_backup_title),
+        subtitle = progress?.let {
+            UiText.resource(R.string.cloud_backup_busy_progress, it.completed.toInt(), it.total.toInt())
+        }
+            ?: UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
         progress = progress,
     )
 
@@ -460,7 +463,7 @@ internal fun CloudBackupSettingsEnableOnboarding(
             message = null,
             primaryAvailability = primary,
             context = CloudBackupEnableOnboardingContext.STANDARD,
-            primaryButtonTitle = "Enable Cloud Backup",
+            primaryButtonTitle = stringResource(R.string.cloud_backup_enable_enable_cloud_backup),
             primaryTestTag = CloudBackupTags.action(CloudBackupScreenAction.ENABLE),
             // Enable has no cancel action, so Cancel waits while it runs or a prompt answers it
             cancelEnabled = !showsBusyOverlay && !awaitsPrompt,

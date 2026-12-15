@@ -98,7 +98,7 @@ fun TapSignerImportRetryView(
                     scope.launch {
                         try {
                             val nfc = manager.getOrCreateNfc(tapSigner)
-                            manager.beginScan("Hold your phone near the TapSigner to continue import")
+                            manager.beginScan(UiText.resource(R.string.tap_signer_hold_continue_import))
                             val result = try {
                                 runCatchingCancellable(
                                     "TapSignerImportRetry",
@@ -119,7 +119,7 @@ fun TapSignerImportRetryView(
                                 error is TapSignerOperationRetryException -> {
                                     Log.w("TapSignerImportRetry", "Import continuation still needs a retry")
                                     manager.errorMessage =
-                                        error.message ?: "Import still needs another card scan"
+                                        UiText.resource(R.string.tap_signer_import_needs_scan)
                                 }
                                 error != null && isAuthError(error) -> {
                                     app.sheetState = null
@@ -131,7 +131,8 @@ fun TapSignerImportRetryView(
                                             ),
                                         )
                                 }
-                                error != null -> manager.errorMessage = "Connection failed, please try again"
+                                error != null ->
+                                    manager.errorMessage = UiText.resource(R.string.tap_signer_connection_failed)
                             }
                         } finally {
                             isSubmitting = false

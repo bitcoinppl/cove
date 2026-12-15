@@ -83,7 +83,6 @@ private fun customFeeRateInputError(feeRate: Float?): String? =
 internal fun isTooHighCustomFeeError(error: SendFlowException): Boolean =
     when (error) {
         is SendFlowException.InsufficientFunds -> true
-        is SendFlowException.WalletManager -> error.v1 is WalletManagerException.InsufficientFunds
         else -> false
     }
 

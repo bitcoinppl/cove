@@ -12,17 +12,17 @@ struct MainSettingsGeneralSection: View {
 
     var body: some View {
         Section(header: Text("General")) {
-            SettingsRow(title: "Network", route: .network, symbol: "network")
-            SettingsRow(title: "Appearance", route: .appearance, symbol: "sun.max.fill")
+            SettingsRow(title: String(localized: "Network"), route: .network, symbol: "network")
+            SettingsRow(title: String(localized: "Appearance"), route: .appearance, symbol: "sun.max.fill")
             SettingsRow(
-                title: "Node",
+                title: String(localized: "Node"),
                 route: .node,
                 symbol: "point.3.filled.connected.trianglepath.dotted"
             )
             // Tor is listed once it has been on; until then the node screen links to it
             if tor.showsInSettings {
                 SettingsRow(
-                    title: "Tor",
+                    title: String(localized: "Tor"),
                     badge: tor.status.settingsBadge,
                     value: tor.mode?.settingsSummary,
                     valueIdentifier: "settings.tor.value",
@@ -31,11 +31,11 @@ struct MainSettingsGeneralSection: View {
                 )
             }
             SettingsRow(
-                title: "Block Explorer",
+                title: String(localized: "Block Explorer"),
                 route: .blockExplorer,
                 symbol: "safari"
             )
-            SettingsRow(title: "Currency", route: .fiatCurrency, symbol: "dollarsign.circle")
+            SettingsRow(title: String(localized: "Currency"), route: .fiatCurrency, symbol: "dollarsign.circle")
         }
     }
 }
@@ -49,15 +49,15 @@ struct MainSettingsBackupSection: View {
     var body: some View {
         if isVisible {
             Section(header: backupHeader) {
-                SettingsRow(title: "Export All", symbol: "square.and.arrow.up") {
+                SettingsRow(title: String(localized: "Export All"), symbol: "square.and.arrow.up") {
                     exportAll()
                 }
 
-                SettingsRow(title: "Import All", symbol: "square.and.arrow.down") {
+                SettingsRow(title: String(localized: "Import All"), symbol: "square.and.arrow.down") {
                     importAll()
                 }
 
-                SettingsRow(title: "Verify Backup", symbol: "checkmark.shield") {
+                SettingsRow(title: String(localized: "Verify Backup"), symbol: "checkmark.shield") {
                     verifyBackup()
                 }
             }

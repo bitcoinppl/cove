@@ -202,10 +202,7 @@ mod tests {
         let alert =
             super::unavailable_spendable_balance_alert(None, false, &super::EnterMode::SetAmount);
 
-        assert!(matches!(
-            alert,
-            Some(super::SendFlowAlertState::BalanceStillLoading)
-        ));
+        assert!(matches!(alert, Some(super::SendFlowAlertState::BalanceStillLoading)));
         assert_eq!(
             super::unavailable_spendable_balance_alert(
                 Some(5_000),

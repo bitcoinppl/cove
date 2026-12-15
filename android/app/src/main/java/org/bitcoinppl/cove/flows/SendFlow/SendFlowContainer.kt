@@ -41,7 +41,6 @@ import org.bitcoinppl.cove_core.*
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.types.*
 import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
 
 /** UI state for tracking send transaction progress */
 sealed interface SendState {
@@ -119,7 +118,7 @@ fun SendFlowContainer(
             app.showInitialScanIncompleteAlert(initialScanIncompleteTitle, initialScanIncompleteMessage)
             app.popRoute()
         } catch (e: WalletManagerException.DatabaseCorruption) {
-            Log.e(tag, "wallet database corrupted for ${e.`id`}: ${e.`error`}", e)
+            Log.e(tag, "wallet database corrupted for ${e.`id`}", e)
             app.alertState =
                 TaggedItem(
                     AppAlertState.WalletDatabaseCorrupted(walletId = e.`id`),
@@ -249,6 +248,25 @@ private fun SendFlowRouteToScreen(
     presenter: SendFlowPresenter,
     modifier: Modifier = Modifier,
 ) {
+    val unknownError = stringResource(R.string.wallet_send_unknown_error)
+    val okText = stringResource(R.string.wallet_send_ok)
+    val exceedsBalanceMessage = stringResource(R.string.wallet_send_exceeds_available_balance)
+    val invalidAddressMessage = stringResource(R.string.wallet_send_address_not_valid)
+    val invalidQrCodeTitle = stringResource(R.string.wallet_send_invalid_qr_code_title)
+    val invalidQrCodeMessage = stringResource(R.string.wallet_send_invalid_bitcoin_address_qr)
+    val unableToFinalizeTitle = stringResource(R.string.wallet_send_unable_to_finalize_transaction)
+    val unableToFinalizeMessage = stringResource(R.string.wallet_send_unable_to_finalize_transaction_message)
+    val successTitle = stringResource(R.string.wallet_send_success)
+    val sentSuccessfullyMessage = stringResource(R.string.wallet_send_transaction_sent_successfully)
+    val errorTitle = stringResource(R.string.wallet_send_error)
+    val failedToSendMessage = stringResource(R.string.wallet_send_failed_to_send_transaction)
+    val signAndBroadcastFailedMessage =
+        stringResource(R.string.wallet_send_sign_and_broadcast_failed_message)
+    val confirmDetailsFailedMessage =
+        stringResource(R.string.wallet_send_confirm_details_failed_message)
+    val recoveryNotSaved = stringResource(R.string.send_recovery_not_saved)
+    val broadcastNeedsRestart = stringResource(R.string.send_broadcast_needs_restart)
+
     val showTransferDestinations = {
         presenter.sheetState = TaggedItem(SendFlowPresenter.SheetState.TransferDestination)
     }
@@ -495,6 +513,8 @@ private fun SendFlowRouteToScreen(
                         when (walletManager.sendFlowErrorAlert!!.item) {
                             SendFlowErrorAlert.SIGN_AND_BROADCAST ->
                                 signAndBroadcastFailedMessage
+                            SendFlowErrorAlert.RECOVERY_STATE_NOT_SAVED -> recoveryNotSaved
+                            SendFlowErrorAlert.BROADCAST_NEEDS_RESTART -> broadcastNeedsRestart
                             SendFlowErrorAlert.CONFIRM_DETAILS ->
                                 confirmDetailsFailedMessage
                         }
@@ -517,20 +537,24 @@ private fun SendFlowRouteToScreen(
                     try {
                         finalizedTransaction = walletManager.finalizePsbt(signedPsbt)
                     } catch (e: WalletManagerException) {
+                        Log.e("SendFlowContainer", "Unable to finalize signed transaction", e)
                         app.alertState =
                             TaggedItem(
                                 AppAlertState.General(
                                     title = unableToFinalizeTitle,
-                                    message = e.displayMessage("Unknown error"),
+                                    message = unableToFinalizeMessage,
                                 ),
                             )
                         app.popRoute()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        Log.e("SendFlowContainer", "Failed to finalize signed transaction", e)
                         app.alertState =
                             TaggedItem(
                                 AppAlertState.General(
                                     title = unknownError,
-                                    message = e.displayMessage("Unknown error"),
+                                    message = unableToFinalizeMessage,
                                 ),
                             )
                         app.popRoute()
@@ -579,11 +603,11 @@ private fun SendFlowRouteToScreen(
                             }
                             sendState = SendState.Sent
                             showSuccessAlert = true
-                        } catch (e: WalletManagerException) {
-                            sendState = SendState.Error(e.displayMessage("Unknown error"))
-                            showErrorAlert = true
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            sendState = SendState.Error(e.displayMessage("Unknown error"))
+                            Log.e("SendFlowContainer", "Unable to send transaction", e)
+                            sendState = SendState.Error(failedToSendMessage)
                             showErrorAlert = true
                         }
                     }
@@ -670,11 +694,11 @@ private fun SendFlowRouteToScreen(
                                 presenter.setDisappearing()
                                 presenter.alertState = null
                                 sendFlowManager.dispatch(
-                                    SendFlowManagerAction.AcknowledgeWarningAndFinalize(alert.kind),
+                                    SendFlowManagerAction.AcknowledgeWarningAndFinalize(alert.v1.kind()),
                                 )
                             },
                         ) {
-                            Text("Send Anyway")
+                            Text(stringResource(R.string.send_anyway))
                         }
                     }
                     else -> {
@@ -697,7 +721,7 @@ private fun SendFlowRouteToScreen(
                             presenter.alertState = null
                         },
                     ) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             },

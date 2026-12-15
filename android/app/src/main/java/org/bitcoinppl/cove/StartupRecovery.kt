@@ -73,7 +73,7 @@ internal fun classifyBootstrapFailure(error: Exception): BootstrapFailure =
         }
 
         else -> {
-            BootstrapFailure.Fatal(error.displayMessage("Unknown error"))
+            BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_startup_init_error))
         }
     }
 

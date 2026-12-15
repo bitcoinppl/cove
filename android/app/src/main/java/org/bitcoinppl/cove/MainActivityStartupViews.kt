@@ -32,8 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreResult
@@ -155,7 +155,10 @@ internal fun CatastrophicRecoveryView(
             },
             confirmButton = {
                 TextButton(onClick = onConfirmRestoreFromCloud) {
-                    Text(stringResource(R.string.common_remaining_erase_and_restore), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        stringResource(R.string.common_remaining_erase_and_restore),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             },
             dismissButton = {
@@ -274,10 +277,10 @@ private fun StartupDiagnosticsActions(
     onShareDiagnostics: () -> Unit,
 ) {
     TextButton(onClick = onCopyDiagnostics) {
-        Text("Copy Diagnostics", color = Color.White)
+        Text(stringResource(R.string.common_remaining_copy_diagnostics), color = Color.White)
     }
     TextButton(onClick = onShareDiagnostics) {
-        Text("Share Diagnostics", color = Color.White)
+        Text(stringResource(R.string.common_remaining_share_diagnostics), color = Color.White)
     }
 }
 

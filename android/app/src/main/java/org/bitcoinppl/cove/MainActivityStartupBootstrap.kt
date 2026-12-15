@@ -25,7 +25,13 @@ internal fun startupDiagnosticsReport(
         appendLine(context.getString(R.string.common_remaining_diagnostics_app_section))
         appendLine(context.getString(R.string.common_remaining_diagnostics_version, BuildConfig.VERSION_NAME))
         appendLine(context.getString(R.string.common_remaining_diagnostics_build, BuildConfig.VERSION_CODE))
-        appendLine(context.getString(R.string.common_remaining_diagnostics_android, Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
+        appendLine(
+            context.getString(
+                R.string.common_remaining_diagnostics_android,
+                Build.VERSION.RELEASE,
+                Build.VERSION.SDK_INT,
+            ),
+        )
         appendLine(context.getString(R.string.common_remaining_diagnostics_device, Build.MANUFACTURER, Build.MODEL))
         appendLine()
         appendLine(context.getString(R.string.common_remaining_diagnostics_platform_error))

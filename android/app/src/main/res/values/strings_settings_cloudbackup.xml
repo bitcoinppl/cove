@@ -314,6 +314,8 @@
     <string name="cloud_backup_wallet_status_dirty">Dirty</string>
     <string name="cloud_backup_wallet_status_failed">Failed</string>
     <string name="cloud_backup_wallet_status_not_on_device">Not on device</string>
+    <string name="cloud_backup_wallet_status_already_on_device">Already on this device</string>
+    <string name="cloud_backup_wallet_status_missing_key">Key not on device</string>
     <string name="cloud_backup_wallet_status_syncing">Syncing</string>
     <string name="cloud_backup_wallet_status_unknown">Unknown</string>
     <string name="cloud_backup_wallet_status_unsupported">Unsupported</string>

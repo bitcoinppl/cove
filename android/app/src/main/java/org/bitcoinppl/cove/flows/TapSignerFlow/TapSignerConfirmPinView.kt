@@ -189,7 +189,7 @@ private suspend fun setupTapSigner(
         }
 
     val nfc = manager.getOrCreateNfc(args.tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to set up")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_setup))
 
     val result =
         runCatchingCancellable("TapSignerConfirmPin", "TapSigner setup failed") {
@@ -210,9 +210,7 @@ private suspend fun setupTapSigner(
             app.sheetState = null
             app.alertState =
                 TaggedItem(
-                    AppAlertState.TapSignerSetupFailed(
-                        "TapSigner setup failed. Please try again.",
-                    ),
+                    AppAlertState.TapSignerSetupFailed,
                 )
         }
         return
@@ -234,7 +232,7 @@ private suspend fun changeTapSignerPin(
     args: TapSignerConfirmPinArgs,
 ) {
     val nfc = manager.getOrCreateNfc(args.tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to change its CVC")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_change_cvc))
 
     val result =
         runCatchingCancellable("TapSignerConfirmPin", "TapSigner CVC change failed") {
@@ -260,7 +258,7 @@ private suspend fun changeTapSignerPin(
 
     when {
         error is TapSignerOperationRetryException -> {
-            manager.errorMessage = "The CVC change needs another scan of the same card. Please try again"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_retry_change_cvc)
         }
         isAuthError(error) -> {
             app.sheetState = null

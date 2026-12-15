@@ -11,8 +11,6 @@ func isTooHighCustomFeeError(_ error: Error) -> Bool {
     switch error {
     case SendFlowError.InsufficientFunds:
         true
-    case SendFlowError.WalletManager(.InsufficientFunds(_)):
-        true
     default:
         false
     }

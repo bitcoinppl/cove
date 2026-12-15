@@ -99,7 +99,7 @@ fun NfcScanSheet(
                         Log.e(TAG, "Failed to process NFC data: ${e.message}", e)
                         app.alertState =
                             TaggedItem(
-                                AppAlertState.InvalidFormat(e.displayMessage("Failed to process NFC data")),
+                                AppAlertState.InvalidFormat,
                             )
                     }
                 }

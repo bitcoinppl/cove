@@ -287,7 +287,7 @@ class WalletSelectionRecoveryTest {
 
     @Test
     fun databaseCorruptionFailureAllowsFallbackAndRetainsDetails() {
-        val error = WalletManagerException.DatabaseCorruption("wallet-b", "corrupt")
+        val error = WalletManagerException.DatabaseCorruption("wallet-b")
         val disposition =
             WalletPreparationFailureDisposition.classify(error)
                 as WalletPreparationFailureDisposition.CorruptedWallet

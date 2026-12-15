@@ -70,7 +70,7 @@ internal fun VerificationSection(
             manager = manager,
             screen = screen,
             undecryptableCount = needsAttention?.walletIssues?.decryptionFailed ?: 0u,
-            rebuildWarning = (view.state as? CloudBackupVerificationState.Failed)?.v1?.warning(),
+            rebuildWarning = (view.state as? CloudBackupVerificationState.Failed)?.v1?.localizedWarning()?.asString(),
             onVerify = verify,
             onRecreate = actions.onRecreate,
             onReinitialize = actions.onReinitialize,
@@ -102,13 +102,13 @@ internal fun VerificationSection(
         when (val verification = view.state) {
             CloudBackupVerificationState.NotVerified,
             CloudBackupVerificationState.Required,
-            -> controls(VerifyControl.Card("Verify Now"))
+            -> controls(VerifyControl.Card(stringResource(R.string.cloud_backup_verification_verify_now)))
 
             // drawn where Verify was tapped, so starting it doesn't move the rows above
             CloudBackupVerificationState.Running ->
                 CloudBackupProgressCard(
-                    title = "Verifying cloud backup",
-                    message = "Confirming that your backups can be decrypted and restored",
+                    title = stringResource(R.string.cloud_backup_detail_verifying_title),
+                    message = stringResource(R.string.cloud_backup_detail_verifying_message),
                 )
 
             is CloudBackupVerificationState.Verified -> {
@@ -123,14 +123,14 @@ internal fun VerificationSection(
 
             CloudBackupVerificationState.AwaitingUploadConfirmation -> {
                 UploadConfirmationPendingContent()
-                controls(VerifyControl.Card("Verify Now"))
+                controls(VerifyControl.Card(stringResource(R.string.cloud_backup_verification_verify_now)))
             }
 
             CloudBackupVerificationState.NotCompleted -> {
                 // repeats the top banner, since this section can be scrolled far below it
                 section.unlockHint?.let { PasskeyUnlockBanner(it) }
                 NotCompletedVerificationContent()
-                controls(VerifyControl.Card("Verify Now"))
+                controls(VerifyControl.Card(stringResource(R.string.cloud_backup_verification_verify_now)))
             }
 
             is CloudBackupVerificationState.Failed -> {
@@ -141,8 +141,11 @@ internal fun VerificationSection(
                             .padding(horizontal = 14.dp),
                 ) {
                     Column {
-                        ErrorInlineMessage(verification.v1.message(), modifier = Modifier.padding(16.dp))
-                        controls(VerifyControl.Item("Try Again"))
+                        ErrorInlineMessage(
+                            verification.v1.localizedMessage().asString(),
+                            modifier = Modifier.padding(16.dp),
+                        )
+                        controls(VerifyControl.Item(stringResource(R.string.action_try_again)))
                     }
                 }
             }
@@ -217,7 +220,7 @@ private fun VerificationControls(
                 CloudBackupActionButton(
                     screen = screen,
                     action = CloudBackupScreenAction.SYNC_UNSYNCED,
-                    title = "Try Again",
+                    title = stringResource(R.string.action_try_again),
                     onDispatch = manager::dispatch,
                     onClick = { manager.dispatch(CloudBackupManagerAction.SyncUnsynced) },
                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -290,7 +293,7 @@ private fun VerificationRecoverControl(
             VerificationActionItem(
                 screen = context.screen,
                 action = CloudBackupScreenAction.RECREATE_MANIFEST,
-                title = "Recreate Backup Index",
+                title = stringResource(R.string.cloud_backup_recreate_confirm_title),
                 subtitle = context.rebuildWarning,
                 icon = { Icon(Icons.Default.Refresh, contentDescription = null) },
                 onClick = context.onRecreate,
@@ -301,7 +304,7 @@ private fun VerificationRecoverControl(
             VerificationActionItem(
                 screen = context.screen,
                 action = CloudBackupScreenAction.REINITIALIZE_BACKUP,
-                title = "Reinitialize Cloud Backup",
+                title = stringResource(R.string.cloud_backup_reinitialize_confirm_title),
                 subtitle = context.rebuildWarning,
                 icon = { Icon(Icons.Default.WarningAmber, contentDescription = null) },
                 onClick = context.onReinitialize,
@@ -309,16 +312,6 @@ private fun VerificationRecoverControl(
             )
     }
 }
-
-/** The rebuild warning a failure carries, shown with its recovery */
-private fun DeepVerificationFailure.warning(): String? =
-    when (this) {
-        is DeepVerificationFailure.RecreateManifest -> warning
-        is DeepVerificationFailure.ReinitializeBackup -> warning
-        is DeepVerificationFailure.Retry,
-        is DeepVerificationFailure.UnsupportedVersion,
-        -> null
-    }
 
 /**
  * The verification the Verify button starts: discoverable when Rust's failure asks for it,

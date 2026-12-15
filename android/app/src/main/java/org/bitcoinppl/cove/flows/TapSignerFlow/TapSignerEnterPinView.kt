@@ -40,6 +40,7 @@ import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove.uitest.UiTestSeams
 import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.localizedUserMessage
 import org.bitcoinppl.cove_core.AfterPinAction
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.TapSignerConfirmPinArgs
@@ -60,7 +61,7 @@ fun TapSignerEnterPinView(
     var cvc by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val message = action.userMessage()
+    val message = action.localizedUserMessage().asString()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -174,7 +175,7 @@ private suspend fun deriveAction(
     cvc: String,
 ) {
     val nfc = manager.getOrCreateNfc(tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to import the wallet")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_import_wallet))
     val result = try {
         runCatchingCancellable("TapSignerEnterPin", "TapSigner import failed") {
             nfc.derive(cvc, manager.operationCallbacks())
@@ -231,7 +232,7 @@ private suspend fun backupAction(
     cvc: String,
 ) {
     val nfc = manager.getOrCreateNfc(tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to back up the card")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_backup))
 
     val result = try {
         runCatchingCancellable("TapSignerEnterPin", "TapSigner backup failed") {
@@ -256,7 +257,7 @@ private suspend fun backupAction(
 
     when {
         error is TapSignerOperationRetryException -> {
-        manager.errorMessage = "The backup needs another card scan. Please try again"
+        manager.errorMessage = UiText.resource(R.string.tap_signer_retry_backup)
         }
         error != null && isAuthError(error) -> {
             app.sheetState = null
@@ -277,7 +278,7 @@ private suspend fun signAction(
     cvc: String,
 ) {
     val nfc = manager.getOrCreateNfc(tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to sign")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_sign))
 
     val result = try {
         runCatchingCancellable("TapSignerEnterPin", "TapSigner signing failed") {
@@ -311,7 +312,7 @@ private suspend fun signAction(
             app.sheetState = null
             app.pushRoute(route)
         } else {
-            manager.errorMessage = "Signing completed, but the transaction could not be opened"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_retry_open_transaction)
         }
 
         return
@@ -319,7 +320,7 @@ private suspend fun signAction(
 
     when {
         error is TapSignerOperationRetryException -> {
-        manager.errorMessage = "Signing needs another card scan. Please try again"
+        manager.errorMessage = UiText.resource(R.string.tap_signer_retry_sign)
         }
         error != null && isAuthError(error) -> {
             app.sheetState = null

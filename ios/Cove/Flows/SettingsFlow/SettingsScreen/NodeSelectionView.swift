@@ -360,7 +360,7 @@ private struct NodeSelectionTorSection: View {
         } else {
             Section {
                 SettingsRow(
-                    title: "Tor",
+                    title: String(localized: "Tor"),
                     value: mode?.settingsSummary,
                     valueIdentifier: "node.tor.value",
                     route: .tor,

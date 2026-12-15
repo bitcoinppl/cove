@@ -114,11 +114,11 @@ class TapSignerManager(
 
     fun operationCallbacks(): TapCardNfcManager.OperationCallbacks =
         TapCardNfcManager.OperationCallbacks(
-            onMessageUpdate = { message -> scanMessage = message },
+            onMessageUpdate = { message -> scanMessage = UiText.raw(message) },
             onTagDetected = { isTagDetected = true },
         )
 
-    fun beginScan(message: String) {
+    fun beginScan(message: UiText) {
         scanMessage = message
         isTagDetected = false
         isScanning = true

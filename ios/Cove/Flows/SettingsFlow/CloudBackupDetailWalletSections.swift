@@ -133,10 +133,10 @@ private struct WalletIdentityMetadata: View {
     var body: some View {
         WalletMetadataLayout {
             if let network = item.network {
-                IconLabel("globe", network.displayName())
+                IconLabel("globe", network.localizedDisplayName)
             }
             if let walletType = item.walletType {
-                IconLabel("wallet.bifold", walletType.displayName())
+                IconLabel("wallet.bifold", walletType.localizedDisplayName)
             }
             if let fingerprint = item.fingerprint {
                 IconLabel("touchid", fingerprint)
@@ -168,7 +168,7 @@ func cloudBackupWalletAccessibilityLabel(
     var components = [item.name]
 
     if let network = item.network {
-        components.append(network.displayName())
+        components.append(network.localizedDisplayName)
     }
 
     components.append(item.syncStatus.accessibilityLabel)

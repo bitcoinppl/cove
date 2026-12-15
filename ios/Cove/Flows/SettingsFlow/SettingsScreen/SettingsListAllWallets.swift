@@ -27,7 +27,7 @@ struct SettingsListAllWallets: View {
         List {
             ForEach(filteredWallets, id: \.id) { wallet in
                 SettingsRow(
-                    verbatimTitle: wallet.name,
+                    title: wallet.name,
                     route: .wallet(id: wallet.id, route: .main),
                     icon: SettingsIcon(symbol: "wallet.bifold", backgroundColor: wallet.swiftColor)
                 )

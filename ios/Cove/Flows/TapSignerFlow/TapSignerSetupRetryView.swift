@@ -57,9 +57,7 @@ struct TapSignerSetupRetry: View {
                 case .failure:
                     app.sheetState = nil
                     app.alertState = .init(
-                        .tapSignerSetupFailed(
-                            message: "TapSigner setup failed. Please try again."
-                        )
+                        .tapSignerSetupFailed
                     )
                 }
             }

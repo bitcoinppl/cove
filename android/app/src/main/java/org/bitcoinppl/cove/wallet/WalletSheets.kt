@@ -27,10 +27,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SelectedWalletFlow.ChooseWalletTypeSheet
@@ -42,9 +44,6 @@ import org.bitcoinppl.cove.views.QrModalBottomSheet
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.FoundAddress
 import org.bitcoinppl.cove_core.LabelManager
-import java.io.File
-import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,7 +103,9 @@ internal fun WalletSheetsHost(
                         shareTransactionsFile(context, manager)
                     } catch (e: Exception) {
                         Log.e(tag, "Failed to share transactions", e)
-                        snackbarHostState.showSnackbar("Unable to share transactions: ${e.displayMessage()}")
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.wallet_send_unable_to_share_transactions),
+                        )
                     }
                 }
             },
@@ -147,7 +148,9 @@ internal fun WalletSheetsHost(
                                     shareLabelsFile(context, manager)
                                 } catch (e: Exception) {
                                     Log.e(tag, "Failed to share labels", e)
-                                    snackbarHostState.showSnackbar("Unable to share labels: ${e.displayMessage()}")
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(R.string.wallet_send_unable_to_share_labels),
+                                    )
                                 }
                             }
                         },
@@ -206,7 +209,9 @@ internal fun WalletSheetsHost(
                         shareXpubFile(context, manager)
                     } catch (e: Exception) {
                         Log.e(tag, "Failed to share xpub", e)
-                        snackbarHostState.showSnackbar("Unable to share xpub: ${e.displayMessage()}")
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.wallet_send_unable_to_share_xpub),
+                        )
                     }
                 }
             },
@@ -254,20 +259,21 @@ internal fun WalletSheetsHost(
                 onSuccess = {
                     onDismissNfcScanner()
                     scope.launch {
-                        // refresh transactions with updated labels
-                        try {
-                            manager.refreshTransactions()
-                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported))
-                        } catch (e: Exception) {
-                            android.util.Log.e(tag, "Failed to refresh transactions after NFC label import")
-                            snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_labels_imported_refresh_failed))
+                        val refreshed = AppManager.getInstance().reconcileAfterLabelImportAndWait(manager.id)
+                        val message = if (refreshed) {
+                            R.string.wallet_send_labels_imported
+                        } else {
+                            R.string.wallet_send_labels_imported_refresh_manual
                         }
+                        snackbarHostState.showSnackbar(context.getString(message))
                     }
                 },
                 onError = { errorMsg ->
                     onDismissNfcScanner()
                     scope.launch {
-                        snackbarHostState.showSnackbar(context.getString(R.string.wallet_send_failed_to_import_labels, errorMsg))
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.wallet_send_failed_to_import_labels, errorMsg),
+                        )
                     }
                 },
             )
@@ -392,7 +398,7 @@ internal fun ExportXpubDialog(
 internal fun ExportXpubQrView(manager: WalletManager) {
     QrExportView(
         title = "Export Xpub",
-        subtitle = "Public descriptor for\nwatch-only wallet",
+        subtitle = stringResource(R.string.wallet_send_xpub_descriptor_subtitle),
         generateBbqrStrings = { density -> manager.exportXpubForQr(density) },
         generateUr = null,
         onCopy = { manager.exportXpubForShare().content },

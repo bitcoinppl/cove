@@ -61,7 +61,7 @@ fun TapSignerChooseChainCode(
         content = {
             // title
             Text(
-                text = "Setup Chain Code",
+                text = stringResource(R.string.tap_signer_setup_chain_code),
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 20.dp),
@@ -73,14 +73,14 @@ fun TapSignerChooseChainCode(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "A chain code works with your private key to generate Bitcoin addresses",
+                    text = stringResource(R.string.tap_signer_chain_code_body_one),
                     style = MaterialTheme.typography.callout,
                     textAlign = TextAlign.Center,
                 )
 
                 Text(
                     text =
-                        "You can provide your own chain code for advanced setups, or let the app create one automatically for easy setup.",
+                        stringResource(R.string.tap_signer_chain_code_body_two),
                     style = MaterialTheme.typography.callout,
                     textAlign = TextAlign.Center,
                 )
@@ -114,20 +114,20 @@ fun TapSignerChooseChainCode(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Automatic Setup",
+                            text = stringResource(R.string.tap_signer_automatic_setup),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                         )
 
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Next",
+                            contentDescription = stringResource(R.string.scoped_common_next),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
                     Text(
-                        text = "Let the app create a chain code for you",
+                        text = stringResource(R.string.tap_signer_automatic_setup_body),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

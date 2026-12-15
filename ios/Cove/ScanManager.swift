@@ -74,11 +74,11 @@ import SwiftUI
             Log.error(
                 "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
             )
-            app.alertState = TaggedItem(.invalidFormat(message: multiFormatError.description))
+            app.alertState = TaggedItem(.invalidFormat)
 
         default:
             Log.error("Unable to handle scanned code, error: \(error)")
-            app.alertState = TaggedItem(.invalidFileFormat(message: error.localizedDescription))
+            app.alertState = TaggedItem(.invalidFileFormat)
         }
     }
 
@@ -114,7 +114,7 @@ import SwiftUI
                 return
             }
         } catch {
-            app.alertState = TaggedItem(.invalidFormat(message: "Invalid Bitcoin payment request."))
+            app.alertState = TaggedItem(.invalidPaymentRequest)
             return
         }
 
@@ -196,29 +196,6 @@ import SwiftUI
     }
 
     @MainActor
-    private func importLabels(_ labels: Bip329Labels) {
-        guard let manager = app.walletManager,
-              let selectedWallet = Database().globalConfig().selectedWallet(),
-              selectedWallet == manager.id
-        else {
-            return setInvalidLabels()
-        }
-
-        do {
-            try manager.importLabels(labels: labels)
-            app.alertState = .init(.importedLabelsSuccessfully)
-        } catch {
-            Log.error("Failed to import labels: \(error)")
-            app.alertState = TaggedItem(
-                .general(
-                    title: String(localized: "Invalid File Format"),
-                    message: String(localized: "Failed to import labels")
-                )
-            )
-        }
-    }
-
-    @MainActor
     private func importHotWallet(_ words: [String]) {
         do {
             let manager = ImportWalletManager()
@@ -271,7 +248,7 @@ import SwiftUI
                     app.alertState = TaggedItem(.importedSuccessfully)
                 } catch {
                     app.alertState = TaggedItem(
-                        .errorImportingHardwareWallet(message: error.localizedDescription)
+                        .errorImportingHardwareWallet
                     )
                 }
             }
