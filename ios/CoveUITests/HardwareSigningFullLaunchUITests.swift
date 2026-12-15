@@ -78,6 +78,35 @@ final class HardwareSigningFullLaunchUITests: XCTestCase {
         XCTAssertEqual(broadcast.outputs.map(\.address), [XCUIApplication.externalAddress])
     }
 
+    /// Going back from the hardware screen and tapping Next again rebuilt the send as a second
+    /// draft with a new change address, and the first one stayed in the wallet's transactions as
+    /// "Pending Signature" beside the broadcast send
+    func testReopenedDraftLeavesNoPendingSignatureAfterBroadcast() throws {
+        _ = try fundTestWallet()
+        importWatchOnlyWallet()
+        app.assertBalance(sats: Self.fundedSats.reduce(0, +), timeout: 120)
+
+        // sign the original export so a rebuild cannot silently invalidate it
+        startDraftOfHalfTheBalance()
+        let signed = try signer.sign(exportUnsignedPsbt(showing: .ur), minParts: 1)
+
+        app.goBack()
+        app.tapNext()
+        XCTAssertTrue(app.buttons["Import Signature"].waitForExistence(timeout: 30))
+
+        openSignatureScanner()
+        try qr.show(signed.ur)
+
+        assertConfirmationScreen()
+        app.swipeToSend()
+
+        let broadcast = try node.waitForBroadcasts(count: 1)[0]
+        XCTAssertTrue(broadcast.outputs.map(\.address).contains(XCUIApplication.externalAddress))
+
+        let pending = app.staticTexts.matching(NSPredicate(format: "label == %@", "Pending Signature")).firstMatch
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 15), "a draft of the broadcast send still shows Pending Signature")
+    }
+
     func testPartialBbqrFramesShowProgressUntilTheRestArrive() throws {
         _ = try fundTestWallet()
         importWatchOnlyWallet()

@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.nfc.TapCardNfcManager
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import java.util.UUID
 import org.bitcoinppl.cove.Log
 
@@ -34,8 +36,8 @@ class TapSignerManager(
     // NFC scanning state
     var isScanning by mutableStateOf(false)
     var isTagDetected by mutableStateOf(false)
-    var scanMessage by mutableStateOf("Hold your phone near the TapSigner")
-    var errorMessage by mutableStateOf<String?>(null)
+    var scanMessage by mutableStateOf(UiText.resource(R.string.tap_signer_hold_near))
+    var errorMessage by mutableStateOf<UiText?>(null)
 
     fun getOrCreateNfc(tapSigner: org.bitcoinppl.cove_core.tapcard.TapSigner): TapSignerNfcHelper {
         // recreate NFC helper if TapSigner has changed
@@ -112,11 +114,11 @@ class TapSignerManager(
 
     fun operationCallbacks(): TapCardNfcManager.OperationCallbacks =
         TapCardNfcManager.OperationCallbacks(
-            onMessageUpdate = { message -> scanMessage = message },
+            onMessageUpdate = { message -> scanMessage = UiText.raw(message) },
             onTagDetected = { isTagDetected = true },
         )
 
-    fun beginScan(message: String) {
+    fun beginScan(message: UiText) {
         scanMessage = message
         isTagDetected = false
         isScanning = true

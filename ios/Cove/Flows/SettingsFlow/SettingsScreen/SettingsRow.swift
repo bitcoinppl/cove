@@ -121,9 +121,9 @@ private struct SettingsRowTitle: View {
 #Preview {
     VStack {
         Form {
-            SettingsRow(title: "Currency", icon: SettingsIcon(symbol: "dollarsign.circle"))
-            SettingsRow(title: "Currency", route: .fiatCurrency, icon: SettingsIcon(symbol: "dollarsign.circle"))
-            SettingsRow(title: "Node", route: .node, icon: SettingsIcon(symbol: "point.3.filled.connected.trianglepath.dotted"))
+            SettingsRow(title: String(localized: "Currency"), icon: SettingsIcon(symbol: "dollarsign.circle"))
+            SettingsRow(title: String(localized: "Currency"), route: .fiatCurrency, icon: SettingsIcon(symbol: "dollarsign.circle"))
+            SettingsRow(title: String(localized: "Node"), route: .node, icon: SettingsIcon(symbol: "point.3.filled.connected.trianglepath.dotted"))
         }
     }
     .environment(AppManager.shared)

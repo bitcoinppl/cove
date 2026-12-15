@@ -21,11 +21,11 @@
     <string name="cloud_backup_status_no_files">No backup files found</string>
     <string name="cloud_backup_status_drive_unavailable">Google Drive unavailable</string>
     <string name="cloud_backup_status_recovery_required">Cloud Backup needs recovery — open to review</string>
-    <string name="cloud_backup_status_drive_authorization_required">Google Drive access needed: %1$s</string>
+    <string name="cloud_backup_status_drive_authorization_required">Google Drive access needed</string>
     <string name="cloud_backup_status_drive_account_unavailable">Google account removed. Switch accounts to keep backing up.</string>
     <string name="cloud_backup_status_passkey_missing">Passkey missing</string>
     <string name="cloud_backup_status_passkey_provider_unsupported">Passkey provider unsupported</string>
-    <string name="cloud_backup_status_error">%1$s</string>
+    <string name="cloud_backup_status_error">Cloud Backup needs attention</string>
     <string name="onboarding_restore_card_title">Restore From Cove Backup</string>
     <string name="onboarding_restore_card_subtitle">Use your passkey to restore from Google Drive</string>
     <string name="title_settings_node">Node</string>
@@ -42,11 +42,17 @@
     <string name="block_explorer_invalid_url_message">Enter a valid URL, IP address, or block explorer template.</string>
     <string name="block_explorer_update_failed_title">Unable to Update Block Explorer</string>
     <string name="block_explorer_update_failed_message">Try again later.</string>
+    <string name="block_explorer_option_default">Default explorer</string>
+    <string name="block_explorer_option_mempool_guide">mempool.guide</string>
+    <string name="block_explorer_option_bull_bitcoin">mempool.bullbitcoin.com</string>
+    <string name="block_explorer_option_blockstream">blockstream.info</string>
+    <string name="block_explorer_option_custom">Custom</string>
     <string name="title_wallet_information">Wallet information</string>
     <string name="label_wallet_network">Network</string>
     <string name="label_wallet_birthday">Birthday</string>
     <string name="label_wallet_account_number">Account number</string>
     <string name="label_wallet_fingerprint">Fingerprint</string>
+    <string name="label_wallet_card_identifier">Card identifier</string>
     <string name="label_wallet_type">Wallet type</string>
     <string name="label_wallet_address_type">Address type</string>
     <string name="title_wallet_settings">Settings</string>
@@ -101,9 +107,9 @@
     <string name="btn_add_label">Add label</string>
     <string name="btn_edit_label">Edit</string>
     <string name="btn_delete_label">Delete</string>
-    <string name="label_save_error">Failed to save label: %s</string>
-    <string name="label_delete_error">Failed to delete label: %s</string>
-    <string name="label_update_error">Failed to update label: %s</string>
+    <string name="label_save_error">Failed to save label. Please try again.</string>
+    <string name="label_delete_error">Failed to delete label. Please try again.</string>
+    <string name="label_update_error">Failed to update label. Please try again.</string>
     <string name="btn_view_in_explorer">View in Explorer</string>
     <string name="btn_retry">Retry</string>
     <string name="btn_show_details">Show Details</string>
@@ -126,6 +132,7 @@
     <string name="label_recipient_receives">Recipient Receives</string>
     <string name="label_total_spent">Total Spent</string>
     <string name="label_confirmations">Confirmations</string>
+    <string name="label_confirmation_count">%1$d of %2$d</string>
     <string name="label_block_number">Block Number</string>
     <string name="label_received_at">Received At</string>
     <string name="btn_copy">Copy</string>
@@ -165,7 +172,6 @@
     <string name="cd_close_your_wallets">Close</string>
     <string name="label_transfer_destination_not_scanned">Open this wallet once so Cove can scan it</string>
     <string name="label_to_wallet">TO WALLET</string>
-    <string name="label_check_address_on_device">Check this address on your hardware wallet before you send.</string>
     <string name="label_account">Account</string>
     <string name="btn_change_speed">Change speed</string>
     <string name="label_total_spending">Total Spending</string>
@@ -235,10 +241,10 @@
     <string name="node_success_saved">Connected to node successfully</string>
     <string name="node_success_saved_tor_on">Connected to your node through Tor</string>
     <string name="node_error_title">Error</string>
-    <string name="node_error_not_found">Node not found: %1$s</string>
+    <string name="node_error_not_found">Node not found. Please choose a different node.</string>
     <string name="node_error_connection_failed">Connection Failed</string>
-    <string name="node_error_connection_message">Failed to connect to node\n%1$s</string>
-    <string name="node_error_unknown">Unknown error: %1$s</string>
+    <string name="node_error_connection_message">Failed to connect to node. Please check the URL and try again.</string>
+    <string name="node_error_unknown">Unable to update the node. Please try again.</string>
     <string name="node_error_url_empty">URL cannot be empty</string>
     <string name="node_error_parse_title">Unable to parse URL</string>
     <string name="node_certificate_title">Unrecognized Certificate</string>
@@ -261,6 +267,9 @@
     <string name="content_description_qr_code">QR Code</string>
     <string name="content_description_more">More</string>
     <string name="content_description_selected">Selected</string>
+    <string name="network_change_warning_title">Warning: Network Changed</string>
+    <string name="network_change_warning_message">You\'ve changed your network to %1$s.</string>
+    <string name="network_change_confirm">Yes, Change Network</string>
 
     <!-- Tor Settings -->
     <string name="title_settings_tor">Tor</string>

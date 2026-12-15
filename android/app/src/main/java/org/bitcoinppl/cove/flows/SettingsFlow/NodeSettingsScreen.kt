@@ -77,8 +77,6 @@ import org.bitcoinppl.cove_core.NodeSelectorException
 import org.bitcoinppl.cove_core.Route
 import org.bitcoinppl.cove_core.SettingsRoute
 import org.bitcoinppl.cove_core.TorMode
-import org.bitcoinppl.cove.displayMessage
-import java.util.Locale
 
 private const val TAG = "NodeSettings"
 
@@ -138,6 +136,7 @@ fun NodeSettingsScreen(
     val errorUnknown = stringResource(R.string.node_error_unknown)
     val errorUrlEmpty = stringResource(R.string.node_error_url_empty)
     val errorParseTitle = stringResource(R.string.node_error_parse_title)
+    val errorParseMessage = stringResource(R.string.node_error_url_invalid)
     val certificateChangedTitle = stringResource(R.string.node_certificate_changed_title)
     val certificateChangedMessage = stringResource(R.string.node_certificate_changed_message)
     val errorCertificateRead = stringResource(R.string.node_error_certificate_read)
@@ -232,21 +231,22 @@ fun NodeSettingsScreen(
                     snackbarHostState.showSnackbar(message.format(node.url))
                 }
             } catch (e: NodeSelectorException.NodeNotFound) {
+                Log.e("NodeSettingsScreen", "Node not found", e)
                 errorTitle = errorTitleDefault
-                errorMessage = errorNotFound.format(e.v1)
+                errorMessage = errorNotFound
                 showErrorDialog = true
             } catch (e: NodeSelectorException.NodeAccessException) {
                 // checkSelectedNode returns the failure without logging it, unlike checkAndSaveNode
                 Log.w(TAG, "Preset node check failed for $nodeName: ${e.v1}")
                 errorTitle = errorConnectionFailed
-                errorMessage = errorConnectionMessage.format(e.v1)
+                errorMessage = errorConnectionMessage
                 showErrorDialog = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Preset node selection failed for $nodeName", e)
                 errorTitle = errorTitleDefault
-                errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
+                errorMessage = errorUnknown
                 showErrorDialog = true
             } finally {
                 isLoading = false
@@ -278,16 +278,16 @@ fun NodeSettingsScreen(
                 }
             } catch (_: NodeSelectorException.SelectionSuperseded) {
                 refreshNodeState()
-            } catch (e: NodeSelectorException.NodeAccessException) {
+            } catch (_: NodeSelectorException.NodeAccessException) {
                 errorTitle = errorConnectionFailed
-                errorMessage = errorConnectionMessage.format(e.v1)
+                errorMessage = errorConnectionMessage
                 showErrorDialog = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Saving a discovered node failed", e)
                 errorTitle = errorTitleDefault
-                errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
+                errorMessage = errorUnknown
                 showErrorDialog = true
             } finally {
                 isLoading = false
@@ -328,9 +328,11 @@ fun NodeSettingsScreen(
             errorTitle = errorConnectionFailed
             errorMessage = errorCertificateRead.format(e.v1)
             showErrorDialog = true
-        } catch (e: NodeSelectorException.NodeAccessException) {
+        } catch (_: NodeSelectorException.NodeAccessException) {
+            // the exception can include credentials from the URL
+            Log.e(TAG, "Unable to connect to custom node")
             errorTitle = errorConnectionFailed
-            errorMessage = errorConnectionMessage.format(e.v1)
+            errorMessage = errorConnectionMessage
             showErrorDialog = true
         } catch (e: NodeSelectorException.TorUnavailable) {
             errorTitle = errorTorTitle
@@ -338,9 +340,10 @@ fun NodeSettingsScreen(
             showErrorDialog = true
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
+            Log.e(TAG, "Unable to save custom node")
             errorTitle = errorTitleDefault
-            errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
+            errorMessage = errorUnknown
             showErrorDialog = true
         }
     }
@@ -351,9 +354,10 @@ fun NodeSettingsScreen(
             withContext(Dispatchers.IO) {
                 nodeSelector.parseCustomNode(customUrl, apiType, customNodeName)
             }
-        } catch (e: NodeSelectorException.ParseNodeUrlException) {
+        } catch (_: NodeSelectorException.ParseNodeUrlException) {
+            Log.e(TAG, "Unable to parse node URL")
             errorTitle = errorParseTitle
-            errorMessage = e.v1
+            errorMessage = errorParseMessage
             showErrorDialog = true
             null
         }
@@ -500,7 +504,7 @@ fun NodeSettingsScreen(
                 if (showCustomFields) {
                     Spacer(modifier = Modifier.height(MaterialSpacing.medium))
 
-                    SectionHeader("Custom node")
+                    SectionHeader(stringResource(R.string.settings_node_custom_section))
                     MaterialSection {
                         Column(
                             modifier =

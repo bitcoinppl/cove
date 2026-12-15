@@ -72,8 +72,8 @@ import org.bitcoinppl.cove.ui.theme.isLight
 import org.bitcoinppl.cove.utils.toColor
 import org.bitcoinppl.cove.views.AsyncText
 import org.bitcoinppl.cove.views.BalanceAutoSizeText
-import org.bitcoinppl.cove.views.ImageButton
 import org.bitcoinppl.cove.views.FlexibleSpacer
+import org.bitcoinppl.cove.views.ImageButton
 import org.bitcoinppl.cove_core.HeaderIconPresenter
 import org.bitcoinppl.cove_core.TransactionDetails
 import org.bitcoinppl.cove_core.TransactionLockState
@@ -380,18 +380,18 @@ private fun TransactionStatusSection(
             isConfirmed && formattedDate.isNotEmpty() -> {
                 TransactionStatusText(
                     if (isSent) {
-                        "Your transaction was sent on"
+                        stringResource(R.string.wallet_send_transaction_sent_on)
                     } else {
-                        "Your transaction was successfully received"
+                        stringResource(R.string.wallet_send_transaction_received_successfully)
                     },
                     secondaryColor,
                 )
                 TransactionStatusText(formattedDate, secondaryColor, fontWeight = FontWeight.Medium)
             }
             !isConfirmed -> {
-                TransactionStatusText("Your transaction is pending.", secondaryColor)
+                TransactionStatusText(stringResource(R.string.wallet_send_transaction_pending), secondaryColor)
                 TransactionStatusText(
-                    "Please check back soon for an update.",
+                    stringResource(R.string.wallet_send_check_back_for_update),
                     secondaryColor,
                     fontWeight = FontWeight.SemiBold,
                 )

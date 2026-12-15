@@ -9,6 +9,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove_core.CloudBackupDeleteConfirmation
 import org.bitcoinppl.cove_core.CloudBackupListedRow
 import org.bitcoinppl.cove_core.CloudBackupManagerAction
@@ -170,7 +172,7 @@ private fun CloudBackupRowDeleteDialog(
     CloudBackupConfirmationDialog(
         title = "Delete ${row.title()}?",
         message = cloudBackupRowDeleteMessage(offered.confirmation),
-        confirmTitle = "Delete Forever",
+        confirmTitle = stringResource(R.string.action_delete_forever),
         availability = delete.availability,
         confirmTag = CloudBackupTags.rowConfirm(row.recordId, delete.action),
         onConfirm = {

@@ -9,11 +9,36 @@ pub enum SendFlowWarningKind {
     VeryHighFee,
 }
 
+/// A warning with only the values needed for its localized explanation
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SendFlowWarning {
+    SmallAmount,
+    HighFee { percentage: String },
+    VeryHighFee { percentage: String },
+}
+
+#[uniffi::export]
+impl SendFlowWarning {
+    /// The acknowledgement applies to the warning category, not the displayed percentage
+    pub fn kind(&self) -> SendFlowWarningKind {
+        match self {
+            Self::SmallAmount => SendFlowWarningKind::SmallAmount,
+            Self::HighFee { .. } => SendFlowWarningKind::HighFee,
+            Self::VeryHighFee { .. } => SendFlowWarningKind::VeryHighFee,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum SendFlowAlertState {
     Error(SendFlowError),
     General { title: String, message: String },
-    Warning { kind: SendFlowWarningKind, title: String, message: String },
+    UnableToLoadFees,
+    FeeTooHigh,
+    FeeEstimateStillLoading,
+    UnableToReadLockedCoins,
+    BalanceStillLoading,
+    Warning(SendFlowWarning),
 }
 
 impl SendFlowAlertState {

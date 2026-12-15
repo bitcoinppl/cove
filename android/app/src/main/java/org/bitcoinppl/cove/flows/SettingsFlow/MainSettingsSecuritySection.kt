@@ -16,11 +16,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import org.bitcoinppl.cove.Auth
 import org.bitcoinppl.cove.BiometricPolicy
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.findFragmentActivity
+import org.bitcoinppl.cove_core.pinUpdateAlert
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.MaterialSettingsItem
@@ -100,7 +104,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
         try {
             auth.setPin(pin)
         } catch (e: AuthManagerException) {
-            alertState = SecurityAlertState.ExtraSetPinError(e.displayMessage("Unknown error"))
+            alertState = pinUpdateAlert(e)
         }
     }
 
@@ -113,11 +117,8 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
 
         try {
             auth.setWipeDataPin(pin)
-        } catch (e: AuthManagerException.WipeDataRefused) {
-            // a backup failed while the PIN sheet was open, so say why as the toggle does
-            alertState = e.v1
         } catch (e: AuthManagerException) {
-            alertState = SecurityAlertState.ExtraSetPinError(e.displayMessage("Unknown error"))
+            alertState = pinUpdateAlert(e)
         }
     }
 
@@ -131,25 +132,31 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
         try {
             auth.setDecoyPin(pin)
         } catch (e: AuthManagerException) {
-            alertState = SecurityAlertState.ExtraSetPinError(e.displayMessage("Unknown error"))
+            alertState = pinUpdateAlert(e)
         }
     }
 
+    val actionCancel = stringResource(R.string.action_cancel)
+    val enableBiometricTitle = stringResource(R.string.settings_biometric_enable_title)
+    val enableBiometricSubtitle = stringResource(R.string.settings_biometric_enable_subtitle)
+    val disableBiometricTitle = stringResource(R.string.settings_biometric_disable_title)
+    val disableBiometricSubtitle = stringResource(R.string.settings_biometric_disable_subtitle)
+
     val enableBiometricPromptInfo =
-        remember {
+        remember(enableBiometricTitle, enableBiometricSubtitle, actionCancel) {
             BiometricPolicy.promptInfo(
-                title = "Enable Biometric",
-                subtitle = "Authenticate to enable biometric unlock",
-                negativeButtonText = "Cancel",
+                title = enableBiometricTitle,
+                subtitle = enableBiometricSubtitle,
+                negativeButtonText = actionCancel,
             )
         }
 
     val disableBiometricPromptInfo =
-        remember {
+        remember(disableBiometricTitle, disableBiometricSubtitle, actionCancel) {
             BiometricPolicy.promptInfo(
-                title = "Disable Biometric",
-                subtitle = "Authenticate to disable biometric unlock",
-                negativeButtonText = "Cancel",
+                title = disableBiometricTitle,
+                subtitle = disableBiometricSubtitle,
+                negativeButtonText = actionCancel,
             )
         }
 
@@ -221,7 +228,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
         }
     }
 
-    SectionHeader("Security")
+    SectionHeader(stringResource(R.string.settings_title_security))
     MaterialSection {
         Column {
             var itemCount = 0
@@ -234,7 +241,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
             // biometric toggle
             if (isBiometricAvailable) {
                 MaterialSettingsItem(
-                    title = "Enable Biometric",
+                    title = stringResource(R.string.settings_security_enable_biometric_title),
                     icon = Icons.Default.Fingerprint,
                     isSwitch = true,
                     switchCheckedState = isBiometricEnabled,
@@ -246,7 +253,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
             // PIN toggle
             if (itemCount > 0) MaterialDivider()
             MaterialSettingsItem(
-                title = "Enable PIN",
+                title = stringResource(R.string.settings_security_enable_pin_title),
                 icon = Icons.Default.Lock,
                 isSwitch = true,
                 switchCheckedState = isPinEnabled,
@@ -259,7 +266,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
                 // change PIN
                 MaterialDivider()
                 MaterialSettingsItem(
-                    title = "Change PIN",
+                    title = stringResource(R.string.settings_security_change_pin_title),
                     icon = Icons.Default.LockOpen,
                     onClick = {
                         handleSecurityResult(auth.validateSecurityAction(SecuritySettingsAction.ChangePin))
@@ -270,7 +277,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
                 // wipe data PIN toggle
                 MaterialDivider()
                 MaterialSettingsItem(
-                    title = "Enable Wipe Data PIN",
+                    title = stringResource(R.string.settings_security_enable_wipe_data_pin_title),
                     icon = Icons.Default.Warning,
                     isSwitch = true,
                     switchCheckedState = isWipeDataPinEnabled,
@@ -281,7 +288,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
                 // decoy PIN toggle
                 MaterialDivider()
                 MaterialSettingsItem(
-                    title = "Enable Decoy PIN",
+                    title = stringResource(R.string.settings_security_decoy_enable_title),
                     icon = Icons.Default.TheaterComedy,
                     isSwitch = true,
                     switchCheckedState = isDecoyPinEnabled,

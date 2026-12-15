@@ -141,11 +141,7 @@ struct SendFlowConfirmScreen: View {
         // payjoin broadcast failure arrives via reconcile, so unblock the sending UI here
         guard let alert, case .sending = sendState else { return }
 
-        let errorMessage =
-            switch alert.item {
-            case let .signAndBroadcast(error): error
-            case let .confirmDetails(error): error
-            }
+        let errorMessage = alert.item.localizedMessage
 
         sendState = .error(errorMessage)
         manager.sendFlowErrorAlert = nil
@@ -177,14 +173,11 @@ struct SendFlowConfirmScreen: View {
             }
             sendState = .sent
             presenter.confirmationAlertState = .init(.sent(id))
-        } catch let error as WalletManagerError {
-            sendState = .error(error.description)
-            presenter.confirmationAlertState = .init(.broadcastError(error.description))
         } catch {
-            sendState = .error(error.localizedDescription)
-            presenter.confirmationAlertState = .init(
-                .broadcastError(error.localizedDescription)
-            )
+            Log.error("Failed to send transaction: \(error)")
+            let message = SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            sendState = .error(message)
+            presenter.confirmationAlertState = .init(.broadcastError(message))
         }
     }
 }

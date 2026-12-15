@@ -40,7 +40,7 @@ use crate::{
     },
 };
 use act_zero::WeakAddr;
-use alert_state::{SendFlowAlertState, SendFlowWarningKind};
+use alert_state::{SendFlowAlertState, SendFlowWarning, SendFlowWarningKind};
 use amount_or_max::AmountOrMax;
 use backon::{ExponentialBuilder, Retryable};
 use btc_on_change::BtcOnChangeHandler;
@@ -125,6 +125,10 @@ pub struct RustSendFlowManager {
     /// Taken by each action that puts an address in the send and by a picked wallet's address
     /// when it lands from its task, so they apply one at a time and the latest one wins
     address_entry: Arc<Mutex<()>>,
+
+    /// The draft this send showed for a hardware wallet to sign, held from Next's first check
+    /// until the send is built, so a second tap can't build another one alongside it
+    saved_draft: Arc<tokio::sync::Mutex<Option<finalize::SessionDraft>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -289,6 +293,7 @@ impl RustSendFlowManager {
             fee_check_task: DebouncedTask::new("fee_check", Duration::from_millis(200)),
             display_preferences_task: OnceLock::new(),
             address_entry: Arc::default(),
+            saved_draft: Arc::default(),
         });
 
         // spawned once the manager exists, so the task can always reach it while it lives
@@ -497,11 +502,7 @@ impl RustSendFlowManager {
         };
 
         if amount_sats > 0 && amount_sats < LOW_SEND_WARNING_SATS && !small_amount_acknowledged {
-            return Some(SendFlowAlertState::Warning {
-                kind: SendFlowWarningKind::SmallAmount,
-                title: "Small On-chain Payment".to_string(),
-                message: "On-chain payments always pay a network fee, so they are usually best for larger amounts. If you are making lots of small payments, Lightning may be a better fit outside Cove because it is built for fast, low-fee microtransactions.".to_string(),
-            });
+            return Some(SendFlowAlertState::Warning(SendFlowWarning::SmallAmount));
         }
 
         let fee_sats = fee_sats?;
@@ -514,35 +515,26 @@ impl RustSendFlowManager {
 
         if fee_percentage >= VERY_HIGH_FEE_WARNING_PERCENT {
             if !very_high_fee_acknowledged {
-                return Some(SendFlowAlertState::Warning {
-                    kind: SendFlowWarningKind::VeryHighFee,
-                    title: "Very High Network Fee".to_string(),
-                    message: format!(
-                        "The network fee is {display_fee_percentage}% of the amount you are sending. That is unusually high for an on-chain payment. Consider sending a larger amount, lowering the fee rate if timing allows, or using an external Lightning option for small payments."
-                    ),
-                });
+                return Some(SendFlowAlertState::Warning(SendFlowWarning::VeryHighFee {
+                    percentage: display_fee_percentage,
+                }));
             }
 
             return None;
         }
 
         if fee_percentage >= HIGH_FEE_WARNING_PERCENT && !high_fee_acknowledged {
-            return Some(SendFlowAlertState::Warning {
-                kind: SendFlowWarningKind::HighFee,
-                title: "High Network Fee".to_string(),
-                message: format!(
-                    "The network fee is {display_fee_percentage}% of the amount you are sending. On-chain fees are per transaction, so they take a bigger bite out of small payments. Consider a larger amount or an external Lightning option."
-                ),
-            });
+            return Some(SendFlowAlertState::Warning(SendFlowWarning::HighFee {
+                percentage: display_fee_percentage,
+            }));
         }
 
         None
     }
 
     fn acknowledge_warning_and_finalize(self: &Arc<Self>, kind: SendFlowWarningKind) {
-        if let Some(SendFlowAlertState::Warning { kind: pending_kind, .. }) =
-            self.pending_send_warning()
-            && pending_kind == kind
+        if let Some(SendFlowAlertState::Warning(warning)) = self.pending_send_warning()
+            && warning.kind() == kind
         {
             self.state.lock().acknowledge_warning(kind);
         }
@@ -1009,15 +1001,15 @@ mod tests {
         manager: &super::RustSendFlowManager,
     ) -> Option<super::SendFlowWarningKind> {
         match manager.pending_send_warning()? {
-            super::SendFlowAlertState::Warning { kind, .. } => Some(kind),
+            super::SendFlowAlertState::Warning(warning) => Some(warning.kind()),
             _ => None,
         }
     }
 
     fn warning_message_kind(message: &super::Message) -> Option<super::SendFlowWarningKind> {
         match message {
-            super::Message::SetAlert(super::SendFlowAlertState::Warning { kind, .. }) => {
-                Some(*kind)
+            super::Message::SetAlert(super::SendFlowAlertState::Warning(warning)) => {
+                Some(warning.kind())
             }
             _ => None,
         }
@@ -1333,8 +1325,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1359,8 +1350,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1394,8 +1384,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1592,8 +1581,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Too High!"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeTooHigh)
         ));
     }
 
@@ -1607,8 +1595,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Estimate Still Loading"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeEstimateStillLoading)
         ));
     }
 
@@ -1622,8 +1609,7 @@ mod tests {
 
         assert!(matches!(
             next_reconcile_message(&manager),
-            super::Message::SetAlert(super::SendFlowAlertState::General { title, .. })
-                if title == "Fee Estimate Still Loading"
+            super::Message::SetAlert(super::SendFlowAlertState::FeeEstimateStillLoading)
         ));
     }
 
@@ -1644,10 +1630,7 @@ mod tests {
             panic!("expected a single lock-state load failure alert");
         };
 
-        assert!(matches!(
-            alert,
-            super::SendFlowAlertState::General { title, .. } if title.contains("Locked")
-        ));
+        assert!(matches!(alert, super::SendFlowAlertState::UnableToReadLockedCoins));
     }
 
     #[test]
@@ -1719,11 +1702,7 @@ mod tests {
             panic!("expected a single missing fee alert");
         };
 
-        assert!(matches!(
-            alert,
-            super::SendFlowAlertState::General { title, .. }
-                if title == "Fee Estimate Still Loading"
-        ));
+        assert!(matches!(alert, super::SendFlowAlertState::FeeEstimateStillLoading));
     }
 
     /// Lands a fee selection with a total the way a fee refresh does, returning the alerts it sent
@@ -2057,8 +2036,10 @@ mod tests {
 
         for _ in 0..3 {
             match next_outcome(manager).await {
-                NextOutcome::Alert(super::SendFlowAlertState::Warning { kind, .. }) => {
-                    manager.clone().dispatch(super::Action::AcknowledgeWarningAndFinalize(kind));
+                NextOutcome::Alert(super::SendFlowAlertState::Warning(warning)) => {
+                    manager
+                        .clone()
+                        .dispatch(super::Action::AcknowledgeWarningAndFinalize(warning.kind()));
                 }
 
                 outcome => return outcome,
@@ -2173,10 +2154,9 @@ mod tests {
         assert!(
             matches!(
                 outcome,
-                NextOutcome::Alert(super::SendFlowAlertState::Warning {
-                    kind: super::SendFlowWarningKind::SmallAmount,
-                    ..
-                })
+                NextOutcome::Alert(super::SendFlowAlertState::Warning(
+                    super::SendFlowWarning::SmallAmount
+                ))
             ),
             "Next must warn about a small payment first, got {outcome:?}"
         );
@@ -2280,11 +2260,7 @@ mod tests {
         manager.finalize_and_go_to_next_screen();
         let outcome = next_outcome(&manager).await;
         assert!(
-            matches!(
-                &outcome,
-                NextOutcome::Alert(super::SendFlowAlertState::General { title, .. })
-                    if title == "Balance Still Loading"
-            ),
+            matches!(&outcome, NextOutcome::Alert(super::SendFlowAlertState::BalanceStillLoading)),
             "Next must wait for the balance, got {outcome:?}"
         );
 

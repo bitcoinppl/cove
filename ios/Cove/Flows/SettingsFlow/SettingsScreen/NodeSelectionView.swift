@@ -156,11 +156,12 @@ struct NodeSelectionView: View {
             customNodeName = node?.name ?? customNodeName
         } catch {
             showParseUrlAlert = true
+            Log.error("Unable to parse custom node URL")
             switch error {
-            case let NodeSelectorError.ParseNodeUrlError(errorString):
-                parseUrlMessage = errorString
+            case NodeSelectorError.ParseNodeUrlError:
+                parseUrlMessage = String(localized: "Enter a valid node URL.")
             default:
-                parseUrlMessage = "Unknown error \(error.localizedDescription)"
+                parseUrlMessage = String(localized: "Unable to check this node URL. Please try again.")
             }
         }
 
@@ -187,11 +188,14 @@ struct NodeSelectionView: View {
                 check = .awaitingTrust(UntrustedCertificate(node: node, fingerprint: fingerprint))
             } catch NodeSelectorError.SelectionSuperseded {
                 check = .idle
+            } catch NodeSelectorError.CertificateChanged {
+                completeLoading(.failure(String(localized: "This server presented a different certificate than the one you trusted. It may have been reissued, or something may be intercepting the connection. Cove won't connect until the server presents the certificate you trusted.")))
+            } catch NodeSelectorError.ReadCertificateError {
+                completeLoading(.failure(String(localized: "Couldn't read the server's certificate.")))
             } catch {
-                let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
-                let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
-
-                completeLoading(.failure(formattedMessage))
+                // the underlying error can include credentials from the URL
+                Log.error("Failed to connect to custom node")
+                completeLoading(.failure(String(localized: "Failed to connect to node. Please check the URL and try again.")))
             }
         }
     }
@@ -229,7 +233,7 @@ struct NodeSelectionView: View {
             } catch NodeSelectorError.SelectionSuperseded {
                 check = .idle
             } catch {
-                completeLoading(.failure("Failed to connect to node\n\(error.localizedDescription)"))
+                completeLoading(.failure(String(localized: "Failed to connect to node. Please check the URL and try again.")))
             }
         }
     }
@@ -415,7 +419,7 @@ private struct NodeSelectionTorSection: View {
         } else {
             Section {
                 SettingsRow(
-                    title: "Tor",
+                    title: String(localized: "Tor"),
                     value: mode?.settingsSummary,
                     valueIdentifier: "node.tor.value",
                     route: .tor,

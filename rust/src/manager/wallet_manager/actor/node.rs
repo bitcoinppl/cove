@@ -326,7 +326,8 @@ impl WalletActor {
     pub(crate) fn report_node_connection_failed(&mut self, error: String) {
         let through_tor = Database::global().global_config.selected_node().connects_through_tor();
         if !through_tor || !TorService::global().is_connecting() {
-            self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
+            warn!("Node connection failed: {error}");
+            self.send(WalletManagerReconcileMessage::NodeConnectionFailed);
             return;
         }
 
@@ -355,7 +356,8 @@ impl WalletActor {
 
     pub async fn report_node_failure_after_tor(&mut self, error: String) {
         self.node_failure_awaits_tor = false;
-        self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error));
+        warn!("Node connection failed: {error}");
+        self.send(WalletManagerReconcileMessage::NodeConnectionFailed);
     }
 
     fn is_selected_node(&self, node: &Node) -> bool {

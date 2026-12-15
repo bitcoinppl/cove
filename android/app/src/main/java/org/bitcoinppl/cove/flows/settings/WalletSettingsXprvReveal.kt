@@ -12,8 +12,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.flows.keyteleport.SecureScreenEffect
 import org.bitcoinppl.cove.flows.keyteleport.copyText
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
@@ -77,7 +79,7 @@ private fun XprvExportWarningDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Are you sure?") },
+        title = { Text(stringResource(R.string.common_remaining_are_you_sure)) },
         text = {
             Text(
                 "Whoever has access to your extended private key, has access to your bitcoin. " +

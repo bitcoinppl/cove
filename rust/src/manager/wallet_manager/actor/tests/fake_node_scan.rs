@@ -781,7 +781,7 @@ async fn scan_against_an_offline_node_reports_the_failure_and_recovers_on_a_new_
     send!(fx.addr.wallet_scan_and_notify(false));
     fx.observed
         .until("the node failure to be reported", |message| {
-            matches!(message, Msg::NodeConnectionFailed(_))
+            matches!(message, Msg::NodeConnectionFailed)
         })
         .await;
     fx.observed.settle();

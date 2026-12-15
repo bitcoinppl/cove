@@ -77,7 +77,7 @@ class NodeCertificateFullLaunchTest {
         // adb reverse forwards this port, but no server is listening on the host yet
         save()
         device.waitFor(By.text("Connection Failed"), timeoutMs = 45_000L)
-        device.waitFor(By.textContains("Failed to connect to node\n$ENDPOINT"))
+        device.waitFor(By.text("Failed to connect to node. Please check the URL and try again."))
         assertNoTrustOffer()
         device.clickText("OK")
         assertEquals(original, selectedNode())

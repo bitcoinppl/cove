@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.utils.writeExportBytes
 import org.bitcoinppl.cove.views.rememberLockAwareLauncherForActivityResult
@@ -109,8 +110,8 @@ fun TapSignerBackupExportHost(app: AppManager) {
                     app.alertState =
                         TaggedItem(
                             AppAlertState.General(
-                                title = "Backup Saved!",
-                                message = "Your backup has been saved successfully!",
+                                title = context.getString(R.string.tap_signer_backup_saved_title),
+                                message = context.getString(R.string.tap_signer_backup_saved_message),
                             ),
                         )
                 } catch (e: CancellationException) {
@@ -121,7 +122,7 @@ fun TapSignerBackupExportHost(app: AppManager) {
                     app.alertState =
                         TaggedItem(
                             AppAlertState.General(
-                                title = "Saving Backup Failed!",
+                                title = context.getString(R.string.tap_signer_saving_backup_failed_title),
                                 message = "Failed to save backup: ${e.displayMessage("Unknown error occurred")}",
                             ),
                         )

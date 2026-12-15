@@ -30,7 +30,7 @@ final class NodeCertificateFullLaunchUITests: XCTestCase {
 
         // no listener on the reserved port: the connection is refused immediately
         app.tapButton(named: "Save Custom Node")
-        let failure = app.staticText(containing: "unable to access node: \(endpoint)")
+        let failure = app.staticTexts["Failed to connect to node. Please check the URL and try again."]
         XCTAssertTrue(failure.waitForExistence(timeout: 45), "Expected a connection error for \(endpoint). UI: \(app.debugDescription)")
         assertNoTrustOffer()
         XCTAssertTrue(failure.waitForNonExistence(timeout: 15))
@@ -72,7 +72,7 @@ final class NodeCertificateFullLaunchUITests: XCTestCase {
         try node.reset()
         app.goBack()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticText(containing: "unable to access node: \(endpoint)").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Failed to connect to node. Please check the URL and try again."].waitForExistence(timeout: 5))
         relaunchAndCheckSelection("Custom Esplora", endpoint: UITestHostPorts.esploraUrl)
     }
 
