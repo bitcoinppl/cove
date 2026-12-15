@@ -160,7 +160,7 @@ private fun SpeedUpSheetContent(
                 options = status.v1,
                 fiat = fiat,
                 fiatCost = fiatCost,
-                customize = { isPresentingCustomRate = true },
+                customize = { if (!manager.isContinuing) isPresentingCustomRate = true },
             )
     }
 
@@ -224,7 +224,7 @@ private fun SpeedUpSheetReady(
         FeeBumpPrimaryButton(
             text = total?.let { "Speed Up for ${it.satsString()} sats" } ?: "Speed Up",
             onClick = manager::continueWithSelected,
-            enabled = !manager.isContinuing && selected != null,
+            enabled = manager.canContinue,
             isLoading = manager.isContinuing,
             showsBolt = true,
             modifier =

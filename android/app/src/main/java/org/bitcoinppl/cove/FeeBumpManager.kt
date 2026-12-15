@@ -55,19 +55,27 @@ class FeeBumpManager internal constructor(
     var selected by mutableStateOf<FeeRateOptionWithTotalFee?>(null)
         private set
 
-    /** Set from Continue until Rust hands over the next screen or says why it can't */
-    var isContinuing by mutableStateOf(false)
-        private set
+    private sealed interface Phase {
+        data object Choosing : Phase
+
+        class Pricing : Phase
+
+        data object Continuing : Phase
+    }
+
+    private var phase by mutableStateOf<Phase>(Phase.Choosing)
+
+    val isContinuing: Boolean
+        get() = phase == Phase.Continuing
+
+    val canContinue: Boolean
+        get() = phase == Phase.Choosing && selected != null && options != null
 
     /** The confirm or export route Continue built, which the screen that owns this manager pushes */
     var readyRoute by mutableStateOf<Route?>(null)
         private set
 
     var alert by mutableStateOf<TaggedItem<FeeBumpAlert>?>(null)
-
-    // counts selections, so a custom rate that finishes pricing late can't replace a later choice;
-    // only touched on the main thread
-    private var selectionCount = 0
 
     init {
         status = rust.status()
@@ -97,7 +105,9 @@ class FeeBumpManager internal constructor(
         }
 
     fun select(option: FeeRateOptionWithTotalFee) {
-        selectionCount += 1
+        if (isContinuing) return
+
+        phase = Phase.Choosing
         selected = option
         dispatch(FeeBumpManagerAction.SelectFeeRate(option))
     }
@@ -109,19 +119,23 @@ class FeeBumpManager internal constructor(
      * here, as this manager outlives that sheet
      */
     fun selectCustomFeeRate(feeRate: FeeRate) {
-        val countAtStart = selectionCount
+        if (isContinuing) return
+
+        val request = Phase.Pricing()
+        phase = request
 
         mainScope.launch {
             runCatchingCancellable(tag, "Unable to select a fee bump at ${feeRate.satPerVb()} sat/vB") {
                 customFeeOption(feeRate)
             }.onSuccess { option ->
                 // the user picked another fee while this rate was pricing
-                if (selectionCount != countAtStart) return@onSuccess
+                if (phase !== request) return@onSuccess
 
                 select(option)
             }.onFailure { error ->
                 // the sheet that would have shown why closed already, so say it here
-                if (selectionCount != countAtStart) return@onFailure
+                if (phase !== request) return@onFailure
+                phase = Phase.Choosing
                 val message = customRateFailureMessage(error) ?: return@onFailure
                 alert = TaggedItem(FeeBumpAlert.CustomRateFailed(message))
             }
@@ -130,19 +144,19 @@ class FeeBumpManager internal constructor(
 
     /** Builds the replacement and moves on to confirm or export it */
     fun continueWithSelected() {
-        if (selected == null || options == null || isContinuing) return
+        if (!canContinue) return
 
-        isContinuing = true
+        phase = Phase.Continuing
         dispatch(FeeBumpManagerAction.Continue)
     }
 
     fun acknowledge(warning: FeeBumpFeeWarning) {
-        isContinuing = true
+        phase = Phase.Continuing
         dispatch(FeeBumpManagerAction.AcknowledgeFeeWarning(warning))
     }
 
     fun screenAppeared() {
-        isContinuing = false
+        if (isContinuing) phase = Phase.Choosing
         dispatch(FeeBumpManagerAction.ScreenAppeared)
     }
 
@@ -152,18 +166,18 @@ class FeeBumpManager internal constructor(
                 status = message.v1
 
                 // a send that confirmed or was replaced meanwhile can't continue any more
-                if (message.v1 is FeeBumpStatus.Unavailable) isContinuing = false
+                if (message.v1 is FeeBumpStatus.Unavailable) phase = Phase.Choosing
             }
 
             is FeeBumpManagerReconcileMessage.UpdateSelectedFeeRate -> selected = message.v1
 
             is FeeBumpManagerReconcileMessage.ContinueFailed -> {
-                isContinuing = false
+                phase = Phase.Choosing
                 alert = TaggedItem(FeeBumpAlert.ContinueFailed(message.v1))
             }
 
             is FeeBumpManagerReconcileMessage.FeeWarning -> {
-                isContinuing = false
+                phase = Phase.Choosing
                 alert = TaggedItem(FeeBumpAlert.FeeWarning(message.v1))
             }
 

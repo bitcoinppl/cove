@@ -139,6 +139,7 @@ private struct BumpFeeSheetReady: View {
                     fiat: fiat,
                     customize: customize
                 )
+                .disabled(manager.isContinuing)
 
                 if let selected = manager.selected, let total = selected.totalFee() {
                     BumpFeeCostSummary(newFee: total, originalFee: options.originalFee, fiat: fiat)
@@ -357,7 +358,7 @@ private struct BumpFeeContinueButton: View {
             }
         }
         .buttonStyle(DarkButtonStyle())
-        .disabled(manager.isContinuing || manager.selected == nil)
+        .disabled(!manager.canContinue)
         .accessibilityIdentifier("speedUp.continue")
     }
 }

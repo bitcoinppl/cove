@@ -24,18 +24,22 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
     private(set) var status: FeeBumpStatus
     private(set) var selected: FeeRateOptionWithTotalFee?
 
-    /// Set from Continue until Rust hands over the next screen or says why it can't
-    private(set) var isContinuing = false
+    private enum Phase: Equatable {
+        case choosing
+        case pricing(UUID)
+        case continuing
+    }
+
+    private var phase = Phase.choosing
+
+    var isContinuing: Bool { phase == .continuing }
+    var canContinue: Bool { phase == .choosing && selected != nil && options != nil }
 
     /// The confirm or export route Continue built, which the screen that owns this manager pushes
     /// once it has closed
     private(set) var readyRoute: Route?
 
     var alert: TaggedItem<FeeBumpAlert>?
-
-    /// Counts selections, so a custom rate that finishes pricing late can't replace a later choice
-    @ObservationIgnored
-    private var selectionCount = 0
 
     init(_ rust: RustFeeBumpManager, txId: TxId) {
         self.rust = rust
@@ -78,17 +82,17 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
             withAnimation { self.status = status }
 
             // a send that confirmed or was replaced meanwhile can't continue any more
-            if case .unavailable = status { isContinuing = false }
+            if case .unavailable = status { phase = .choosing }
 
         case let .updateSelectedFeeRate(selected):
             withAnimation { self.selected = selected }
 
         case let .continueFailed(message):
-            isContinuing = false
+            phase = .choosing
             alert = TaggedItem(.continueFailed(message))
 
         case let .feeWarning(warning):
-            isContinuing = false
+            phase = .choosing
             alert = TaggedItem(.feeWarning(warning))
 
         // stays continuing while the screen closes, so Continue can't be tapped again
@@ -117,7 +121,9 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
     }
 
     func select(_ option: FeeRateOptionWithTotalFee) {
-        selectionCount += 1
+        guard !isContinuing else { return }
+
+        phase = .choosing
         selected = option
         dispatch(.selectFeeRate(option))
     }
@@ -127,19 +133,24 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
     /// For a custom rate sheet that closed before its typed rate finished pricing: the work runs
     /// here, as this manager outlives that sheet
     func selectCustomFeeRate(_ feeRate: FeeRate) {
-        let countAtStart = selectionCount
+        guard !isContinuing else { return }
+
+        let request = Phase.pricing(UUID())
+        phase = request
 
         Task { @MainActor in
             do {
                 let option = try await customFeeOption(feeRate)
-                guard selectionCount == countAtStart else { return }
+                guard phase == request else { return }
 
                 select(option)
             } catch {
                 logger.warn("Unable to select a fee bump at \(feeRate.satPerVb()) sat/vB: \(error)")
 
                 // the sheet that would have shown why closed already, so say it here
-                guard selectionCount == countAtStart, let message = Self.customRateFailureMessage(error) else { return }
+                guard phase == request else { return }
+                phase = .choosing
+                guard let message = Self.customRateFailureMessage(error) else { return }
                 alert = TaggedItem(.customRateFailed(message))
             }
         }
@@ -147,19 +158,19 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
 
     /// Builds the replacement and moves on to confirm or export it
     func continueWithSelected() {
-        guard selected != nil, options != nil, !isContinuing else { return }
+        guard canContinue else { return }
 
-        isContinuing = true
+        phase = .continuing
         dispatch(.continue)
     }
 
     func acknowledge(_ warning: FeeBumpFeeWarning) {
-        isContinuing = true
+        phase = .continuing
         dispatch(.acknowledgeFeeWarning(warning))
     }
 
     func screenAppeared() {
-        isContinuing = false
+        if isContinuing { phase = .choosing }
         dispatch(.screenAppeared)
     }
 

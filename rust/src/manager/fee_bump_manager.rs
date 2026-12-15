@@ -8,7 +8,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use act_zero::call;
+use act_zero::{call, send};
 use cove_types::{
     TxId,
     amount::Amount,
@@ -373,6 +373,16 @@ struct State {
 }
 
 impl State {
+    fn select(&mut self, option: Arc<FeeRateOptionWithTotalFee>) -> bool {
+        if self.continue_state != ContinueState::Idle {
+            return false;
+        }
+
+        self.selected = Some(option);
+        self.acknowledged_fee_warning = None;
+        true
+    }
+
     fn is_selected(&self, fee_rate: FeeRate) -> bool {
         self.selected.as_ref().is_some_and(|selected| selected.fee_rate == fee_rate)
     }
@@ -619,8 +629,9 @@ impl RustFeeBumpManager {
 
         {
             let mut state = self.state.lock();
-            state.selected = Some(fee_rate.clone());
-            state.acknowledged_fee_warning = None;
+            if !state.select(fee_rate.clone()) {
+                return;
+            }
 
             // a custom rate becomes the options' custom row, so the picker can show it
             if let (FeeSpeed::Custom { .. }, FeeBumpStatus::Ready(options)) =
@@ -645,6 +656,9 @@ impl RustFeeBumpManager {
 
     fn acknowledge_fee_warning(self: Arc<Self>, warning: &FeeBumpFeeWarning) {
         if !self.state.lock().acknowledge(warning) {
+            self.reconciler.send(Message::ContinueFailed(
+                "The fee changed. Check the new fee and try again.".to_string(),
+            ));
             return;
         }
 
@@ -675,12 +689,6 @@ impl RustFeeBumpManager {
             let error = match result {
                 Ok(ContinueOutcome::Ready(route)) => {
                     return self.reconciler.send_async(Message::ReadyToConfirm(route)).await;
-                }
-                // the user picked another rate while this one was building, so the warning is moot
-                Ok(ContinueOutcome::NeedsAcknowledgement(warning))
-                    if !self.state.lock().is_selected(*warning.fee_rate) =>
-                {
-                    return;
                 }
 
                 Ok(ContinueOutcome::NeedsAcknowledgement(warning)) => {
@@ -721,6 +729,8 @@ impl RustFeeBumpManager {
             acknowledged,
         );
         if let Some(warning) = warning {
+            // acknowledging the warning builds a fresh transaction
+            send!(self.wallet_manager.actor.cancel_txn(details.psbt.0.unsigned_tx));
             return Ok(ContinueOutcome::NeedsAcknowledgement(warning));
         }
 
@@ -823,6 +833,31 @@ mod tests {
 
         // nothing sent outside the wallet leaves no share to warn about
         assert_eq!(warning(600, 0, None), None);
+    }
+
+    #[test]
+    fn a_late_custom_quote_cannot_change_the_rate_being_built() {
+        let option = |rate| {
+            Arc::new(FeeRateOptionWithTotalFee {
+                fee_speed: FeeSpeed::Custom { duration_mins: 10 },
+                fee_rate: FeeRate::from_sat_per_vb(rate),
+                total_fee: Some(Amount::from_sat(2_500)),
+            })
+        };
+
+        let mut state = State {
+            status: FeeBumpStatus::Loading,
+            selected: Some(option(10.0)),
+            continue_state: ContinueState::Building,
+            acknowledged_fee_warning: None,
+        };
+
+        state.select(option(20.0));
+        assert!(state.is_selected(FeeRate::from_sat_per_vb(10.0)));
+
+        state.continue_state = ContinueState::Idle;
+        state.select(option(20.0));
+        assert!(state.is_selected(FeeRate::from_sat_per_vb(20.0)));
     }
 
     #[test]
