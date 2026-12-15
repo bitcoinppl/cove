@@ -34,7 +34,6 @@ import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.utils.toComposeColor
 import org.bitcoinppl.cove.views.AddressText
 import org.bitcoinppl.cove.views.KeyValueRow
-import org.bitcoinppl.cove_core.RecipientAddressCheck
 import org.bitcoinppl.cove_core.TransferRecipient
 
 /**
@@ -135,24 +134,11 @@ private fun TransferRecipientSummary(
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(10.dp))
-        // no line limit: the card asks the user to check this address, so it shows all of it
         AddressText(
             address = recipient.address.spacedOut(),
             modifier = Modifier.fillMaxWidth(),
             style = TextStyle(fontSize = 13.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        // cove derived a hardware wallet's address from its public key, so the device itself is
-        // the one place that can confirm it
-        if (recipient.addressCheck == RecipientAddressCheck.ON_DEVICE) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = stringResource(R.string.label_check_address_on_device),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.testTag("sendFlowConfirm.transferRecipient.checkOnDevice"),
-            )
-        }
     }
 }

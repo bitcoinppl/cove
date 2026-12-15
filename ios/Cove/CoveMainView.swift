@@ -210,7 +210,6 @@ private struct CoveMainPresentedContent: View {
                 alert: $app.alertState,
                 alertContext: presentationContext
             )
-            .onOpenURL(perform: ScanManager.shared.handleFileOpen)
     }
 }
 

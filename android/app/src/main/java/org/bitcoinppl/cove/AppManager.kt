@@ -594,10 +594,10 @@ class AppManager private constructor() : FfiReconcile {
             return
         }
 
-        // a send of another kind than the one open for its wallet replaces that send's screens
         val replacing = (route as? Route.Send)?.let { RouteFactory().routesReplacingOpenSend(router.routes, it) }
         if (replacing != null) {
-            router.setRoute(replacing)
+            // the intermediate loading route releases the draft even for an identical recipient
+            router.resetRoute(listOf(router.default) + replacing)
             return
         }
 

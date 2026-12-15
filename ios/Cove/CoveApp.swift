@@ -119,6 +119,7 @@ struct CoveApplicationRoot: View {
     }
 
     @State private var startupState: StartupState = .loading
+    @State private var pendingURL: URL?
     @State private var bdkMigrationWarning: String?
     @State private var bootstrapRequestID = 0
 
@@ -147,6 +148,7 @@ struct CoveApplicationRoot: View {
     var body: some View {
         startupContent
             .capturesSafeAreaInsets()
+            .onOpenURL { pendingURL = $0 }
             .task(id: bootstrapRequestID) {
                 await runBootstrap()
             }
@@ -184,6 +186,11 @@ extension CoveApplicationRoot {
             CoverView(errorMessage: nil)
         case let .ready(app, auth):
             CoveMainView(app: app, auth: auth)
+                .onChange(of: pendingURL, initial: true) { _, url in
+                    guard let url else { return }
+                    pendingURL = nil
+                    ScanManager.shared.handleOpenURL(url)
+                }
         case let .onboarding(app, auth, manager):
             OnboardingContainer(manager: manager, auth: auth) {
                 startupState = .ready(app, auth)

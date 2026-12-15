@@ -103,10 +103,22 @@ import SwiftUI
     }
 
     @MainActor
-    func handleFileOpen(_ url: URL) {
+    func handleOpenURL(_ url: URL) {
+        do {
+            if let request = try AddressWithNetwork.paymentRequest(from: url) {
+                handleAddress(request)
+                return
+            }
+        } catch {
+            app.alertState = TaggedItem(.invalidFormat(message: "Invalid Bitcoin payment request."))
+            return
+        }
+
         if handleKeyTeleportUrl(url) {
             return
         }
+
+        guard url.isFileURL else { return }
 
         // a document opened in place from Files lives outside the container and is readable only
         // while security-scoped access is held; copies in the app's Inbox need none and return false
@@ -344,5 +356,15 @@ import SwiftUI
                 message: "Currently BIP329 labels must be imported through the wallet actions"
             )
         )
+    }
+}
+
+extension AddressWithNetwork {
+    /// Returns nil for other URL handlers and throws for an invalid payment
+    static func paymentRequest(from url: URL) throws -> AddressWithNetwork? {
+        guard let scheme = url.scheme, ["bitcoin", "cove"].contains(scheme.lowercased()) else { return nil }
+
+        // keep the encoded query intact for the BIP21 parser
+        return try AddressWithNetwork(address: "bitcoin:" + url.absoluteString.dropFirst(scheme.count + 1))
     }
 }

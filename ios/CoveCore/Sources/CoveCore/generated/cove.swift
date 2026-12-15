@@ -7733,11 +7733,9 @@ public protocol RouteFactoryProtocol: AnyObject, Sendable {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
     func routesReplacingOpenSend(routes: [Route], route: Route)  -> [Route]?
 
@@ -7968,11 +7966,9 @@ open func qrImport() -> Route  {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
 open func routesReplacingOpenSend(routes: [Route], route: Route) -> [Route]?  {
     return try!  FfiConverterOptionSequenceTypeRoute.lift(try! rustCall() {
@@ -23974,16 +23970,14 @@ public struct TransferRecipient {
     public var name: String
     public var color: WalletColor
     public var address: Address
-    public var addressCheck: RecipientAddressCheck
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(walletId: WalletId, name: String, color: WalletColor, address: Address, addressCheck: RecipientAddressCheck) {
+    public init(walletId: WalletId, name: String, color: WalletColor, address: Address) {
         self.walletId = walletId
         self.name = name
         self.color = color
         self.address = address
-        self.addressCheck = addressCheck
     }
 
 
@@ -24005,8 +23999,7 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
                 walletId: FfiConverterTypeWalletId.read(from: &buf),
                 name: FfiConverterString.read(from: &buf),
                 color: FfiConverterTypeWalletColor.read(from: &buf),
-                address: FfiConverterTypeAddress.read(from: &buf),
-                addressCheck: FfiConverterTypeRecipientAddressCheck.read(from: &buf)
+                address: FfiConverterTypeAddress.read(from: &buf)
         )
     }
 
@@ -24015,7 +24008,6 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeWalletColor.write(value.color, into: &buf)
         FfiConverterTypeAddress.write(value.address, into: &buf)
-        FfiConverterTypeRecipientAddressCheck.write(value.addressCheck, into: &buf)
     }
 }
 
@@ -45772,82 +45764,6 @@ public func FfiConverterTypeReceiveAddressStatus_lower(_ value: ReceiveAddressSt
 
 
 
-/**
- * Whether the user should check the recipient's address on its device before sending
- */
-
-public enum RecipientAddressCheck: Equatable, Hashable {
-
-    /**
-     * Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-     */
-    case notNeeded
-    /**
-     * Cove derived the address from a hardware wallet's public key, and that device can show
-     * the address to compare
-     */
-    case onDevice
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension RecipientAddressCheck: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeRecipientAddressCheck: FfiConverterRustBuffer {
-    typealias SwiftType = RecipientAddressCheck
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RecipientAddressCheck {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-
-        case 1: return .notNeeded
-
-        case 2: return .onDevice
-
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: RecipientAddressCheck, into buf: inout [UInt8]) {
-        switch value {
-
-
-        case .notNeeded:
-            writeInt(&buf, Int32(1))
-
-
-        case .onDevice:
-            writeInt(&buf, Int32(2))
-
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lift(_ buf: RustBuffer) throws -> RecipientAddressCheck {
-    return try FfiConverterTypeRecipientAddressCheck.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lower(_ value: RecipientAddressCheck) -> RustBuffer {
-    return FfiConverterTypeRecipientAddressCheck.lower(value)
-}
-
-
-
 
 public enum Route {
 
@@ -62419,7 +62335,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_routefactory_qr_import() != 52134) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 33032) {
+    if (uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 55401) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_routefactory_secret_words() != 29505) {
