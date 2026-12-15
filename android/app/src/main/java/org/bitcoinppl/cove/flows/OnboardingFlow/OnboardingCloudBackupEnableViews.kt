@@ -334,7 +334,8 @@ private fun OnboardingCloudBackupDetailsStepView(
             passkey is CloudBackupPasskeyState.UnsupportedProvider ->
                 stringResource(R.string.onboarding_unsupported_passkey_provider)
             screen.body is CloudBackupScreenBody.LoadFailed -> "Cove couldn't load Cloud Backup."
-            verificationState is CloudBackupVerificationState.Failed -> verificationState.v1.message()
+            verificationState is CloudBackupVerificationState.Failed ->
+                verificationState.v1.localizedMessage().asString()
             else -> null
         }
     val enableFlow = (screen.body as? CloudBackupScreenBody.Enabling)?.v1

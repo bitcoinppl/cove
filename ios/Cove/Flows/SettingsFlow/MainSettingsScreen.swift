@@ -214,10 +214,8 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.setPin(pin) } catch AuthManagerError.PinSet(.SameAsWipeDataPin) {
-            alertState = .init(.extraSetPinError(.sameAsWipeDataPin))
-        } catch AuthManagerError.PinSet(.SameAsDecoyPin) {
-            alertState = .init(.extraSetPinError(.sameAsDecoyPin))
+        do { try auth.setPin(pin) } catch let error as AuthManagerError {
+            alertState = .init(MainSettingsAlertState(pinUpdateAlert(error: error)))
         } catch {
             alertState = .init(.extraSetPinError(.updateFailed))
         }
@@ -230,9 +228,8 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.rust.setWipeDataPin(pin: pin) } catch let AuthManagerError.WipeDataRefused(reason) {
-            // a backup failed while the PIN sheet was open, so say why as the toggle does
-            alertState = .init(MainSettingsAlertState(reason))
+        do { try auth.rust.setWipeDataPin(pin: pin) } catch let error as AuthManagerError {
+            alertState = .init(MainSettingsAlertState(pinUpdateAlert(error: error)))
         } catch {
             alertState = .init(.extraSetPinError(.updateFailed))
         }
@@ -245,7 +242,9 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.rust.setDecoyPin(pin: pin) } catch {
+        do { try auth.rust.setDecoyPin(pin: pin) } catch let error as AuthManagerError {
+            alertState = .init(MainSettingsAlertState(pinUpdateAlert(error: error)))
+        } catch {
             alertState = .init(.extraSetPinError(.updateFailed))
         }
     }

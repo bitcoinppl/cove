@@ -261,12 +261,12 @@ private struct GroupKey: Hashable, Comparable {
 
     var title: String {
         guard let network, let walletMode else {
-            return "Unsupported"
+            return String(localized: "Unsupported")
         }
 
         return switch walletMode {
-        case .decoy: "\(network.displayName) · Decoy"
-        default: network.displayName
+        case .decoy: String(localized: "\(network.localizedDisplayName) · Decoy")
+        default: network.localizedDisplayName
         }
     }
 

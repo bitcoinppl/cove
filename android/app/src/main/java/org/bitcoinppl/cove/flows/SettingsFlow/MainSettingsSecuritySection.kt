@@ -1,6 +1,5 @@
 package org.bitcoinppl.cove.flows.SettingsFlow
 
-import org.bitcoinppl.cove_core.NewPinException
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,7 @@ import org.bitcoinppl.cove.BiometricPolicy
 import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.findFragmentActivity
-import org.bitcoinppl.cove.localizedMessage
+import org.bitcoinppl.cove_core.pinUpdateAlert
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.MaterialSettingsItem
@@ -33,7 +32,6 @@ import org.bitcoinppl.cove.views.SectionHeader
 import org.bitcoinppl.cove_core.AuthManagerAction
 import org.bitcoinppl.cove_core.AuthManagerException
 import org.bitcoinppl.cove_core.AuthType
-import org.bitcoinppl.cove_core.PinUpdateFailure
 import org.bitcoinppl.cove_core.SecurityAlertState
 import org.bitcoinppl.cove_core.SecuritySettingsAction
 import org.bitcoinppl.cove_core.SecuritySettingsResult
@@ -105,15 +103,8 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
 
         try {
             auth.setPin(pin)
-        } catch (e: AuthManagerException.PinSet) {
-            val failure = when (e.v1) {
-                is NewPinException.SameAsWipeDataPin -> PinUpdateFailure.SAME_AS_WIPE_DATA_PIN
-                is NewPinException.SameAsDecoyPin -> PinUpdateFailure.SAME_AS_DECOY_PIN
-            }
-            alertState = SecurityAlertState.ExtraSetPinError(failure)
         } catch (e: AuthManagerException) {
-            Log.e("SecuritySection", "PIN update failed", e)
-            alertState = SecurityAlertState.ExtraSetPinError(PinUpdateFailure.UPDATE_FAILED)
+            alertState = pinUpdateAlert(e)
         }
     }
 
@@ -126,12 +117,8 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
 
         try {
             auth.setWipeDataPin(pin)
-        } catch (e: AuthManagerException.WipeDataRefused) {
-            // a backup failed while the PIN sheet was open, so say why as the toggle does
-            alertState = e.v1
         } catch (e: AuthManagerException) {
-            Log.e("SecuritySection", "PIN update failed", e)
-            alertState = SecurityAlertState.ExtraSetPinError(PinUpdateFailure.UPDATE_FAILED)
+            alertState = pinUpdateAlert(e)
         }
     }
 
@@ -145,8 +132,7 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
         try {
             auth.setDecoyPin(pin)
         } catch (e: AuthManagerException) {
-            Log.e("SecuritySection", "PIN update failed", e)
-            alertState = SecurityAlertState.ExtraSetPinError(PinUpdateFailure.UPDATE_FAILED)
+            alertState = pinUpdateAlert(e)
         }
     }
 
@@ -159,18 +145,18 @@ internal fun SecuritySection(app: org.bitcoinppl.cove.AppManager) {
     val enableBiometricPromptInfo =
         remember(enableBiometricTitle, enableBiometricSubtitle, actionCancel) {
             BiometricPolicy.promptInfo(
-                title = "Enable Biometric",
-                subtitle = "Authenticate to enable biometric unlock",
-                negativeButtonText = "Cancel",
+                title = enableBiometricTitle,
+                subtitle = enableBiometricSubtitle,
+                negativeButtonText = actionCancel,
             )
         }
 
     val disableBiometricPromptInfo =
         remember(disableBiometricTitle, disableBiometricSubtitle, actionCancel) {
             BiometricPolicy.promptInfo(
-                title = context.getString(R.string.settings_action_disable_biometric),
-                subtitle = "Authenticate to disable biometric unlock",
-                negativeButtonText = "Cancel",
+                title = disableBiometricTitle,
+                subtitle = disableBiometricSubtitle,
+                negativeButtonText = actionCancel,
             )
         }
 

@@ -45,6 +45,22 @@ fun WalletAddressType.localizedDisplayText(): UiText =
 
 fun PinUpdateFailure.localizedMessage(): UiText =
     when (this) {
+        PinUpdateFailure.WIPE_DATA_PIN_NOT_ENABLED ->
+            UiText.resource(R.string.pin_failure_wipe_data_pin_not_enabled)
+        PinUpdateFailure.WIPE_DATA_SAME_AS_CURRENT_PIN ->
+            UiText.resource(R.string.pin_failure_wipe_data_same_as_current_pin)
+        PinUpdateFailure.WIPE_DATA_SAME_AS_ANOTHER_PIN ->
+            UiText.resource(R.string.pin_failure_wipe_data_same_as_another_pin)
+        PinUpdateFailure.WIPE_DATA_BIOMETRICS_ENABLED ->
+            UiText.resource(R.string.pin_failure_wipe_data_biometrics_enabled)
+        PinUpdateFailure.DECOY_PIN_NOT_ENABLED ->
+            UiText.resource(R.string.pin_failure_decoy_pin_not_enabled)
+        PinUpdateFailure.DECOY_SAME_AS_CURRENT_PIN ->
+            UiText.resource(R.string.pin_failure_decoy_same_as_current_pin)
+        PinUpdateFailure.DECOY_SAME_AS_ANOTHER_PIN ->
+            UiText.resource(R.string.pin_failure_decoy_same_as_another_pin)
+        PinUpdateFailure.DECOY_BIOMETRICS_ENABLED ->
+            UiText.resource(R.string.pin_failure_decoy_biometrics_enabled)
         PinUpdateFailure.UPDATE_FAILED -> UiText.resource(R.string.settings_security_update_pin_error)
         PinUpdateFailure.SAME_AS_WIPE_DATA_PIN -> UiText.resource(
             R.string.settings_security_update_pin_same_as_wipe_data_pin,
@@ -102,9 +118,9 @@ fun AppAlertState.localizedTitle(): UiText =
         is AppAlertState.UnableToSelectWallet -> UiText.resource(R.string.app_alert_error_title)
         is AppAlertState.ErrorImportingHardwareWallet ->
             UiText.resource(R.string.app_alert_error_importing_hardware_title)
+        AppAlertState.InvalidFileFormat -> UiText.resource(R.string.app_alert_invalid_file_format_title)
         AppAlertState.InvalidKeyTeleportPacket,
         AppAlertState.UnsupportedKeyTeleportPsbt,
-        AppAlertState.InvalidFileFormat -> UiText.resource(R.string.app_alert_invalid_file_format_title)
         AppAlertState.InvalidPaymentRequest,
         AppAlertState.InvalidFormat -> UiText.resource(R.string.app_alert_invalid_format_title)
         is AppAlertState.AddressWrongNetwork -> UiText.resource(R.string.app_alert_wrong_network_title)
@@ -159,7 +175,7 @@ fun AppAlertState.localizedMessage(): UiText =
         AppAlertState.InvalidFormat -> UiText.resource(R.string.app_alert_invalid_format_message)
         is AppAlertState.AddressWrongNetwork -> UiText.resource(
             R.string.app_alert_wrong_network_message,
-            address.toString(),
+            address.spacedOut(),
             network.localizedDisplayText(),
             currentNetwork.localizedDisplayText(),
         )

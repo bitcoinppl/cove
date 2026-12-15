@@ -193,6 +193,7 @@ impl CloudBackupVerificationCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 
     #[test]
     fn background_confirmation_clears_interactive_verification() {
@@ -233,7 +234,8 @@ mod tests {
 
     #[test]
     fn failed_preserves_source() {
-        let failure = DeepVerificationFailure::retry("verification failed", None, None);
+        let failure =
+            DeepVerificationFailure::retry(CloudBackupFailureReason::QuotaExceeded, None, None);
         let effect = CloudBackupVerificationCoordinator::fail(
             CloudBackupVerificationSource::Settings,
             failure.clone(),

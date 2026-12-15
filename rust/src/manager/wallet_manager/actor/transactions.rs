@@ -1010,7 +1010,7 @@ impl WalletActor {
             Err(BroadcastTransactionError::PostBroadcastFailed(error)) => {
                 error!("payjoin broadcast bookkeeping failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast,
+                    SendFlowErrorAlert::BroadcastNeedsRestart,
                 ));
             }
         }
@@ -1452,8 +1452,10 @@ mod tests {
             wallet_data::{WalletDataDb, wallet_data_artifact_paths},
         },
         manager::{
-            deferred_sender::MessageSender,
-            wallet_manager::{WalletScanStatus, WalletSnapshot},
+            deferred_sender::{MessageSender, SingleOrMany},
+            wallet_manager::{
+                SendFlowErrorAlert, WalletManagerReconcileMessage, WalletScanStatus, WalletSnapshot,
+            },
         },
         wallet::{Wallet, metadata::WalletMetadata},
     };
@@ -1586,7 +1588,48 @@ mod tests {
         assert_eq!(settled_unsigned_transactions(&wallet, vec![record.clone()]), vec![record]);
     }
 
-    // the send screen shows this text in its broadcast failure alert
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_only_offers_a_retry_before_broadcast() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::database::test_support::init_test_database();
+        crate::test_support::init_test_keychain();
+
+        let wallet = Wallet::preview_new_wallet_with_metadata(WalletMetadata::preview_new());
+        let snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
+        let db = WalletDataDb::new_in_memory(wallet.id.clone()).unwrap();
+        let (sender, receiver) = flume::unbounded();
+        let mut actor = WalletActor::new_with_db(
+            wallet,
+            MessageSender::new(sender),
+            Arc::new(RwLock::new(WalletScanStatus::Idle)),
+            snapshot,
+            db,
+        );
+
+        for (failure, expected) in [
+            (
+                BroadcastTransactionError::BroadcastFailed(WalletManagerError::ActorNotFound),
+                SendFlowErrorAlert::SignAndBroadcast,
+            ),
+            (
+                BroadcastTransactionError::PostBroadcastFailed(WalletManagerError::ActorNotFound),
+                SendFlowErrorAlert::BroadcastNeedsRestart,
+            ),
+        ] {
+            actor.handle_payjoin_terminal_broadcast_result(Err(failure)).await.unwrap();
+
+            let SingleOrMany::Single(WalletManagerReconcileMessage::SendFlowError(alert)) =
+                receiver.try_recv().expect("the terminal result must notify the send screen")
+            else {
+                panic!("expected a send error alert")
+            };
+
+            assert_eq!(alert, expected);
+            assert!(receiver.is_empty());
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn broadcast_failure_text_reads_as_a_sentence() {
         let connection = Produces::Value(Err(WalletManagerError::NodeConnectionFailed(

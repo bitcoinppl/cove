@@ -1157,6 +1157,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_func_prices_are_equal(
     ): Short
+    external fun uniffi_cove_checksum_func_pin_update_alert(
+    ): Short
     external fun uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup(
     ): Short
     external fun uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery(
@@ -3709,8 +3711,6 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_trickpinerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_deepverificationfailure_message(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_catastrophicrecoveryerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_cloudbackupuielement_accessibility_identifier(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -3889,6 +3889,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_prices_are_equal(`lhs`: Long,`rhs`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_cove_fn_func_pin_update_alert(`error`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_check_catastrophic_cloud_restore_backup(`provider`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_cove_fn_func_reset_local_data_for_catastrophic_recovery(uniffi_out_err: UniffiRustCallStatus,
@@ -4162,6 +4164,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_prices_are_equal() != 29733.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_pin_update_alert() != 26184.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456.toShort()) {
@@ -45661,6 +45666,69 @@ public object FfiConverterTypeCloudBackupExistingBackup : FfiConverterRustBuffer
 
 
 /**
+ * A recovery instruction the native screens can localize without exposing provider diagnostics
+ */
+
+enum class CloudBackupFailureReason {
+
+    PASSKEY_ACCESS,
+    PASSKEY_NOT_FOUND,
+    PASSKEY_FAILED,
+    UNSUPPORTED_PROVIDER,
+    REQUEST_FAILED,
+    AUTHORIZATION_REQUIRED,
+    ACCOUNT_UNAVAILABLE,
+    OFFLINE,
+    SYNC_PENDING,
+    UNAVAILABLE,
+    NOT_FOUND,
+    QUOTA_EXCEEDED,
+    CANNOT_UNLOCK,
+    UNSUPPORTED_VERSION,
+    UNSUPPORTED_WALLET,
+    PASSKEY_INCOMPLETE,
+    NEEDS_PASSKEY,
+    PASSKEY_BUSY,
+    KEYCHAIN_UNAVAILABLE,
+    PASSKEY_SETUP,
+    PASSKEY_MISMATCH,
+    NO_BACKUP_FOUND,
+    FILES_UNAVAILABLE,
+    CANCELLED,
+    RESTORE_BUSY,
+    CONFIRMATION_EXPIRED,
+    UPLOAD_NOT_CONFIRMED,
+    MISSING_LOCAL_KEY;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCloudBackupFailureReason: FfiConverterRustBuffer<CloudBackupFailureReason> {
+    override fun read(buf: ByteBuffer) = try {
+        CloudBackupFailureReason.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CloudBackupFailureReason) = 4UL
+
+    override fun write(value: CloudBackupFailureReason, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Where a committed Turn Off stands
  */
 sealed class CloudBackupFinishingDisableStage {
@@ -53905,7 +53973,7 @@ sealed class DeepVerificationFailure {
      * Transient iCloud/network/passkey error — safe to retry
      */
     data class Retry(
-        val `message`: kotlin.String,
+        val `reason`: org.bitcoinppl.cove_core.CloudBackupFailureReason,
         val `detail`: org.bitcoinppl.cove_core.CloudBackupDetail?,
         val `retryAction`: org.bitcoinppl.cove_core.CloudBackupRetryAction?) : DeepVerificationFailure()
 
@@ -53960,16 +54028,6 @@ sealed class DeepVerificationFailure {
 
 
 
-     fun `message`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_deepverificationfailure_message(FfiConverterTypeDeepVerificationFailure.lower(this),
-        _status)
-}
-    )
-    }
-
-
 
 
 
@@ -53983,7 +54041,7 @@ public object FfiConverterTypeDeepVerificationFailure : FfiConverterRustBuffer<D
     override fun read(buf: ByteBuffer): DeepVerificationFailure {
         return when(buf.getInt()) {
             1 -> DeepVerificationFailure.Retry(
-                FfiConverterString.read(buf),
+                FfiConverterTypeCloudBackupFailureReason.read(buf),
                 FfiConverterOptionalTypeCloudBackupDetail.read(buf),
                 FfiConverterOptionalTypeCloudBackupRetryAction.read(buf),
                 )
@@ -54010,7 +54068,7 @@ public object FfiConverterTypeDeepVerificationFailure : FfiConverterRustBuffer<D
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeCloudBackupFailureReason.allocationSize(value.`reason`)
                 + FfiConverterOptionalTypeCloudBackupDetail.allocationSize(value.`detail`)
                 + FfiConverterOptionalTypeCloudBackupRetryAction.allocationSize(value.`retryAction`)
             )
@@ -54047,7 +54105,7 @@ public object FfiConverterTypeDeepVerificationFailure : FfiConverterRustBuffer<D
         when(value) {
             is DeepVerificationFailure.Retry -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeCloudBackupFailureReason.write(value.`reason`, buf)
                 FfiConverterOptionalTypeCloudBackupDetail.write(value.`detail`, buf)
                 FfiConverterOptionalTypeCloudBackupRetryAction.write(value.`retryAction`, buf)
                 Unit
@@ -62488,11 +62546,23 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
 
 
 
+sealed class OnboardingRestoreFailure {
 
-enum class OnboardingRestoreFailure {
+    object Interrupted : OnboardingRestoreFailure()
 
-    INTERRUPTED,
-    FAILED;
+
+    data class Failed(
+        val v1: org.bitcoinppl.cove_core.CloudBackupFailureReason) : OnboardingRestoreFailure()
+
+    {
+
+
+        companion object
+    }
+
+
+
+
 
 
 
@@ -62500,21 +62570,48 @@ enum class OnboardingRestoreFailure {
     companion object
 }
 
-
 /**
  * @suppress
  */
-public object FfiConverterTypeOnboardingRestoreFailure: FfiConverterRustBuffer<OnboardingRestoreFailure> {
-    override fun read(buf: ByteBuffer) = try {
-        OnboardingRestoreFailure.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+public object FfiConverterTypeOnboardingRestoreFailure : FfiConverterRustBuffer<OnboardingRestoreFailure>{
+    override fun read(buf: ByteBuffer): OnboardingRestoreFailure {
+        return when(buf.getInt()) {
+            1 -> OnboardingRestoreFailure.Interrupted
+            2 -> OnboardingRestoreFailure.Failed(
+                FfiConverterTypeCloudBackupFailureReason.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
     }
 
-    override fun allocationSize(value: OnboardingRestoreFailure) = 4UL
+    override fun allocationSize(value: OnboardingRestoreFailure): ULong = when(value) {
+        is OnboardingRestoreFailure.Interrupted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is OnboardingRestoreFailure.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeCloudBackupFailureReason.allocationSize(value.v1)
+            )
+        }
+    }
 
     override fun write(value: OnboardingRestoreFailure, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
+        when(value) {
+            is OnboardingRestoreFailure.Interrupted -> {
+                buf.putInt(1)
+                Unit
+            }
+            is OnboardingRestoreFailure.Failed -> {
+                buf.putInt(2)
+                FfiConverterTypeCloudBackupFailureReason.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
@@ -63180,7 +63277,15 @@ enum class PinUpdateFailure {
 
     UPDATE_FAILED,
     SAME_AS_WIPE_DATA_PIN,
-    SAME_AS_DECOY_PIN;
+    SAME_AS_DECOY_PIN,
+    WIPE_DATA_PIN_NOT_ENABLED,
+    WIPE_DATA_SAME_AS_CURRENT_PIN,
+    WIPE_DATA_SAME_AS_ANOTHER_PIN,
+    WIPE_DATA_BIOMETRICS_ENABLED,
+    DECOY_PIN_NOT_ENABLED,
+    DECOY_SAME_AS_CURRENT_PIN,
+    DECOY_SAME_AS_ANOTHER_PIN,
+    DECOY_BIOMETRICS_ENABLED;
 
 
 
@@ -80921,6 +81026,20 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
 
         FfiConverterTypePriceResponse.lower(`lhs`),
         FfiConverterTypePriceResponse.lower(`rhs`),_status)
+}
+    )
+    }
+
+
+        /**
+         * Preserves the failed PIN operation and its reason without sending diagnostic text to the UI
+         */ fun `pinUpdateAlert`(`error`: AuthManagerException): SecurityAlertState {
+            return FfiConverterTypeSecurityAlertState.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_func_pin_update_alert(
+
+
+        FfiConverterTypeAuthManagerError.lower(`error`),_status)
 }
     )
     }

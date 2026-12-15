@@ -21,6 +21,7 @@ import org.bitcoinppl.cove_core.CloudBackupScreenBody
 import org.bitcoinppl.cove_core.CloudBackupSettingsRowStatus
 import org.bitcoinppl.cove_core.CloudBackupVerificationPresentation
 import org.bitcoinppl.cove_core.CloudBackupVerificationSource
+import org.bitcoinppl.cove_core.CloudBackupFailureReason
 import org.bitcoinppl.cove_core.DeepVerificationFailure
 import org.bitcoinppl.cove_core.SavedPasskeyConfirmationMode
 import org.junit.Assert.assertEquals
@@ -247,7 +248,7 @@ class CloudBackupRegressionHelpersTest {
         assertEquals(
             CloudBackupVerificationFeedback.FailureAlert(
                 title = UiText.resource(R.string.cloud_backup_verification_failed_title),
-                message = UiText.resource(R.string.deep_verification_retry),
+                message = UiText.resource(R.string.backup_reason_quota_exceeded),
             ),
             cloudBackupVerificationFeedback(
                 CloudBackupVerificationPresentation.Failed(
@@ -255,7 +256,8 @@ class CloudBackupRegressionHelpersTest {
                     failure =
                         DeepVerificationFailure.Retry(
                             detail = null,
-                            message = "verification failed", retryAction = null,
+                            reason = CloudBackupFailureReason.QUOTA_EXCEEDED,
+                            retryAction = null,
                         ),
                 ),
             ),
@@ -278,7 +280,8 @@ class CloudBackupRegressionHelpersTest {
                     failure =
                         DeepVerificationFailure.Retry(
                             detail = null,
-                            message = "verification failed", retryAction = null,
+                            reason = CloudBackupFailureReason.QUOTA_EXCEEDED,
+                            retryAction = null,
                         ),
                 ),
             ),

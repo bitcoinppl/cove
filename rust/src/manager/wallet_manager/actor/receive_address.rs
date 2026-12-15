@@ -240,7 +240,6 @@ impl WalletActor {
 
         if let Err(error) = result {
             warn!("failed to open receive address: {error}");
-            warn!("Unable to create receive address: {error}");
             self.send(WalletManagerReconcileMessage::ReceiveAddressError);
         }
     }

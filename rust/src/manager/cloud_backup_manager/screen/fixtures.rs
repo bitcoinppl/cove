@@ -47,15 +47,14 @@ mod debug {
     use crate::manager::cloud_backup_manager::ops::CLOUD_BACKUP_LOAD_FAILED_MESSAGE;
     use crate::manager::cloud_backup_manager::{
         CORRUPTED_CLOUD_BACKUP_STATE_MESSAGE, CloudBackupEnableContext, CloudBackupEnableFlow,
-        CloudBackupExistingBackup, CloudBackupInventoryIncompleteReason,
+        CloudBackupExistingBackup, CloudBackupFailureReason, CloudBackupInventoryIncompleteReason,
         CloudBackupOtherBackupsState, CloudBackupOtherBackupsSummary, CloudBackupPasskeyState,
         CloudBackupPasskeyUnlockHint, CloudBackupPendingEnableCleanupState,
         CloudBackupPendingEnableRecovery, CloudBackupRestoreAllState, CloudBackupRestoreFlow,
         CloudBackupRootPrompt, CloudBackupSettingsRowStatus, CloudBackupSyncState,
         CloudBackupVerificationPresentation, CloudBackupVerificationState, CloudBackupWalletItem,
         CloudBackupWalletStatus, CloudBackupWalletVerificationIssues, CloudOnlyOperation,
-        DeepVerificationFailure, DeepVerificationReport, GENERIC_CLOUD_BACKUP_ERROR_MESSAGE,
-        OtherBackupsOperation, RecordId,
+        DeepVerificationFailure, DeepVerificationReport, OtherBackupsOperation, RecordId,
     };
     use crate::manager::cloud_backup_manager::{
         CloudBackupBatchDeleteConsent, CloudBackupRowDeleteConsent,
@@ -698,7 +697,7 @@ mod debug {
     /// A verification failed off the passkey, such as offline: Verify again, with no repair
     fn verification_failed() -> CloudBackupScreen {
         let failure =
-            DeepVerificationFailure::retry(GENERIC_CLOUD_BACKUP_ERROR_MESSAGE, None, None);
+            DeepVerificationFailure::retry(CloudBackupFailureReason::RequestFailed, None, None);
         let mut screen = configured(CloudBackupDisableScreen::Idle, None);
         set_verification_state(&mut screen, CloudBackupVerificationState::Failed(failure));
         screen

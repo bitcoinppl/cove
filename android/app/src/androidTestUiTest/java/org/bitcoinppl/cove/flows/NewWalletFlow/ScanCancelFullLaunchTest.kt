@@ -159,12 +159,15 @@ class ScanCancelFullLaunchTest {
         nfc.showTextRecord(second.key)
         Thread.sleep(3_000L)
         assertTrue("the dismissed NFC scan read the tag", nfc.isWaiting)
-        assertFalse("a tag imported after the NFC sheet closed", device.hasObject(By.text("Wallet imported successfully")))
+        assertFalse(
+            "a tag imported after the NFC sheet closed",
+            device.hasObject(By.text("Wallet imported successfully.")),
+        )
 
         // Back closed only the sheet, so Add Wallet is still open to start the scan again
         device.waitFor(By.desc("More wallet options")).click()
         device.waitFor(By.text("NFC")).click()
-        device.waitFor(By.text("Wallet imported successfully"), timeoutMs = 30_000L)
+        device.waitFor(By.text("Wallet imported successfully."), timeoutMs = 30_000L)
         device.waitFor(By.text("OK")).click()
         wallet.waitForBalance(0L)
 

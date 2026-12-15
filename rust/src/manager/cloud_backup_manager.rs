@@ -88,6 +88,7 @@ pub use self::dto::{
 pub type CloudBackupManagerAction = self::dto::CloudBackupManagerAction;
 pub type CloudBackupState = self::dto::CloudBackupState;
 pub(crate) use self::error::CloudBackupDriveAccountSwitchError;
+pub use self::error::CloudBackupFailureReason;
 pub(crate) use self::error::{
     BlockingCloudStep, CLOUD_BACKUP_COMPATIBILITY_MESSAGE, CLOUD_BACKUP_LABELS_WARNING_MESSAGE,
     CLOUD_BACKUP_RECREATE_MESSAGE, CLOUD_BACKUP_REINITIALIZE_MESSAGE, CloudBackupError,
@@ -330,7 +331,7 @@ pub enum CloudBackupIntegrityIssue {
 pub enum DeepVerificationFailure {
     /// Transient iCloud/network/passkey error — safe to retry
     Retry {
-        message: String,
+        reason: CloudBackupFailureReason,
         detail: Option<CloudBackupDetail>,
         retry_action: Option<CloudBackupRetryAction>,
     },
@@ -340,18 +341,6 @@ pub enum DeepVerificationFailure {
     ReinitializeBackup { message: String, warning: String, detail: Option<CloudBackupDetail> },
     /// Backup uses a newer format — do not overwrite
     UnsupportedVersion { message: String, detail: Option<CloudBackupDetail> },
-}
-
-#[uniffi::export]
-impl DeepVerificationFailure {
-    pub fn message(&self) -> String {
-        match self {
-            Self::Retry { message, .. }
-            | Self::RecreateManifest { message, .. }
-            | Self::ReinitializeBackup { message, .. }
-            | Self::UnsupportedVersion { message, .. } => message.clone(),
-        }
-    }
 }
 
 #[cfg_attr(

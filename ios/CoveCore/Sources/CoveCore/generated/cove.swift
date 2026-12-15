@@ -28777,6 +28777,257 @@ public func FfiConverterTypeCloudBackupExistingBackup_lower(_ value: CloudBackup
 
 
 /**
+ * A recovery instruction the native screens can localize without exposing provider diagnostics
+ */
+
+public enum CloudBackupFailureReason: Equatable, Hashable {
+
+    case passkeyAccess
+    case passkeyNotFound
+    case passkeyFailed
+    case unsupportedProvider
+    case requestFailed
+    case authorizationRequired
+    case accountUnavailable
+    case offline
+    case syncPending
+    case unavailable
+    case notFound
+    case quotaExceeded
+    case cannotUnlock
+    case unsupportedVersion
+    case unsupportedWallet
+    case passkeyIncomplete
+    case needsPasskey
+    case passkeyBusy
+    case keychainUnavailable
+    case passkeySetup
+    case passkeyMismatch
+    case noBackupFound
+    case filesUnavailable
+    case cancelled
+    case restoreBusy
+    case confirmationExpired
+    case uploadNotConfirmed
+    case missingLocalKey
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudBackupFailureReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudBackupFailureReason: FfiConverterRustBuffer {
+    typealias SwiftType = CloudBackupFailureReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudBackupFailureReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .passkeyAccess
+
+        case 2: return .passkeyNotFound
+
+        case 3: return .passkeyFailed
+
+        case 4: return .unsupportedProvider
+
+        case 5: return .requestFailed
+
+        case 6: return .authorizationRequired
+
+        case 7: return .accountUnavailable
+
+        case 8: return .offline
+
+        case 9: return .syncPending
+
+        case 10: return .unavailable
+
+        case 11: return .notFound
+
+        case 12: return .quotaExceeded
+
+        case 13: return .cannotUnlock
+
+        case 14: return .unsupportedVersion
+
+        case 15: return .unsupportedWallet
+
+        case 16: return .passkeyIncomplete
+
+        case 17: return .needsPasskey
+
+        case 18: return .passkeyBusy
+
+        case 19: return .keychainUnavailable
+
+        case 20: return .passkeySetup
+
+        case 21: return .passkeyMismatch
+
+        case 22: return .noBackupFound
+
+        case 23: return .filesUnavailable
+
+        case 24: return .cancelled
+
+        case 25: return .restoreBusy
+
+        case 26: return .confirmationExpired
+
+        case 27: return .uploadNotConfirmed
+
+        case 28: return .missingLocalKey
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudBackupFailureReason, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .passkeyAccess:
+            writeInt(&buf, Int32(1))
+
+
+        case .passkeyNotFound:
+            writeInt(&buf, Int32(2))
+
+
+        case .passkeyFailed:
+            writeInt(&buf, Int32(3))
+
+
+        case .unsupportedProvider:
+            writeInt(&buf, Int32(4))
+
+
+        case .requestFailed:
+            writeInt(&buf, Int32(5))
+
+
+        case .authorizationRequired:
+            writeInt(&buf, Int32(6))
+
+
+        case .accountUnavailable:
+            writeInt(&buf, Int32(7))
+
+
+        case .offline:
+            writeInt(&buf, Int32(8))
+
+
+        case .syncPending:
+            writeInt(&buf, Int32(9))
+
+
+        case .unavailable:
+            writeInt(&buf, Int32(10))
+
+
+        case .notFound:
+            writeInt(&buf, Int32(11))
+
+
+        case .quotaExceeded:
+            writeInt(&buf, Int32(12))
+
+
+        case .cannotUnlock:
+            writeInt(&buf, Int32(13))
+
+
+        case .unsupportedVersion:
+            writeInt(&buf, Int32(14))
+
+
+        case .unsupportedWallet:
+            writeInt(&buf, Int32(15))
+
+
+        case .passkeyIncomplete:
+            writeInt(&buf, Int32(16))
+
+
+        case .needsPasskey:
+            writeInt(&buf, Int32(17))
+
+
+        case .passkeyBusy:
+            writeInt(&buf, Int32(18))
+
+
+        case .keychainUnavailable:
+            writeInt(&buf, Int32(19))
+
+
+        case .passkeySetup:
+            writeInt(&buf, Int32(20))
+
+
+        case .passkeyMismatch:
+            writeInt(&buf, Int32(21))
+
+
+        case .noBackupFound:
+            writeInt(&buf, Int32(22))
+
+
+        case .filesUnavailable:
+            writeInt(&buf, Int32(23))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(24))
+
+
+        case .restoreBusy:
+            writeInt(&buf, Int32(25))
+
+
+        case .confirmationExpired:
+            writeInt(&buf, Int32(26))
+
+
+        case .uploadNotConfirmed:
+            writeInt(&buf, Int32(27))
+
+
+        case .missingLocalKey:
+            writeInt(&buf, Int32(28))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupFailureReason_lift(_ buf: RustBuffer) throws -> CloudBackupFailureReason {
+    return try FfiConverterTypeCloudBackupFailureReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupFailureReason_lower(_ value: CloudBackupFailureReason) -> RustBuffer {
+    return FfiConverterTypeCloudBackupFailureReason.lower(value)
+}
+
+
+
+/**
  * Where a committed Turn Off stands
  */
 
@@ -36217,7 +36468,7 @@ public enum DeepVerificationFailure: Equatable, Hashable {
     /**
      * Transient iCloud/network/passkey error — safe to retry
      */
-    case retry(message: String, detail: CloudBackupDetail?, retryAction: CloudBackupRetryAction?
+    case retry(reason: CloudBackupFailureReason, detail: CloudBackupDetail?, retryAction: CloudBackupRetryAction?
     )
     /**
      * Manifest missing, master key verified intact — recreate from local wallets
@@ -36237,15 +36488,6 @@ public enum DeepVerificationFailure: Equatable, Hashable {
 
 
 
-public func message() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_deepverificationfailure_message(
-            FfiConverterTypeDeepVerificationFailure_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -36264,7 +36506,7 @@ public struct FfiConverterTypeDeepVerificationFailure: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .retry(message: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf), retryAction: try FfiConverterOptionTypeCloudBackupRetryAction.read(from: &buf)
+        case 1: return .retry(reason: try FfiConverterTypeCloudBackupFailureReason.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf), retryAction: try FfiConverterOptionTypeCloudBackupRetryAction.read(from: &buf)
         )
 
         case 2: return .recreateManifest(message: try FfiConverterString.read(from: &buf), warning: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf)
@@ -36284,9 +36526,9 @@ public struct FfiConverterTypeDeepVerificationFailure: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .retry(message,detail,retryAction):
+        case let .retry(reason,detail,retryAction):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCloudBackupFailureReason.write(reason, into: &buf)
             FfiConverterOptionTypeCloudBackupDetail.write(detail, into: &buf)
             FfiConverterOptionTypeCloudBackupRetryAction.write(retryAction, into: &buf)
 
@@ -43012,7 +43254,8 @@ public func FfiConverterTypeOnboardingReconcileMessage_lower(_ value: Onboarding
 public enum OnboardingRestoreFailure: Equatable, Hashable {
 
     case interrupted
-    case failed
+    case failed(CloudBackupFailureReason
+    )
 
 
 
@@ -43036,7 +43279,8 @@ public struct FfiConverterTypeOnboardingRestoreFailure: FfiConverterRustBuffer {
 
         case 1: return .interrupted
 
-        case 2: return .failed
+        case 2: return .failed(try FfiConverterTypeCloudBackupFailureReason.read(from: &buf)
+        )
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -43050,8 +43294,9 @@ public struct FfiConverterTypeOnboardingRestoreFailure: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
 
 
-        case .failed:
+        case let .failed(v1):
             writeInt(&buf, Int32(2))
+            FfiConverterTypeCloudBackupFailureReason.write(v1, into: &buf)
 
         }
     }
@@ -43827,6 +44072,14 @@ public enum PinUpdateFailure: Equatable, Hashable {
     case updateFailed
     case sameAsWipeDataPin
     case sameAsDecoyPin
+    case wipeDataPinNotEnabled
+    case wipeDataSameAsCurrentPin
+    case wipeDataSameAsAnotherPin
+    case wipeDataBiometricsEnabled
+    case decoyPinNotEnabled
+    case decoySameAsCurrentPin
+    case decoySameAsAnotherPin
+    case decoyBiometricsEnabled
 
 
 
@@ -43854,6 +44107,22 @@ public struct FfiConverterTypePinUpdateFailure: FfiConverterRustBuffer {
 
         case 3: return .sameAsDecoyPin
 
+        case 4: return .wipeDataPinNotEnabled
+
+        case 5: return .wipeDataSameAsCurrentPin
+
+        case 6: return .wipeDataSameAsAnotherPin
+
+        case 7: return .wipeDataBiometricsEnabled
+
+        case 8: return .decoyPinNotEnabled
+
+        case 9: return .decoySameAsCurrentPin
+
+        case 10: return .decoySameAsAnotherPin
+
+        case 11: return .decoyBiometricsEnabled
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -43872,6 +44141,38 @@ public struct FfiConverterTypePinUpdateFailure: FfiConverterRustBuffer {
 
         case .sameAsDecoyPin:
             writeInt(&buf, Int32(3))
+
+
+        case .wipeDataPinNotEnabled:
+            writeInt(&buf, Int32(4))
+
+
+        case .wipeDataSameAsCurrentPin:
+            writeInt(&buf, Int32(5))
+
+
+        case .wipeDataSameAsAnotherPin:
+            writeInt(&buf, Int32(6))
+
+
+        case .wipeDataBiometricsEnabled:
+            writeInt(&buf, Int32(7))
+
+
+        case .decoyPinNotEnabled:
+            writeInt(&buf, Int32(8))
+
+
+        case .decoySameAsCurrentPin:
+            writeInt(&buf, Int32(9))
+
+
+        case .decoySameAsAnotherPin:
+            writeInt(&buf, Int32(10))
+
+
+        case .decoyBiometricsEnabled:
+            writeInt(&buf, Int32(11))
 
         }
     }
@@ -58870,6 +59171,17 @@ public func pricesAreEqual(lhs: PriceResponse, rhs: PriceResponse) -> Bool  {
     )
 })
 }
+/**
+ * Preserves the failed PIN operation and its reason without sending diagnostic text to the UI
+ */
+public func pinUpdateAlert(error: AuthManagerError) -> SecurityAlertState  {
+    return try!  FfiConverterTypeSecurityAlertState_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_func_pin_update_alert(
+        FfiConverterTypeAuthManagerError_lower(error),uniffiCallStatus
+    )
+})
+}
 public func checkCatastrophicCloudRestoreBackup(provider: CatastrophicCloudRestoreProvider)async  -> CatastrophicCloudRestoreResult  {
     return
         try!  await uniffiRustCallAsync(
@@ -59426,6 +59738,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_prices_are_equal() != 29733) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_func_pin_update_alert() != 26184) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456) {

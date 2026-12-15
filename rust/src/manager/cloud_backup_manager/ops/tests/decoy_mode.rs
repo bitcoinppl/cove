@@ -1,4 +1,5 @@
 use super::*;
+use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 use crate::manager::cloud_backup_manager::screen::CloudBackupSection;
 use crate::wallet::metadata::WalletMode as LocalWalletMode;
 
@@ -90,7 +91,11 @@ async fn root_prompt_verification_results_stay_hidden_in_decoy_mode() {
         Presentation::Completed { source: RootPrompt },
         Presentation::Failed {
             source: RootPrompt,
-            failure: DeepVerificationFailure::retry("verification failed", None, None),
+            failure: DeepVerificationFailure::retry(
+                CloudBackupFailureReason::QuotaExceeded,
+                None,
+                None,
+            ),
         },
     ];
 

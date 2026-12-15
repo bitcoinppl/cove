@@ -12,10 +12,11 @@ use crate::{
     manager::{
         cloud_backup_manager::{
             CLOUD_BACKUP_MANAGER, CloudBackupEnableContext, CloudBackupExistingBackup,
-            CloudBackupManagerAction, CloudBackupOnboardingCompletionReadiness,
-            CloudBackupPasskeyChoiceIntent, CloudBackupPasskeyHint, CloudBackupRestoreEvent,
-            CloudBackupRestoreFlow, CloudBackupRestoreReport, CloudBackupVerificationSource,
-            CloudStorageIssue, SavedPasskeyConfirmationMode,
+            CloudBackupFailureReason, CloudBackupManagerAction,
+            CloudBackupOnboardingCompletionReadiness, CloudBackupPasskeyChoiceIntent,
+            CloudBackupPasskeyHint, CloudBackupRestoreEvent, CloudBackupRestoreFlow,
+            CloudBackupRestoreReport, CloudBackupVerificationSource, CloudStorageIssue,
+            SavedPasskeyConfirmationMode,
         },
         connectivity_manager::CONNECTIVITY_MANAGER,
     },
@@ -154,7 +155,7 @@ pub enum OnboardingRestoreState {
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum OnboardingRestoreFailure {
     Interrupted,
-    Failed,
+    Failed(CloudBackupFailureReason),
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Record)]
@@ -562,13 +563,10 @@ impl RustOnboardingManager {
                 CloudBackupRestoreEvent::NoBackupFound => {
                     InternalEvent::RestoreNoBackupFound { attempt_id }
                 }
-                CloudBackupRestoreEvent::Failed(message) => {
-                    warn!("Cloud backup restore failed during onboarding: {message}");
-                    InternalEvent::RestoreFailed {
-                        attempt_id,
-                        failure: OnboardingRestoreFailure::Failed,
-                    }
-                }
+                CloudBackupRestoreEvent::Failed(reason) => InternalEvent::RestoreFailed {
+                    attempt_id,
+                    failure: OnboardingRestoreFailure::Failed(reason),
+                },
             };
             Self::apply_restore_event(state, reconciler, internal_event);
         }
@@ -1488,7 +1486,9 @@ mod tests {
         flow.apply_event(
             InternalEvent::RestoreFailed {
                 attempt_id: 1,
-                failure: OnboardingRestoreFailure::Failed,
+                failure: OnboardingRestoreFailure::Failed(
+                    CloudBackupFailureReason::PasskeyNotFound,
+                ),
             },
             &mut discovery,
             true,
@@ -1498,7 +1498,9 @@ mod tests {
             flow,
             FlowState::RestoreFailed {
                 origin: RestoreOrigin::StorageChoice,
-                failure: OnboardingRestoreFailure::Failed,
+                failure: OnboardingRestoreFailure::Failed(
+                    CloudBackupFailureReason::PasskeyNotFound
+                ),
             }
         ));
     }
@@ -1704,7 +1706,7 @@ mod tests {
     fn retry_restore_starts_new_attempt_and_ignores_stale_old_attempt_events() {
         let mut flow = FlowState::RestoreFailed {
             origin: RestoreOrigin::StorageChoice,
-            failure: OnboardingRestoreFailure::Failed,
+            failure: OnboardingRestoreFailure::Failed(CloudBackupFailureReason::PasskeyNotFound),
         };
 
         let command = flow.apply_user_action(
@@ -1720,7 +1722,9 @@ mod tests {
         flow.apply_event(
             InternalEvent::RestoreFailed {
                 attempt_id: 1,
-                failure: OnboardingRestoreFailure::Failed,
+                failure: OnboardingRestoreFailure::Failed(
+                    CloudBackupFailureReason::PasskeyNotFound,
+                ),
             },
             &mut discovery,
             true,
@@ -1733,7 +1737,7 @@ mod tests {
     fn skip_restore_from_failed_follows_original_origin() {
         let mut flow = FlowState::RestoreFailed {
             origin: RestoreOrigin::Welcome,
-            failure: OnboardingRestoreFailure::Failed,
+            failure: OnboardingRestoreFailure::Failed(CloudBackupFailureReason::PasskeyNotFound),
         };
 
         let command = flow.apply_user_action(

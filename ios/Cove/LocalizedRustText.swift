@@ -105,13 +105,76 @@ extension CloudCheckIssue {
     }
 }
 
+extension CloudBackupFailureReason {
+    var localizedMessage: String {
+        switch self {
+        case .passkeyAccess:
+            String(localized: "Cove couldn't access your passkey. Check your connection and passkey account, then try again. If this keeps happening, choose another passkey provider or contact support.")
+        case .passkeyNotFound:
+            String(localized: "Cove couldn't find the requested passkey. Please try again or choose another passkey.")
+        case .passkeyFailed:
+            String(localized: "Cove couldn't use this passkey. Please try again.")
+        case .unsupportedProvider:
+            String(localized: "This passkey provider can't protect Cove backups. Choose another passkey provider.")
+        case .requestFailed:
+            String(localized: "Cove couldn't complete this cloud backup request. Please try again.")
+        case .authorizationRequired:
+            String(localized: "Cove couldn't access your cloud backup. Reconnect your cloud account, then try again.")
+        case .accountUnavailable:
+            String(localized: "The account Cove backs up to is no longer on this device. Switch accounts to keep backing up.")
+        case .offline:
+            String(localized: "Cove couldn't reach your cloud backup. Reconnect to the internet, then try again.")
+        case .syncPending:
+            String(localized: "Your cloud provider is still loading Cove backup files. Keep Cove open, then try again.")
+        case .unavailable:
+            String(localized: "Your cloud backup is temporarily unavailable. Please try again.")
+        case .notFound:
+            String(localized: "Cove couldn't find that cloud backup. Refresh and try again.")
+        case .quotaExceeded:
+            String(localized: "Your cloud storage is full. Free up space, then try again.")
+        case .cannotUnlock:
+            String(localized: "Cove couldn't unlock this cloud backup. Check the selected passkey and try again.")
+        case .unsupportedVersion:
+            String(localized: "This cloud backup was created by an unsupported version of Cove.")
+        case .unsupportedWallet:
+            String(localized: "This cloud backup contains a wallet this version of Cove can't restore.")
+        case .passkeyIncomplete:
+            String(localized: "The passkey request didn't finish. If your passkey is in a password manager like 1Password, unlock it, then try again.")
+        case .needsPasskey:
+            String(localized: "Cloud Backup needs your passkey. Open Cloud Backup and tap Verify to continue.")
+        case .passkeyBusy:
+            String(localized: "Another passkey request is still open. Finish or close it, then try again.")
+        case .keychainUnavailable:
+            String(localized: "Cove unlocked your backup, but couldn't read the wallet data saved on this device. Unlock your device, then try again.")
+        case .passkeySetup:
+            String(localized: "Cove could not verify Android passkey setup yet. Wait a few minutes and try again. If this keeps happening, update Cove or contact support.")
+        case .passkeyMismatch:
+            String(localized: "This passkey did not unlock backups currently available in cloud storage. Wait for cloud storage to finish syncing, then try again.")
+        case .noBackupFound:
+            String(localized: "No cloud backups found.")
+        case .filesUnavailable:
+            String(localized: "The backup's files still aren't available on this device. Wait for cloud storage to finish syncing, then try again.")
+        case .cancelled:
+            String(localized: "Restore cancelled.")
+        case .restoreBusy:
+            String(localized: "A restore is already in progress.")
+        case .confirmationExpired:
+            String(localized: "Cloud backup upload confirmation expired. Start verification again.")
+        case .uploadNotConfirmed:
+            String(localized: "Cloud backup upload could not be confirmed. Check your cloud storage and try again.")
+        case .missingLocalKey:
+            String(localized: "The local backup key is missing. Verify Cloud Backup with your passkey.")
+        }
+    }
+}
+
 extension OnboardingRestoreFailure {
     var localizedMessage: String {
         switch self {
         case .interrupted:
             String(localized: "The restore stopped before it finished. Please try again.")
-        case .failed:
-            String(localized: "Unable to restore from Cloud Backup. Please try again.")
+        case let .failed(reason):
+            reason.localizedMessage
         }
     }
 }
@@ -130,6 +193,22 @@ extension OnboardingError {
 extension PinUpdateFailure {
     var localizedMessage: LocalizedStringKey {
         switch self {
+        case .wipeDataPinNotEnabled:
+            "Unable to set the wipe data PIN, because PIN is not enabled"
+        case .wipeDataSameAsCurrentPin:
+            "Unable to set the wipe data PIN, because it is the same as your current PIN"
+        case .wipeDataSameAsAnotherPin:
+            "Unable to set the wipe data PIN, because it is the same as another PIN"
+        case .wipeDataBiometricsEnabled:
+            "Unable to set the wipe data PIN, because biometrics is enabled"
+        case .decoyPinNotEnabled:
+            "Unable to set the decoy PIN, because PIN is not enabled"
+        case .decoySameAsCurrentPin:
+            "Unable to set the decoy PIN, because it is the same as your current PIN"
+        case .decoySameAsAnotherPin:
+            "Unable to set the decoy PIN, because it is the same as another PIN"
+        case .decoyBiometricsEnabled:
+            "Unable to set the decoy PIN, because biometrics is enabled"
         case .updateFailed:
             "Unable to update the PIN. Please try again."
         case .sameAsWipeDataPin:
@@ -202,8 +281,8 @@ extension WalletDeletionWarning {
 extension DeepVerificationFailure {
     var localizedMessage: String {
         switch self {
-        case .retry:
-            String(localized: "Cloud Backup verification failed. Try again.")
+        case let .retry(reason, _, _):
+            reason.localizedMessage
         case .recreateManifest:
             String(localized: "Some wallet backups are missing from your cloud backup.")
         case .reinitializeBackup:
@@ -376,9 +455,9 @@ extension SendFlowAlertState {
         case let .warning(.veryHighFee(percentage)):
             String(localized: "The network fee is \(percentage)% of the amount you are sending. That is unusually high for an on-chain payment. Consider sending a larger amount, lowering the fee rate if timing allows, or using an external Lightning option for small payments.")
         case .unableToReadLockedCoins:
-            String(localized: "Cove could not read locked coin selections. Try again before sending.")
+            String(localized: "Cove could not read the lock state for this wallet. Locked coins are excluded for safety. Please try again shortly.")
         case .balanceStillLoading:
-            String(localized: "Your wallet balance is still loading. Try again in a moment.")
+            String(localized: "Cove is still checking which coins are unlocked. Please try again shortly.")
         }
     }
 }

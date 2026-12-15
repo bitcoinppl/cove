@@ -24,6 +24,7 @@ import org.bitcoinppl.cove_core.CloudBackupRestoreAllState
 import org.bitcoinppl.cove_core.CloudBackupScreen
 import org.bitcoinppl.cove_core.CloudBackupScreenAction
 import org.bitcoinppl.cove_core.CloudBackupVerificationState
+import org.bitcoinppl.cove_core.CloudBackupFailureReason
 import org.bitcoinppl.cove_core.DeepVerificationFailure
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -99,7 +100,7 @@ class CloudBackupLargeFontLayoutTest {
             cloudBackupFixture("configured-passkey-missing").withVerification(
                 CloudBackupVerificationState.Failed(
                     DeepVerificationFailure.Retry(
-                        message = "cloud storage error: failed to download master key backup",
+                        reason = CloudBackupFailureReason.QUOTA_EXCEEDED,
                         detail = null,
                         retryAction = null,
                     ),
@@ -107,7 +108,7 @@ class CloudBackupLargeFontLayoutTest {
             ),
         )
 
-        assertTextReachable("Cloud Backup verification failed. Try again.")
+        assertTextReachable("Your cloud storage is full. Free up space, then try again.")
         listOf("Try Again", "Add Passkey").forEach { action ->
             assertActionReachable(action, compose.onNodeWithText(action))
         }

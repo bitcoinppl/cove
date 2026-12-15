@@ -14,6 +14,7 @@ import org.bitcoinppl.cove_core.CloudBackupScreenAction
 import org.bitcoinppl.cove_core.CloudBackupScreenBody
 import org.bitcoinppl.cove_core.CloudBackupSection
 import org.bitcoinppl.cove_core.CloudBackupVerificationState
+import org.bitcoinppl.cove_core.CloudBackupFailureReason
 import org.bitcoinppl.cove_core.DeepVerificationFailure
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -25,14 +26,12 @@ class CloudBackupVerificationSectionTest {
 
     @Test
     fun retryActionsAreLaidOutBelowErrorMessage() {
-        val error =
-            "cloud storage error: failed to download master key backup: " +
-                "authorization required: google drive authorization was cancelled"
+        val error = "Your cloud storage is full. Free up space, then try again."
         val screen =
             cloudBackupFixture("configured-passkey-missing").withVerification(
                 CloudBackupVerificationState.Failed(
                     DeepVerificationFailure.Retry(
-                        message = error,
+                        reason = CloudBackupFailureReason.QUOTA_EXCEEDED,
                         detail = null,
                         retryAction = null,
                     ),
@@ -41,8 +40,8 @@ class CloudBackupVerificationSectionTest {
 
         compose.setVerificationSection(screen)
 
-        compose.onAllNodesWithText(error).assertCountEquals(0)
-        val errorBottom = compose.onNodeWithText("Cloud Backup verification failed. Try again.").getUnclippedBoundsInRoot().bottom
+        compose.onAllNodesWithText("cloud storage error:", substring = true).assertCountEquals(0)
+        val errorBottom = compose.onNodeWithText(error).getUnclippedBoundsInRoot().bottom
         val retryTop = compose.onNodeWithText("Try Again").getUnclippedBoundsInRoot().top
 
         assertTrue("retry action should appear below the error", retryTop >= errorBottom)

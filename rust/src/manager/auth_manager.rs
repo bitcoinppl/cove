@@ -102,6 +102,55 @@ pub enum PinUpdateFailure {
     UpdateFailed,
     SameAsWipeDataPin,
     SameAsDecoyPin,
+    WipeDataPinNotEnabled,
+    WipeDataSameAsCurrentPin,
+    WipeDataSameAsAnotherPin,
+    WipeDataBiometricsEnabled,
+    DecoyPinNotEnabled,
+    DecoySameAsCurrentPin,
+    DecoySameAsAnotherPin,
+    DecoyBiometricsEnabled,
+}
+
+/// Preserves the failed PIN operation and its reason without sending diagnostic text to the UI
+#[uniffi::export]
+pub fn pin_update_alert(error: AuthManagerError) -> SecurityAlertState {
+    let failure = match error {
+        AuthManagerError::WipeDataRefused(alert) => return alert,
+        AuthManagerError::PinSet(NewPinError::SameAsDecoyPin) => PinUpdateFailure::SameAsDecoyPin,
+        AuthManagerError::PinSet(NewPinError::SameAsWipeDataPin) => {
+            PinUpdateFailure::SameAsWipeDataPin
+        }
+        AuthManagerError::WipeDataSet(TrickPinError::PinNotEnabled) => {
+            PinUpdateFailure::WipeDataPinNotEnabled
+        }
+        AuthManagerError::WipeDataSet(TrickPinError::SameAsCurrentPin) => {
+            PinUpdateFailure::WipeDataSameAsCurrentPin
+        }
+        AuthManagerError::WipeDataSet(TrickPinError::SameAsAnotherPin) => {
+            PinUpdateFailure::WipeDataSameAsAnotherPin
+        }
+        AuthManagerError::WipeDataSet(TrickPinError::BiometricsEnabled) => {
+            PinUpdateFailure::WipeDataBiometricsEnabled
+        }
+        AuthManagerError::DecoySet(TrickPinError::PinNotEnabled) => {
+            PinUpdateFailure::DecoyPinNotEnabled
+        }
+        AuthManagerError::DecoySet(TrickPinError::SameAsCurrentPin) => {
+            PinUpdateFailure::DecoySameAsCurrentPin
+        }
+        AuthManagerError::DecoySet(TrickPinError::SameAsAnotherPin) => {
+            PinUpdateFailure::DecoySameAsAnotherPin
+        }
+        AuthManagerError::DecoySet(TrickPinError::BiometricsEnabled) => {
+            PinUpdateFailure::DecoyBiometricsEnabled
+        }
+        AuthManagerError::PinSave(_) | AuthManagerError::Database(_) => {
+            PinUpdateFailure::UpdateFailed
+        }
+    };
+
+    SecurityAlertState::ExtraSetPinError { failure }
 }
 
 /// What alert to show for validation messages
@@ -988,6 +1037,28 @@ mod tests {
         app::reconcile::test_support::AppUpdateTap, database::test_support::RestoreSignetWallets,
         manager::deferred_sender::SingleOrMany, network::Network, wallet::Wallet,
     };
+
+    #[test]
+    fn pin_alert_preserves_the_operation_and_the_backup_refusal() {
+        assert_eq!(
+            pin_update_alert(AuthManagerError::DecoySet(TrickPinError::SameAsCurrentPin)),
+            SecurityAlertState::ExtraSetPinError {
+                failure: PinUpdateFailure::DecoySameAsCurrentPin
+            }
+        );
+        assert_eq!(
+            pin_update_alert(AuthManagerError::WipeDataSet(TrickPinError::SameAsAnotherPin)),
+            SecurityAlertState::ExtraSetPinError {
+                failure: PinUpdateFailure::WipeDataSameAsAnotherPin
+            }
+        );
+        assert_eq!(
+            pin_update_alert(AuthManagerError::WipeDataRefused(
+                SecurityAlertState::CloudBackupKeyMissing
+            )),
+            SecurityAlertState::CloudBackupKeyMissing
+        );
+    }
 
     /// Sets the global auth type for one test and restores the previous one afterward
     struct AuthTypeGuard(AuthType);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::manager::cloud_backup_manager::GENERIC_CLOUD_BACKUP_ERROR_MESSAGE;
+use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 
 #[tokio::test(flavor = "current_thread")]
 async fn deep_verify_authenticates_before_loading_wallet_inventory() {
@@ -71,12 +71,9 @@ async fn deep_verify_fails_when_auto_sync_upload_fails() {
 
     match result {
         DeepVerificationResult::Failed(DeepVerificationFailure::Retry {
-            message, detail, ..
+            reason, detail, ..
         }) => {
-            assert_eq!(
-                message,
-                crate::manager::cloud_backup_manager::error::GENERIC_CLOUD_BACKUP_ERROR_MESSAGE
-            );
+            assert_eq!(reason, CloudBackupFailureReason::RequestFailed);
             let detail = detail.expect("expected detail on retry failure");
             assert_eq!(detail.needs_sync.len(), 1);
             assert_eq!(detail.needs_sync[0].record_id, record_id);
@@ -109,11 +106,8 @@ async fn deep_verify_persists_partial_auto_sync_upload_before_later_wallet_fails
 
     let record_id = wallet_record_id(first_wallet.id.as_ref());
     match result {
-        DeepVerificationResult::Failed(DeepVerificationFailure::Retry { message, .. }) => {
-            assert_eq!(
-                message,
-                crate::manager::cloud_backup_manager::error::GENERIC_CLOUD_BACKUP_ERROR_MESSAGE
-            );
+        DeepVerificationResult::Failed(DeepVerificationFailure::Retry { reason, .. }) => {
+            assert_eq!(reason, CloudBackupFailureReason::RequestFailed);
         }
         other => panic!("expected retry failure, got {other:?}"),
     }
@@ -256,11 +250,8 @@ async fn manual_verification_loads_wallet_inventory_before_wrapper_repair() {
     .await;
 
     match manager.model_snapshot().verification {
-        VerificationState::Failed(DeepVerificationFailure::Retry { message, .. }) => {
-            assert_eq!(
-                message,
-                crate::manager::cloud_backup_manager::error::GENERIC_CLOUD_BACKUP_ERROR_MESSAGE
-            );
+        VerificationState::Failed(DeepVerificationFailure::Retry { reason, .. }) => {
+            assert_eq!(reason, CloudBackupFailureReason::RequestFailed);
         }
         other => panic!("expected retry failure, got {other:?}"),
     }
@@ -442,9 +433,9 @@ async fn deep_verify_retries_when_remote_wallet_truth_is_unknown() {
 
     match result {
         DeepVerificationResult::Failed(DeepVerificationFailure::Retry {
-            message, detail, ..
+            reason, detail, ..
         }) => {
-            assert_eq!(message, GENERIC_CLOUD_BACKUP_ERROR_MESSAGE);
+            assert_eq!(reason, CloudBackupFailureReason::RequestFailed);
 
             let detail = detail.expect("expected verification detail");
             assert_eq!(detail.needs_sync.len(), 1);

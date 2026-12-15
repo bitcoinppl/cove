@@ -5,6 +5,7 @@ import org.bitcoinppl.cove.flows.OnboardingFlow.isOnboardingCloudBackupEnableCom
 import org.bitcoinppl.cove.flows.OnboardingFlow.shouldCompleteOnboardingCloudBackupFromPersistedState
 import org.bitcoinppl.cove_core.AppInitException
 import org.bitcoinppl.cove_core.CloudBackupEnableContext
+import org.bitcoinppl.cove_core.CloudBackupFailureReason
 import org.bitcoinppl.cove_core.CloudBackupOnboardingCompletionReadiness
 import org.bitcoinppl.cove_core.CloudBackupRestoreFlow
 import org.bitcoinppl.cove_core.CloudBackupVerificationSource
@@ -113,7 +114,9 @@ class OnboardingHelpersTest {
 
     @Test
     fun reduceOnboardingSnapshotAppliesRestoreStateUpdates() {
-        val failedState = OnboardingRestoreState.Failed(OnboardingRestoreFailure.FAILED)
+        val failure = OnboardingRestoreFailure.Failed(CloudBackupFailureReason.PASSKEY_NOT_FOUND)
+        val failedState = OnboardingRestoreState.Failed(failure)
+        assertEquals(UiText.resource(R.string.backup_reason_passkey_not_found), failure.localizedMessage())
         val initial =
             OnboardingSnapshot(
                 state = defaultOnboardingState(),

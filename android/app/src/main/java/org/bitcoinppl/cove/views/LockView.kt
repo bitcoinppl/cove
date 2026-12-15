@@ -101,9 +101,9 @@ fun LockView(
     val promptInfo =
         remember(biometricTitle, biometricSubtitle, cancelTitle) {
             BiometricPolicy.promptInfo(
-                title = "Unlock Cove",
-                subtitle = "Use your biometric to unlock",
-                negativeButtonText = "Cancel",
+                title = biometricTitle,
+                subtitle = biometricSubtitle,
+                negativeButtonText = cancelTitle,
             )
         }
 
