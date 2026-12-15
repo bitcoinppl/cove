@@ -186,14 +186,11 @@ class FeeBumpManager internal constructor(
         mainScope.launch { messages.forEach(::apply) }
     }
 
-    // matches the other managers, which run Rust dispatch on IO without an injected dispatcher
-    @Suppress("InjectDispatcher")
-    fun dispatch(action: FeeBumpManagerAction) {
+    // dispatch stays in tap order because Rust snapshots the selection on Continue and schedules the build itself
+    private fun dispatch(action: FeeBumpManagerAction) {
         Log.d(tag, "dispatch: ${action::class.simpleName}")
-        mainScope.launch(Dispatchers.IO) {
-            rustGuard.withHandleOr(rust, Unit) {
-                dispatch(action)
-            }
+        rustGuard.withHandleOr(rust, Unit) {
+            dispatch(action)
         }
     }
 
