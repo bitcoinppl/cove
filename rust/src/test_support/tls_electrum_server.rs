@@ -4,12 +4,15 @@
 #![allow(clippy::disallowed_methods, reason = "the fixture serves on its own threads")]
 
 use std::{
-    io::{BufRead as _, BufReader, Write as _},
-    net::TcpListener,
+    io::{BufRead as _, BufReader, ErrorKind, Write as _},
+    net::{Shutdown, TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use rustls::{
@@ -31,6 +34,8 @@ pub(crate) struct TlsElectrumServer {
     pub(crate) port: u16,
     fingerprint: CertificateFingerprint,
     hang_up: Arc<AtomicBool>,
+    stop: mpsc::Sender<()>,
+    worker: Option<JoinHandle<()>>,
 }
 
 /// A fresh self-signed certificate for `name`, and its key
@@ -83,20 +88,59 @@ impl TlsElectrumServer {
         let hang_up = Arc::new(AtomicBool::new(false));
         let server_hang_up = hang_up.clone();
 
-        std::thread::spawn(move || {
-            for tcp in listener.incoming().flatten() {
-                let config = config.clone();
-                let hang_up = server_hang_up.clone();
+        listener.set_nonblocking(true).unwrap();
+        let (stop, shutdown) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            thread::scope(|scope| {
+                let mut clients = Vec::new();
 
-                std::thread::spawn(move || serve(config, tcp, &hang_up));
-            }
+                while shutdown.try_recv().is_err() {
+                    match listener.accept() {
+                        Ok((tcp, _)) => {
+                            // some platforms inherit the listener's nonblocking mode
+                            tcp.set_nonblocking(false).unwrap();
+
+                            // a strong reference here would keep a deliberate hang-up alive
+                            let tcp = Arc::new(tcp);
+                            clients.push(Arc::downgrade(&tcp));
+                            let config = config.clone();
+                            let hang_up = server_hang_up.clone();
+                            scope.spawn(move || serve(config, &tcp, &hang_up));
+                        }
+
+                        Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                            if shutdown.recv_timeout(Duration::from_millis(5))
+                                != Err(RecvTimeoutError::Timeout)
+                            {
+                                break;
+                            }
+                        }
+
+                        Err(_) => break,
+                    }
+                }
+
+                // wake idle TLS reads before the scope joins its connection threads
+                for client in clients.iter().filter_map(Weak::upgrade) {
+                    let _ = client.shutdown(Shutdown::Both);
+                }
+            });
         });
 
-        Some(Self { port, fingerprint, hang_up })
+        Some(Self { port, fingerprint, hang_up, stop, worker: Some(worker) })
     }
 }
 
-fn serve(config: Arc<ServerConfig>, tcp: std::net::TcpStream, hang_up: &AtomicBool) {
+impl Drop for TlsElectrumServer {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            worker.join().expect("TLS server stopped");
+        }
+    }
+}
+
+fn serve(config: Arc<ServerConfig>, tcp: &TcpStream, hang_up: &AtomicBool) {
     let Ok(session) = ServerConnection::new(config) else { return };
     let mut reader = BufReader::new(StreamOwned::new(session, tcp));
     let mut line = String::new();

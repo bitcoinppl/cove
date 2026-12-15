@@ -45,6 +45,18 @@ fn connection(transport: &Transport) -> RwLockReadGuard<'_, Connection> {
     pinned.read()
 }
 
+#[test]
+fn dropping_the_server_closes_idle_sessions_and_refuses_reconnects() {
+    let server = TlsElectrumServer::start("localhost");
+    let transport = pinned_transport(&server);
+    assert_eq!(transport.block_headers(TEST_HEIGHT, 1).unwrap().headers.len(), 1);
+
+    drop(server);
+
+    // a live session or a successful reconnect would both return another header
+    assert!(matches!(transport.block_headers(TEST_HEIGHT, 1), Err(Error::Message(_))));
+}
+
 #[tokio::test]
 async fn a_pinned_certificate_connects_to_its_self_signed_server() {
     let server = TlsElectrumServer::start("localhost");

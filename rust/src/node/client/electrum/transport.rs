@@ -14,6 +14,7 @@ use bdk_electrum::electrum_client::{
 };
 use bitcoin::{Script, Txid, consensus::deserialize, hex::FromHex as _};
 use cove_http::NetworkRoute;
+use cove_util::ResultExt as _;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rustls::{
     CertificateError, ClientConnection, StreamOwned,
@@ -104,8 +105,8 @@ impl Pinned {
 
             // another caller may already have replaced the dead connection
             if connection.generation == generation {
-                let replacement = connect(&self.target, self.trust, &self.route)
-                    .map_err(|error| Error::Message(error.to_string()))?;
+                let replacement =
+                    connect(&self.target, self.trust, &self.route).map_err_str(Error::Message)?;
 
                 *connection = Connection { generation: generation + 1, ..replacement };
             }
