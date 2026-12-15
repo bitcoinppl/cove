@@ -144,7 +144,7 @@ class SendToMyWalletFullLaunchTest {
         // its first scan has finished, which waitForBalance waits for
         screens.scanNfcFromAddWallet()
         nfc.showTextRecord("$external\n$internal")
-        device.waitFor(By.text("Wallet imported successfully"), timeoutMs = 30_000L)
+        device.waitFor(By.text("Wallet imported successfully."), timeoutMs = 30_000L)
         device.waitFor(By.text("OK")).click()
         wallet.waitForBalance(0L)
 

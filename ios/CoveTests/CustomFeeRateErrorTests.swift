@@ -6,14 +6,12 @@ final class CustomFeeRateErrorTests: XCTestCase {
         XCTAssertTrue(isTooHighCustomFeeError(SendFlowError.InsufficientFunds))
     }
 
-    func testWrappedWalletInsufficientFundsIsTooHighCustomFeeError() {
-        let error = SendFlowError.WalletManager(.InsufficientFunds("not enough funds"))
-
-        XCTAssertTrue(isTooHighCustomFeeError(error))
+    func testWalletFailureIsNotTooHighCustomFeeError() {
+        XCTAssertFalse(isTooHighCustomFeeError(SendFlowError.WalletManager))
     }
 
     func testOtherWalletErrorsAreNotTooHighCustomFeeErrors() {
-        let error = SendFlowError.WalletManager(.LockedOutputsSelected)
+        let error = SendFlowError.LockedOutputsSelected
 
         XCTAssertFalse(isTooHighCustomFeeError(error))
     }

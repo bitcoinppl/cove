@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -44,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove.flows.OnboardingFlow.OnboardingBackground
 import org.bitcoinppl.cove.flows.OnboardingFlow.OnboardingCardBorder
 import org.bitcoinppl.cove.flows.OnboardingFlow.OnboardingCardFill
@@ -80,7 +83,7 @@ internal fun CloudBackupEnableOnboardingView(
     context: CloudBackupEnableOnboardingContext,
     primaryButtonTitle: String,
     primaryTestTag: String,
-    cancelButtonTitle: String = "Cancel",
+    cancelButtonTitle: String? = null,
     cancelButtonLeading: Boolean = false,
     cancelEnabled: Boolean = true,
     footer: @Composable () -> Unit = {},
@@ -88,6 +91,7 @@ internal fun CloudBackupEnableOnboardingView(
     var checks by remember { mutableStateOf(listOf(false, false, false)) }
 
     val allChecked = checks.all { it }
+    val resolvedCancelButtonTitle = cancelButtonTitle ?: stringResource(R.string.action_cancel)
 
     OnboardingBackground {
         Column(
@@ -103,7 +107,7 @@ internal fun CloudBackupEnableOnboardingView(
                 horizontalArrangement = if (cancelButtonLeading) Arrangement.Start else Arrangement.End,
             ) {
                 Text(
-                    text = cancelButtonTitle,
+                    text = resolvedCancelButtonTitle,
                     color = Color.White,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -123,14 +127,14 @@ internal fun CloudBackupEnableOnboardingView(
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Cloud Backup",
+                        text = stringResource(R.string.cloud_backup_enable_title),
                         color = Color.White,
                         fontSize = 38.sp,
                         lineHeight = 42.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Cloud Backup is end-to-end encrypted before it leaves your device and stored in Google Drive, secured by a passkey that only you control.",
+                        text = stringResource(R.string.cloud_backup_enable_body),
                         color = OnboardingTextSecondary,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     )
@@ -164,13 +168,13 @@ internal fun CloudBackupEnableOnboardingView(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "How It Works",
+                                    text = stringResource(R.string.cloud_backup_enable_how_it_works),
                                     color = Color.White,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "Secured with Passkey + Google Drive",
+                                    text = stringResource(R.string.cloud_backup_enable_secured_with),
                                     color = CoveColor.coveLightGray.copy(alpha = 0.75f),
                                     style = MaterialTheme.typography.caption,
                                 )
@@ -181,9 +185,9 @@ internal fun CloudBackupEnableOnboardingView(
                             text =
                                 when (context) {
                                     CloudBackupEnableOnboardingContext.STANDARD ->
-                                        "Your wallet backup is end-to-end encrypted before upload and stored in Google Drive. Only your passkey can decrypt it, so both are needed to restore your wallets."
+                                        stringResource(R.string.cloud_backup_enable_standard_message)
                                     CloudBackupEnableOnboardingContext.HARDWARE_IMPORT ->
-                                        "This backs up your imported hardware wallet configuration and labels in Google Drive, and it also enables backup for compatible wallets you create in Cove later. Your hardware wallet seed and private keys are not backed up by Cove."
+                                        stringResource(R.string.cloud_backup_enable_hardware_message)
                             },
                             color = CoveColor.coveLightGray.copy(alpha = 0.60f),
                             style = MaterialTheme.typography.caption.copy(lineHeight = 18.sp),
@@ -199,12 +203,12 @@ internal fun CloudBackupEnableOnboardingView(
                     OnboardingToggleCard(
                         checked = checks[0],
                         onCheckedChange = { checks = checks.toMutableList().apply { set(0, it) } },
-                        text = "I understand that my passkey is required to access my Cloud Backup. I must not delete my passkey.",
+                        text = stringResource(R.string.cloud_backup_enable_understand_passkey),
                     )
                     OnboardingToggleCard(
                         checked = checks[1],
                         onCheckedChange = { checks = checks.toMutableList().apply { set(1, it) } },
-                        text = "I understand that I need access to my Google account. If I lose access to my passkey or my Google account, my Cloud Backup won't be recoverable.",
+                        text = stringResource(R.string.cloud_backup_enable_understand_google),
                     )
                     OnboardingToggleCard(
                         checked = checks[2],
@@ -212,9 +216,9 @@ internal fun CloudBackupEnableOnboardingView(
                         text =
                             when (context) {
                                 CloudBackupEnableOnboardingContext.STANDARD ->
-                                    "I understand that for maximum safety, I should still manually back up my 12 or 24 words offline on pen and paper."
+                                    stringResource(R.string.cloud_backup_enable_understand_offline_backup)
                                 CloudBackupEnableOnboardingContext.HARDWARE_IMPORT ->
-                                    "I understand that Cloud Backup does not replace the offline backup for my hardware wallet seed or recovery phrase."
+                                    stringResource(R.string.cloud_backup_enable_understand_hardware_backup)
                             },
                     )
                 }
@@ -246,6 +250,7 @@ internal fun CloudBackupEnableBusyOverlay(
 ) {
     val copy = cloudBackupEnableBusyCopy(enableFlow, verificationPresentation)
     val progressFraction = cloudBackupProgressFraction(copy.progress)
+    val subtitle = copy.subtitle.asString()
 
     Box(
         modifier =
@@ -265,7 +270,7 @@ internal fun CloudBackupEnableBusyOverlay(
                         .padding(horizontal = 24.dp, vertical = 20.dp)
                         .semantics {
                             copy.progress?.let {
-                                stateDescription = "Completed ${it.completed} of ${it.total}"
+                                stateDescription = subtitle
                             }
                         },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -280,14 +285,14 @@ internal fun CloudBackupEnableBusyOverlay(
                     )
                 }
                 Text(
-                    text = copy.title,
+                    text = copy.title.asString(),
                     color = Color.White,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = copy.subtitle,
+                    text = subtitle,
                     color = OnboardingTextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
@@ -298,8 +303,8 @@ internal fun CloudBackupEnableBusyOverlay(
 }
 
 internal data class CloudBackupEnableBusyCopy(
-    val title: String,
-    val subtitle: String,
+    val title: UiText,
+    val subtitle: UiText,
     val progress: CloudBackupProgress? = null,
 )
 
@@ -315,35 +320,34 @@ internal fun cloudBackupEnableBusyCopy(
 ): CloudBackupEnableBusyCopy {
     if (verificationPresentation is CloudBackupVerificationPresentation.BackgroundConfirming) {
         return CloudBackupEnableBusyCopy(
-            title = "Confirming your encrypted backup...",
+            title = UiText.resource(R.string.cloud_backup_busy_confirming_title),
             subtitle =
-                "Cove is still confirming that your encrypted backup is visible in Google Drive. " +
-                    "You can leave this screen while confirmation continues in the background.",
+                UiText.resource(R.string.cloud_backup_busy_confirming_message),
         )
     }
 
     return when (enableFlow) {
         CloudBackupEnableFlow.CreatingPasskey ->
             CloudBackupEnableBusyCopy(
-                title = "Creating your passkey...",
-                subtitle = "Cloud Backup will continue automatically",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_creating_passkey_title),
+                subtitle = UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             )
         CloudBackupEnableFlow.WaitingForPasskeyAvailability ->
             CloudBackupEnableBusyCopy(
-                title = "Checking that your passkey is available...",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_title),
                 subtitle =
-                    "This can take a few seconds after saving it in your passkey/password manager app",
+                    UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_message),
             )
         is CloudBackupEnableFlow.AwaitingSavedPasskeyConfirmation ->
             CloudBackupEnableBusyCopy(
-                title = "Checking that your passkey is available...",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_title),
                 subtitle =
-                    "This can take a few seconds after saving it in your passkey/password manager app",
+                    UiText.resource(R.string.cloud_backup_enable_busy_checking_passkey_message),
             )
         CloudBackupEnableFlow.ConfirmingSavedPasskey ->
             CloudBackupEnableBusyCopy(
-                title = "Confirming your passkey...",
-                subtitle = "Cloud Backup will continue automatically",
+                title = UiText.resource(R.string.cloud_backup_enable_busy_confirming_passkey_title),
+                subtitle = UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             )
         is CloudBackupEnableFlow.UploadingInitialBackup -> uploadBusyCopy(enableFlow.progress)
         is CloudBackupEnableFlow.RetryingUploadWithStagedMaterial ->
@@ -354,17 +358,19 @@ internal fun cloudBackupEnableBusyCopy(
         null,
         ->
             CloudBackupEnableBusyCopy(
-                title = "Checking for existing backups...",
-                subtitle = "Cloud Backup will continue automatically",
+                title = UiText.resource(R.string.cloud_backup_busy_checking_existing),
+                subtitle = UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
             )
     }
 }
 
 private fun uploadBusyCopy(progress: CloudBackupProgress?): CloudBackupEnableBusyCopy =
     CloudBackupEnableBusyCopy(
-        title = "Creating your encrypted backup...",
-        subtitle = progress?.let { "Completed ${it.completed} of ${it.total}" }
-            ?: "Cloud Backup will continue automatically",
+        title = UiText.resource(R.string.cloud_backup_enable_busy_creating_backup_title),
+        subtitle = progress?.let {
+            UiText.resource(R.string.cloud_backup_busy_progress, it.completed.toInt(), it.total.toInt())
+        }
+            ?: UiText.resource(R.string.cloud_backup_enable_busy_continue_message),
         progress = progress,
     )
 
@@ -374,6 +380,9 @@ private fun OnboardingToggleCard(
     onCheckedChange: (Boolean) -> Unit,
     text: String,
 ) {
+    val checkedStateDescription = stringResource(R.string.settings_state_checked)
+    val uncheckedStateDescription = stringResource(R.string.settings_state_unchecked)
+
     Row(
         modifier =
             Modifier
@@ -386,7 +395,12 @@ private fun OnboardingToggleCard(
                     onValueChange = onCheckedChange,
                 )
                 .semantics {
-                    stateDescription = if (checked) "checked" else "unchecked"
+                    stateDescription =
+                        if (checked) {
+                            checkedStateDescription
+                        } else {
+                            uncheckedStateDescription
+                        }
                 }
                 .padding(horizontal = 16.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -449,7 +463,7 @@ internal fun CloudBackupSettingsEnableOnboarding(
             message = null,
             primaryAvailability = primary,
             context = CloudBackupEnableOnboardingContext.STANDARD,
-            primaryButtonTitle = "Enable Cloud Backup",
+            primaryButtonTitle = stringResource(R.string.cloud_backup_enable_enable_cloud_backup),
             primaryTestTag = CloudBackupTags.action(CloudBackupScreenAction.ENABLE),
             // Enable has no cancel action, so Cancel waits while it runs or a prompt answers it
             cancelEnabled = !showsBusyOverlay && !awaitsPrompt,

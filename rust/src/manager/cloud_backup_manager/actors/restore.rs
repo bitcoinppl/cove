@@ -26,10 +26,11 @@ use crate::manager::cloud_backup_manager::wallets::{
 
 use crate::manager::cloud_backup_manager::{
     BlockingCloudStep, CLOUD_BACKUP_COMPATIBILITY_MESSAGE, CLOUD_BACKUP_IO_CONCURRENCY,
-    CLOUD_BACKUP_LABELS_WARNING_MESSAGE, CloudBackupError, CloudBackupRestoreFlow,
-    CloudBackupRestoreOutcome, CloudBackupRestoreReport, CloudBackupStatus, CloudBackupStore,
-    GENERIC_CLOUD_BACKUP_ERROR_MESSAGE, RustCloudBackupManager, blocking_cloud_error,
-    is_connectivity_related_issue, is_provider_wide_interruption, offline_error_for_step,
+    CLOUD_BACKUP_LABELS_WARNING_MESSAGE, CloudBackupError, CloudBackupFailureReason,
+    CloudBackupRestoreFlow, CloudBackupRestoreOutcome, CloudBackupRestoreReport, CloudBackupStatus,
+    CloudBackupStore, GENERIC_CLOUD_BACKUP_ERROR_MESSAGE, RustCloudBackupManager,
+    blocking_cloud_error, is_connectivity_related_issue, is_provider_wide_interruption,
+    offline_error_for_step,
 };
 use crate::wallet::metadata::WalletId;
 
@@ -47,7 +48,7 @@ pub(crate) enum CloudBackupRestoreEvent {
     Progress(CloudBackupRestoreFlow),
     Complete(CloudBackupRestoreReport),
     NoBackupFound,
-    Failed(String),
+    Failed(CloudBackupFailureReason),
 }
 
 struct RestorableNamespace {

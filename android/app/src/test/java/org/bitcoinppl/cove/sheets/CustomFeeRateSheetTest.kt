@@ -1,7 +1,6 @@
 package org.bitcoinppl.cove.sheets
 
 import org.bitcoinppl.cove_core.SendFlowException
-import org.bitcoinppl.cove_core.WalletManagerException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,21 +14,13 @@ class CustomFeeRateSheetTest {
     }
 
     @Test
-    fun wrappedWalletInsufficientFundsIsTooHighCustomFeeError() {
-        val error =
-            SendFlowException.WalletManager(
-                WalletManagerException.InsufficientFunds("not enough funds"),
-            )
-
-        assertTrue(isTooHighCustomFeeError(error))
+    fun walletFailureIsNotTooHighCustomFeeError() {
+        assertFalse(isTooHighCustomFeeError(SendFlowException.WalletManager()))
     }
 
     @Test
     fun otherWalletErrorsAreNotTooHighCustomFeeErrors() {
-        val error =
-            SendFlowException.WalletManager(
-                WalletManagerException.LockedOutputsSelected(),
-            )
+        val error = SendFlowException.LockedOutputsSelected()
 
         assertFalse(isTooHighCustomFeeError(error))
     }

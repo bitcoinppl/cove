@@ -37,7 +37,7 @@ private struct StorageErrorView: View {
                 .font(.headline)
                 .foregroundColor(.white)
 
-            Text(errorMessage)
+            Text(verbatim: errorMessage)
                 .font(.subheadline)
                 .foregroundColor(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -182,7 +182,7 @@ private struct SplashLoadingView: View {
             }
 
             if let statusMessage {
-                Text(statusMessage)
+                Text(verbatim: statusMessage)
                     .font(.subheadline)
                     .foregroundColor(.white.opacity(0.7))
             }
@@ -206,7 +206,7 @@ private struct SplashLoadingView: View {
                 if let progress = activeMigration()?.progress(),
                    progress.total > 0
                 {
-                    statusMessage = "Encrypting data..."
+                    statusMessage = String(localized: "Encrypting data...")
                     encryptionProgress =
                         Double(progress.current) / Double(progress.total)
                 } else if encryptionProgress != nil {

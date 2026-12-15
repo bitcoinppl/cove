@@ -1,4 +1,5 @@
 use super::*;
+use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 use crate::manager::cloud_backup_manager::wallets::DownloadedWalletBackup;
 use crate::manager::cloud_backup_manager::{
     CLOUD_BACKUP_COMPATIBILITY_MESSAGE, CLOUD_BACKUP_LABELS_WARNING_MESSAGE,
@@ -774,7 +775,7 @@ async fn restore_cancellation_retains_exclusive_claim_until_native_call_returns(
         .expect("restore retry event");
     assert!(matches!(
         retry_event,
-        CloudBackupRestoreEvent::Failed(message) if message == "restore already in progress"
+        CloudBackupRestoreEvent::Failed(CloudBackupFailureReason::RestoreBusy)
     ));
 
     native_gate.release();
@@ -863,7 +864,7 @@ async fn restore_activation_upload_failure_keeps_restore_successful_and_queues_u
             CloudBackupRestoreEvent::Progress(_) => {}
             CloudBackupRestoreEvent::Complete(report) => break report,
             CloudBackupRestoreEvent::Failed(message) => {
-                panic!("restore should complete before background upload failure: {message}");
+                panic!("restore should complete before background upload failure: {message:?}");
             }
             other => panic!("expected restore completion event, got {other:?}"),
         }

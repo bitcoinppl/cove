@@ -913,9 +913,7 @@ impl WalletActor {
                 if let Err(error) = persister.set_pending_fallback() {
                     error!("failed to persist fallback intent before broadcast, aborting: {error}");
                     self.send(WalletManagerReconcileMessage::SendFlowError(
-                        SendFlowErrorAlert::SignAndBroadcast(
-                            "failed to persist recovery state; please restart the app".to_string(),
-                        ),
+                        SendFlowErrorAlert::RecoveryStateNotSaved,
                     ));
                     self.payjoin_actor = None;
                     return;
@@ -925,9 +923,7 @@ impl WalletActor {
             Err(error) => {
                 error!("failed to check for payjoin session before fallback, aborting: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(
-                        "failed to persist recovery state; please restart the app".to_string(),
-                    ),
+                    SendFlowErrorAlert::RecoveryStateNotSaved,
                 ));
                 self.payjoin_actor = None;
                 return;
@@ -975,9 +971,7 @@ impl WalletActor {
         if let Err(error) = persister.set_pending_proposal(&proposal_tx) {
             error!("failed to persist proposal broadcast intent, aborting: {error}");
             self.send(WalletManagerReconcileMessage::SendFlowError(
-                SendFlowErrorAlert::SignAndBroadcast(
-                    "failed to persist recovery state; please restart the app".to_string(),
-                ),
+                SendFlowErrorAlert::RecoveryStateNotSaved,
             ));
             self.payjoin_actor = None;
             return;
@@ -1041,9 +1035,7 @@ impl WalletActor {
             // initiate_payment will reject new sends until the record is gone
             // on restart resume_payjoin_session re-dispatches the stored terminal tx
             // because it is already in the wallet, broadcast is skipped and cleanup is retried
-            self.send(Msg::SendFlowError(SendFlowErrorAlert::SignAndBroadcast(
-                "transaction was broadcast; restart the app to unlock sending".to_string(),
-            )));
+            self.send(Msg::SendFlowError(SendFlowErrorAlert::BroadcastNeedsRestart));
         }
 
         Produces::ok(Ok(()))
@@ -1059,14 +1051,14 @@ impl WalletActor {
             Err(BroadcastTransactionError::BroadcastFailed(error)) => {
                 error!("payjoin broadcast failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::SignAndBroadcast,
                 ));
             }
 
             Err(BroadcastTransactionError::PostBroadcastFailed(error)) => {
                 error!("payjoin broadcast bookkeeping failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::BroadcastNeedsRestart,
                 ));
             }
         }
@@ -1510,8 +1502,10 @@ mod tests {
             wallet_data::{WalletDataDb, wallet_data_artifact_paths},
         },
         manager::{
-            deferred_sender::MessageSender,
-            wallet_manager::{WalletScanStatus, WalletSnapshot},
+            deferred_sender::{MessageSender, SingleOrMany},
+            wallet_manager::{
+                SendFlowErrorAlert, WalletManagerReconcileMessage, WalletScanStatus, WalletSnapshot,
+            },
         },
         wallet::{Wallet, metadata::WalletMetadata},
     };
@@ -1679,7 +1673,48 @@ mod tests {
         );
     }
 
-    // the send screen shows this text in its broadcast failure alert
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_only_offers_a_retry_before_broadcast() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::database::test_support::init_test_database();
+        crate::test_support::init_test_keychain();
+
+        let wallet = Wallet::preview_new_wallet_with_metadata(WalletMetadata::preview_new());
+        let snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
+        let db = WalletDataDb::new_in_memory(wallet.id.clone()).unwrap();
+        let (sender, receiver) = flume::unbounded();
+        let mut actor = WalletActor::new_with_db(
+            wallet,
+            MessageSender::new(sender),
+            Arc::new(RwLock::new(WalletScanStatus::Idle)),
+            snapshot,
+            db,
+        );
+
+        for (failure, expected) in [
+            (
+                BroadcastTransactionError::BroadcastFailed(WalletManagerError::ActorNotFound),
+                SendFlowErrorAlert::SignAndBroadcast,
+            ),
+            (
+                BroadcastTransactionError::PostBroadcastFailed(WalletManagerError::ActorNotFound),
+                SendFlowErrorAlert::BroadcastNeedsRestart,
+            ),
+        ] {
+            actor.handle_payjoin_terminal_broadcast_result(Err(failure)).await.unwrap();
+
+            let SingleOrMany::Single(WalletManagerReconcileMessage::SendFlowError(alert)) =
+                receiver.try_recv().expect("the terminal result must notify the send screen")
+            else {
+                panic!("expected a send error alert")
+            };
+
+            assert_eq!(alert, expected);
+            assert!(receiver.is_empty());
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn broadcast_failure_text_reads_as_a_sentence() {
         let connection = Produces::Value(Err(WalletManagerError::NodeConnectionFailed(

@@ -102,7 +102,7 @@ private func betaErrorAlert(
 ) -> AnyAlertBuilder {
     AlertBuilder(
         title: "Something went wrong!",
-        message: error,
+        message: { Text(error) },
         actions: { Button("OK") { context.dismissAlert() } }
     ).eraseToAny()
 }

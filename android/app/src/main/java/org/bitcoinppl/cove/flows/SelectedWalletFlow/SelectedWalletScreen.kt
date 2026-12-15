@@ -141,7 +141,7 @@ fun SelectedWalletScreen(
     isCloudBackupOn: Boolean = app.cloudBackupManager.recovery.configured,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
-    val actualWalletName = manager.walletMetadata?.name ?: "Wallet"
+    val actualWalletName = manager.walletMetadata?.name ?: stringResource(R.string.wallet_send_default_wallet_name)
     val spendableBalance = manager.balance.spendable()
     val actualSatsAmount = manager.displayAmount(spendableBalance, showUnit = true)
 
@@ -216,7 +216,7 @@ fun SelectedWalletScreen(
     ForceLightStatusBarIcons()
 
     when (manager.errorAlert?.item) {
-        is WalletErrorAlert.NodeConnectionFailed ->
+        WalletErrorAlert.NODE_CONNECTION_FAILED ->
             NodeConnectionFailedAlert(
                 onChangeNode = {
                     manager.errorAlert = null
@@ -226,7 +226,7 @@ fun SelectedWalletScreen(
             )
 
         // android never sets NoBalance here, the send flow shows its own no-balance alert
-        WalletErrorAlert.NoBalance,
+        WalletErrorAlert.NO_BALANCE,
         null,
         -> Unit
     }
@@ -306,14 +306,14 @@ fun SelectedWalletScreen(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.wallet_send_back),
                             )
                         }
                     } else {
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.Filled.Menu,
-                                contentDescription = "Menu",
+                                contentDescription = stringResource(R.string.wallet_send_menu),
                             )
                         }
                     }
@@ -326,7 +326,7 @@ fun SelectedWalletScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.QrCode2,
-                                contentDescription = "QR Code",
+                                contentDescription = stringResource(R.string.wallet_send_qr_code),
                             )
                         }
                         IconButton(
@@ -335,7 +335,7 @@ fun SelectedWalletScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More",
+                                contentDescription = stringResource(R.string.wallet_send_more),
                             )
                         }
                     }
@@ -599,13 +599,13 @@ private fun NodeConnectionFailedAlert(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Node Connection Failed") },
-        text = { Text("Would you like to select a different node?") },
+        title = { Text(stringResource(R.string.wallet_node_connection_failed)) },
+        text = { Text(stringResource(R.string.wallet_change_node_prompt)) },
         confirmButton = {
-            TextButton(onClick = onChangeNode) { Text("Yes, Change Node") }
+            TextButton(onClick = onChangeNode) { Text(stringResource(R.string.wallet_change_node)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }

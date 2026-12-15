@@ -143,6 +143,9 @@ fun SelectedWalletContainer(
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val initialScanIncompleteTitle = stringResource(R.string.common_remaining_initial_scan_incomplete_title)
+    val initialScanIncompleteMessage = stringResource(R.string.common_remaining_initial_scan_incomplete_message)
+    val noFundsAvailableMessage = stringResource(R.string.wallet_send_no_funds_available)
     val labelRefreshFailed = manager?.labelRefreshFailed
     val labelRefreshFailedMessage = stringResource(R.string.snackbar_label_refresh_failed)
 
@@ -222,7 +225,7 @@ fun SelectedWalletContainer(
                 }
 
                 if (wm.ledgerState.initialScanIncomplete) {
-                    app.showInitialScanIncompleteAlert()
+                    app.showInitialScanIncompleteAlert(initialScanIncompleteTitle, initialScanIncompleteMessage)
                     return@send
                 }
 
@@ -231,7 +234,7 @@ fun SelectedWalletContainer(
                     app.pushRoute(Route.Send(SendRoute.SetAmount(id, null, null)))
                 } else {
                     scope.launch {
-                        snackbarHostState.showSnackbar("No funds available to send")
+                        snackbarHostState.showSnackbar(noFundsAvailableMessage)
                     }
                 }
             }

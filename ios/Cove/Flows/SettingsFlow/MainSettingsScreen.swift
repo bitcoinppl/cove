@@ -214,8 +214,10 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.setPin(pin) } catch {
-            alertState = .init(.extraSetPinError(error.localizedDescription))
+        do { try auth.setPin(pin) } catch let error as AuthManagerError {
+            alertState = .init(MainSettingsAlertState(pinUpdateAlert(error: error)))
+        } catch {
+            alertState = .init(.extraSetPinError(.updateFailed))
         }
     }
 
@@ -226,11 +228,10 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.rust.setWipeDataPin(pin: pin) } catch let AuthManagerError.WipeDataRefused(reason) {
-            // a backup failed while the PIN sheet was open, so say why as the toggle does
-            alertState = .init(MainSettingsAlertState(reason))
+        do { try auth.rust.setWipeDataPin(pin: pin) } catch let error as AuthManagerError {
+            alertState = .init(MainSettingsAlertState(pinUpdateAlert(error: error)))
         } catch {
-            alertState = .init(.extraSetPinError(error.localizedDescription))
+            alertState = .init(.extraSetPinError(.updateFailed))
         }
     }
 
@@ -241,8 +242,10 @@ struct MainSettingsScreen: View {
             return
         }
 
-        do { try auth.rust.setDecoyPin(pin: pin) } catch {
-            alertState = .init(.extraSetPinError(error.localizedDescription))
+        do { try auth.rust.setDecoyPin(pin: pin) } catch let error as AuthManagerError {
+            alertState = .init(MainSettingsAlertState(pinUpdateAlert(error: error)))
+        } catch {
+            alertState = .init(.extraSetPinError(.updateFailed))
         }
     }
 }
@@ -305,7 +308,7 @@ private struct MainSettingsForm: View {
 private struct MainSettingsAboutSection: View {
     var body: some View {
         Section {
-            SettingsRow(title: "About", route: .about, symbol: "info.circle")
+            SettingsRow(title: String(localized: "About"), route: .about, symbol: "info.circle")
         }
     }
 }

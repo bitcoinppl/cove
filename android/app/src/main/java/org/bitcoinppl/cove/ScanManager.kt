@@ -1,6 +1,7 @@
 package org.bitcoinppl.cove
 
 import android.content.Intent
+import android.content.Context
 import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,25 +29,28 @@ class ScanManager private constructor() {
             val payment = intent.consumePaymentRequest() ?: return false
             handleAddress(payment)
         } catch (_: AddressException) {
-            app.alertState = TaggedItem(AppAlertState.InvalidFormat("Invalid Bitcoin payment request."))
+            app.alertState = TaggedItem(AppAlertState.InvalidPaymentRequest)
         }
 
         return true
     }
 
-    fun handleMultiFormat(multiFormat: MultiFormat) {
+    fun handleMultiFormat(
+        context: Context,
+        multiFormat: MultiFormat,
+    ) {
         try {
-            routeMultiFormat(multiFormat)
+            routeMultiFormat(context, multiFormat)
         } catch (e: Exception) {
             Log.e(tag, "Unable to handle scanned code", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(e.displayMessage("Unknown error")),
+                    AppAlertState.InvalidFileFormat,
                 )
         }
     }
 
-    private fun routeMultiFormat(multiFormat: MultiFormat) {
+    private fun routeMultiFormat(context: Context, multiFormat: MultiFormat) {
         when (multiFormat) {
             is MultiFormat.Mnemonic -> {
                 multiFormat.v1.use { mnemonic ->
@@ -84,7 +88,7 @@ class ScanManager private constructor() {
             }
 
             is MultiFormat.Bip329Labels -> {
-                importLabels(multiFormat.v1)
+                importLabels(context, multiFormat.v1)
             }
 
             is MultiFormat.KeyTeleportReceiver -> {
@@ -100,14 +104,18 @@ class ScanManager private constructor() {
     internal fun handleKeyTeleportText(input: String): KeyTeleportIngestOutcome =
         keyTeleport.handleText(input)
 
-    private fun importLabels(labels: Bip329Labels) {
+    private fun importLabels(
+        context: Context,
+        labels: Bip329Labels,
+    ) {
         val manager = app.walletManager
         val selectedWallet = Database().globalConfig().selectedWallet()
         if (manager == null || selectedWallet != manager.id) {
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(
-                        "Currently BIP329 labels must be imported through the wallet actions",
+                    AppAlertState.General(
+                        context.getString(R.string.app_alert_invalid_file_format_title),
+                        context.getString(R.string.common_remaining_labels_import_wallet_actions),
                     ),
                 )
             return
@@ -120,9 +128,7 @@ class ScanManager private constructor() {
             Log.e(tag, "Failed to import labels", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(
-                        e.displayMessage("Failed to import labels"),
-                    ),
+                    AppAlertState.InvalidFileFormat,
                 )
         }
     }
@@ -147,7 +153,7 @@ class ScanManager private constructor() {
             Log.e(tag, "Unable to import wallet", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.ErrorImportingHotWallet(e.displayMessage("Unknown error")),
+                    AppAlertState.ErrorImportingHotWallet,
                 )
         } finally {
             manager.close()
@@ -177,9 +183,7 @@ class ScanManager private constructor() {
                             Log.e(tag, "Failed to set wallet type to cold", e)
                             app.alertState =
                                 TaggedItem(
-                                    AppAlertState.ErrorImportingHardwareWallet(
-                                        e.displayMessage("Failed to convert wallet to hardware wallet"),
-                                    ),
+                                    AppAlertState.ErrorImportingHardwareWallet,
                                 )
                         }
                     }
@@ -201,7 +205,7 @@ class ScanManager private constructor() {
             Log.e(tag, "Error importing hardware wallet", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.ErrorImportingHardwareWallet(e.displayMessage("Unknown error")),
+                    AppAlertState.ErrorImportingHardwareWallet,
                 )
         }
     }

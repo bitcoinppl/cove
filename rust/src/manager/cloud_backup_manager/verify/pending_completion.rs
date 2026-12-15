@@ -17,8 +17,8 @@ use crate::manager::cloud_backup_manager::actors::ConfigGeneration;
 use crate::manager::cloud_backup_manager::actors::supervisor::EvidenceBasis;
 use crate::manager::cloud_backup_manager::verify::coordinator::CloudBackupVerificationCoordinator;
 use crate::manager::cloud_backup_manager::{
-    CloudBackupDetail, InventoryReadAt, PendingEnableJournalPhase, PendingVerificationUpload,
-    master_key_wrapper_revision_hash,
+    CloudBackupDetail, CloudBackupFailureReason, InventoryReadAt, PendingEnableJournalPhase,
+    PendingVerificationUpload, master_key_wrapper_revision_hash,
     wallets::{WalletBackupLookup, WalletBackupReader},
 };
 
@@ -37,7 +37,7 @@ enum FinalizePendingVerificationResult {
 enum PendingVerificationUploadsReadiness {
     Pending,
     Confirmed,
-    TerminalFailure(String),
+    TerminalFailure(CloudBackupFailureReason),
 }
 
 const PENDING_VERIFICATION_COMPLETION_TTL_SECONDS: u64 = 24 * 60 * 60;
@@ -130,7 +130,7 @@ impl RustCloudBackupManager {
             "Pending verification expired after {PENDING_VERIFICATION_COMPLETION_TTL_SECONDS}s without confirmed uploads"
         );
         let failure = DeepVerificationFailure::retry(
-            "cloud backup upload confirmation expired; start verification again",
+            CloudBackupFailureReason::ConfirmationExpired,
             completion.report().detail,
             None,
         );
@@ -154,10 +154,9 @@ impl RustCloudBackupManager {
                 && !failure.retryable
                 && matches!(upload, PendingVerificationUpload::MasterKeyWrapper)
             {
-                return PendingVerificationUploadsReadiness::TerminalFailure(format!(
-                    "cloud backup upload could not be confirmed: {}",
-                    failure.error
-                ));
+                return PendingVerificationUploadsReadiness::TerminalFailure(
+                    upload_failure_reason(failure),
+                );
             }
             if !Self::is_pending_upload_confirmed(upload, sync_state) {
                 return PendingVerificationUploadsReadiness::Pending;
@@ -237,18 +236,19 @@ impl RustCloudBackupManager {
 
             Err(error) => {
                 let error = CloudBackupError::internal_context("load local master key", error);
-                return Err(Box::new(self.pending_verification_failure(
-                    &completion,
-                    error.logged_reader_message("Pending upload verification failed"),
-                )));
+                warn!("Pending upload verification failed: {error}");
+                return Err(Box::new(
+                    self.pending_verification_failure(&completion, error.failure_reason()),
+                ));
             }
         };
 
         let Some(master_key) = master_key else {
             warn!("Pending upload verification failed: no local master key available");
-            return Err(Box::new(
-                self.pending_verification_failure(&completion, "no local master key available"),
-            ));
+            return Err(Box::new(self.pending_verification_failure(
+                &completion,
+                CloudBackupFailureReason::MissingLocalKey,
+            )));
         };
 
         let critical_key = Zeroizing::new(master_key.critical_data_key());
@@ -315,9 +315,9 @@ impl RustCloudBackupManager {
             .download_master_key_backup(completion.namespace_id().to_string())
             .await
             .map_err(|error| {
-                let message = CloudBackupError::from(error)
-                    .logged_reader_message("Pending upload verification failed");
-                Box::new(self.pending_verification_failure(completion, message))
+                let error = CloudBackupError::from(error);
+                warn!("Pending upload verification failed: {error}");
+                Box::new(self.pending_verification_failure(completion, error.failure_reason()))
             })?;
         let actual_revision = master_key_wrapper_revision_hash(&bytes);
 
@@ -353,7 +353,7 @@ impl RustCloudBackupManager {
                 if let Some(failure) = terminal_blob_failure(sync_state) {
                     return Err(Box::new(self.pending_verification_failure(
                         completion,
-                        format!("cloud backup upload could not be confirmed: {}", failure.error),
+                        upload_failure_reason(failure),
                     )));
                 }
 
@@ -368,7 +368,7 @@ impl RustCloudBackupManager {
                 if let Some(failure) = terminal_blob_failure(sync_state) {
                     return Err(Box::new(self.pending_verification_failure(
                         completion,
-                        format!("cloud backup upload could not be confirmed: {}", failure.error),
+                        upload_failure_reason(failure),
                     )));
                 }
 
@@ -382,7 +382,7 @@ impl RustCloudBackupManager {
                 if let Some(failure) = terminal_blob_failure(sync_state) {
                     return Err(Box::new(self.pending_verification_failure(
                         completion,
-                        format!("cloud backup upload could not be confirmed: {}", failure.error),
+                        upload_failure_reason(failure),
                     )));
                 }
 
@@ -419,9 +419,9 @@ impl RustCloudBackupManager {
     fn pending_verification_failure(
         &self,
         completion: &PendingVerificationCompletion,
-        message: impl Into<String>,
+        reason: CloudBackupFailureReason,
     ) -> DeepVerificationFailure {
-        DeepVerificationFailure::retry(message, completion.report().detail, None)
+        DeepVerificationFailure::retry(reason, completion.report().detail, None)
     }
 
     pub(crate) fn apply_verified_report(
@@ -491,6 +491,16 @@ impl RustCloudBackupManager {
             source, failure, read_at,
         ));
     }
+}
+
+fn upload_failure_reason(
+    failure: &crate::database::cloud_backup::CloudBlobFailedState,
+) -> CloudBackupFailureReason {
+    warn!("cloud backup upload could not be confirmed: {}", failure.error);
+    failure
+        .issue
+        .map(CloudBackupFailureReason::from)
+        .unwrap_or(CloudBackupFailureReason::UploadNotConfirmed)
 }
 
 fn terminal_blob_failure(

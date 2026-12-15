@@ -100,16 +100,15 @@ struct ReceiveView: View {
     }
 
     private func handleReceiveAddressError(
-        _: TaggedItem<String>?,
-        _ error: TaggedItem<String>?
+        _: TaggedItem<Void>?,
+        _ error: TaggedItem<Void>?
     ) {
-        guard let error else { return }
+        guard error != nil else { return }
 
-        Log.error("Unable to update receive address: \(error.value)")
         if !addressLoaded {
             dismiss()
         }
-        app.alertState = .init(.unableToGetAddress(error: error.value))
+        app.alertState = .init(.unableToGetAddress)
     }
 }
 

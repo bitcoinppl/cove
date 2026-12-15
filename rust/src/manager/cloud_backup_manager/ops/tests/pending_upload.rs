@@ -1,5 +1,6 @@
 use super::*;
 use crate::database::cloud_backup::{CloudBlobConfirmedState, PersistedBackupVerificationState};
+use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 use crate::manager::cloud_backup_manager::DriveAccountSwitchPlatformResult;
 use crate::manager::cloud_backup_manager::owner::operation::OperationId;
 use crate::test_support::loaded_host_wait;
@@ -418,11 +419,8 @@ async fn pending_upload_verification_expires_stale_completion() {
         PendingUploadVerificationState::Idle
     );
     match manager.model_snapshot().verification {
-        VerificationState::Failed(DeepVerificationFailure::Retry { message, .. }) => {
-            assert_eq!(
-                message,
-                "cloud backup upload confirmation expired; start verification again"
-            );
+        VerificationState::Failed(DeepVerificationFailure::Retry { reason, .. }) => {
+            assert_eq!(reason, CloudBackupFailureReason::ConfirmationExpired);
         }
         other => panic!("expected retry failure for stale completion, got {other:?}"),
     }
@@ -860,8 +858,8 @@ async fn terminally_failed_pending_upload_finishes_verification_without_waiting_
     assert!(manager.pending_verification_completion().is_none());
     assert!(!manager.has_pending_cloud_upload_verification());
     match manager.model_snapshot().verification {
-        VerificationState::Failed(DeepVerificationFailure::Retry { message, .. }) => {
-            assert!(message.contains("terminal upload failure"), "{message}");
+        VerificationState::Failed(DeepVerificationFailure::Retry { reason, .. }) => {
+            assert_eq!(reason, CloudBackupFailureReason::UploadNotConfirmed);
         }
         other => panic!("expected terminal upload verification failure, got {other:?}"),
     }

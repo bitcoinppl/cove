@@ -12,12 +12,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.TaggedItem
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove.WalletManager
+import org.bitcoinppl.cove.localizedMessage
+import org.bitcoinppl.cove.localizedTitle
 import org.bitcoinppl.cove_core.*
 import org.bitcoinppl.cove_core.types.*
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
-import org.bitcoinppl.cove.displayMessage
 
 /** send flow presenter - manages UI state for send flow screens */
 class SendFlowPresenter(
@@ -82,117 +84,9 @@ class SendFlowPresenter(
         alertState = null
     }
 
-    /**
-     * get alert title based on alert state
-     */
-    fun alertTitle(): String =
-        when (val state = alertState?.item) {
-            is SendFlowAlertState.Error -> errorAlertTitle(state.v1)
-            is SendFlowAlertState.General -> state.title
-            is SendFlowAlertState.Warning -> state.title
-            null -> ""
-        }
+    fun alertTitle(): UiText = alertState?.item?.localizedTitle() ?: UiText.raw("")
 
-    private fun errorAlertTitle(error: SendFlowException): String =
-        when (error) {
-            is SendFlowException.EmptyAddress,
-            is SendFlowException.InvalidAddress,
-            is SendFlowException.WrongNetwork,
-            -> "Invalid Address"
-
-            is SendFlowException.InvalidNumber,
-            is SendFlowException.ZeroAmount,
-            -> "Invalid Amount"
-
-            is SendFlowException.InsufficientFunds,
-            is SendFlowException.NoBalance,
-            is SendFlowException.SpendExceedsBalance,
-            is SendFlowException.AmountExceedsBalance,
-            -> "Insufficient Funds"
-
-            is SendFlowException.FeeRateBelowMinimum -> "Fee Rate Too Low"
-
-            is SendFlowException.SendBelowDustLimit -> "Amount Below Dust Limit"
-            is SendFlowException.UnableToGetFeeRate -> "Unable to get fee rate"
-            is SendFlowException.UnableToBuildTxn -> "Unable to build transaction"
-            is SendFlowException.UnableToGetMaxSend -> "Unable to get max send"
-            is SendFlowException.UnableToSaveUnsignedTransaction -> "Unable to Save Unsigned Transaction"
-            is SendFlowException.WalletManager ->
-                when (error.v1) {
-                    is WalletManagerException.LockedOutputsSelected -> "Insufficient Funds"
-                    else -> "Error"
-                }
-            is SendFlowException.UnableToGetFeeDetails -> "Fee Details Error"
-        }
-
-    /**
-     * get alert message text based on alert state
-     */
-    fun alertMessage(): String =
-        when (val state = alertState?.item) {
-            is SendFlowAlertState.Error -> errorAlertMessage(state.v1)
-            is SendFlowAlertState.General -> state.message
-            is SendFlowAlertState.Warning -> state.message
-            null -> ""
-        }
-
-    private fun errorAlertMessage(error: SendFlowException): String =
-        when (error) {
-            is SendFlowException.EmptyAddress ->
-                "Please enter an address"
-
-            is SendFlowException.InvalidNumber ->
-                "Please enter a valid number for the amount to send"
-
-            is SendFlowException.ZeroAmount ->
-                "Can't send an empty transaction. Please enter a valid amount"
-
-            is SendFlowException.NoBalance ->
-                "You do not have any bitcoin in your wallet. Please add some to send a transaction"
-
-            is SendFlowException.InvalidAddress ->
-                "The address ${error.v1} is invalid"
-
-            is SendFlowException.WrongNetwork ->
-                "The address ${addressStringSpacedOut(error.address)} is on the wrong network, it is for ${error.validFor}. You are on ${error.current}"
-
-            is SendFlowException.InsufficientFunds ->
-                "You do not have enough bitcoin in your wallet to cover the amount plus fees"
-
-            is SendFlowException.SpendExceedsBalance ->
-                "The amount plus the network fee is ${error.shortfallSats} sats more than your spendable balance. Lower the amount or the fee."
-
-            is SendFlowException.AmountExceedsBalance ->
-                "The amount is ${error.excessSats} sats more than your spendable balance, before the network fee. Lower the amount."
-
-            is SendFlowException.FeeRateBelowMinimum ->
-                "The network fee rate must be at least 1 sat/vB"
-
-            is SendFlowException.SendBelowDustLimit ->
-                "This amount is below Bitcoin's dust limit for this address type. The network would reject it. Please send a bit more."
-
-            is SendFlowException.UnableToGetFeeRate ->
-                "Are you connected to the internet?"
-
-            is SendFlowException.WalletManager ->
-                when (error.v1) {
-                    is WalletManagerException.LockedOutputsSelected ->
-                        "Selected coins include locked coins. Unlock them or choose different coins."
-                    else -> error.v1.displayMessage("Wallet Manager Error")
-                }
-
-            is SendFlowException.UnableToGetFeeDetails ->
-                error.v1
-
-            is SendFlowException.UnableToBuildTxn ->
-                error.v1
-
-            is SendFlowException.UnableToGetMaxSend ->
-                error.v1
-
-            is SendFlowException.UnableToSaveUnsignedTransaction ->
-                error.v1
-        }
+    fun alertMessage(): UiText = alertState?.item?.localizedMessage() ?: UiText.raw("")
 
     /**
      * get alert button action based on error type
@@ -200,7 +94,13 @@ class SendFlowPresenter(
     fun alertButtonAction(): (() -> Unit)? =
         when (val state = alertState?.item) {
             is SendFlowAlertState.Error -> errorAlertButtonAction(state.v1)
-            is SendFlowAlertState.General -> {
+            is SendFlowAlertState.General,
+            is SendFlowAlertState.UnableToLoadFees,
+            is SendFlowAlertState.FeeTooHigh,
+            is SendFlowAlertState.FeeEstimateStillLoading,
+            is SendFlowAlertState.UnableToReadLockedCoins,
+            is SendFlowAlertState.BalanceStillLoading,
+            -> {
                 { alertState = null }
             }
             is SendFlowAlertState.Warning -> {
@@ -235,6 +135,7 @@ class SendFlowPresenter(
             is SendFlowException.FeeRateBelowMinimum,
             is SendFlowException.SendBelowDustLimit,
             is SendFlowException.ZeroAmount,
+            is SendFlowException.LockedOutputsSelected,
             is SendFlowException.WalletManager,
             is SendFlowException.UnableToGetFeeDetails,
             is SendFlowException.UnableToGetFeeRate,

@@ -34,7 +34,7 @@ enum MainSettingsAlertState: Equatable {
     case notePinRequired
     indirect case noteFaceIdDisabling(MainSettingsAlertState)
     case confirmBetaImportExport
-    case extraSetPinError(String)
+    case extraSetPinError(PinUpdateFailure)
 }
 
 extension MainSettingsSheetState {

@@ -15,8 +15,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.caption
 import org.bitcoinppl.cove_core.DeepVerificationReport
 
@@ -51,7 +54,7 @@ internal fun VerifiedSectionContent(
                     modifier = Modifier.size(32.dp),
                 )
                 Text(
-                    "Backup verified",
+                    stringResource(R.string.cloud_backup_verification_backup_verified),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.primaryText,
@@ -95,16 +98,18 @@ private fun VerifiedSummary(
     )
 }
 
+@Composable
 private fun buildVerifiedSummaryItems(report: DeepVerificationReport): List<String> =
     buildList {
         if (report.credentialRecovered) {
-            add("passkey recovered")
+            add(stringResource(R.string.cloud_backup_verification_passkey_recovered))
         }
         if (report.masterKeyWrapperRepaired) {
-            add("cloud master key protection repaired")
+            add(stringResource(R.string.cloud_backup_verification_master_key_repaired))
         }
         if (report.localMasterKeyRepaired) {
-            add("local backup credentials repaired")
+            add(stringResource(R.string.cloud_backup_verification_local_credentials_repaired))
         }
-        add("${report.walletsVerified} wallet(s) verified")
+        val count = report.walletsVerified.toInt()
+        add(pluralStringResource(R.plurals.cloud_backup_verified_wallets, count, count))
     }

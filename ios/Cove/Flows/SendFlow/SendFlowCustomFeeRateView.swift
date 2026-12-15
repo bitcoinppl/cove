@@ -11,8 +11,6 @@ func isTooHighCustomFeeError(_ error: Error) -> Bool {
     switch error {
     case SendFlowError.InsufficientFunds:
         true
-    case SendFlowError.WalletManager(.InsufficientFunds(_)):
-        true
     default:
         false
     }
@@ -131,7 +129,12 @@ struct SendFlowCustomFeeRateView: View {
                 Task {
                     try? await Task.sleep(for: .milliseconds(850))
                     await MainActor.run {
-                        presenter.alertState = .init(.general(title: "Fee too high!", message: "The fee rate you entered is too high, we automatically selected a lower fee"))
+                        presenter.alertState = .init(
+                            .general(
+                                title: String(localized: "Fee Too High"),
+                                message: String(localized: "The fee rate you entered is too high. Cove selected a lower fee.")
+                            )
+                        )
                     }
                 }
             }

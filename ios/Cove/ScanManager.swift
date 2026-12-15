@@ -74,11 +74,11 @@ import SwiftUI
             Log.error(
                 "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
             )
-            app.alertState = TaggedItem(.invalidFormat(message: multiFormatError.description))
+            app.alertState = TaggedItem(.invalidFormat)
 
         default:
             Log.error("Unable to handle scanned code, error: \(error)")
-            app.alertState = TaggedItem(.invalidFileFormat(message: error.localizedDescription))
+            app.alertState = TaggedItem(.invalidFileFormat)
         }
     }
 
@@ -93,11 +93,15 @@ import SwiftUI
                 Log.error(
                     "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
                 )
-                app.alertState = TaggedItem(.invalidFormat(message: multiFormatError.description))
+                app.alertState = TaggedItem(
+                    .invalidFormat
+                )
 
             default:
                 Log.error("Unable to handle scanned code, error: \(error)")
-                app.alertState = TaggedItem(.invalidFileFormat(message: error.localizedDescription))
+                app.alertState = TaggedItem(
+                    .invalidFileFormat
+                )
             }
         }
     }
@@ -110,7 +114,7 @@ import SwiftUI
                 return
             }
         } catch {
-            app.alertState = TaggedItem(.invalidFormat(message: "Invalid Bitcoin payment request."))
+            app.alertState = TaggedItem(.invalidPaymentRequest)
             return
         }
 
@@ -138,7 +142,7 @@ import SwiftUI
             case let FileHandlerError.NotRecognizedFormat(multiFormatError):
                 Log.error("Unrecognized format multi format error: \(multiFormatError)")
                 app.alertState = TaggedItem(
-                    .invalidFileFormat(message: multiFormatError.localizedDescription)
+                    .invalidFileFormat
                 )
 
             case let FileHandlerError.OpenFile(error):
@@ -208,13 +212,13 @@ import SwiftUI
             default:
                 Log.error("Unable to import wallet: \(error)")
                 app.alertState = TaggedItem(
-                    .errorImportingHotWallet(message: error.localizedDescription)
+                    .errorImportingHotWallet
                 )
             }
         } catch {
             Log.error("Unknown error \(error)")
             app.alertState = TaggedItem(
-                .errorImportingHotWallet(message: error.localizedDescription)
+                .errorImportingHotWallet
             )
         }
     }
@@ -244,7 +248,7 @@ import SwiftUI
                     app.alertState = TaggedItem(.importedSuccessfully)
                 } catch {
                     app.alertState = TaggedItem(
-                        .errorImportingHardwareWallet(message: error.localizedDescription)
+                        .errorImportingHardwareWallet
                     )
                 }
             }
@@ -256,7 +260,7 @@ import SwiftUI
             }
         } catch {
             app.alertState = TaggedItem(
-                .errorImportingHardwareWallet(message: error.localizedDescription)
+                .errorImportingHardwareWallet
             )
         }
     }
@@ -350,8 +354,9 @@ import SwiftUI
     @MainActor
     private func setInvalidLabels() {
         app.alertState = TaggedItem(
-            .invalidFileFormat(
-                message: "Currently BIP329 labels must be imported through the wallet actions"
+            .general(
+                title: String(localized: "Invalid File Format"),
+                message: String(localized: "Currently BIP329 labels must be imported through the wallet actions")
             )
         )
     }

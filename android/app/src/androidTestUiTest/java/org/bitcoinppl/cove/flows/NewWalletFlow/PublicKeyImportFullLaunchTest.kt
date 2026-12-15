@@ -142,7 +142,7 @@ class PublicKeyImportFullLaunchTest {
         screens.scanNfcFromAddWallet()
         nfc.showTextRecord(export.key)
 
-        device.waitFor(By.text("Wallet imported successfully"), timeoutMs = 30_000L)
+        device.waitFor(By.text("Wallet imported successfully."), timeoutMs = 30_000L)
         device.waitFor(By.text("OK")).click()
         wallet.waitForBalance(0L)
 
