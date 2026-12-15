@@ -82,6 +82,14 @@ class FeeBumpManager internal constructor(
     val unavailableMessage: String?
         get() = (status as? FeeBumpStatus.Unavailable)?.v1?.userMessage()
 
+    /** Whether the options are still loading, with or without a spinner yet */
+    val isLoading: Boolean
+        get() = status is FeeBumpStatus.Loading || status is FeeBumpStatus.LoadingWithSpinner
+
+    /** Whether loading has run long enough to show a spinner, which Rust decides so a fast load never flashes one */
+    val showsLoadingSpinner: Boolean
+        get() = status is FeeBumpStatus.LoadingWithSpinner
+
     /** The replacement's total fee at a custom rate, failing below the lowest rate a node takes */
     suspend fun customFeeOption(feeRate: FeeRate): FeeRateOptionWithTotalFee =
         rustGuard.withHandleSuspend(rust) {

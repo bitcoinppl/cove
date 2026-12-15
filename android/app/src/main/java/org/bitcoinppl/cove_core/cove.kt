@@ -1915,6 +1915,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_display_sent_and_received_amount(
     ): Short
+    external fun uniffi_cove_checksum_method_rustwalletmanager_fee_bump_fiat_cost(
+    ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency(
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_qr(
@@ -3251,6 +3253,8 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_rustwalletmanager_display_fiat_amount_with_direction(`ptr`: Long,`amount`: Double,`direction`: RustBufferTransactionDirection.ByValue,`withSuffix`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustwalletmanager_display_sent_and_received_amount(`ptr`: Long,`sentAndReceived`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_rustwalletmanager_fee_bump_fiat_cost(`ptr`: Long,`originalFee`: Long,`newFee`: Long,`prices`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustwalletmanager_selected_fiat_currency(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -5388,6 +5392,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_display_sent_and_received_amount() != 9013.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_fee_bump_fiat_cost() != 15081.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency() != 25350.toShort()) {
@@ -26229,6 +26236,15 @@ public interface RustWalletManagerInterface {
      */
     fun `displaySentAndReceivedAmount`(`sentAndReceived`: SentAndReceived): kotlin.String
 
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */
+    fun `feeBumpFiatCost`(`originalFee`: Amount, `newFee`: Amount, `prices`: PriceResponse): FeeBumpFiatCost
+
     fun `selectedFiatCurrency`(): FiatCurrency
 
     /**
@@ -27415,6 +27431,29 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
         it,
 
         FfiConverterTypeSentAndReceived.lower(`sentAndReceived`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */override fun `feeBumpFiatCost`(`originalFee`: Amount, `newFee`: Amount, `prices`: PriceResponse): FeeBumpFiatCost {
+            return FfiConverterTypeFeeBumpFiatCost.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustwalletmanager_fee_bump_fiat_cost(
+        it,
+
+        FfiConverterTypeAmount.lower(`originalFee`),
+        FfiConverterTypeAmount.lower(`newFee`),
+        FfiConverterTypePriceResponse.lower(`prices`),_status)
 }
     }
     )
@@ -37919,6 +37958,61 @@ public object FfiConverterTypeFeeBumpFeeWarning: FfiConverterRustBuffer<FeeBumpF
             FfiConverterTypeFeeWarningLevel.write(value.`level`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`message`, buf)
+    }
+}
+
+
+
+/**
+ * A fee bump's cost rows in fiat, formatted for display
+ */
+data class FeeBumpFiatCost (
+    /**
+     * What the transaction being replaced pays
+     */
+    var `currentFee`: kotlin.String
+    ,
+    /**
+     * How much more the replacement pays
+     */
+    var `additionalCost`: kotlin.String
+    ,
+    /**
+     * What the replacement pays
+     */
+    var `newFee`: kotlin.String
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpFiatCost: FfiConverterRustBuffer<FeeBumpFiatCost> {
+    override fun read(buf: ByteBuffer): FeeBumpFiatCost {
+        return FeeBumpFiatCost(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeeBumpFiatCost) = (
+            FfiConverterString.allocationSize(value.`currentFee`) +
+            FfiConverterString.allocationSize(value.`additionalCost`) +
+            FfiConverterString.allocationSize(value.`newFee`)
+    )
+
+    override fun write(value: FeeBumpFiatCost, buf: ByteBuffer) {
+            FfiConverterString.write(value.`currentFee`, buf)
+            FfiConverterString.write(value.`additionalCost`, buf)
+            FfiConverterString.write(value.`newFee`, buf)
     }
 }
 
@@ -57449,7 +57543,16 @@ public object FfiConverterTypeFeeBumpRateError : FfiConverterRustBuffer<FeeBumpR
  */
 sealed class FeeBumpStatus: Disposable  {
 
+    /**
+     * Loading, too briefly for a spinner, so a fast load never flashes one
+     */
     object Loading : FeeBumpStatus()
+
+
+    /**
+     * Still loading after [`LOADING_SPINNER_TIMING`]'s delay, so screens show a spinner
+     */
+    object LoadingWithSpinner : FeeBumpStatus()
 
 
     data class Ready(
@@ -57476,6 +57579,8 @@ sealed class FeeBumpStatus: Disposable  {
     override fun destroy() {
         when(this) {
             is FeeBumpStatus.Loading -> {// Nothing to destroy
+            }
+            is FeeBumpStatus.LoadingWithSpinner -> {// Nothing to destroy
             }
             is FeeBumpStatus.Ready -> {
 
@@ -57509,10 +57614,11 @@ public object FfiConverterTypeFeeBumpStatus : FfiConverterRustBuffer<FeeBumpStat
     override fun read(buf: ByteBuffer): FeeBumpStatus {
         return when(buf.getInt()) {
             1 -> FeeBumpStatus.Loading
-            2 -> FeeBumpStatus.Ready(
+            2 -> FeeBumpStatus.LoadingWithSpinner
+            3 -> FeeBumpStatus.Ready(
                 FfiConverterTypeFeeBumpOptions.read(buf),
                 )
-            3 -> FeeBumpStatus.Unavailable(
+            4 -> FeeBumpStatus.Unavailable(
                 FfiConverterTypeFeeBumpUnavailable.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -57521,6 +57627,12 @@ public object FfiConverterTypeFeeBumpStatus : FfiConverterRustBuffer<FeeBumpStat
 
     override fun allocationSize(value: FeeBumpStatus): ULong = when(value) {
         is FeeBumpStatus.Loading -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpStatus.LoadingWithSpinner -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -57548,13 +57660,17 @@ public object FfiConverterTypeFeeBumpStatus : FfiConverterRustBuffer<FeeBumpStat
                 buf.putInt(1)
                 Unit
             }
-            is FeeBumpStatus.Ready -> {
+            is FeeBumpStatus.LoadingWithSpinner -> {
                 buf.putInt(2)
+                Unit
+            }
+            is FeeBumpStatus.Ready -> {
+                buf.putInt(3)
                 FfiConverterTypeFeeBumpOptions.write(value.v1, buf)
                 Unit
             }
             is FeeBumpStatus.Unavailable -> {
-                buf.putInt(3)
+                buf.putInt(4)
                 FfiConverterTypeFeeBumpUnavailable.write(value.v1, buf)
                 Unit
             }

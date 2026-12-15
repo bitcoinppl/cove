@@ -45,6 +45,7 @@ import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.views.feerate.FeeRateOptionRow
 import org.bitcoinppl.cove.views.feerate.durationText
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
+import org.bitcoinppl.cove_core.FeeBumpFiatCost
 import org.bitcoinppl.cove_core.FeeBumpOptions
 import org.bitcoinppl.cove_core.FeeBumpStatus
 import org.bitcoinppl.cove_core.Route
@@ -142,17 +143,23 @@ private fun SpeedUpSheetContent(
 ) {
     var isPresentingCustomRate by remember { mutableStateOf(false) }
     val fiat = rememberFeeBumpFiat(app, walletManager)
+    val prices = app.prices
+    val fiatCost = { originalFee: Amount, newFee: Amount ->
+        prices?.let { walletManager.feeBumpFiatCost(originalFee, newFee, it) }
+    }
 
     LaunchedEffect(manager) { manager.screenAppeared() }
 
     when (val status = manager.status) {
-        FeeBumpStatus.Loading -> FeeBumpLoadingView()
+        FeeBumpStatus.Loading -> FeeBumpLoadingView(showsSpinner = false)
+        FeeBumpStatus.LoadingWithSpinner -> FeeBumpLoadingView()
         is FeeBumpStatus.Unavailable -> FeeBumpUnavailableView(message = status.v1.userMessage(), onClose = onClose)
         is FeeBumpStatus.Ready ->
             SpeedUpSheetReady(
                 manager = manager,
                 options = status.v1,
                 fiat = fiat,
+                fiatCost = fiatCost,
                 customize = { isPresentingCustomRate = true },
             )
     }
@@ -176,6 +183,7 @@ private fun SpeedUpSheetReady(
     manager: FeeBumpManager,
     options: FeeBumpOptions,
     fiat: (Amount) -> String?,
+    fiatCost: (originalFee: Amount, newFee: Amount) -> FeeBumpFiatCost?,
     customize: () -> Unit,
 ) {
     val selected = manager.selected
@@ -196,7 +204,11 @@ private fun SpeedUpSheetReady(
         SpeedUpOptionList(manager = manager, options = options, fiat = fiat, customize = customize)
 
         selected?.totalFee()?.let { total ->
-            SpeedUpCostSummary(newFee = total, originalFee = options.originalFee, fiat = fiat)
+            SpeedUpCostSummary(
+                newFee = total,
+                originalFee = options.originalFee,
+                fiat = fiatCost(options.originalFee, total),
+            )
         }
 
         Text(
@@ -324,55 +336,81 @@ private fun SpeedUpCustomPlaceholderRow(onClick: () -> Unit) {
     }
 }
 
+/** What the bump costs as a receipt: the current fee plus the additional cost, totalled as the new fee */
 @Composable
 private fun SpeedUpCostSummary(
     newFee: Amount,
     originalFee: Amount,
-    fiat: (Amount) -> String?,
+    fiat: FeeBumpFiatCost?,
 ) {
     val additional =
         remember(newFee, originalFee) {
             Amount.fromSat(newFee.asSats() - minOf(originalFee.asSats(), newFee.asSats()))
         }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SpeedUpCostRow(
-            title = "New network fee",
-            sats = "${newFee.satsString()} sats",
-            fiat = fiat(newFee),
-            modifier = Modifier.testTag("speedUp.newFee"),
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SpeedUpCostPartRow(
+            title = "Current fee",
+            sats = "${originalFee.satsString()} sats",
+            fiat = fiat?.currentFee,
+            modifier = Modifier.testTag("speedUp.cost.currentFee"),
         )
 
-        SpeedUpCostRow(
+        SpeedUpCostPartRow(
             title = "Additional cost",
             sats = "+${additional.satsString()} sats",
-            fiat = fiat(additional),
+            fiat = fiat?.additionalCost,
             modifier = Modifier.testTag("speedUp.additionalCost"),
         )
+
+        HorizontalDivider()
+
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("speedUp.newFee"),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text(
+                text = "New network fee",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(text = "${newFee.satsString()} sats", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+
+                fiat?.newFee?.let {
+                    Text(
+                        text = "≈ $it",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
+/** A part of the bump's cost, muted so the new fee below it stands out */
 @Composable
-private fun SpeedUpCostRow(
+private fun SpeedUpCostPartRow(
     title: String,
     sats: String,
     fiat: String?,
     modifier: Modifier = Modifier,
 ) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+
     Row(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            text = title,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
+        Text(text = title, fontSize = 14.sp, color = color, modifier = Modifier.weight(1f))
 
-        Text(text = sats, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = sats, fontSize = 14.sp, color = color)
 
-        fiat?.let { Text(text = it, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            fiat?.let { Text(text = "≈ $it", fontSize = 12.sp, color = color) }
+        }
     }
 }

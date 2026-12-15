@@ -94,6 +94,8 @@ private struct BumpFeeSheetContent: View {
 
             switch manager.status {
             case .loading:
+                FeeBumpLoadingView(showsSpinner: false)
+            case .loadingWithSpinner:
                 FeeBumpLoadingView()
             case let .unavailable(unavailable):
                 FeeBumpUnavailableView(message: unavailable.userMessage(), close: close)
@@ -267,6 +269,8 @@ private struct BumpFeeCustomPlaceholderRow: View {
     }
 }
 
+/// What the bump costs as a receipt: the current fee plus the additional
+/// cost, totalled as the new fee
 private struct BumpFeeCostSummary: View {
     let newFee: Amount
     let originalFee: Amount
@@ -277,31 +281,56 @@ private struct BumpFeeCostSummary: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            row("New network fee", sats: "\(newFee.satsString()) sats", amount: newFee)
-                .accessibilityIdentifier("speedUp.newFee")
+        let cost = fiat.cost(originalFee: originalFee, newFee: newFee)
 
-            row("Additional cost", sats: "+\(additional.satsString()) sats", amount: additional)
+        VStack(spacing: 8) {
+            partRow("Current fee", sats: "\(originalFee.satsString()) sats", fiat: cost?.currentFee)
+                .accessibilityIdentifier("speedUp.cost.currentFee")
+
+            partRow("Additional cost", sats: "+\(additional.satsString()) sats", fiat: cost?.additionalCost)
                 .accessibilityIdentifier("speedUp.additionalCost")
+
+            Divider()
+
+            HStack(alignment: .firstTextBaseline) {
+                Text("New network fee")
+                    .fontWeight(.semibold)
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(newFee.satsString()) sats")
+                        .fontWeight(.bold)
+
+                    if let fiat = cost?.newFee {
+                        Text("≈ \(fiat)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("speedUp.newFee")
         }
-        .font(.subheadline)
     }
 
-    private func row(_ title: String, sats: String, amount: Amount) -> some View {
-        HStack {
+    private func partRow(_ title: String, sats: String, fiat: String?) -> some View {
+        HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .foregroundStyle(.secondary)
 
             Spacer()
 
-            Text(sats)
-                .fontWeight(.semibold)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(sats)
 
-            if let fiatAmount = fiat.approximate(amount) {
-                Text(fiatAmount)
-                    .fontWeight(.semibold)
+                if let fiat {
+                    Text("≈ \(fiat)")
+                        .font(.caption)
+                }
             }
         }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
     }
 }
@@ -356,12 +385,15 @@ struct FeeBumpSheetCloseButton: View {
     }
 }
 
+/// Holds the options' space while they load, with a spinner once loading runs long
 struct FeeBumpLoadingView: View {
     var minHeight: CGFloat = 200
+    var showsSpinner = true
 
     var body: some View {
         ProgressView()
             .tint(.primary)
+            .opacity(showsSpinner ? 1 : 0)
             .frame(maxWidth: .infinity, minHeight: minHeight)
             .accessibilityIdentifier("speedUp.loading")
     }

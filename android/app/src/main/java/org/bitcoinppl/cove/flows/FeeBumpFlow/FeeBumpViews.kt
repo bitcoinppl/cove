@@ -106,8 +106,12 @@ internal fun FeeBumpCloseButton(
     }
 }
 
+/** Holds the options' space while they load, with a spinner once loading runs long */
 @Composable
-internal fun FeeBumpLoadingView(minHeight: Dp = 200.dp) {
+internal fun FeeBumpLoadingView(
+    minHeight: Dp = 200.dp,
+    showsSpinner: Boolean = true,
+) {
     Box(
         modifier =
             Modifier
@@ -116,7 +120,7 @@ internal fun FeeBumpLoadingView(minHeight: Dp = 200.dp) {
                 .testTag("speedUp.loading"),
         contentAlignment = Alignment.Center,
     ) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurface)
+        if (showsSpinner) CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

@@ -606,6 +606,15 @@ class WalletManager :
             convertAndDisplayFiat(amount, prices)
         }
 
+    fun feeBumpFiatCost(
+        originalFee: Amount,
+        newFee: Amount,
+        prices: PriceResponse,
+    ): FeeBumpFiatCost? =
+        withRustOr(null) {
+            feeBumpFiatCost(originalFee, newFee, prices)
+        }
+
     suspend fun finalizePsbt(psbt: Psbt): BitcoinTransaction =
         withRustSuspend {
             finalizePsbt(psbt)

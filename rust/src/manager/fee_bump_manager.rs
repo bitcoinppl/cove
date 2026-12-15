@@ -6,7 +6,7 @@
 //! on continue builds the replacement and hands the frontend the send flow's confirm route for a
 //! hot wallet, or its hardware export route for one whose keys live elsewhere
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use act_zero::call;
 use cove_types::{
@@ -23,6 +23,7 @@ use tracing::{debug, warn};
 
 use crate::{
     fee_client::FEE_CLIENT,
+    loading_popup::{LoadingIndicatorTiming, with_delayed_indicator},
     manager::{
         send_flow_manager::alert_state::{FeeShare, FeeWarningLevel},
         wallet_manager::RustWalletManager,
@@ -43,6 +44,13 @@ use super::reconcile_channel::ReconcileChannel;
 type Message = FeeBumpManagerReconcileMessage;
 type Action = FeeBumpManagerAction;
 type Reconciler = dyn FeeBumpManagerReconciler;
+
+/// When the screens show a spinner while the options load: a load quicker than the delay
+/// shows its options without one, so opening the screens doesn't flash a spinner
+const LOADING_SPINNER_TIMING: LoadingIndicatorTiming = LoadingIndicatorTiming {
+    delay: Duration::from_millis(300),
+    minimum_display: Duration::from_millis(500),
+};
 
 #[uniffi::export(callback_interface)]
 pub trait FeeBumpManagerReconciler: Send + Sync + std::fmt::Debug + 'static {
@@ -142,7 +150,12 @@ impl FeeBumpFeeWarning {
 /// Whether the transaction can be sped up, and at which rates
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FeeBumpStatus {
+    /// Loading, too briefly for a spinner, so a fast load never flashes one
     Loading,
+
+    /// Still loading after [`LOADING_SPINNER_TIMING`]'s delay, so screens show a spinner
+    LoadingWithSpinner,
+
     Ready(FeeBumpOptions),
     Unavailable(FeeBumpUnavailable),
 }
@@ -492,12 +505,20 @@ impl RustFeeBumpManager {
     fn fee_options(&self) -> Option<Arc<FeeRateOptionsWithTotalFee>> {
         match &self.state.lock().status {
             FeeBumpStatus::Ready(options) => Some(options.fee_options.clone()),
-            FeeBumpStatus::Loading | FeeBumpStatus::Unavailable(_) => None,
+            FeeBumpStatus::Loading
+            | FeeBumpStatus::LoadingWithSpinner
+            | FeeBumpStatus::Unavailable(_) => None,
         }
     }
 
     async fn load(self: Arc<Self>) {
-        let (status, selected) = match self.ready_options().await {
+        let spinner = self.clone();
+        let show_spinner = move || spinner.show_loading_spinner();
+        let (options, _) =
+            with_delayed_indicator(LOADING_SPINNER_TIMING, self.ready_options(), show_spinner)
+                .await;
+
+        let (status, selected) = match options {
             Ok(options) => {
                 let selected = default_selection(&options.fee_options);
                 (FeeBumpStatus::Ready(options), Some(selected))
@@ -515,6 +536,20 @@ impl RustFeeBumpManager {
         let mut messages = vec![Message::UpdateStatus(status)];
         messages.extend(selected.map(Message::UpdateSelectedFeeRate));
         self.reconciler.send_async(messages).await;
+    }
+
+    /// Loading has outlasted the spinner's delay, so the screens show one
+    fn show_loading_spinner(&self) {
+        {
+            let mut state = self.state.lock();
+            if !matches!(state.status, FeeBumpStatus::Loading) {
+                return;
+            }
+
+            state.status = FeeBumpStatus::LoadingWithSpinner;
+        }
+
+        self.reconciler.send(vec![Message::UpdateStatus(FeeBumpStatus::LoadingWithSpinner)]);
     }
 
     async fn ready_options(&self) -> Result<FeeBumpOptions, FeeBumpUnavailable> {

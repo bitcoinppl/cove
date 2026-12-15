@@ -472,6 +472,10 @@ enum WalletManagerPreview {
         withRustOr("") { $0.convertAndDisplayFiat(amount: amount, prices: prices) }
     }
 
+    func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse) -> FeeBumpFiatCost? {
+        withRustOr(nil) { $0.feeBumpFiatCost(originalFee: originalFee, newFee: newFee, prices: prices) }
+    }
+
     func broadcastTransaction(_ transaction: BitcoinTransaction) async throws {
         try await withRustAsync { try await $0.broadcastTransaction(signedTransaction: transaction) }
     }

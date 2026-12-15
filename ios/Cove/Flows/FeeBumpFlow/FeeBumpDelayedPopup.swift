@@ -197,7 +197,7 @@ private struct FeeBumpDelayedPopupComparison: View {
         } else if let options = manager?.options {
             FeeBumpComparison(options: options, suggested: manager?.selected)
         } else {
-            FeeBumpLoadingView(minHeight: 70)
+            FeeBumpLoadingView(minHeight: 70, showsSpinner: manager?.showsLoadingSpinner ?? false)
         }
     }
 }
@@ -284,8 +284,12 @@ private struct FeeBumpDelayedPopupActions: View {
 
     private var isLoading: Bool {
         guard let manager else { return true }
-        if case .loading = manager.status { return true }
-        return manager.isContinuing
+        return manager.isLoading || manager.isContinuing
+    }
+
+    private var showsSpinner: Bool {
+        guard let manager else { return false }
+        return manager.showsLoadingSpinner || manager.isContinuing
     }
 
     private var canBump: Bool {
@@ -296,7 +300,7 @@ private struct FeeBumpDelayedPopupActions: View {
         VStack(spacing: 10) {
             Button(action: bump) {
                 HStack(spacing: 8) {
-                    if isLoading {
+                    if showsSpinner {
                         ProgressView()
                             .tint(.white)
                     } else {

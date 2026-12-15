@@ -57,6 +57,21 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
         return nil
     }
 
+    /// Whether the options are still loading, with or without a spinner yet
+    var isLoading: Bool {
+        switch status {
+        case .loading, .loadingWithSpinner: true
+        case .ready, .unavailable: false
+        }
+    }
+
+    /// Whether loading has run long enough to show a spinner, which Rust decides so a fast load
+    /// never flashes one
+    var showsLoadingSpinner: Bool {
+        if case .loadingWithSpinner = status { return true }
+        return false
+    }
+
     func apply(_ message: Message) {
         switch message {
         case let .updateStatus(status):

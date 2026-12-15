@@ -37,7 +37,6 @@ import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.views.feerate.durationText
 import org.bitcoinppl.cove.views.lockaware.Dialog
 import org.bitcoinppl.cove_core.FeeBumpOptions
-import org.bitcoinppl.cove_core.FeeBumpStatus
 import org.bitcoinppl.cove_core.PendingSendStatus
 import org.bitcoinppl.cove_core.Route
 import org.bitcoinppl.cove_core.types.FeeRateOptionWithTotalFee
@@ -186,7 +185,7 @@ private fun SpeedUpPopupComparison(
             )
 
         options != null -> SpeedUpComparison(options = options, suggested = manager.selected)
-        else -> FeeBumpLoadingView(minHeight = 70.dp)
+        else -> FeeBumpLoadingView(minHeight = 70.dp, showsSpinner = manager?.showsLoadingSpinner == true)
     }
 }
 
@@ -264,7 +263,8 @@ private fun SpeedUpPopupActions(
     onCustomize: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isLoading = manager == null || manager.status is FeeBumpStatus.Loading || manager.isContinuing
+    val isLoading = manager == null || manager.isLoading || manager.isContinuing
+    val showsSpinner = manager != null && (manager.showsLoadingSpinner || manager.isContinuing)
     val canBump = manager?.options != null && manager.selected != null && !isLoading
 
     Column(
@@ -277,7 +277,7 @@ private fun SpeedUpPopupActions(
             text = "Speed Up",
             onClick = { manager?.continueWithSelected() },
             enabled = canBump,
-            isLoading = isLoading && manager?.unavailableMessage == null,
+            isLoading = showsSpinner,
             showsBolt = true,
             modifier = Modifier.testTag("speedUpPopup.speedUp"),
         )

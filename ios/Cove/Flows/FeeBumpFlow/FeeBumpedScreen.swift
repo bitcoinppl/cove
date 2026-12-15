@@ -119,4 +119,15 @@ struct FeeBumpFiat {
     func approximate(_ amount: Amount) -> String? {
         self(amount).map { "≈ \($0)" }
     }
+
+    /// The cost rows of a bump from `originalFee` to `newFee` in fiat, whose
+    /// current fee and additional cost add up to the new fee, `nil` until prices load
+    func cost(originalFee: Amount, newFee: Amount) -> FeeBumpFiatCost? {
+        guard let prices = app.prices else {
+            app.dispatch(action: .updateFiatPrices)
+            return nil
+        }
+
+        return manager.feeBumpFiatCost(originalFee: originalFee, newFee: newFee, prices: prices)
+    }
 }

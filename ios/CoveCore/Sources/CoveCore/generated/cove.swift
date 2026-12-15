@@ -11564,6 +11564,15 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
      */
     func displaySentAndReceivedAmount(sentAndReceived: SentAndReceived)  -> String
 
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */
+    func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse)  -> FeeBumpFiatCost
+
     func selectedFiatCurrency()  -> FiatCurrency
 
     /**
@@ -12482,6 +12491,25 @@ open func displaySentAndReceivedAmount(sentAndReceived: SentAndReceived) -> Stri
     uniffi_cove_fn_method_rustwalletmanager_display_sent_and_received_amount(
             self.uniffiCloneHandle(),
         FfiConverterTypeSentAndReceived_lower(sentAndReceived),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */
+open func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse) -> FeeBumpFiatCost  {
+    return try!  FfiConverterTypeFeeBumpFiatCost_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustwalletmanager_fee_bump_fiat_cost(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeAmount_lower(originalFee),
+        FfiConverterTypeAmount_lower(newFee),
+        FfiConverterTypePriceResponse_lower(prices),uniffiCallStatus
     )
 })
 }
@@ -20883,6 +20911,85 @@ public func FfiConverterTypeFeeBumpFeeWarning_lift(_ buf: RustBuffer) throws -> 
 #endif
 public func FfiConverterTypeFeeBumpFeeWarning_lower(_ value: FeeBumpFeeWarning) -> RustBuffer {
     return FfiConverterTypeFeeBumpFeeWarning.lower(value)
+}
+
+
+/**
+ * A fee bump's cost rows in fiat, formatted for display
+ */
+public struct FeeBumpFiatCost: Equatable, Hashable {
+    /**
+     * What the transaction being replaced pays
+     */
+    public var currentFee: String
+    /**
+     * How much more the replacement pays
+     */
+    public var additionalCost: String
+    /**
+     * What the replacement pays
+     */
+    public var newFee: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What the transaction being replaced pays
+         */currentFee: String,
+        /**
+         * How much more the replacement pays
+         */additionalCost: String,
+        /**
+         * What the replacement pays
+         */newFee: String) {
+        self.currentFee = currentFee
+        self.additionalCost = additionalCost
+        self.newFee = newFee
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpFiatCost: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpFiatCost: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpFiatCost {
+        return
+            try FeeBumpFiatCost(
+                currentFee: FfiConverterString.read(from: &buf),
+                additionalCost: FfiConverterString.read(from: &buf),
+                newFee: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeeBumpFiatCost, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.currentFee, into: &buf)
+        FfiConverterString.write(value.additionalCost, into: &buf)
+        FfiConverterString.write(value.newFee, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpFiatCost_lift(_ buf: RustBuffer) throws -> FeeBumpFiatCost {
+    return try FfiConverterTypeFeeBumpFiatCost.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpFiatCost_lower(_ value: FeeBumpFiatCost) -> RustBuffer {
+    return FfiConverterTypeFeeBumpFiatCost.lower(value)
 }
 
 
@@ -38600,7 +38707,14 @@ public func FfiConverterTypeFeeBumpRateError_lower(_ value: FeeBumpRateError) ->
 
 public enum FeeBumpStatus {
 
+    /**
+     * Loading, too briefly for a spinner, so a fast load never flashes one
+     */
     case loading
+    /**
+     * Still loading after [`LOADING_SPINNER_TIMING`]'s delay, so screens show a spinner
+     */
+    case loadingWithSpinner
     case ready(FeeBumpOptions
     )
     case unavailable(FeeBumpUnavailable
@@ -38628,10 +38742,12 @@ public struct FfiConverterTypeFeeBumpStatus: FfiConverterRustBuffer {
 
         case 1: return .loading
 
-        case 2: return .ready(try FfiConverterTypeFeeBumpOptions.read(from: &buf)
+        case 2: return .loadingWithSpinner
+
+        case 3: return .ready(try FfiConverterTypeFeeBumpOptions.read(from: &buf)
         )
 
-        case 3: return .unavailable(try FfiConverterTypeFeeBumpUnavailable.read(from: &buf)
+        case 4: return .unavailable(try FfiConverterTypeFeeBumpUnavailable.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -38646,13 +38762,17 @@ public struct FfiConverterTypeFeeBumpStatus: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
 
 
-        case let .ready(v1):
+        case .loadingWithSpinner:
             writeInt(&buf, Int32(2))
+
+
+        case let .ready(v1):
+            writeInt(&buf, Int32(3))
             FfiConverterTypeFeeBumpOptions.write(v1, into: &buf)
 
 
         case let .unavailable(v1):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterTypeFeeBumpUnavailable.write(v1, into: &buf)
 
         }
@@ -62147,6 +62267,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_display_sent_and_received_amount() != 9013) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustwalletmanager_fee_bump_fiat_cost() != 15081) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency() != 25350) {
