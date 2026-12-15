@@ -4,7 +4,7 @@ use crate::{
     app::AppAction,
     manager::{deferred_dispatch::DeferredDispatch, wallet_manager::DraftSave},
     router::RouteFactory,
-    transaction::FeeRate,
+    transaction::{FeeRate, TxId},
     wallet::{Address, metadata::WalletType},
 };
 use cove_types::{amount::Amount, confirm::ConfirmDetails, fees::FeeRateOptionWithTotalFee};
@@ -25,11 +25,18 @@ struct DraftRequest {
     mode: EnterMode,
 }
 
-/// The draft a send saved for a hardware wallet to sign, with the send it was built for
+#[derive(Debug)]
+enum DraftOwnership {
+    Owned,
+    Shared,
+}
+
+/// A send may reopen any draft it showed, but only replace one it created
 #[derive(Debug)]
 pub(crate) struct SessionDraft {
     request: DraftRequest,
-    details: Arc<ConfirmDetails>,
+    tx_id: TxId,
+    ownership: DraftOwnership,
 }
 
 #[derive(Clone)]
@@ -229,7 +236,13 @@ impl RustSendFlowManager {
         cove_tokio::task::spawn(async move {
             // Back then Next with the send unchanged reopens its draft, so a signature for the
             // transaction already exported still imports
-            let reopened = is_hardware.then(|| me.reusable_draft(&saved_draft, &request)).flatten();
+            let reopened = match saved_draft.as_ref().filter(|draft| draft.request == request) {
+                Some(draft) => match me.wallet_manager.reopen_draft(draft.tx_id).await {
+                    Ok(details) => details.map(Arc::new),
+                    Err(error) => return me.send_alert_async(SendFlowError::from(error)).await,
+                },
+                None => None,
+            };
 
             let details = match reopened {
                 Some(details) => details,
@@ -284,23 +297,6 @@ impl RustSendFlowManager {
         confirm_details.map_err(SendFlowError::from)
     }
 
-    /// The draft this send saved for the same request, while it is still saved, as it isn't once
-    /// the user deleted it or a confirmation settled its coins
-    fn reusable_draft(
-        &self,
-        saved_draft: &Option<SessionDraft>,
-        request: &DraftRequest,
-    ) -> Option<Arc<ConfirmDetails>> {
-        let draft = saved_draft.as_ref().filter(|draft| draft.request == *request)?;
-        let tx_id = draft.details.psbt.tx_id();
-        if !self.wallet_manager.unsigned_transaction_is_saved(&tx_id) {
-            return None;
-        }
-
-        debug!("reopening the draft this send saved: {tx_id}");
-        Some(draft.details.clone())
-    }
-
     /// Saves the send for a hardware wallet to sign, replacing the draft an earlier Next saved,
     /// so going back and changing the send leaves one draft rather than one per build
     async fn save_hardware_draft(
@@ -318,12 +314,18 @@ impl RustSendFlowManager {
             }
         };
 
-        let previous = saved_draft.take().map(|draft| draft.details.psbt.tx_id());
+        let previous = saved_draft
+            .as_ref()
+            .filter(|draft| matches!(draft.ownership, DraftOwnership::Owned))
+            .map(|draft| draft.tx_id);
 
-        // the same transaction another send already saved stays that send's to delete
-        if save == DraftSave::New || previous == Some(tx_id) {
-            *saved_draft = Some(SessionDraft { request, details });
-        }
+        let ownership = match save {
+            DraftSave::New => DraftOwnership::Owned,
+            DraftSave::Existing if previous == Some(tx_id) => DraftOwnership::Owned,
+            DraftSave::Existing => DraftOwnership::Shared,
+        };
+
+        *saved_draft = Some(SessionDraft { request, tx_id, ownership });
 
         // a rebuild with the same coins and no change, such as Max, makes the same draft again
         let Some(replaced) = previous.filter(|replaced| *replaced != tx_id) else {

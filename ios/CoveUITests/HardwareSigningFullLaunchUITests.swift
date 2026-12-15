@@ -81,18 +81,19 @@ final class HardwareSigningFullLaunchUITests: XCTestCase {
     /// Going back from the hardware screen and tapping Next again rebuilt the send as a second
     /// draft with a new change address, and the first one stayed in the wallet's transactions as
     /// "Pending Signature" beside the broadcast send
-    func testRebuiltDraftLeavesNoPendingSignatureAfterBroadcast() throws {
+    func testReopenedDraftLeavesNoPendingSignatureAfterBroadcast() throws {
         _ = try fundTestWallet()
         importWatchOnlyWallet()
         app.assertBalance(sats: Self.fundedSats.reduce(0, +), timeout: 120)
 
-        // less than the balance, so the send has change and each build takes its own change address
+        // sign the original export so a rebuild cannot silently invalidate it
         startDraftOfHalfTheBalance()
+        let signed = try signer.sign(exportUnsignedPsbt(showing: .ur), minParts: 1)
+
         app.goBack()
         app.tapNext()
         XCTAssertTrue(app.buttons["Import Signature"].waitForExistence(timeout: 30))
 
-        let signed = try signer.sign(exportUnsignedPsbt(showing: .ur), minParts: 1)
         openSignatureScanner()
         try qr.show(signed.ur)
 

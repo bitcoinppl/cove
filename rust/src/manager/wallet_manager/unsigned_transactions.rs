@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use act_zero::send;
+use act_zero::{call, send};
 use tracing::{debug, error, info, warn};
 
 use crate::{
@@ -77,22 +77,10 @@ impl RustWalletManager {
         Ok(DraftSave::New)
     }
 
-    /// Whether a draft is still saved, as it isn't once deleted or settled by a confirmation
-    ///
-    /// A draft that can't be read counts as gone, so the send builds a new one rather than
-    /// reopening a draft that may not exist
-    pub(crate) fn unsigned_transaction_is_saved(&self, tx_id: &TxId) -> bool {
-        if self.unsigned_transactions.is_in_memory() {
-            return false;
-        }
-
-        match Database::global().unsigned_transactions().get_tx(tx_id) {
-            Ok(saved) => saved.is_some(),
-            Err(error) => {
-                warn!("unable to check for a saved draft {tx_id}: {error}");
-                false
-            }
-        }
+    /// Reopens a saved send only while its inputs remain available
+    pub(crate) async fn reopen_draft(&self, tx_id: TxId) -> Result<Option<ConfirmDetails>, Error> {
+        self.ensure_ledger_ready_for_spend()?;
+        call!(self.actor.reopen_draft(tx_id)).await.map_err(|_| Error::ManagerClosed)?
     }
 
     pub(crate) fn get_unsigned_transactions_internal(

@@ -175,16 +175,17 @@ class HardwareSigningFullLaunchTest {
      * "Pending Signature" beside the broadcast send
      */
     @Test
-    fun rebuiltDraftLeavesNoPendingSignatureAfterBroadcast() {
+    fun reopenedDraftLeavesNoPendingSignatureAfterBroadcast() {
         fundTestWallet()
         importWatchOnlyWallet()
 
-        // less than the balance, so the send has change and each build takes its own change address
+        // sign the original export so a rebuild cannot silently invalidate it
         startDraftOfHalfTheBalance()
+        val signed = signer.sign(exportUnsignedPsbt("UR"), 1)
+
         device.pressBackInApp()
         wallet.clickNext(expecting = By.text("Import Signature"))
 
-        val signed = signer.sign(exportUnsignedPsbt("UR"), 1)
         openSignatureScanner()
         qr.show(signed.ur)
 

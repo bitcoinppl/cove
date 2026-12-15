@@ -1123,6 +1123,79 @@ async fn sign_and_broadcast(hardware: &HardwareSend, draft: &ConfirmDetails) -> 
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn next_reselects_inputs_when_a_draft_coin_was_locked() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut hardware = hardware_send(&mut fx).await;
+    hardware.send.finalize_and_go_to_next_screen();
+    let first = hardware_screen_draft(&hardware).await;
+    back_to_the_send_screen();
+
+    let coins = hardware.manager.new_coin_control_manager().await.unwrap();
+    let coin = coins.utxos().into_iter().next().unwrap();
+    coins.set_utxo_spendability(coin.outpoint.clone(), false).await.unwrap();
+
+    let script = &first.psbt.0.inputs[0].witness_utxo.as_ref().unwrap().script_pubkey;
+    let funding = fx.node.chain().pay(script, Amount::from_sat(80_000));
+    fx.node.chain().confirm(funding);
+    hardware.screen.clear_all();
+    hardware.manager.force_wallet_scan().await.unwrap();
+    hardware.screen.until_scan_settles().await;
+
+    hardware.send.finalize_and_go_to_next_screen();
+    let rebuilt = hardware_screen_draft(&hardware).await;
+    let inputs = &rebuilt.psbt.0.unsigned_tx.input;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].previous_output.txid, funding);
+    assert_eq!(saved_drafts(&hardware.manager), vec![rebuilt.psbt.tx_id()]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_send_reuses_another_sends_max_draft_without_owning_it() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut hardware = hardware_send(&mut fx).await;
+    let send = &hardware.send;
+    send.select_max_send().await.unwrap();
+
+    let amount = send.send_amount().unwrap();
+    let rate = send.selected_fee_rate().unwrap().fee_rate;
+    let earlier =
+        hardware.manager.confirm_txn(amount, hardware.recipient.clone(), rate).await.unwrap();
+    let id = earlier.psbt.tx_id();
+    hardware.manager.save_unsigned_transaction(Arc::new(earlier)).unwrap();
+
+    send.finalize_and_go_to_next_screen();
+    assert_eq!(hardware_screen_draft(&hardware).await.psbt.tx_id(), id);
+    back_to_the_send_screen();
+
+    // a fresh build now has a different lock time
+    fx.node.chain().mine(1);
+    hardware.screen.clear_all();
+    hardware.manager.force_wallet_scan().await.unwrap();
+    hardware.screen.until_scan_settles().await;
+    let fresh =
+        hardware.manager.confirm_txn(amount, hardware.recipient.clone(), rate).await.unwrap();
+    assert_ne!(fresh.psbt.tx_id(), id);
+
+    send.finalize_and_go_to_next_screen();
+    assert_eq!(hardware_screen_draft(&hardware).await.psbt.tx_id(), id);
+    assert_eq!(saved_drafts(&hardware.manager), vec![id]);
+
+    back_to_the_send_screen();
+    send.state.lock().amount_sats = Some(31_000);
+    send.state.lock().max_selected = None;
+    send.get_or_update_fee_rate_options().await;
+    send.finalize_and_go_to_next_screen();
+    let changed = hardware_screen_draft(&hardware).await;
+    let mut expected = vec![id, changed.psbt.tx_id()];
+    expected.sort();
+    let mut saved = saved_drafts(&hardware.manager);
+    saved.sort();
+    assert_eq!(saved, expected);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_rebuilt_hardware_send_leaves_no_draft_once_broadcast() {
     let _guard = crate::test_support::global_state_test_lock().lock().await;
     let mut fx = Fixture::signet();

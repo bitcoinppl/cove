@@ -126,7 +126,7 @@ pub struct RustSendFlowManager {
     /// when it lands from its task, so they apply one at a time and the latest one wins
     address_entry: Arc<Mutex<()>>,
 
-    /// The draft this send saved for a hardware wallet to sign, held from Next's first check
+    /// The draft this send showed for a hardware wallet to sign, held from Next's first check
     /// until the send is built, so a second tap can't build another one alongside it
     saved_draft: Arc<tokio::sync::Mutex<Option<finalize::SessionDraft>>>,
 }

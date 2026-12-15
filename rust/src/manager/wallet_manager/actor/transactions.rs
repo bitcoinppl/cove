@@ -127,6 +127,39 @@ impl WalletActor {
         Ok(psbt)
     }
 
+    /// Recheck the wallet before Next reuses an export after a scan or coin lock
+    #[into_actor_result]
+    pub(crate) async fn reopen_draft(
+        &mut self,
+        tx_id: TxId,
+    ) -> Result<Option<ConfirmDetails>, Error> {
+        self.ensure_ledger_ready_for_spend()?;
+        if !self.wallet.uses_persistent_storage() {
+            return Ok(None);
+        }
+
+        let saved = Database::global()
+            .unsigned_transactions()
+            .get_tx(&tx_id)
+            .map_err_str(Error::PendingUnsignedTransactionsLoadError)?;
+
+        let Some(record) = saved.filter(|record| record.wallet_id == self.wallet.id) else {
+            return Ok(None);
+        };
+
+        let locked = self.locked_output_outpoints()?;
+        let inputs = &record.confirm_details.psbt.0.unsigned_tx.input;
+
+        if inputs.iter().any(|input| {
+            locked.contains(&input.previous_output)
+                || self.wallet.bdk.get_utxo(input.previous_output).is_none()
+        }) {
+            return Ok(None);
+        }
+
+        Ok(Some(record.confirm_details))
+    }
+
     /// Build a transaction
     #[into_actor_result]
     pub async fn build_tx(
@@ -242,9 +275,8 @@ impl WalletActor {
     /// Delete saved unsigned transactions that the just broadcast transaction settles, as well as
     /// those the wallet graph settles
     ///
-    /// Every saved draft predates the broadcast, so one that spends the same coins is another
-    /// build of that send, such as one left behind by going back from the hardware screen, and
-    /// can never be a deliberate replacement for it
+    /// This includes conflicting drafts from other sends. Fee bumps created after broadcast
+    /// survive until confirmation
     fn prune_unsigned_transactions_after_broadcast(&mut self, broadcast: &BdkTransaction) {
         let spends = broadcast.input.iter().map(|input| input.previous_output).collect();
         self.prune_unsigned_transactions(&spends);
