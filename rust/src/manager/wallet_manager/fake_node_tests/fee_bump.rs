@@ -24,7 +24,7 @@ use crate::{
     label_manager::LabelManager,
     manager::{
         import_wallet_manager::import_mnemonic_with_target,
-        wallet_manager::{RustWalletManager, TransactionLockState},
+        wallet_manager::{Error, RustWalletManager, TransactionLockState},
     },
     mnemonic::MnemonicExt as _,
     network::Network,
@@ -317,11 +317,19 @@ async fn transactions_that_cannot_be_sped_up_say_why() {
 
     // spending a payment's change pends behind it, so the later payment is the one to speed up
     let first = pay(&manager, &mut screen, &signer, &destination, 90_000, sat_per_vb(2)).await;
+    let draft = manager.confirm_fee_bump_txn(first, FeeRate::from(sat_per_vb(20))).await.unwrap();
     let second = pay(&manager, &mut screen, &signer, &destination, 5_000, sat_per_vb(2)).await;
     let second_tx = fx.node.chain().tx(second).unwrap().tx;
     assert!(second_tx.input.iter().any(|input| input.previous_output.txid == first));
     assert_eq!(blocker(&manager, first).await, FeeBumpBlocker::PendingDescendant);
     manager.fee_bump_target(second).await.expect("the later payment can be sped up");
+
+    // the original gained a dependent payment while the replacement was out for signing
+    let signed = sign(&signer, draft.psbt().0);
+    let result = manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await;
+    assert!(matches!(result, Err(Error::BroadcastError(message))
+        if message == FeeBumpBlocker::PendingDescendant.user_message()));
+    assert_eq!(fx.node.chain().location(second), Some(TxLocation::Mempool));
 
     // two more confirmed coins for the spends below, funded after the payments so neither
     // payment spends them, since a double spend would replace a payment in the wallet's view
@@ -358,6 +366,35 @@ async fn transactions_that_cannot_be_sped_up_say_why() {
     fx.node.chain().confirm_together(&[first, second]);
     refresh(&manager, &mut screen).await;
     assert_eq!(blocker(&manager, second).await, FeeBumpBlocker::Confirmed);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_second_bump_preserves_the_payment_after_change_becomes_dust() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[100_000]).await;
+    let signer = signer(&mnemonic, fx.network);
+    let destination = outside_address(fx.network);
+
+    let sent = pay(&manager, &mut screen, &signer, &destination, 99_000, sat_per_vb(2)).await;
+    assert_eq!(fx.node.chain().tx(sent).unwrap().tx.output.len(), 2);
+
+    let first = manager.confirm_fee_bump_txn(sent, FeeRate::from(sat_per_vb(6))).await.unwrap();
+    let bumped = broadcast(&manager, &mut screen, sign(&signer, first.psbt().0)).await;
+    assert_eq!(fx.node.chain().tx(bumped).unwrap().tx.output.len(), 1);
+
+    let rate = FeeRate::from(sat_per_vb(15));
+    let unfunded = manager.confirm_fee_bump_txn(bumped, rate).await;
+    assert!(matches!(unfunded, Err(FeeBumpError::InsufficientFunds { .. })));
+
+    let script = receive_script(&manager, 3).await;
+    let funding = fx.node.chain().pay(&script, Amount::from_sat(20_000));
+    fx.node.chain().confirm(funding);
+    refresh(&manager, &mut screen).await;
+
+    let second = manager.confirm_fee_bump_txn(bumped, rate).await.unwrap();
+    assert_eq!(second.sending_amount().to_sat(), 99_000);
+    assert_eq!(second.sending_to().to_string(), destination.to_string());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -492,6 +529,8 @@ async fn a_replacement_a_sync_finds_first_still_takes_over_from_the_original() {
         .await
         .expect("the replacement builds");
 
+    manager.toggle_transaction_lock_state(tx_id(sent)).await.unwrap();
+
     // the node takes the replacement and a sync finds it before the broadcast result arrives,
     // so the wallet already shows it in the original's place. A real replacement comes seconds
     // after the original was last seen, so the sync happens after that second here too
@@ -501,8 +540,21 @@ async fn a_replacement_a_sync_finds_first_still_takes_over_from_the_original() {
     refresh(&manager, &mut screen).await;
     assert!(transaction_list(&manager).await.iter().all(|listed| listed.id().0 != sent));
 
-    // the late result still hands the label over, and the replacement stays listed
+    assert_eq!(
+        manager.transaction_lock_state(tx_id(replacement_txid)).await.unwrap(),
+        TransactionLockState::Locked
+    );
+
+    assert_eq!(listed_label(&manager, replacement_txid).await.as_deref(), Some("Rent"));
+
+    // the late result must not undo an explicit unlock after the scan
+    manager.toggle_transaction_lock_state(tx_id(replacement_txid)).await.unwrap();
     broadcast(&manager, &mut screen, replacement).await;
+    assert_eq!(
+        manager.transaction_lock_state(tx_id(replacement_txid)).await.unwrap(),
+        TransactionLockState::Unlocked
+    );
+
     assert_eq!(listed_label(&manager, replacement_txid).await.as_deref(), Some("Rent"));
     assert_eq!(blocker(&manager, sent).await, FeeBumpBlocker::Replaced);
 }

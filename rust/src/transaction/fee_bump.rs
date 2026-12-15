@@ -218,20 +218,31 @@ pub enum ReplacementFunding {
 
     /// The one output the transaction has, which pays `sent`
     ///
-    /// A send with no change, such as a Max send, has nothing else to take the fee from. The
+    /// A send that started without change, such as a Max send, pays from its only output. The
     /// replacement keeps its inputs and adds no coin, so the recipient receives less by the
     /// extra fee, where adding a coin would spend money the user chose not to send
     Amount { sent: Amount },
 }
 
 impl ReplacementFunding {
-    /// How `tx` funds its replacement: from its one output when it has no other, else from
-    /// its change
-    pub fn of(tx: &BdkTransaction) -> Self {
-        match tx.output.as_slice() {
-            [only] => Self::Amount { sent: only.value },
-            _ => Self::Change,
-        }
+    fn of(bdk: &BdkWallet, tx: &BdkTransaction, fee: Amount) -> Self {
+        let [only] = tx.output.as_slice() else { return Self::Change };
+
+        // a prior bump can consume the last of the change without making this a Max send
+        let graph = bdk.tx_graph();
+        let had_change = graph.direct_conflicts(tx).any(|(_, txid)| {
+            let Some(previous) = graph.get_tx(txid) else { return false };
+
+            previous.output.len() > 1
+                && previous.output.contains(only)
+                && previous
+                    .output
+                    .iter()
+                    .any(|output| output != only && bdk.is_mine(output.script_pubkey.clone()))
+                && bdk.calculate_fee(&previous).is_ok_and(|paid| paid < fee)
+        });
+
+        if had_change { Self::Change } else { Self::Amount { sent: only.value } }
     }
 }
 
@@ -399,8 +410,28 @@ fn replaceable_canonical(
         txid,
         fee,
         weight: tx.weight(),
-        funding: ReplacementFunding::of(tx),
+        funding: ReplacementFunding::of(bdk, tx, fee),
     })
+}
+
+/// Reject a replacement that would also evict a payment made since the draft was built
+pub(crate) fn check_replacement_descendants(
+    bdk: &BdkWallet,
+    replacement: &BdkTransaction,
+) -> Result<(), FeeBumpBlocker> {
+    for (_, txid) in bdk.tx_graph().direct_conflicts(replacement) {
+        let Some(original) = bdk.get_tx(txid) else { continue };
+
+        if pending_spender_of_outputs(bdk, txid, &original.tx_node.tx, |id| {
+            bdk.get_tx(id).is_some()
+        })
+        .is_some()
+        {
+            return Err(FeeBumpBlocker::PendingDescendant);
+        }
+    }
+
+    Ok(())
 }
 
 /// A pending transaction in the wallet that spends one of `tx`'s outputs

@@ -41,6 +41,7 @@ use crate::{
     transaction::{
         FeeRate, SentAndReceived, Transaction, TransactionDetails, TransactionDetailsPresentation,
         TransactionDirection, TxId,
+        fee_bump::check_replacement_descendants,
         pending_send::{PendingSendContext, PendingSendStatus},
     },
     transfer_labels::{TransferBroadcast, label_transfer},
@@ -753,6 +754,10 @@ impl WalletActor {
         &mut self,
         transaction: BdkTransaction,
     ) -> Produces<Result<(), Error>> {
+        if let Err(blocker) = check_replacement_descendants(&self.wallet.bdk, &transaction) {
+            return Produces::Value(Err(Error::BroadcastError(blocker.user_message())));
+        }
+
         let connection = self.deferred_node_connection();
         let (reply, receiver) = futures::channel::oneshot::channel();
 

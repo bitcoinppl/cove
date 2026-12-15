@@ -84,8 +84,7 @@ impl WalletActor {
 
     /// The pending payment `tx` takes the place of when it is a fee bump of one
     ///
-    /// Asked by the confirm screen for any transaction it signs or broadcasts, so a replacement
-    /// built here, signed on a hardware wallet or scanned back in shows as one alike
+    /// The route or saved draft carries the context through signing and confirmation
     #[into_actor_result]
     pub async fn fee_bump_context(
         &mut self,
@@ -308,6 +307,18 @@ impl WalletActor {
             self.remove_watcher_for_txn(replaced.txid).await;
         }
 
+        // a scan may already have handed over the metadata before broadcast returned
+        if replaced.iter().any(|previous| previous.listed) {
+            self.carry_replacement_metadata(replaced, replacement);
+        }
+    }
+
+    /// Apply the same label and lock rules whether a scan or a broadcast finds the replacement
+    pub(crate) fn carry_replacement_metadata(
+        &self,
+        replaced: &[ReplacedTransaction],
+        replacement: &BdkTransaction,
+    ) {
         let txid = replacement.compute_txid();
         if let Err(error) = self.carry_label_to_replacement(replaced, replacement) {
             warn!("failed to carry the label of a replaced transaction to {txid}: {error}");

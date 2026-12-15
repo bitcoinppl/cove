@@ -1170,7 +1170,30 @@ impl WalletActor {
             return Ok(());
         }
 
-        self.wallet.bdk.apply_update(progressive_scan_update_response(scan_update))?;
+        self.apply_scan_update(progressive_scan_update_response(scan_update))
+    }
+
+    fn apply_scan_update(&mut self, update: FullScanResponse<KeychainKind>) -> Result<()> {
+        // only a transition from a listed payment should carry locks; replaying a scan or
+        // receiving a late broadcast result must not undo a subsequent unlock
+        let replacements = update
+            .tx_update
+            .txs
+            .iter()
+            .filter_map(|tx| {
+                let replaced = self.transactions_replaced_by(tx);
+                replaced.iter().any(|previous| previous.listed).then(|| (tx.clone(), replaced))
+            })
+            .collect::<Vec<_>>();
+
+        self.wallet.bdk.apply_update(update)?;
+
+        for (tx, replaced) in replacements {
+            if self.wallet.bdk.get_tx(tx.compute_txid()).is_some() {
+                self.carry_replacement_metadata(&replaced, &tx);
+            }
+        }
+
         self.wallet.persist()?;
 
         Ok(())
@@ -1218,8 +1241,7 @@ impl WalletActor {
 
         match full_scan_result {
             Ok(full_scan_result) => {
-                self.wallet.bdk.apply_update(full_scan_result)?;
-                self.wallet.persist()?;
+                self.apply_scan_update(full_scan_result)?;
             }
             Err(error) => {
                 self.state = ActorState::FailedFullScan(full_scan_type);
@@ -1265,8 +1287,7 @@ impl WalletActor {
             }
         };
 
-        self.wallet.bdk.apply_update(sync_result)?;
-        self.wallet.persist()?;
+        self.apply_scan_update(sync_result)?;
         if let Err(error) = self.save_last_scan_finished() {
             self.state = ActorState::FailedIncrementalScan;
             self.send_scan_idle_status();
