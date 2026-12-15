@@ -1253,6 +1253,13 @@ async fn a_rebuilt_hardware_send_leaves_no_draft_once_broadcast() {
     let signed = hardware_screen_draft(&hardware).await;
     tokio::time::sleep(Duration::from_millis(250)).await;
 
+    // the second request can also arrive after the first push has finished
+    let export = Route::Send(SendRoute::HardwareExport {
+        id: hardware.manager.id.clone(),
+        details: Arc::new(signed.clone()),
+    });
+
+    App::global().handle_action(AppAction::PushRoute(export));
     let shown = crate::app::test_support::routes();
     assert_eq!(shown.len(), 1, "one tap's hardware screen opened, saw {shown:#?}");
     assert_eq!(saved_drafts(&hardware.manager).len(), 2, "the second tap saved no draft");
