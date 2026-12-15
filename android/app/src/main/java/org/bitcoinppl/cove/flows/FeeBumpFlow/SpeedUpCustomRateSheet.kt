@@ -74,10 +74,9 @@ internal fun SpeedUpCustomRateSheet(
             options.feeOptions.calculateCustomFeeSpeed(typed ?: initial)
         }
 
-    // the last rate Rust priced, which Done selects when it is the rate typed
     val price by rememberBumpRatePrice(manager, typed.takeUnless { isBelowMinimum })
     val priced = (price as? BumpRatePrice.Priced)?.option
-    val failure = (price as? BumpRatePrice.Failed)?.takeIf { it.feeRate == typed }
+    val failure = price as? BumpRatePrice.Failed
     val total = priced?.totalFee()
     val message = failure?.let { CustomFeeRateMessage.Error(it.message) } ?: minimumMessage(options, isBelowMinimum)
 
@@ -118,7 +117,7 @@ internal fun SpeedUpCustomRateSheet(
                 totalDetail = total?.let { totalDetail(it, options.originalFee, fiat) }.orEmpty(),
                 message = message,
                 messageBelowTotal = true,
-                showsTotal = failure == null,
+                showsTotal = !isBelowMinimum && failure == null,
                 onDone = ::done,
                 modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp),
             )
@@ -144,32 +143,26 @@ private fun totalDetail(
     return listOfNotNull(fiat(total), percent).joinToString(" · ")
 }
 
-/** The last rate Rust priced: its option, or why the replacement can't pay it */
+/** The result for the current rate: its option, or why the replacement can't pay it */
 private sealed interface BumpRatePrice {
     data class Priced(
         val option: FeeRateOptionWithTotalFee,
     ) : BumpRatePrice
 
     data class Failed(
-        val feeRate: Float,
         val message: String,
     ) : BumpRatePrice
 }
 
-/**
- * Prices [feeRate] once typing settles, holding the last result
- *
- * A rate that changes or turns invalid (null) while Rust prices the last one cancels that pricing.
- * A failure replaces the last priced option, whose total belongs to another rate
- */
+/** Keep the result with its request so a changed or invalid rate never shows the previous total */
 @Composable
 private fun rememberBumpRatePrice(
     manager: FeeBumpManager,
     feeRate: Float?,
 ): State<BumpRatePrice?> {
-    val price = remember { mutableStateOf<BumpRatePrice?>(null) }
+    val price = remember(manager, feeRate) { mutableStateOf<BumpRatePrice?>(null) }
 
-    LaunchedEffect(feeRate) {
+    LaunchedEffect(manager, feeRate) {
         if (feeRate == null) return@LaunchedEffect
 
         delay(PRICE_DEBOUNCE_MS)
@@ -177,7 +170,7 @@ private fun rememberBumpRatePrice(
             manager.customFeeOption(FeeRate.fromSatPerVb(feeRate))
         }.onSuccess { price.value = BumpRatePrice.Priced(it) }
             .onFailure { error ->
-                price.value = customRateFailureMessage(error)?.let { BumpRatePrice.Failed(feeRate, it) }
+                price.value = customRateFailureMessage(error)?.let { BumpRatePrice.Failed(it) }
             }
     }
 

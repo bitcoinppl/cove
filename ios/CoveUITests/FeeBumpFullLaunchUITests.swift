@@ -153,6 +153,32 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         try assertReplaced(original)
     }
 
+    func testInvalidCustomRateHidesPreviousTotal() throws {
+        try fundTestWallet()
+        launchAndImportHotWallet()
+        let original = try sendSlowPayment()
+        openBumpSheetFromMenu(of: original.txid)
+
+        let custom = app.element("speedUp.option.custom")
+        XCTAssertTrue(custom.waitForExistence(timeout: 30))
+        custom.tap()
+
+        let total = app.element("customFeeRate.total")
+        let priced = NSPredicate(format: "exists == true AND label CONTAINS 'sats'")
+        waitUntil(total, matches: priced, timeout: 15, "the initial rate was never priced")
+
+        let field = app.textFields["customFeeRate.field"]
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        let current = try XCTUnwrap(field.value as? String)
+        field.typeTextOnceFocused(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + "0")
+        XCTAssertEqual(field.value as? String, "0")
+        XCTAssertFalse(app.buttons["customFeeRate.done"].isEnabled)
+        XCTAssertTrue(total.waitForNonExistence(timeout: 5), "zero still shows the previous fee")
+
+        field.typeTextOnceFocused(XCUIKeyboardKey.delete.rawValue + "10")
+        waitUntil(total, matches: priced, timeout: 15, "the new valid rate was never priced")
+    }
+
     func testCustomRateBumpThenSecondBumpShowsFeeHistory() throws {
         try fundTestWallet()
         launchAndImportHotWallet()

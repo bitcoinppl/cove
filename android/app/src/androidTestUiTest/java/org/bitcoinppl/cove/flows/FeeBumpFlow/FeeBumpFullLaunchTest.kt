@@ -220,6 +220,28 @@ class FeeBumpFullLaunchTest {
     }
 
     @Test
+    fun invalidCustomRateHidesPreviousTotal() {
+        fundTestWallet()
+        launchAndImportHotWallet()
+        val original = sendSlowPayment()
+        openBumpSheetFromMenu(original.txid)
+
+        device.waitFor(By.res("speedUp.option.medium"), timeoutMs = 30_000L)
+        device.scrollTo(By.res("speedUp.option.custom")).click()
+        val total = By.res("customFeeRate.total").textContains("sats")
+        device.waitFor(total, timeoutMs = 15_000L)
+
+        val field = device.waitFor(By.res("customFeeRate.field"))
+        field.text = "0"
+        device.waitFor(By.res("customFeeRate.field").text("0"))
+        device.waitFor(By.res("customFeeRate.done").enabled(false))
+        assertTrue("zero still shows the previous fee", device.wait(Until.gone(total), 5_000L))
+
+        device.waitFor(By.res("customFeeRate.field")).text = "10"
+        device.waitFor(total, timeoutMs = 15_000L)
+    }
+
+    @Test
     fun customRateBumpThenSecondBumpShowsFeeHistory() {
         fundTestWallet()
         launchAndImportHotWallet()

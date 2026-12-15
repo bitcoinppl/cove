@@ -64,17 +64,17 @@ struct CustomFeeRateForm: View {
 
     @State private var feeRate: String = ""
     @State private var loaded = false
-    @State private var total: Amount? = nil
-    @State private var priceFailure: PriceFailure? = nil
+    @State private var price: Price?
     @State private var priceTask: Task<Void, Never>?
 
-    private struct PriceFailure {
-        let feeRate: Float
-        let message: String
+    private enum Price {
+        case priced(rate: Float, total: Amount)
+        case failed(rate: Float, message: String)
     }
 
     private var typedFeeRate: Float? {
-        Float(feeRate)
+        guard let rate = Float(feeRate), rate.isFinite else { return nil }
+        return rate
     }
 
     private var isBelowMinimum: Bool {
@@ -82,10 +82,18 @@ struct CustomFeeRateForm: View {
         return policy.isBelowMinimum(typedFeeRate)
     }
 
-    /// The failure of the rate typed, when it failed to price
-    private var typedPriceFailure: PriceFailure? {
-        guard let priceFailure, priceFailure.feeRate == typedFeeRate else { return nil }
-        return priceFailure
+    private var usableRate: Float? {
+        isBelowMinimum ? nil : typedFeeRate
+    }
+
+    private var total: Amount? {
+        guard case let .priced(rate, total) = price, rate == usableRate else { return nil }
+        return total
+    }
+
+    private var typedPriceFailure: String? {
+        guard case let .failed(rate, message) = price, rate == usableRate else { return nil }
+        return message
     }
 
     private var feeSpeed: FeeSpeed {
@@ -133,7 +141,7 @@ struct CustomFeeRateForm: View {
                 sliderValue: sliderBinding,
                 sliderRange: policy.minimumFeeRate ... sliderUpperBound,
                 total: total,
-                showsTotal: typedPriceFailure == nil,
+                showsTotal: usableRate != nil && typedPriceFailure == nil,
                 totalText: totalText,
                 totalDetail: totalDetail,
                 minimumMessage: minimumMessage,
@@ -142,9 +150,9 @@ struct CustomFeeRateForm: View {
 
             Divider()
 
-            CustomFeeRateDoneButton(action: done, isDisabled: isBelowMinimum || typedPriceFailure != nil)
+            CustomFeeRateDoneButton(action: done, isDisabled: usableRate == nil || typedPriceFailure != nil)
         }
-        .onChange(of: feeRate, initial: true, feeRateChanged)
+        .onChange(of: usableRate, initial: true, feeRateChanged)
         .onAppear(perform: loadInitialFeeRate)
         .onDisappear(perform: done)
         .opacity(loaded ? 1 : 0)
@@ -152,7 +160,7 @@ struct CustomFeeRateForm: View {
 
     private var minimumMessage: CustomFeeRateEditor.MinimumMessage? {
         if isBelowMinimum { return .error(policy.belowMinimumMessage) }
-        if let typedPriceFailure { return .error(typedPriceFailure.message) }
+        if let typedPriceFailure { return .error(typedPriceFailure) }
         if policy.showsMinimumHint { return .hint(policy.belowMinimumMessage) }
         return nil
     }
@@ -163,26 +171,18 @@ struct CustomFeeRateForm: View {
     }
 
     private func done() {
-        guard let typedFeeRate, !isBelowMinimum, typedPriceFailure == nil else { return }
-        onDone(typedFeeRate)
+        guard let usableRate, typedPriceFailure == nil else { return }
+        onDone(usableRate)
     }
 
-    private func feeRateChanged(_: String?, newFeeRate: String?) {
-        guard let newFeeRate, let feeRate = Float(newFeeRate), !isBelowMinimum else {
-            // a pending request for the previous rate must not update totals or dismiss the sheet
-            priceTask?.cancel()
-            priceTask = nil
-            return
-        }
+    private func feeRateChanged() {
+        priceTask?.cancel()
+        price = nil
+        guard let feeRate = usableRate else { return }
 
-        priceDeduped(feeRate)
-    }
-
-    private func priceDeduped(_ feeRate: Float) {
         let rate = FeeRate.fromSatPerVb(satPerVb: feeRate)
         let speed = feeSpeed
 
-        priceTask?.cancel()
         priceTask = Task {
             try? await Task.sleep(for: .milliseconds(50))
             if Task.isCancelled { return }
@@ -191,22 +191,15 @@ struct CustomFeeRateForm: View {
                 guard let option = try await policy.price(rate, speed) else { return }
 
                 // the rate may have changed or become invalid while Rust priced this one
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, usableRate == feeRate else { return }
 
-                await MainActor.run {
-                    if let totalFee = option.totalFee() { total = totalFee }
-                    priceFailure = nil
-                    onPriced(option)
-                }
+                price = option.totalFee().map { .priced(rate: feeRate, total: $0) }
+                onPriced(option)
             } catch {
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, usableRate == feeRate else { return }
 
-                await MainActor.run {
-                    // the last total belongs to another rate, so it must not stand for this one
-                    total = nil
-                    priceFailure = policy.priceFailureMessage(error).map { PriceFailure(feeRate: feeRate, message: $0) }
-                    onPriceFailed(error, rate)
-                }
+                price = policy.priceFailureMessage(error).map { .failed(rate: feeRate, message: $0) }
+                onPriceFailed(error, rate)
             }
         }
     }
@@ -226,7 +219,7 @@ private struct CustomFeeRateEditor: View {
     let sliderRange: ClosedRange<Float>
     let total: Amount?
 
-    /// Off while the rate failed to price, as its message says why there is no total
+    /// Only a usable rate can have a total or a pending price
     let showsTotal: Bool
     let totalText: (Amount) -> String
     let totalDetail: (Amount) -> String
