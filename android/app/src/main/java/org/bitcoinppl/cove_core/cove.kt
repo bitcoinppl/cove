@@ -3978,6 +3978,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_feebumpbroadcast_confirmation_estimate(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumpbroadcast_confirmation_speed(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_walletmetadata_ident_or_fingerprint(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_walletmetadata_is_equal(`ptr`: RustBuffer.ByValue,`other`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -37775,6 +37777,19 @@ data class FeeBumpBroadcast (
             return FfiConverterOptionalString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_feebumpbroadcast_confirmation_estimate(FfiConverterTypeFeeBumpBroadcast.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+    /**
+     * Estimated speed for the replacement, absent until network rates are available
+     */ fun `confirmationSpeed`(): FeeSpeed? {
+            return FfiConverterOptionalTypeFeeSpeed.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumpbroadcast_confirmation_speed(FfiConverterTypeFeeBumpBroadcast.lower(this),
         _status)
 }
     )
@@ -81550,6 +81565,38 @@ public object FfiConverterOptionalTypeWalletType: FfiConverterRustBuffer<WalletT
         } else {
             buf.put(1)
             FfiConverterTypeWalletType.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFeeSpeed: FfiConverterRustBuffer<FeeSpeed?> {
+    override fun read(buf: ByteBuffer): FeeSpeed? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFeeSpeed.read(buf)
+    }
+
+    override fun allocationSize(value: FeeSpeed?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFeeSpeed.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FeeSpeed?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFeeSpeed.write(value, buf)
         }
     }
 }

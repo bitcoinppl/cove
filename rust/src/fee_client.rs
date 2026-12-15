@@ -195,10 +195,13 @@ impl FeeClient {
     /// Uses the send flow's custom rate estimate, so it matches the time the fee screens showed
     /// for the same rate. `None` with no cached rates
     pub fn confirmation_estimate(&self, fee_rate: FeeRate) -> Option<String> {
-        let options = FeeRateOptionsWithTotalFee::without_totals(self.cached_fee_rate_options()?);
-        let speed = options.calculate_custom_fee_speed(fee_rate.sat_per_vb());
+        self.confirmation_speed(fee_rate).map(confirmation_estimate_fmt)
+    }
 
-        Some(confirmation_estimate_fmt(speed))
+    /// Estimated speed for a broadcast, absent until network rates are available
+    pub(crate) fn confirmation_speed(&self, fee_rate: FeeRate) -> Option<FeeSpeed> {
+        let options = FeeRateOptionsWithTotalFee::without_totals(self.cached_fee_rate_options()?);
+        Some(options.calculate_custom_fee_speed(fee_rate.sat_per_vb()))
     }
 
     /// Get fees, using cache if available and fresh, otherwise fetching new

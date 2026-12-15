@@ -65,7 +65,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
 
         continueToConfirm()
         screens.capture("confirm-bump")
-        swipeAndFinishFeeBump()
+        try swipeAndFinishFeeBump(replacing: original)
 
         let replacement = try assertReplaced(original)
 
@@ -103,7 +103,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         continueToConfirm()
         XCTAssertTrue(app.element("sendFlowConfirm.recipientReceivesLess").waitForExistence(timeout: 10))
         screens.capture("confirm-bump-max-send")
-        swipeAndFinishFeeBump()
+        try swipeAndFinishFeeBump(replacing: original)
 
         let replacement = try assertReplaced(original)
         XCTAssertEqual(replacement.outputs.count, 1, "the bump adds no change")
@@ -148,7 +148,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
 
         app.buttons["speedUpPopup.speedUp"].tap()
         assertConfirmInBumpMode()
-        swipeAndFinishFeeBump()
+        try swipeAndFinishFeeBump(replacing: original)
 
         try assertReplaced(original)
     }
@@ -177,14 +177,14 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         waitUntil(custom, matches: NSPredicate(format: "selected == true"), timeout: 15, "the custom rate wasn't selected")
 
         continueToConfirm()
-        swipeAndFinishFeeBump()
+        try swipeAndFinishFeeBump(replacing: original)
         let firstBump = try assertReplaced(original)
 
         // the second bump takes the sheet's default
         openBumpSheetFromMenu(of: firstBump.txid)
         XCTAssertTrue(app.buttons["speedUp.continue"].waitForExistence(timeout: 30))
         continueToConfirm()
-        swipeAndFinishFeeBump()
+        try swipeAndFinishFeeBump(replacing: firstBump)
         let secondBump = try assertReplaced(firstBump)
 
         // the fee history lists the original, the first bump and the current fee
@@ -251,7 +251,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Export Transaction"].waitForExistence(timeout: 30), "a hardware bump should export the replacement")
         try signOnHardware()
         assertConfirmInBumpMode()
-        swipeAndFinishFeeBump()
+        try swipeAndFinishFeeBump(replacing: original)
 
         try assertReplaced(original)
     }
@@ -378,12 +378,23 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
     }
 
     /// Swipes the replacement out, then leaves the Sped Up screen for the wallet
-    private func swipeAndFinishFeeBump() {
+    private func swipeAndFinishFeeBump(replacing original: FakeNodeControl.Broadcast) throws {
         app.swipeConfirmHandle()
 
         XCTAssertTrue(app.element("spedUp.title").waitForExistence(timeout: 30), "the bump didn't reach the Sped Up screen")
         XCTAssertFalse(app.alerts["Sent!"].exists, "a bump shows Sped Up instead of the Sent alert")
+        XCTAssertEqual(app.element("spedUp.title").label, "Transaction sped up")
         XCTAssertTrue(app.element("spedUp.fee").exists)
+        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].exists, "a broadcast is not a confirmation")
+
+        let replacement = try waitForReplacement(of: original)
+        let oldTotal = original.outputs.reduce(0) { $0 + $1.sats }
+        let newTotal = replacement.outputs.reduce(0) { $0 + $1.sats }
+        guard newTotal < oldTotal else { return XCTFail("the replacement must pay a higher fee") }
+
+        let cost = (oldTotal - newTotal).formatted(.number.locale(Locale(identifier: "en_US")))
+        XCTAssertEqual(app.element("spedUp.additionalCost").label, "\(cost) sats")
+        XCTAssertTrue(app.element("spedUp.estimate").exists)
         screens.capture("sped-up")
 
         app.buttons["spedUp.done"].tap()

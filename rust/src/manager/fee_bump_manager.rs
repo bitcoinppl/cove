@@ -327,6 +327,12 @@ pub struct FeeBumpBroadcast {
 
 #[uniffi::export]
 impl FeeBumpBroadcast {
+    /// Estimated speed for the replacement, absent until network rates are available
+    #[uniffi::method]
+    pub fn confirmation_speed(&self) -> Option<FeeSpeed> {
+        FEE_CLIENT.confirmation_speed(*self.fee_rate)
+    }
+
     /// When the replacement should confirm, as "Estimated to confirm within 30 minutes", from
     /// the current network rates, `None` while none are cached
     #[uniffi::method]

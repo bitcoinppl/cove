@@ -15,72 +15,181 @@ struct FeeBumpedScreen: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let broadcast: FeeBumpBroadcast
+    let previousFee: Amount
     let manager: WalletManager
 
-    private var fiat: FeeBumpFiat {
-        FeeBumpFiat(app: app, manager: manager)
-    }
-
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
+        VStack(spacing: 16) {
+            GeometryReader { bounds in
+                ScrollView {
+                    VStack(spacing: 32) {
+                        FeeBumpRipple()
+                        FeeBumpPendingStatus()
 
-            HeaderIcon(isSent: true, isConfirmed: true, numberOfConfirmations: 3)
-                .padding(.bottom, 24)
+                        if let speed = broadcast.confirmationSpeed() {
+                            FeeBumpEstimate(speed: speed)
+                        }
 
-            VStack(spacing: 6) {
-                Text("Sped Up")
-                    .font(.title)
-                    .fontWeight(.semibold)
-                    .accessibilityIdentifier("spedUp.title")
-
-                Text("Rebroadcast with a higher fee.")
-                    .foregroundStyle(.secondary)
-
-                if let estimate = broadcast.confirmationEstimate() {
-                    Text(estimate)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
+                        BroadcastFeeSummary(
+                            previousFee: previousFee,
+                            newFee: broadcast.fee,
+                            fiat: FeeBumpFiat(app: app, manager: manager)
+                        )
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity, minHeight: bounds.size.height)
                 }
-            }
-            .font(.subheadline)
-            .multilineTextAlignment(.center)
-
-            VStack(spacing: 4) {
-                Text("\(broadcast.fee.satsString()) sats")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .accessibilityIdentifier("spedUp.fee")
-
-                if let fiatAmount = fiat.approximate(broadcast.fee) {
-                    Text(fiatAmount)
-                        .font(.subheadline)
-                }
-
-                Text("New network fee")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
+                .scrollBounceBehavior(.basedOnSize)
             }
 
-            Spacer()
-            Spacer()
-
-            Button("Done", action: done)
+            Button("Done") { app.loadAndReset(to: .selectedWallet(manager.id)) }
                 .buttonStyle(DarkButtonStyle())
+                .padding(.horizontal)
                 .accessibilityIdentifier("spedUp.done")
         }
-        .padding(.horizontal)
         .padding(.bottom)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(FeeBumpedBackground(colorScheme: colorScheme))
         .navigationBarBackButtonHidden()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("spedUp.screen")
     }
+}
 
-    private func done() {
-        app.loadAndReset(to: .selectedWallet(manager.id))
+private struct FeeBumpPendingStatus: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Transaction sped up")
+                .font(.title.bold())
+                .accessibilityIdentifier("spedUp.title")
+
+            HStack(spacing: 6) {
+                Image(systemName: "clock")
+                    .accessibilityHidden(true)
+                Text("Waiting for confirmation")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(colorScheme == .dark ? Color.orange : Color(red: 0.58, green: 0.28, blue: 0))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.orange.opacity(0.13), in: Capsule())
+        }
+    }
+}
+
+private struct FeeBumpEstimate: View {
+    let speed: FeeSpeed
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Group {
+                if case let .custom(minutes) = speed, minutes < 60 {
+                    Text("~\(minutes) min")
+                } else {
+                    Text(speed.duration)
+                }
+            }
+            .font(.largeTitle.bold())
+            .accessibilityIdentifier("spedUp.estimate")
+
+            Text("Estimated time to confirmation")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct BroadcastFeeSummary: View {
+    let previousFee: Amount
+    let newFee: Amount
+    let fiat: FeeBumpFiat
+
+    var body: some View {
+        let cost = fiat.cost(originalFee: previousFee, newFee: newFee)
+
+        VStack(spacing: 14) {
+            BroadcastFeeRow(title: "Network fee") {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("\(previousFee.satsString()) → \(newFee.satsString()) sats")
+                        .accessibilityLabel("From \(previousFee.satsString()) to \(newFee.satsString()) sats")
+                        .accessibilityIdentifier("spedUp.fee")
+
+                    if let cost {
+                        Text("≈ \(cost.newFee)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Divider()
+
+            BroadcastFeeRow(title: "Additional cost") {
+                Text("\(additional.satsString()) sats")
+                    .accessibilityIdentifier("spedUp.additionalCost")
+            }
+        }
+        .font(.subheadline)
+        .padding(16)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var additional: Amount {
+        let total = newFee.asSats()
+        return Amount.fromSat(sats: total - min(previousFee.asSats(), total))
+    }
+}
+
+private struct BroadcastFeeRow<Value: View>: View {
+    let title: String
+    @ViewBuilder let value: () -> Value
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                value().fontWeight(.semibold)
+            }
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(title).foregroundStyle(.secondary)
+                value().fontWeight(.semibold)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+}
+
+private struct FeeBumpRipple: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0 ..< 3) { index in
+                let size = CGFloat(112 + index * 26)
+
+                Circle()
+                    .stroke(.orange.opacity(0.36 - Double(index) * 0.10), lineWidth: 1.5)
+                    .frame(width: size, height: size)
+                    .scaleEffect(expanded || reduceMotion ? 1 : 0.55)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.5).delay(Double(index) * 0.08), value: expanded)
+            }
+
+            Image(systemName: "chevron.up.2")
+                .font(.system(size: 38, weight: .bold))
+                .foregroundStyle(.white)
+                .offset(y: expanded || reduceMotion ? 0 : 10)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: expanded)
+                .frame(width: 90, height: 90)
+                .background(.orange, in: Circle())
+        }
+        .accessibilityHidden(true)
+        .onAppear { expanded = true }
     }
 }
 

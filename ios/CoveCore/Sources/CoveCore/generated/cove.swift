@@ -20717,6 +20717,18 @@ public func confirmationEstimate() -> String?  {
 })
 }
 
+    /**
+     * Estimated speed for the replacement, absent until network rates are available
+     */
+public func confirmationSpeed() -> FeeSpeed?  {
+    return try!  FfiConverterOptionTypeFeeSpeed.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumpbroadcast_confirmation_speed(
+            FfiConverterTypeFeeBumpBroadcast_lower(self),uniffiCallStatus
+    )
+})
+}
+
 
 
 }
@@ -58709,6 +58721,30 @@ fileprivate struct FfiConverterOptionTypeWalletType: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeWalletType.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFeeSpeed: FfiConverterRustBuffer {
+    typealias SwiftType = FeeSpeed?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFeeSpeed.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFeeSpeed.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

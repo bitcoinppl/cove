@@ -79,8 +79,8 @@ struct SendFlowConfirmScreen: View {
     }
 
     var body: some View {
-        if let spedUp {
-            FeeBumpedScreen(broadcast: spedUp, manager: manager)
+        if let spedUp, let feeBump {
+            FeeBumpedScreen(broadcast: spedUp, previousFee: feeBump.previousFee, manager: manager)
         } else if case let .signedPsbt(psbt) = input, finalizedTransaction == nil {
             SendFlowFinalizePsbtView(
                 manager: manager,
