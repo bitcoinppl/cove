@@ -19,11 +19,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.settings.WalletSettingsScreen
@@ -58,6 +61,9 @@ fun WalletSettingsContainer(
     var recoveryGeneration by remember(id) { mutableStateOf(0) }
     var lastLoadFailureAlertMessage by remember(id, route) { mutableStateOf<String?>(null) }
     val tag = "WalletSettingsContainer"
+    val loadErrorTitle = stringResource(R.string.settings_wallet_load_error_title)
+    val unknownError = stringResource(R.string.common_remaining_unknown_error)
+    val resources = LocalResources.current
 
     fun startWalletSelectionRecovery(message: String) {
         if (loadState is WalletSettingsLoadState.Recovering && !app.isNavigationSettled) return
@@ -116,7 +122,7 @@ fun WalletSettingsContainer(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val message = e.displayMessage("Unknown error")
+            val message = e.displayMessage(unknownError)
 
             Log.e(tag, "failed to load wallet", e)
             recoveryGeneration += 1
@@ -127,8 +133,11 @@ fun WalletSettingsContainer(
                 app.alertState =
                     TaggedItem(
                         AppAlertState.General(
-                            title = "Error!",
-                            message = "Unable to load wallet: $message",
+                            title = loadErrorTitle,
+                            message = resources.getString(
+                                R.string.settings_wallet_load_error_message_with_detail,
+                                message,
+                            ),
                         ),
                     )
                 lastLoadFailureAlertMessage = message
@@ -231,7 +240,7 @@ private fun WalletSettingsLoadError(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Unable to load wallet settings",
+                text = stringResource(R.string.settings_wallet_load_settings_error_title),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
@@ -243,10 +252,10 @@ private fun WalletSettingsLoadError(
                 textAlign = TextAlign.Center,
             )
             Button(onClick = onRetry) {
-                Text("Try again")
+                Text(stringResource(R.string.action_try_again))
             }
             TextButton(onClick = onBack) {
-                Text("Go back")
+                Text(stringResource(R.string.action_go_back))
             }
         }
     }

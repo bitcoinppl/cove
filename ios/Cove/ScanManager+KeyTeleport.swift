@@ -31,7 +31,7 @@ extension ScanManager {
             return true
         } catch {
             app.alertState = .init(
-                .invalidFormat(message: "This KeyTeleport link is not supported.")
+                .general(title: String(localized: "Invalid Format"), message: String(localized: "This KeyTeleport link is not supported."))
             )
             return true
         }
@@ -65,7 +65,7 @@ extension ScanManager {
     private func handleKeyTeleportTextError(_ error: MultiFormatError, text: String) -> Bool {
         if case .KeyTeleportPsbtNotSupported = error {
             app.alertState = TaggedItem(
-                .invalidFormat(message: "KeyTeleport PSBT packets are not supported yet.")
+                .unsupportedKeyTeleportPsbt
             )
             return true
         }
@@ -75,7 +75,7 @@ extension ScanManager {
         }
 
         app.alertState = TaggedItem(
-            .invalidFormat(message: "This KeyTeleport packet could not be read.")
+            .invalidKeyTeleportPacket
         )
         return true
     }

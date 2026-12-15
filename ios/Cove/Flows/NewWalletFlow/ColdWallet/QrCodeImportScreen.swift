@@ -31,8 +31,8 @@ private struct CustomAlert: Equatable, Identifiable {
 }
 
 private enum AlertType {
-    case success(String, String = "Success", () -> Void = {})
-    case error(String, String = "Error", () -> Void = {})
+    case success(String, String = String(localized: "Success"), () -> Void = {})
+    case error(String, String = String(localized: "Error"), () -> Void = {})
     case custom(CustomAlert)
 
     init(_ alert: Alert) {
@@ -167,10 +167,11 @@ struct QrCodeImportScreen: View {
                 }
             } catch {
                 scanner.reset()
+                Log.error("Unable to scan cold wallet QR code: \(error.localizedDescription)")
                 app.alertState = TaggedItem(
                     .general(
-                        title: "QR Scan Error",
-                        message: "Unable to scan QR code, error: \(error.localizedDescription)"
+                        title: String(localized: "QR Scan Error"),
+                        message: String(localized: "Unable to scan QR code. Please try again.")
                     )
                 )
             }
@@ -213,10 +214,10 @@ struct QrCodeImportScreen: View {
             return
         }
 
-        self.alert = AlertItem(type: .success("Wallet already exists: \(id)"))
+        self.alert = AlertItem(type: .success(String(localized: "Wallet already exists: \(id)")))
         if (try? app.selectWalletOrThrow(id)) == nil {
             app.popRoute()
-            self.alert = AlertItem(type: .error("Unable to select wallet"))
+            self.alert = AlertItem(type: .error(String(localized: "Unable to select wallet. Please try again.")))
         }
     }
 }
@@ -278,12 +279,12 @@ private struct QrCodeScanProgressView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(progress.displayText())
+            Text(progress.localizedDisplayText)
                 .font(.subheadline)
                 .fontWeight(.medium)
                 .padding(.top, 8)
 
-            if let detailText = progress.detailText() {
+            if let detailText = progress.localizedDetailText {
                 Text(detailText)
                     .font(.caption)
                     .foregroundStyle(.secondary)

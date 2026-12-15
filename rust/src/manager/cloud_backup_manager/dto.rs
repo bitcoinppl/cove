@@ -6,8 +6,8 @@ use crate::database::cloud_backup::PersistedCloudBackupState;
 use crate::wallet::metadata::{WalletMode as LocalWalletMode, WalletType};
 
 use super::{
-    CloudBackupBatchDeleteConsent, CloudBackupInventoryIncompleteReason, CloudBackupNoticeKind,
-    CloudBackupRowDeleteConsent, CloudBackupVerificationSource,
+    CloudBackupBatchDeleteConsent, CloudBackupFailureReason, CloudBackupInventoryIncompleteReason,
+    CloudBackupNoticeKind, CloudBackupRowDeleteConsent, CloudBackupVerificationSource,
 };
 
 /// Shared settings row state projected for Swift and Kotlin presentation
@@ -459,7 +459,7 @@ impl From<&PersistedCloudBackupState> for CloudBackupVerificationMetadata {
 pub enum DeepVerificationFailure {
     /// Transient iCloud/network/passkey error — safe to retry
     Retry {
-        message: String,
+        reason: CloudBackupFailureReason,
         detail: Option<CloudBackupDetail>,
         retry_action: Option<CloudBackupRetryAction>,
     },
@@ -473,11 +473,11 @@ pub enum DeepVerificationFailure {
 
 impl DeepVerificationFailure {
     pub(crate) fn retry(
-        message: impl Into<String>,
+        reason: CloudBackupFailureReason,
         detail: Option<CloudBackupDetail>,
         retry_action: Option<CloudBackupRetryAction>,
     ) -> Self {
-        Self::Retry { message: message.into(), detail, retry_action }
+        Self::Retry { reason, detail, retry_action }
     }
 
     pub(crate) fn detail(&self) -> Option<&CloudBackupDetail> {

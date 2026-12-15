@@ -1185,6 +1185,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_func_prices_are_equal(
     ): Short
+    external fun uniffi_cove_checksum_func_pin_update_alert(
+    ): Short
     external fun uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup(
     ): Short
     external fun uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery(
@@ -1821,7 +1823,7 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_delete_wallet(
     ): Short
-    external fun uniffi_cove_checksum_method_rustwalletmanager_deletion_warning_message(
+    external fun uniffi_cove_checksum_method_rustwalletmanager_deletion_warning(
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_dispatch(
     ): Short
@@ -3160,7 +3162,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_rustwalletmanager_delete_wallet(`ptr`: Long,
     ): Long
-    external fun uniffi_cove_fn_method_rustwalletmanager_deletion_warning_message(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_rustwalletmanager_deletion_warning(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustwalletmanager_dispatch(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
@@ -3746,21 +3748,17 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_apperror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_appalertstate_can_offer_cloud_recovery(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_cove_fn_method_appalertstate_display_type(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_appalertstate_is_equal(`ptr`: RustBuffer.ByValue,`rhs`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_cove_fn_method_appalertstate_message(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_appalertstate_title(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_autherror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_backuperror_user_message(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_backuperror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_walletsecrettype_display_name(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_bootstrapstep_ismigrationinprogress(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
@@ -3818,8 +3816,6 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_trickpinerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_deepverificationfailure_message(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_catastrophicrecoveryerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_cloudbackupuielement_accessibility_identifier(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -3850,6 +3846,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_walletcreationerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_sendflowwarning_kind(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_sendflowerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_sendflowfiatonchangeerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -3879,12 +3877,6 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_nodediscoveryerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_multiqrerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_scanprogress_detail_text(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_scanprogress_display_text(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_afterpinaction_usermessage(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_route_issamenavigationdestination(`ptr`: RustBuffer.ByValue,`routeToCheck`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
@@ -3947,8 +3939,6 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_hardwarewalletmetadata_istapsigner(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_cove_fn_method_walletbirthday_block_height_fmt(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_wallettype_display_name(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_wallettype_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -4024,6 +4014,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_prices_are_equal(`lhs`: Long,`rhs`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_cove_fn_func_pin_update_alert(`error`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_check_catastrophic_cloud_restore_backup(`provider`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_cove_fn_func_reset_local_data_for_catastrophic_recovery(uniffi_out_err: UniffiRustCallStatus,
@@ -4299,6 +4291,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_prices_are_equal() != 29733.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_pin_update_alert() != 26184.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456.toShort()) {
@@ -4991,7 +4986,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustcloudbackupmanager_sync_persisted_state() != 19758.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustcloudbackupmanager_verify_backup_integrity() != 35162.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustcloudbackupmanager_verify_backup_integrity() != 2262.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustcloudbackupmanager_dispatch() != 7867.toShort()) {
@@ -5255,7 +5250,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_delete_wallet() != 46643.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_deletion_warning_message() != 56716.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_deletion_warning() != 18312.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_dispatch() != 12354.toShort()) {
@@ -21672,7 +21667,7 @@ public interface RustCloudBackupManagerInterface {
     /**
      * Background startup health check for cloud backup integrity
      */
-    suspend fun `verifyBackupIntegrity`(): kotlin.String?
+    suspend fun `verifyBackupIntegrity`(): List<CloudBackupIntegrityIssue>
 
     fun `dispatch`(`action`: CloudBackupManagerAction)
 
@@ -22003,7 +21998,7 @@ open class RustCloudBackupManager: Disposable, AutoCloseable, RustCloudBackupMan
      * Background startup health check for cloud backup integrity
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `verifyBackupIntegrity`() : kotlin.String? {
+    override suspend fun `verifyBackupIntegrity`() : List<CloudBackupIntegrityIssue> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_rustcloudbackupmanager_verify_backup_integrity(
@@ -22015,7 +22010,7 @@ open class RustCloudBackupManager: Disposable, AutoCloseable, RustCloudBackupMan
         { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_rust_buffer(future, continuation) },
         { future -> UniffiLib.ffi_cove_rust_future_free_rust_buffer(future) },
         // lift function
-        { FfiConverterOptionalString.lift(it) },
+        { FfiConverterSequenceTypeCloudBackupIntegrityIssue.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -26065,9 +26060,9 @@ public interface RustWalletManagerInterface {
     suspend fun `deleteWallet`()
 
     /**
-     * Returns the warning message for the first delete confirmation dialog
+     * Returns the backup precaution for the first delete confirmation dialog
      */
-    fun `deletionWarningMessage`(): kotlin.String
+    fun `deletionWarning`(): WalletDeletionWarning
 
     /**
      * Action from the frontend to change the state of the view model
@@ -26556,13 +26551,13 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
 
 
     /**
-     * Returns the warning message for the first delete confirmation dialog
+     * Returns the backup precaution for the first delete confirmation dialog
      */
-    @Throws(WalletManagerException::class)override fun `deletionWarningMessage`(): kotlin.String {
-            return FfiConverterString.lift(
+    @Throws(WalletManagerException::class)override fun `deletionWarning`(): WalletDeletionWarning {
+            return FfiConverterTypeWalletDeletionWarning.lift(
     callWithHandle {
     uniffiRustCallWithError(WalletManagerException) { _status ->
-    UniffiLib.uniffi_cove_fn_method_rustwalletmanager_deletion_warning_message(
+    UniffiLib.uniffi_cove_fn_method_rustwalletmanager_deletion_warning(
         it,
         _status)
 }
@@ -39170,7 +39165,7 @@ data class OnboardingState (
     ,
     var `cloudRestoreState`: OnboardingCloudRestoreState
     ,
-    var `cloudRestoreMessage`: kotlin.String?
+    var `cloudRestoreIssue`: CloudCheckIssue?
     ,
     var `cloudRestoreProviderHint`: CloudRestoreProviderHint?
     ,
@@ -39180,7 +39175,7 @@ data class OnboardingState (
     ,
     var `restoreState`: OnboardingRestoreState
     ,
-    var `errorMessage`: kotlin.String?
+    var `error`: OnboardingError?
 
 ){
 
@@ -39203,12 +39198,12 @@ public object FfiConverterTypeOnboardingState: FfiConverterRustBuffer<Onboarding
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeOnboardingCloudRestoreState.read(buf),
-            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeCloudCheckIssue.read(buf),
             FfiConverterOptionalTypeCloudRestoreProviderHint.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeOnboardingRestoreState.read(buf),
-            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeOnboardingError.read(buf),
         )
     }
 
@@ -39219,12 +39214,12 @@ public object FfiConverterTypeOnboardingState: FfiConverterRustBuffer<Onboarding
             FfiConverterBoolean.allocationSize(value.`cloudBackupEnabled`) +
             FfiConverterBoolean.allocationSize(value.`secretWordsSaved`) +
             FfiConverterTypeOnboardingCloudRestoreState.allocationSize(value.`cloudRestoreState`) +
-            FfiConverterOptionalString.allocationSize(value.`cloudRestoreMessage`) +
+            FfiConverterOptionalTypeCloudCheckIssue.allocationSize(value.`cloudRestoreIssue`) +
             FfiConverterOptionalTypeCloudRestoreProviderHint.allocationSize(value.`cloudRestoreProviderHint`) +
             FfiConverterBoolean.allocationSize(value.`shouldOfferCloudRestore`) +
             FfiConverterBoolean.allocationSize(value.`cloudRestoreAlertVisible`) +
             FfiConverterTypeOnboardingRestoreState.allocationSize(value.`restoreState`) +
-            FfiConverterOptionalString.allocationSize(value.`errorMessage`)
+            FfiConverterOptionalTypeOnboardingError.allocationSize(value.`error`)
     )
 
     override fun write(value: OnboardingState, buf: ByteBuffer) {
@@ -39234,12 +39229,12 @@ public object FfiConverterTypeOnboardingState: FfiConverterRustBuffer<Onboarding
             FfiConverterBoolean.write(value.`cloudBackupEnabled`, buf)
             FfiConverterBoolean.write(value.`secretWordsSaved`, buf)
             FfiConverterTypeOnboardingCloudRestoreState.write(value.`cloudRestoreState`, buf)
-            FfiConverterOptionalString.write(value.`cloudRestoreMessage`, buf)
+            FfiConverterOptionalTypeCloudCheckIssue.write(value.`cloudRestoreIssue`, buf)
             FfiConverterOptionalTypeCloudRestoreProviderHint.write(value.`cloudRestoreProviderHint`, buf)
             FfiConverterBoolean.write(value.`shouldOfferCloudRestore`, buf)
             FfiConverterBoolean.write(value.`cloudRestoreAlertVisible`, buf)
             FfiConverterTypeOnboardingRestoreState.write(value.`restoreState`, buf)
-            FfiConverterOptionalString.write(value.`errorMessage`, buf)
+            FfiConverterOptionalTypeOnboardingError.write(value.`error`, buf)
     }
 }
 
@@ -41492,16 +41487,6 @@ sealed class AfterPinAction: Disposable  {
 
 
 
-     fun `userMessage`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_afterpinaction_usermessage(FfiConverterTypeAfterPinAction.lower(this),
-        _status)
-}
-    )
-    }
-
-
 
 
 
@@ -42102,14 +42087,8 @@ sealed class AppAlertState: Disposable  {
     object InvalidWordGroup : AppAlertState()
 
 
-    data class ErrorImportingHotWallet(
-        val `message`: kotlin.String) : AppAlertState()
+    object ErrorImportingHotWallet : AppAlertState()
 
-    {
-
-
-        companion object
-    }
 
     data class AddressWrongNetwork(
         val `address`: org.bitcoinppl.cove_core.types.Address,
@@ -42136,23 +42115,11 @@ sealed class AppAlertState: Disposable  {
     object UnableToSelectWallet : AppAlertState()
 
 
-    data class ErrorImportingHardwareWallet(
-        val `message`: kotlin.String) : AppAlertState()
-
-    {
+    object ErrorImportingHardwareWallet : AppAlertState()
 
 
-        companion object
-    }
+    object InvalidFileFormat : AppAlertState()
 
-    data class InvalidFileFormat(
-        val `message`: kotlin.String) : AppAlertState()
-
-    {
-
-
-        companion object
-    }
 
     data class NoWalletSelected(
         val `address`: org.bitcoinppl.cove_core.types.Address) : AppAlertState()
@@ -42163,14 +42130,17 @@ sealed class AppAlertState: Disposable  {
         companion object
     }
 
-    data class InvalidFormat(
-        val `message`: kotlin.String) : AppAlertState()
-
-    {
+    object InvalidFormat : AppAlertState()
 
 
-        companion object
-    }
+    object InvalidPaymentRequest : AppAlertState()
+
+
+    object InvalidKeyTeleportPacket : AppAlertState()
+
+
+    object UnsupportedKeyTeleportPsbt : AppAlertState()
+
 
     data class NoUnsignedTransactionFound(
         val `txId`: org.bitcoinppl.cove_core.types.TxId) : AppAlertState()
@@ -42181,47 +42151,23 @@ sealed class AppAlertState: Disposable  {
         companion object
     }
 
-    data class UnableToGetAddress(
-        val `error`: kotlin.String) : AppAlertState()
+    object UnableToGetAddress : AppAlertState()
 
-    {
-
-
-        companion object
-    }
 
     object NoCameraPermission : AppAlertState()
 
 
-    data class FailedToScanQr(
-        val `error`: kotlin.String) : AppAlertState()
+    object FailedToScanQr : AppAlertState()
 
-    {
-
-
-        companion object
-    }
 
     object CantSendOnWatchOnlyWallet : AppAlertState()
 
 
-    data class TapSignerSetupFailed(
-        val `message`: kotlin.String) : AppAlertState()
-
-    {
+    object TapSignerSetupFailed : AppAlertState()
 
 
-        companion object
-    }
+    object TapSignerDeriveFailed : AppAlertState()
 
-    data class TapSignerDeriveFailed(
-        val `message`: kotlin.String) : AppAlertState()
-
-    {
-
-
-        companion object
-    }
 
     object TapSignerInvalidAuth : AppAlertState()
 
@@ -42246,8 +42192,7 @@ sealed class AppAlertState: Disposable  {
     }
 
     data class WalletDatabaseCorrupted(
-        val `walletId`: org.bitcoinppl.cove_core.types.WalletId,
-        val `error`: kotlin.String) : AppAlertState()
+        val `walletId`: org.bitcoinppl.cove_core.types.WalletId) : AppAlertState()
 
     {
 
@@ -42329,12 +42274,7 @@ sealed class AppAlertState: Disposable  {
             }
             is AppAlertState.InvalidWordGroup -> {// Nothing to destroy
             }
-            is AppAlertState.ErrorImportingHotWallet -> {
-
-    Disposable.destroy(
-        this.`message`
-    )
-
+            is AppAlertState.ErrorImportingHotWallet -> {// Nothing to destroy
             }
             is AppAlertState.AddressWrongNetwork -> {
 
@@ -42356,19 +42296,9 @@ sealed class AppAlertState: Disposable  {
             }
             is AppAlertState.UnableToSelectWallet -> {// Nothing to destroy
             }
-            is AppAlertState.ErrorImportingHardwareWallet -> {
-
-    Disposable.destroy(
-        this.`message`
-    )
-
+            is AppAlertState.ErrorImportingHardwareWallet -> {// Nothing to destroy
             }
-            is AppAlertState.InvalidFileFormat -> {
-
-    Disposable.destroy(
-        this.`message`
-    )
-
+            is AppAlertState.InvalidFileFormat -> {// Nothing to destroy
             }
             is AppAlertState.NoWalletSelected -> {
 
@@ -42377,12 +42307,13 @@ sealed class AppAlertState: Disposable  {
     )
 
             }
-            is AppAlertState.InvalidFormat -> {
-
-    Disposable.destroy(
-        this.`message`
-    )
-
+            is AppAlertState.InvalidFormat -> {// Nothing to destroy
+            }
+            is AppAlertState.InvalidPaymentRequest -> {// Nothing to destroy
+            }
+            is AppAlertState.InvalidKeyTeleportPacket -> {// Nothing to destroy
+            }
+            is AppAlertState.UnsupportedKeyTeleportPsbt -> {// Nothing to destroy
             }
             is AppAlertState.NoUnsignedTransactionFound -> {
 
@@ -42391,37 +42322,17 @@ sealed class AppAlertState: Disposable  {
     )
 
             }
-            is AppAlertState.UnableToGetAddress -> {
-
-    Disposable.destroy(
-        this.`error`
-    )
-
+            is AppAlertState.UnableToGetAddress -> {// Nothing to destroy
             }
             is AppAlertState.NoCameraPermission -> {// Nothing to destroy
             }
-            is AppAlertState.FailedToScanQr -> {
-
-    Disposable.destroy(
-        this.`error`
-    )
-
+            is AppAlertState.FailedToScanQr -> {// Nothing to destroy
             }
             is AppAlertState.CantSendOnWatchOnlyWallet -> {// Nothing to destroy
             }
-            is AppAlertState.TapSignerSetupFailed -> {
-
-    Disposable.destroy(
-        this.`message`
-    )
-
+            is AppAlertState.TapSignerSetupFailed -> {// Nothing to destroy
             }
-            is AppAlertState.TapSignerDeriveFailed -> {
-
-    Disposable.destroy(
-        this.`message`
-    )
-
+            is AppAlertState.TapSignerDeriveFailed -> {// Nothing to destroy
             }
             is AppAlertState.TapSignerInvalidAuth -> {// Nothing to destroy
             }
@@ -42443,8 +42354,7 @@ sealed class AppAlertState: Disposable  {
             is AppAlertState.WalletDatabaseCorrupted -> {
 
     Disposable.destroy(
-        this.`walletId`,
-        this.`error`
+        this.`walletId`
     )
 
             }
@@ -42490,6 +42400,19 @@ sealed class AppAlertState: Disposable  {
 
 
 
+
+    /**
+     * Whether the missing-key recovery instructions may offer Cloud Backup
+     */ fun `canOfferCloudRecovery`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_appalertstate_can_offer_cloud_recovery(FfiConverterTypeAppAlertState.lower(this),
+        _status)
+}
+    )
+    }
+
+
      fun `displayType`(): AlertDisplayType {
             return FfiConverterTypeAlertDisplayType.lift(
     uniffiRustCall() { _status ->
@@ -42506,26 +42429,6 @@ sealed class AppAlertState: Disposable  {
     UniffiLib.uniffi_cove_fn_method_appalertstate_is_equal(FfiConverterTypeAppAlertState.lower(this),
 
         FfiConverterTypeAppAlertState.lower(`rhs`),_status)
-}
-    )
-    }
-
-
-     fun `message`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_appalertstate_message(FfiConverterTypeAppAlertState.lower(this),
-        _status)
-}
-    )
-    }
-
-
-     fun `title`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_appalertstate_title(FfiConverterTypeAppAlertState.lower(this),
-        _status)
 }
     )
     }
@@ -42552,9 +42455,7 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
                 FfiConverterTypeWalletId.read(buf),
                 )
             5 -> AppAlertState.InvalidWordGroup
-            6 -> AppAlertState.ErrorImportingHotWallet(
-                FfiConverterString.read(buf),
-                )
+            6 -> AppAlertState.ErrorImportingHotWallet
             7 -> AppAlertState.AddressWrongNetwork(
                 FfiConverterTypeAddress.read(buf),
                 FfiConverterTypeNetwork.read(buf),
@@ -42566,62 +42467,50 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
                 FfiConverterOptionalTypeFoundAddressOwner.read(buf),
                 )
             9 -> AppAlertState.UnableToSelectWallet
-            10 -> AppAlertState.ErrorImportingHardwareWallet(
-                FfiConverterString.read(buf),
-                )
-            11 -> AppAlertState.InvalidFileFormat(
-                FfiConverterString.read(buf),
-                )
+            10 -> AppAlertState.ErrorImportingHardwareWallet
+            11 -> AppAlertState.InvalidFileFormat
             12 -> AppAlertState.NoWalletSelected(
                 FfiConverterTypeAddress.read(buf),
                 )
-            13 -> AppAlertState.InvalidFormat(
-                FfiConverterString.read(buf),
-                )
-            14 -> AppAlertState.NoUnsignedTransactionFound(
+            13 -> AppAlertState.InvalidFormat
+            14 -> AppAlertState.InvalidPaymentRequest
+            15 -> AppAlertState.InvalidKeyTeleportPacket
+            16 -> AppAlertState.UnsupportedKeyTeleportPsbt
+            17 -> AppAlertState.NoUnsignedTransactionFound(
                 FfiConverterTypeTxId.read(buf),
                 )
-            15 -> AppAlertState.UnableToGetAddress(
-                FfiConverterString.read(buf),
-                )
-            16 -> AppAlertState.NoCameraPermission
-            17 -> AppAlertState.FailedToScanQr(
-                FfiConverterString.read(buf),
-                )
-            18 -> AppAlertState.CantSendOnWatchOnlyWallet
-            19 -> AppAlertState.TapSignerSetupFailed(
-                FfiConverterString.read(buf),
-                )
-            20 -> AppAlertState.TapSignerDeriveFailed(
-                FfiConverterString.read(buf),
-                )
-            21 -> AppAlertState.TapSignerInvalidAuth
-            22 -> AppAlertState.TapSignerNoBackup(
+            18 -> AppAlertState.UnableToGetAddress
+            19 -> AppAlertState.NoCameraPermission
+            20 -> AppAlertState.FailedToScanQr
+            21 -> AppAlertState.CantSendOnWatchOnlyWallet
+            22 -> AppAlertState.TapSignerSetupFailed
+            23 -> AppAlertState.TapSignerDeriveFailed
+            24 -> AppAlertState.TapSignerInvalidAuth
+            25 -> AppAlertState.TapSignerNoBackup(
                 FfiConverterTypeTapSigner.read(buf),
                 )
-            23 -> AppAlertState.TapSignerWrongPin(
+            26 -> AppAlertState.TapSignerWrongPin(
                 FfiConverterTypeTapSigner.read(buf),
                 FfiConverterTypeAfterPinAction.read(buf),
                 )
-            24 -> AppAlertState.WalletDatabaseCorrupted(
+            27 -> AppAlertState.WalletDatabaseCorrupted(
                 FfiConverterTypeWalletId.read(buf),
+                )
+            28 -> AppAlertState.General(
+                FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            25 -> AppAlertState.General(
-                FfiConverterString.read(buf),
-                FfiConverterString.read(buf),
-                )
-            26 -> AppAlertState.Loading
-            27 -> AppAlertState.ConfirmWatchOnly
-            28 -> AppAlertState.WatchOnlyImportHardware
-            29 -> AppAlertState.WatchOnlyImportWords
-            30 -> AppAlertState.UninitializedTapSigner(
+            29 -> AppAlertState.Loading
+            30 -> AppAlertState.ConfirmWatchOnly
+            31 -> AppAlertState.WatchOnlyImportHardware
+            32 -> AppAlertState.WatchOnlyImportWords
+            33 -> AppAlertState.UninitializedTapSigner(
                 FfiConverterTypeTapSigner.read(buf),
                 )
-            31 -> AppAlertState.TapSignerWalletFound(
+            34 -> AppAlertState.TapSignerWalletFound(
                 FfiConverterTypeWalletId.read(buf),
                 )
-            32 -> AppAlertState.InitializedTapSigner(
+            35 -> AppAlertState.InitializedTapSigner(
                 FfiConverterTypeTapSigner.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -42665,7 +42554,6 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
             )
         }
         is AppAlertState.AddressWrongNetwork -> {
@@ -42696,14 +42584,12 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
             )
         }
         is AppAlertState.InvalidFileFormat -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
             )
         }
         is AppAlertState.NoWalletSelected -> {
@@ -42717,7 +42603,24 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+            )
+        }
+        is AppAlertState.InvalidPaymentRequest -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is AppAlertState.InvalidKeyTeleportPacket -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is AppAlertState.UnsupportedKeyTeleportPsbt -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
             )
         }
         is AppAlertState.NoUnsignedTransactionFound -> {
@@ -42731,7 +42634,6 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`error`)
             )
         }
         is AppAlertState.NoCameraPermission -> {
@@ -42744,7 +42646,6 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`error`)
             )
         }
         is AppAlertState.CantSendOnWatchOnlyWallet -> {
@@ -42757,14 +42658,12 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
             )
         }
         is AppAlertState.TapSignerDeriveFailed -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
             )
         }
         is AppAlertState.TapSignerInvalidAuth -> {
@@ -42793,7 +42692,6 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             (
                 4UL
                 + FfiConverterTypeWalletId.allocationSize(value.`walletId`)
-                + FfiConverterString.allocationSize(value.`error`)
             )
         }
         is AppAlertState.General -> {
@@ -42877,7 +42775,6 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             }
             is AppAlertState.ErrorImportingHotWallet -> {
                 buf.putInt(6)
-                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
             is AppAlertState.AddressWrongNetwork -> {
@@ -42900,12 +42797,10 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             }
             is AppAlertState.ErrorImportingHardwareWallet -> {
                 buf.putInt(10)
-                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
             is AppAlertState.InvalidFileFormat -> {
                 buf.putInt(11)
-                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
             is AppAlertState.NoWalletSelected -> {
@@ -42915,97 +42810,103 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             }
             is AppAlertState.InvalidFormat -> {
                 buf.putInt(13)
-                FfiConverterString.write(value.`message`, buf)
+                Unit
+            }
+            is AppAlertState.InvalidPaymentRequest -> {
+                buf.putInt(14)
+                Unit
+            }
+            is AppAlertState.InvalidKeyTeleportPacket -> {
+                buf.putInt(15)
+                Unit
+            }
+            is AppAlertState.UnsupportedKeyTeleportPsbt -> {
+                buf.putInt(16)
                 Unit
             }
             is AppAlertState.NoUnsignedTransactionFound -> {
-                buf.putInt(14)
+                buf.putInt(17)
                 FfiConverterTypeTxId.write(value.`txId`, buf)
                 Unit
             }
             is AppAlertState.UnableToGetAddress -> {
-                buf.putInt(15)
-                FfiConverterString.write(value.`error`, buf)
-                Unit
-            }
-            is AppAlertState.NoCameraPermission -> {
-                buf.putInt(16)
-                Unit
-            }
-            is AppAlertState.FailedToScanQr -> {
-                buf.putInt(17)
-                FfiConverterString.write(value.`error`, buf)
-                Unit
-            }
-            is AppAlertState.CantSendOnWatchOnlyWallet -> {
                 buf.putInt(18)
                 Unit
             }
-            is AppAlertState.TapSignerSetupFailed -> {
+            is AppAlertState.NoCameraPermission -> {
                 buf.putInt(19)
-                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
-            is AppAlertState.TapSignerDeriveFailed -> {
+            is AppAlertState.FailedToScanQr -> {
                 buf.putInt(20)
-                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
-            is AppAlertState.TapSignerInvalidAuth -> {
+            is AppAlertState.CantSendOnWatchOnlyWallet -> {
                 buf.putInt(21)
                 Unit
             }
-            is AppAlertState.TapSignerNoBackup -> {
+            is AppAlertState.TapSignerSetupFailed -> {
                 buf.putInt(22)
+                Unit
+            }
+            is AppAlertState.TapSignerDeriveFailed -> {
+                buf.putInt(23)
+                Unit
+            }
+            is AppAlertState.TapSignerInvalidAuth -> {
+                buf.putInt(24)
+                Unit
+            }
+            is AppAlertState.TapSignerNoBackup -> {
+                buf.putInt(25)
                 FfiConverterTypeTapSigner.write(value.`tapSigner`, buf)
                 Unit
             }
             is AppAlertState.TapSignerWrongPin -> {
-                buf.putInt(23)
+                buf.putInt(26)
                 FfiConverterTypeTapSigner.write(value.`tapSigner`, buf)
                 FfiConverterTypeAfterPinAction.write(value.`action`, buf)
                 Unit
             }
             is AppAlertState.WalletDatabaseCorrupted -> {
-                buf.putInt(24)
+                buf.putInt(27)
                 FfiConverterTypeWalletId.write(value.`walletId`, buf)
-                FfiConverterString.write(value.`error`, buf)
                 Unit
             }
             is AppAlertState.General -> {
-                buf.putInt(25)
+                buf.putInt(28)
                 FfiConverterString.write(value.`title`, buf)
                 FfiConverterString.write(value.`message`, buf)
                 Unit
             }
             is AppAlertState.Loading -> {
-                buf.putInt(26)
-                Unit
-            }
-            is AppAlertState.ConfirmWatchOnly -> {
-                buf.putInt(27)
-                Unit
-            }
-            is AppAlertState.WatchOnlyImportHardware -> {
-                buf.putInt(28)
-                Unit
-            }
-            is AppAlertState.WatchOnlyImportWords -> {
                 buf.putInt(29)
                 Unit
             }
-            is AppAlertState.UninitializedTapSigner -> {
+            is AppAlertState.ConfirmWatchOnly -> {
                 buf.putInt(30)
+                Unit
+            }
+            is AppAlertState.WatchOnlyImportHardware -> {
+                buf.putInt(31)
+                Unit
+            }
+            is AppAlertState.WatchOnlyImportWords -> {
+                buf.putInt(32)
+                Unit
+            }
+            is AppAlertState.UninitializedTapSigner -> {
+                buf.putInt(33)
                 FfiConverterTypeTapSigner.write(value.`tapSigner`, buf)
                 Unit
             }
             is AppAlertState.TapSignerWalletFound -> {
-                buf.putInt(31)
+                buf.putInt(34)
                 FfiConverterTypeWalletId.write(value.`walletId`, buf)
                 Unit
             }
             is AppAlertState.InitializedTapSigner -> {
-                buf.putInt(32)
+                buf.putInt(35)
                 FfiConverterTypeTapSigner.write(value.`tapSigner`, buf)
                 Unit
             }
@@ -45412,6 +45313,44 @@ public object FfiConverterTypeByteReaderError : FfiConverterRustBuffer<ByteReade
 
 
 
+enum class CatastrophicCloudRestoreInconclusiveReason {
+
+    AUTHORIZATION_REQUIRED,
+    QUOTA_EXCEEDED,
+    PROVIDER_UNAVAILABLE,
+    ACCOUNT_UNAVAILABLE,
+    SYNC_PENDING,
+    UNKNOWN;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason: FfiConverterRustBuffer<CatastrophicCloudRestoreInconclusiveReason> {
+    override fun read(buf: ByteBuffer) = try {
+        CatastrophicCloudRestoreInconclusiveReason.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CatastrophicCloudRestoreInconclusiveReason) = 4UL
+
+    override fun write(value: CatastrophicCloudRestoreInconclusiveReason, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 enum class CatastrophicCloudRestoreProvider {
 
     I_CLOUD_DRIVE,
@@ -45451,7 +45390,7 @@ sealed class CatastrophicCloudRestoreResult {
 
 
     data class NoBackupFound(
-        val `message`: kotlin.String) : CatastrophicCloudRestoreResult()
+        val `provider`: org.bitcoinppl.cove_core.CatastrophicCloudRestoreProvider) : CatastrophicCloudRestoreResult()
 
     {
 
@@ -45460,7 +45399,7 @@ sealed class CatastrophicCloudRestoreResult {
     }
 
     data class Offline(
-        val `message`: kotlin.String) : CatastrophicCloudRestoreResult()
+        val `provider`: org.bitcoinppl.cove_core.CatastrophicCloudRestoreProvider) : CatastrophicCloudRestoreResult()
 
     {
 
@@ -45468,17 +45407,12 @@ sealed class CatastrophicCloudRestoreResult {
         companion object
     }
 
-    data class Unreadable(
-        val `message`: kotlin.String) : CatastrophicCloudRestoreResult()
+    object Unreadable : CatastrophicCloudRestoreResult()
 
-    {
-
-
-        companion object
-    }
 
     data class Inconclusive(
-        val `message`: kotlin.String) : CatastrophicCloudRestoreResult()
+        val `provider`: org.bitcoinppl.cove_core.CatastrophicCloudRestoreProvider,
+        val `reason`: org.bitcoinppl.cove_core.CatastrophicCloudRestoreInconclusiveReason) : CatastrophicCloudRestoreResult()
 
     {
 
@@ -45504,16 +45438,15 @@ public object FfiConverterTypeCatastrophicCloudRestoreResult : FfiConverterRustB
         return when(buf.getInt()) {
             1 -> CatastrophicCloudRestoreResult.BackupFound
             2 -> CatastrophicCloudRestoreResult.NoBackupFound(
-                FfiConverterString.read(buf),
+                FfiConverterTypeCatastrophicCloudRestoreProvider.read(buf),
                 )
             3 -> CatastrophicCloudRestoreResult.Offline(
-                FfiConverterString.read(buf),
+                FfiConverterTypeCatastrophicCloudRestoreProvider.read(buf),
                 )
-            4 -> CatastrophicCloudRestoreResult.Unreadable(
-                FfiConverterString.read(buf),
-                )
+            4 -> CatastrophicCloudRestoreResult.Unreadable
             5 -> CatastrophicCloudRestoreResult.Inconclusive(
-                FfiConverterString.read(buf),
+                FfiConverterTypeCatastrophicCloudRestoreProvider.read(buf),
+                FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -45530,28 +45463,28 @@ public object FfiConverterTypeCatastrophicCloudRestoreResult : FfiConverterRustB
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeCatastrophicCloudRestoreProvider.allocationSize(value.`provider`)
             )
         }
         is CatastrophicCloudRestoreResult.Offline -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeCatastrophicCloudRestoreProvider.allocationSize(value.`provider`)
             )
         }
         is CatastrophicCloudRestoreResult.Unreadable -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
             )
         }
         is CatastrophicCloudRestoreResult.Inconclusive -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeCatastrophicCloudRestoreProvider.allocationSize(value.`provider`)
+                + FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.allocationSize(value.`reason`)
             )
         }
     }
@@ -45564,22 +45497,22 @@ public object FfiConverterTypeCatastrophicCloudRestoreResult : FfiConverterRustB
             }
             is CatastrophicCloudRestoreResult.NoBackupFound -> {
                 buf.putInt(2)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeCatastrophicCloudRestoreProvider.write(value.`provider`, buf)
                 Unit
             }
             is CatastrophicCloudRestoreResult.Offline -> {
                 buf.putInt(3)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeCatastrophicCloudRestoreProvider.write(value.`provider`, buf)
                 Unit
             }
             is CatastrophicCloudRestoreResult.Unreadable -> {
                 buf.putInt(4)
-                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
             is CatastrophicCloudRestoreResult.Inconclusive -> {
                 buf.putInt(5)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeCatastrophicCloudRestoreProvider.write(value.`provider`, buf)
+                FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.write(value.`reason`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -46952,6 +46885,69 @@ public object FfiConverterTypeCloudBackupExistingBackup : FfiConverterRustBuffer
 
 
 /**
+ * A recovery instruction the native screens can localize without exposing provider diagnostics
+ */
+
+enum class CloudBackupFailureReason {
+
+    PASSKEY_ACCESS,
+    PASSKEY_NOT_FOUND,
+    PASSKEY_FAILED,
+    UNSUPPORTED_PROVIDER,
+    REQUEST_FAILED,
+    AUTHORIZATION_REQUIRED,
+    ACCOUNT_UNAVAILABLE,
+    OFFLINE,
+    SYNC_PENDING,
+    UNAVAILABLE,
+    NOT_FOUND,
+    QUOTA_EXCEEDED,
+    CANNOT_UNLOCK,
+    UNSUPPORTED_VERSION,
+    UNSUPPORTED_WALLET,
+    PASSKEY_INCOMPLETE,
+    NEEDS_PASSKEY,
+    PASSKEY_BUSY,
+    KEYCHAIN_UNAVAILABLE,
+    PASSKEY_SETUP,
+    PASSKEY_MISMATCH,
+    NO_BACKUP_FOUND,
+    FILES_UNAVAILABLE,
+    CANCELLED,
+    RESTORE_BUSY,
+    CONFIRMATION_EXPIRED,
+    UPLOAD_NOT_CONFIRMED,
+    MISSING_LOCAL_KEY;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCloudBackupFailureReason: FfiConverterRustBuffer<CloudBackupFailureReason> {
+    override fun read(buf: ByteBuffer) = try {
+        CloudBackupFailureReason.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CloudBackupFailureReason) = 4UL
+
+    override fun write(value: CloudBackupFailureReason, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Where a committed Turn Off stands
  */
 sealed class CloudBackupFinishingDisableStage {
@@ -47092,6 +47088,49 @@ public object FfiConverterTypeCloudBackupHealNotice : FfiConverterRustBuffer<Clo
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Background cloud backup health issues returned as typed diagnostics
+ */
+
+enum class CloudBackupIntegrityIssue {
+
+    MASTER_KEY_MISSING,
+    PASSKEY_CREDENTIAL_MISSING,
+    PASSKEY_SALT_MISSING,
+    NAMESPACE_MISSING,
+    REMOTE_WALLET_LIST_UNREADABLE,
+    REMOTE_BACKUP_FRESHNESS_UNKNOWN,
+    LOCAL_WALLET_INVENTORY_UNREADABLE,
+    WALLETS_NOT_BACKED_UP;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCloudBackupIntegrityIssue: FfiConverterRustBuffer<CloudBackupIntegrityIssue> {
+    override fun read(buf: ByteBuffer) = try {
+        CloudBackupIntegrityIssue.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CloudBackupIntegrityIssue) = 4UL
+
+    override fun write(value: CloudBackupIntegrityIssue, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -53033,7 +53072,7 @@ sealed class CloudBackupVerificationPresentation {
      */
     data class Failed(
         val `source`: org.bitcoinppl.cove_core.CloudBackupVerificationSource,
-        val `message`: kotlin.String) : CloudBackupVerificationPresentation()
+        val `failure`: org.bitcoinppl.cove_core.DeepVerificationFailure) : CloudBackupVerificationPresentation()
 
     {
 
@@ -53078,7 +53117,7 @@ public object FfiConverterTypeCloudBackupVerificationPresentation : FfiConverter
                 )
             7 -> CloudBackupVerificationPresentation.Failed(
                 FfiConverterTypeCloudBackupVerificationSource.read(buf),
-                FfiConverterString.read(buf),
+                FfiConverterTypeDeepVerificationFailure.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -53133,7 +53172,7 @@ public object FfiConverterTypeCloudBackupVerificationPresentation : FfiConverter
             (
                 4UL
                 + FfiConverterTypeCloudBackupVerificationSource.allocationSize(value.`source`)
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeDeepVerificationFailure.allocationSize(value.`failure`)
             )
         }
     }
@@ -53174,7 +53213,7 @@ public object FfiConverterTypeCloudBackupVerificationPresentation : FfiConverter
             is CloudBackupVerificationPresentation.Failed -> {
                 buf.putInt(7)
                 FfiConverterTypeCloudBackupVerificationSource.write(value.`source`, buf)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeDeepVerificationFailure.write(value.`failure`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -53577,6 +53616,42 @@ public object FfiConverterTypeCloudBackupWalletsControl: FfiConverterRustBuffer<
     override fun allocationSize(value: CloudBackupWalletsControl) = 4UL
 
     override fun write(value: CloudBackupWalletsControl, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class CloudCheckIssue {
+
+    OFFLINE,
+    CLOUD_UNAVAILABLE,
+    BACKUP_METADATA_PENDING,
+    UNKNOWN;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCloudCheckIssue: FfiConverterRustBuffer<CloudCheckIssue> {
+    override fun read(buf: ByteBuffer) = try {
+        CloudCheckIssue.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: CloudCheckIssue) = 4UL
+
+    override fun write(value: CloudCheckIssue, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -55117,7 +55192,7 @@ sealed class DeepVerificationFailure {
      * Transient iCloud/network/passkey error — safe to retry
      */
     data class Retry(
-        val `message`: kotlin.String,
+        val `reason`: org.bitcoinppl.cove_core.CloudBackupFailureReason,
         val `detail`: org.bitcoinppl.cove_core.CloudBackupDetail?,
         val `retryAction`: org.bitcoinppl.cove_core.CloudBackupRetryAction?) : DeepVerificationFailure()
 
@@ -55172,16 +55247,6 @@ sealed class DeepVerificationFailure {
 
 
 
-     fun `message`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_deepverificationfailure_message(FfiConverterTypeDeepVerificationFailure.lower(this),
-        _status)
-}
-    )
-    }
-
-
 
 
 
@@ -55195,7 +55260,7 @@ public object FfiConverterTypeDeepVerificationFailure : FfiConverterRustBuffer<D
     override fun read(buf: ByteBuffer): DeepVerificationFailure {
         return when(buf.getInt()) {
             1 -> DeepVerificationFailure.Retry(
-                FfiConverterString.read(buf),
+                FfiConverterTypeCloudBackupFailureReason.read(buf),
                 FfiConverterOptionalTypeCloudBackupDetail.read(buf),
                 FfiConverterOptionalTypeCloudBackupRetryAction.read(buf),
                 )
@@ -55222,7 +55287,7 @@ public object FfiConverterTypeDeepVerificationFailure : FfiConverterRustBuffer<D
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeCloudBackupFailureReason.allocationSize(value.`reason`)
                 + FfiConverterOptionalTypeCloudBackupDetail.allocationSize(value.`detail`)
                 + FfiConverterOptionalTypeCloudBackupRetryAction.allocationSize(value.`retryAction`)
             )
@@ -55259,7 +55324,7 @@ public object FfiConverterTypeDeepVerificationFailure : FfiConverterRustBuffer<D
         when(value) {
             is DeepVerificationFailure.Retry -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeCloudBackupFailureReason.write(value.`reason`, buf)
                 FfiConverterOptionalTypeCloudBackupDetail.write(value.`detail`, buf)
                 FfiConverterOptionalTypeCloudBackupRetryAction.write(value.`retryAction`, buf)
                 Unit
@@ -64430,6 +64495,40 @@ public object FfiConverterTypeOnboardingCloudRestoreState: FfiConverterRustBuffe
 
 
 
+
+enum class OnboardingError {
+
+    WALLET_CREATION_FAILED,
+    COMPLETION_FAILED;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOnboardingError: FfiConverterRustBuffer<OnboardingError> {
+    override fun read(buf: ByteBuffer) = try {
+        OnboardingError.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: OnboardingError) = 4UL
+
+    override fun write(value: OnboardingError, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 sealed class OnboardingReconcileMessage {
 
     data class Step(
@@ -64486,8 +64585,8 @@ sealed class OnboardingReconcileMessage {
         companion object
     }
 
-    data class CloudRestoreMessageChanged(
-        val v1: kotlin.String?) : OnboardingReconcileMessage()
+    data class CloudRestoreIssueChanged(
+        val v1: org.bitcoinppl.cove_core.CloudCheckIssue?) : OnboardingReconcileMessage()
 
     {
 
@@ -64531,8 +64630,8 @@ sealed class OnboardingReconcileMessage {
         companion object
     }
 
-    data class ErrorMessageChanged(
-        val v1: kotlin.String?) : OnboardingReconcileMessage()
+    data class ErrorChanged(
+        val v1: org.bitcoinppl.cove_core.OnboardingError?) : OnboardingReconcileMessage()
 
     {
 
@@ -64577,8 +64676,8 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
             6 -> OnboardingReconcileMessage.CloudRestoreState(
                 FfiConverterTypeOnboardingCloudRestoreState.read(buf),
                 )
-            7 -> OnboardingReconcileMessage.CloudRestoreMessageChanged(
-                FfiConverterOptionalString.read(buf),
+            7 -> OnboardingReconcileMessage.CloudRestoreIssueChanged(
+                FfiConverterOptionalTypeCloudCheckIssue.read(buf),
                 )
             8 -> OnboardingReconcileMessage.CloudRestoreProviderHintChanged(
                 FfiConverterOptionalTypeCloudRestoreProviderHint.read(buf),
@@ -64592,8 +64691,8 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
             11 -> OnboardingReconcileMessage.RestoreStateChanged(
                 FfiConverterTypeOnboardingRestoreState.read(buf),
                 )
-            12 -> OnboardingReconcileMessage.ErrorMessageChanged(
-                FfiConverterOptionalString.read(buf),
+            12 -> OnboardingReconcileMessage.ErrorChanged(
+                FfiConverterOptionalTypeOnboardingError.read(buf),
                 )
             13 -> OnboardingReconcileMessage.Complete
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -64643,11 +64742,11 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
                 + FfiConverterTypeOnboardingCloudRestoreState.allocationSize(value.v1)
             )
         }
-        is OnboardingReconcileMessage.CloudRestoreMessageChanged -> {
+        is OnboardingReconcileMessage.CloudRestoreIssueChanged -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterOptionalString.allocationSize(value.v1)
+                + FfiConverterOptionalTypeCloudCheckIssue.allocationSize(value.v1)
             )
         }
         is OnboardingReconcileMessage.CloudRestoreProviderHintChanged -> {
@@ -64678,11 +64777,11 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
                 + FfiConverterTypeOnboardingRestoreState.allocationSize(value.v1)
             )
         }
-        is OnboardingReconcileMessage.ErrorMessageChanged -> {
+        is OnboardingReconcileMessage.ErrorChanged -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterOptionalString.allocationSize(value.v1)
+                + FfiConverterOptionalTypeOnboardingError.allocationSize(value.v1)
             )
         }
         is OnboardingReconcileMessage.Complete -> {
@@ -64725,9 +64824,9 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
                 FfiConverterTypeOnboardingCloudRestoreState.write(value.v1, buf)
                 Unit
             }
-            is OnboardingReconcileMessage.CloudRestoreMessageChanged -> {
+            is OnboardingReconcileMessage.CloudRestoreIssueChanged -> {
                 buf.putInt(7)
-                FfiConverterOptionalString.write(value.v1, buf)
+                FfiConverterOptionalTypeCloudCheckIssue.write(value.v1, buf)
                 Unit
             }
             is OnboardingReconcileMessage.CloudRestoreProviderHintChanged -> {
@@ -64750,13 +64849,86 @@ public object FfiConverterTypeOnboardingReconcileMessage : FfiConverterRustBuffe
                 FfiConverterTypeOnboardingRestoreState.write(value.v1, buf)
                 Unit
             }
-            is OnboardingReconcileMessage.ErrorMessageChanged -> {
+            is OnboardingReconcileMessage.ErrorChanged -> {
                 buf.putInt(12)
-                FfiConverterOptionalString.write(value.v1, buf)
+                FfiConverterOptionalTypeOnboardingError.write(value.v1, buf)
                 Unit
             }
             is OnboardingReconcileMessage.Complete -> {
                 buf.putInt(13)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+sealed class OnboardingRestoreFailure {
+
+    object Interrupted : OnboardingRestoreFailure()
+
+
+    data class Failed(
+        val v1: org.bitcoinppl.cove_core.CloudBackupFailureReason) : OnboardingRestoreFailure()
+
+    {
+
+
+        companion object
+    }
+
+
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOnboardingRestoreFailure : FfiConverterRustBuffer<OnboardingRestoreFailure>{
+    override fun read(buf: ByteBuffer): OnboardingRestoreFailure {
+        return when(buf.getInt()) {
+            1 -> OnboardingRestoreFailure.Interrupted
+            2 -> OnboardingRestoreFailure.Failed(
+                FfiConverterTypeCloudBackupFailureReason.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: OnboardingRestoreFailure): ULong = when(value) {
+        is OnboardingRestoreFailure.Interrupted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is OnboardingRestoreFailure.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeCloudBackupFailureReason.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: OnboardingRestoreFailure, buf: ByteBuffer) {
+        when(value) {
+            is OnboardingRestoreFailure.Interrupted -> {
+                buf.putInt(1)
+                Unit
+            }
+            is OnboardingRestoreFailure.Failed -> {
+                buf.putInt(2)
+                FfiConverterTypeCloudBackupFailureReason.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -64791,7 +64963,7 @@ sealed class OnboardingRestoreState {
     }
 
     data class Failed(
-        val `message`: kotlin.String) : OnboardingRestoreState()
+        val `failure`: org.bitcoinppl.cove_core.OnboardingRestoreFailure) : OnboardingRestoreState()
 
     {
 
@@ -64823,7 +64995,7 @@ public object FfiConverterTypeOnboardingRestoreState : FfiConverterRustBuffer<On
                 FfiConverterTypeCloudBackupRestoreReport.read(buf),
                 )
             4 -> OnboardingRestoreState.Failed(
-                FfiConverterString.read(buf),
+                FfiConverterTypeOnboardingRestoreFailure.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -64854,7 +65026,7 @@ public object FfiConverterTypeOnboardingRestoreState : FfiConverterRustBuffer<On
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeOnboardingRestoreFailure.allocationSize(value.`failure`)
             )
         }
     }
@@ -64877,7 +65049,7 @@ public object FfiConverterTypeOnboardingRestoreState : FfiConverterRustBuffer<On
             }
             is OnboardingRestoreState.Failed -> {
                 buf.putInt(4)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypeOnboardingRestoreFailure.write(value.`failure`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -65622,6 +65794,52 @@ public object FfiConverterTypePendingWalletManagerReconcileMessage : FfiConverte
 
 
 /**
+ * Why updating a PIN could not proceed
+ */
+
+enum class PinUpdateFailure {
+
+    UPDATE_FAILED,
+    SAME_AS_WIPE_DATA_PIN,
+    SAME_AS_DECOY_PIN,
+    WIPE_DATA_PIN_NOT_ENABLED,
+    WIPE_DATA_SAME_AS_CURRENT_PIN,
+    WIPE_DATA_SAME_AS_ANOTHER_PIN,
+    WIPE_DATA_BIOMETRICS_ENABLED,
+    DECOY_PIN_NOT_ENABLED,
+    DECOY_SAME_AS_CURRENT_PIN,
+    DECOY_SAME_AS_ANOTHER_PIN,
+    DECOY_BIOMETRICS_ENABLED;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePinUpdateFailure: FfiConverterRustBuffer<PinUpdateFailure> {
+    override fun read(buf: ByteBuffer) = try {
+        PinUpdateFailure.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PinUpdateFailure) = 4UL
+
+    override fun write(value: PinUpdateFailure, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Why a signed PSBT could not become a transaction ready to broadcast
  *
  * Its text is the body of the finalize alert, so each variant says what the user can do
@@ -66317,32 +66535,6 @@ sealed class ScanProgress {
 
 
 
-    /**
-     * Detail text for the progress (e.g., "7 parts left"), or None for UR
-     */ fun `detailText`(): kotlin.String? {
-            return FfiConverterOptionalString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_scanprogress_detail_text(FfiConverterTypeScanProgress.lower(this),
-        _status)
-}
-    )
-    }
-
-
-
-    /**
-     * Display text for the progress (e.g., "Scanned 3 of 10" or "Scanned 45%")
-     */ fun `displayText`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_scanprogress_display_text(FfiConverterTypeScanProgress.lower(this),
-        _status)
-}
-    )
-    }
-
-
-
 
 
     companion object
@@ -66850,7 +67042,7 @@ sealed class SecurityAlertState {
 
 
     data class ExtraSetPinError(
-        val `message`: kotlin.String) : SecurityAlertState()
+        val `failure`: org.bitcoinppl.cove_core.PinUpdateFailure) : SecurityAlertState()
 
     {
 
@@ -66890,7 +67082,7 @@ public object FfiConverterTypeSecurityAlertState : FfiConverterRustBuffer<Securi
             12 -> SecurityAlertState.NoteFaceIdDisablingForWipeMePin
             13 -> SecurityAlertState.NoteFaceIdDisablingForDecoyPin
             14 -> SecurityAlertState.ExtraSetPinError(
-                FfiConverterString.read(buf),
+                FfiConverterTypePinUpdateFailure.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -66980,7 +67172,7 @@ public object FfiConverterTypeSecurityAlertState : FfiConverterRustBuffer<Securi
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypePinUpdateFailure.allocationSize(value.`failure`)
             )
         }
     }
@@ -67042,7 +67234,7 @@ public object FfiConverterTypeSecurityAlertState : FfiConverterRustBuffer<Securi
             }
             is SecurityAlertState.ExtraSetPinError -> {
                 buf.putInt(14)
-                FfiConverterString.write(value.`message`, buf)
+                FfiConverterTypePinUpdateFailure.write(value.`failure`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -67658,10 +67850,23 @@ sealed class SendFlowAlertState {
         companion object
     }
 
+    object UnableToLoadFees : SendFlowAlertState()
+
+
+    object FeeTooHigh : SendFlowAlertState()
+
+
+    object FeeEstimateStillLoading : SendFlowAlertState()
+
+
+    object UnableToReadLockedCoins : SendFlowAlertState()
+
+
+    object BalanceStillLoading : SendFlowAlertState()
+
+
     data class Warning(
-        val `kind`: org.bitcoinppl.cove_core.SendFlowWarningKind,
-        val `title`: kotlin.String,
-        val `message`: kotlin.String) : SendFlowAlertState()
+        val v1: org.bitcoinppl.cove_core.SendFlowWarning) : SendFlowAlertState()
 
     {
 
@@ -67692,10 +67897,13 @@ public object FfiConverterTypeSendFlowAlertState : FfiConverterRustBuffer<SendFl
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            3 -> SendFlowAlertState.Warning(
-                FfiConverterTypeSendFlowWarningKind.read(buf),
-                FfiConverterString.read(buf),
-                FfiConverterString.read(buf),
+            3 -> SendFlowAlertState.UnableToLoadFees
+            4 -> SendFlowAlertState.FeeTooHigh
+            5 -> SendFlowAlertState.FeeEstimateStillLoading
+            6 -> SendFlowAlertState.UnableToReadLockedCoins
+            7 -> SendFlowAlertState.BalanceStillLoading
+            8 -> SendFlowAlertState.Warning(
+                FfiConverterTypeSendFlowWarning.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -67717,13 +67925,41 @@ public object FfiConverterTypeSendFlowAlertState : FfiConverterRustBuffer<SendFl
                 + FfiConverterString.allocationSize(value.`message`)
             )
         }
+        is SendFlowAlertState.UnableToLoadFees -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SendFlowAlertState.FeeTooHigh -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SendFlowAlertState.FeeEstimateStillLoading -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SendFlowAlertState.UnableToReadLockedCoins -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SendFlowAlertState.BalanceStillLoading -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
         is SendFlowAlertState.Warning -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterTypeSendFlowWarningKind.allocationSize(value.`kind`)
-                + FfiConverterString.allocationSize(value.`title`)
-                + FfiConverterString.allocationSize(value.`message`)
+                + FfiConverterTypeSendFlowWarning.allocationSize(value.v1)
             )
         }
     }
@@ -67741,11 +67977,29 @@ public object FfiConverterTypeSendFlowAlertState : FfiConverterRustBuffer<SendFl
                 FfiConverterString.write(value.`message`, buf)
                 Unit
             }
-            is SendFlowAlertState.Warning -> {
+            is SendFlowAlertState.UnableToLoadFees -> {
                 buf.putInt(3)
-                FfiConverterTypeSendFlowWarningKind.write(value.`kind`, buf)
-                FfiConverterString.write(value.`title`, buf)
-                FfiConverterString.write(value.`message`, buf)
+                Unit
+            }
+            is SendFlowAlertState.FeeTooHigh -> {
+                buf.putInt(4)
+                Unit
+            }
+            is SendFlowAlertState.FeeEstimateStillLoading -> {
+                buf.putInt(5)
+                Unit
+            }
+            is SendFlowAlertState.UnableToReadLockedCoins -> {
+                buf.putInt(6)
+                Unit
+            }
+            is SendFlowAlertState.BalanceStillLoading -> {
+                buf.putInt(7)
+                Unit
+            }
+            is SendFlowAlertState.Warning -> {
+                buf.putInt(8)
+                FfiConverterTypeSendFlowWarning.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -67897,11 +68151,9 @@ sealed class SendFlowException: kotlin.Exception() {
     }
 
     class UnableToGetMaxSend(
-
-        val v1: kotlin.String
         ) : SendFlowException() {
         override val message
-            get() = "v1=${ v1 }"
+            get() = ""
     }
 
     class InsufficientFunds(
@@ -67954,35 +68206,33 @@ sealed class SendFlowException: kotlin.Exception() {
     }
 
     class UnableToBuildTxn(
-
-        val v1: kotlin.String
         ) : SendFlowException() {
         override val message
-            get() = "v1=${ v1 }"
+            get() = ""
     }
 
     class UnableToSaveUnsignedTransaction(
-
-        val v1: kotlin.String
         ) : SendFlowException() {
         override val message
-            get() = "v1=${ v1 }"
+            get() = ""
+    }
+
+    class LockedOutputsSelected(
+        ) : SendFlowException() {
+        override val message
+            get() = ""
     }
 
     class WalletManager(
-
-        val v1: WalletManagerException
         ) : SendFlowException() {
         override val message
-            get() = "v1=${ v1 }"
+            get() = ""
     }
 
     class UnableToGetFeeDetails(
-
-        val v1: kotlin.String
         ) : SendFlowException() {
         override val message
-            get() = "v1=${ v1 }"
+            get() = ""
     }
 
 
@@ -68025,9 +68275,7 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
                 )
             5 -> SendFlowException.NoBalance()
             6 -> SendFlowException.ZeroAmount()
-            7 -> SendFlowException.UnableToGetMaxSend(
-                FfiConverterString.read(buf),
-                )
+            7 -> SendFlowException.UnableToGetMaxSend()
             8 -> SendFlowException.InsufficientFunds()
             9 -> SendFlowException.SpendExceedsBalance(
                 FfiConverterULong.read(buf),
@@ -68038,18 +68286,11 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
             11 -> SendFlowException.SendBelowDustLimit()
             12 -> SendFlowException.UnableToGetFeeRate()
             13 -> SendFlowException.FeeRateBelowMinimum()
-            14 -> SendFlowException.UnableToBuildTxn(
-                FfiConverterString.read(buf),
-                )
-            15 -> SendFlowException.UnableToSaveUnsignedTransaction(
-                FfiConverterString.read(buf),
-                )
-            16 -> SendFlowException.WalletManager(
-                FfiConverterTypeWalletManagerError.read(buf),
-                )
-            17 -> SendFlowException.UnableToGetFeeDetails(
-                FfiConverterString.read(buf),
-                )
+            14 -> SendFlowException.UnableToBuildTxn()
+            15 -> SendFlowException.UnableToSaveUnsignedTransaction()
+            16 -> SendFlowException.LockedOutputsSelected()
+            17 -> SendFlowException.WalletManager()
+            18 -> SendFlowException.UnableToGetFeeDetails()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -68087,7 +68328,6 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
             is SendFlowException.UnableToGetMaxSend -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
             )
             is SendFlowException.InsufficientFunds -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -68118,22 +68358,22 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
             is SendFlowException.UnableToBuildTxn -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
             )
             is SendFlowException.UnableToSaveUnsignedTransaction -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
+            )
+            is SendFlowException.LockedOutputsSelected -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
             )
             is SendFlowException.WalletManager -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterTypeWalletManagerError.allocationSize(value.v1)
             )
             is SendFlowException.UnableToGetFeeDetails -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
             )
         }
     }
@@ -68170,7 +68410,6 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
             }
             is SendFlowException.UnableToGetMaxSend -> {
                 buf.putInt(7)
-                FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is SendFlowException.InsufficientFunds -> {
@@ -68201,22 +68440,22 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
             }
             is SendFlowException.UnableToBuildTxn -> {
                 buf.putInt(14)
-                FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is SendFlowException.UnableToSaveUnsignedTransaction -> {
                 buf.putInt(15)
-                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is SendFlowException.LockedOutputsSelected -> {
+                buf.putInt(16)
                 Unit
             }
             is SendFlowException.WalletManager -> {
-                buf.putInt(16)
-                FfiConverterTypeWalletManagerError.write(value.v1, buf)
+                buf.putInt(17)
                 Unit
             }
             is SendFlowException.UnableToGetFeeDetails -> {
-                buf.putInt(17)
-                FfiConverterString.write(value.v1, buf)
+                buf.putInt(18)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -68226,29 +68465,13 @@ public object FfiConverterTypeSendFlowError : FfiConverterRustBuffer<SendFlowExc
 
 
 
-sealed class SendFlowErrorAlert {
 
-    data class SignAndBroadcast(
-        val v1: kotlin.String) : SendFlowErrorAlert()
+enum class SendFlowErrorAlert {
 
-    {
-
-
-        companion object
-    }
-
-    data class ConfirmDetails(
-        val v1: kotlin.String) : SendFlowErrorAlert()
-
-    {
-
-
-        companion object
-    }
-
-
-
-
+    SIGN_AND_BROADCAST,
+    RECOVERY_STATE_NOT_SAVED,
+    BROADCAST_NEEDS_RESTART,
+    CONFIRM_DETAILS;
 
 
 
@@ -68256,52 +68479,21 @@ sealed class SendFlowErrorAlert {
     companion object
 }
 
+
 /**
  * @suppress
  */
-public object FfiConverterTypeSendFlowErrorAlert : FfiConverterRustBuffer<SendFlowErrorAlert>{
-    override fun read(buf: ByteBuffer): SendFlowErrorAlert {
-        return when(buf.getInt()) {
-            1 -> SendFlowErrorAlert.SignAndBroadcast(
-                FfiConverterString.read(buf),
-                )
-            2 -> SendFlowErrorAlert.ConfirmDetails(
-                FfiConverterString.read(buf),
-                )
-            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
-        }
+public object FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer<SendFlowErrorAlert> {
+    override fun read(buf: ByteBuffer) = try {
+        SendFlowErrorAlert.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
     }
 
-    override fun allocationSize(value: SendFlowErrorAlert): ULong = when(value) {
-        is SendFlowErrorAlert.SignAndBroadcast -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-                + FfiConverterString.allocationSize(value.v1)
-            )
-        }
-        is SendFlowErrorAlert.ConfirmDetails -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-                + FfiConverterString.allocationSize(value.v1)
-            )
-        }
-    }
+    override fun allocationSize(value: SendFlowErrorAlert) = 4UL
 
     override fun write(value: SendFlowErrorAlert, buf: ByteBuffer) {
-        when(value) {
-            is SendFlowErrorAlert.SignAndBroadcast -> {
-                buf.putInt(1)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is SendFlowErrorAlert.ConfirmDetails -> {
-                buf.putInt(2)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -69594,6 +69786,119 @@ public object FfiConverterTypeSendFlowManagerReconcileMessage : FfiConverterRust
             }
             is SendFlowManagerReconcileMessage.ClearAlert -> {
                 buf.putInt(16)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * A warning with only the values needed for its localized explanation
+ */
+sealed class SendFlowWarning {
+
+    object SmallAmount : SendFlowWarning()
+
+
+    data class HighFee(
+        val `percentage`: kotlin.String) : SendFlowWarning()
+
+    {
+
+
+        companion object
+    }
+
+    data class VeryHighFee(
+        val `percentage`: kotlin.String) : SendFlowWarning()
+
+    {
+
+
+        companion object
+    }
+
+
+
+
+
+
+    /**
+     * The acknowledgement applies to the warning category, not the displayed percentage
+     */ fun `kind`(): SendFlowWarningKind {
+            return FfiConverterTypeSendFlowWarningKind.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_sendflowwarning_kind(FfiConverterTypeSendFlowWarning.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSendFlowWarning : FfiConverterRustBuffer<SendFlowWarning>{
+    override fun read(buf: ByteBuffer): SendFlowWarning {
+        return when(buf.getInt()) {
+            1 -> SendFlowWarning.SmallAmount
+            2 -> SendFlowWarning.HighFee(
+                FfiConverterString.read(buf),
+                )
+            3 -> SendFlowWarning.VeryHighFee(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SendFlowWarning): ULong = when(value) {
+        is SendFlowWarning.SmallAmount -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SendFlowWarning.HighFee -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`percentage`)
+            )
+        }
+        is SendFlowWarning.VeryHighFee -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`percentage`)
+            )
+        }
+    }
+
+    override fun write(value: SendFlowWarning, buf: ByteBuffer) {
+        when(value) {
+            is SendFlowWarning.SmallAmount -> {
+                buf.putInt(1)
+                Unit
+            }
+            is SendFlowWarning.HighFee -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`percentage`, buf)
+                Unit
+            }
+            is SendFlowWarning.VeryHighFee -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`percentage`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -74958,6 +75263,44 @@ public object FfiConverterTypeWalletDeletionStage: FfiConverterRustBuffer<Wallet
 
 
 
+/**
+ * The backup precaution to show before deleting this wallet
+ */
+
+enum class WalletDeletionWarning {
+
+    IRREVERSIBLE,
+    SAVE_RECOVERY_WORDS,
+    SAVE_EXTENDED_PRIVATE_KEY;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWalletDeletionWarning: FfiConverterRustBuffer<WalletDeletionWarning> {
+    override fun read(buf: ByteBuffer) = try {
+        WalletDeletionWarning.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: WalletDeletionWarning) = 4UL
+
+    override fun write(value: WalletDeletionWarning, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 sealed class WalletException: kotlin.Exception() {
@@ -75251,23 +75594,11 @@ public object FfiConverterTypeWalletError : FfiConverterRustBuffer<WalletExcepti
 /**
  * Alert shapes the platforms present for wallet-level failures; Rust defines the type and iOS raises it
  */
-sealed class WalletErrorAlert {
 
-    data class NodeConnectionFailed(
-        val v1: kotlin.String) : WalletErrorAlert()
+enum class WalletErrorAlert {
 
-    {
-
-
-        companion object
-    }
-
-    object NoBalance : WalletErrorAlert()
-
-
-
-
-
+    NODE_CONNECTION_FAILED,
+    NO_BALANCE;
 
 
 
@@ -75275,48 +75606,21 @@ sealed class WalletErrorAlert {
     companion object
 }
 
+
 /**
  * @suppress
  */
-public object FfiConverterTypeWalletErrorAlert : FfiConverterRustBuffer<WalletErrorAlert>{
-    override fun read(buf: ByteBuffer): WalletErrorAlert {
-        return when(buf.getInt()) {
-            1 -> WalletErrorAlert.NodeConnectionFailed(
-                FfiConverterString.read(buf),
-                )
-            2 -> WalletErrorAlert.NoBalance
-            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
-        }
+public object FfiConverterTypeWalletErrorAlert: FfiConverterRustBuffer<WalletErrorAlert> {
+    override fun read(buf: ByteBuffer) = try {
+        WalletErrorAlert.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
     }
 
-    override fun allocationSize(value: WalletErrorAlert): ULong = when(value) {
-        is WalletErrorAlert.NodeConnectionFailed -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-                + FfiConverterString.allocationSize(value.v1)
-            )
-        }
-        is WalletErrorAlert.NoBalance -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-            )
-        }
-    }
+    override fun allocationSize(value: WalletErrorAlert) = 4UL
 
     override fun write(value: WalletErrorAlert, buf: ByteBuffer) {
-        when(value) {
-            is WalletErrorAlert.NodeConnectionFailed -> {
-                buf.putInt(1)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is WalletErrorAlert.NoBalance -> {
-                buf.putInt(2)
-                Unit
-            }
-        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -76361,12 +76665,10 @@ sealed class WalletManagerException: kotlin.Exception() {
 
     class DatabaseCorruption(
 
-        val `id`: WalletId,
-
-        val `error`: kotlin.String
+        val `id`: WalletId
         ) : WalletManagerException() {
         override val message
-            get() = "id=${ `id` }, error=${ `error` }"
+            get() = "id=${ `id` }"
     }
 
     class PendingUnsignedTransactionsLoadException(
@@ -76534,7 +76836,6 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 )
             37 -> WalletManagerException.DatabaseCorruption(
                 FfiConverterTypeWalletId.read(buf),
-                FfiConverterString.read(buf),
                 )
             38 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
                 FfiConverterString.read(buf),
@@ -76734,7 +77035,6 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
                 + FfiConverterTypeWalletId.allocationSize(value.`id`)
-                + FfiConverterString.allocationSize(value.`error`)
             )
             is WalletManagerException.PendingUnsignedTransactionsLoadException -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -76943,7 +77243,6 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
             is WalletManagerException.DatabaseCorruption -> {
                 buf.putInt(37)
                 FfiConverterTypeWalletId.write(value.`id`, buf)
-                FfiConverterString.write(value.`error`, buf)
                 Unit
             }
             is WalletManagerException.PendingUnsignedTransactionsLoadException -> {
@@ -77043,14 +77342,8 @@ sealed class WalletManagerReconcileMessage: Disposable  {
         companion object
     }
 
-    data class NodeConnectionFailed(
-        val v1: kotlin.String) : WalletManagerReconcileMessage()
+    object NodeConnectionFailed : WalletManagerReconcileMessage()
 
-    {
-
-
-        companion object
-    }
 
     data class WalletMetadataChanged(
         val v1: WalletMetadata) : WalletManagerReconcileMessage()
@@ -77079,14 +77372,8 @@ sealed class WalletManagerReconcileMessage: Disposable  {
         companion object
     }
 
-    data class UnknownError(
-        val v1: kotlin.String) : WalletManagerReconcileMessage()
+    object UnknownError : WalletManagerReconcileMessage()
 
-    {
-
-
-        companion object
-    }
 
     data class WalletScannerResponse(
         val v1: org.bitcoinppl.cove_core.ScannerResponse) : WalletManagerReconcileMessage()
@@ -77145,14 +77432,8 @@ sealed class WalletManagerReconcileMessage: Disposable  {
         companion object
     }
 
-    data class ReceiveAddressError(
-        val v1: kotlin.String) : WalletManagerReconcileMessage()
+    object ReceiveAddressError : WalletManagerReconcileMessage()
 
-    {
-
-
-        companion object
-    }
 
     data class ReceiveAddressClosed(
         val v1: kotlin.ULong) : WalletManagerReconcileMessage()
@@ -77220,12 +77501,7 @@ sealed class WalletManagerReconcileMessage: Disposable  {
     )
 
             }
-            is WalletManagerReconcileMessage.NodeConnectionFailed -> {
-
-    Disposable.destroy(
-        this.v1
-    )
-
+            is WalletManagerReconcileMessage.NodeConnectionFailed -> {// Nothing to destroy
             }
             is WalletManagerReconcileMessage.WalletMetadataChanged -> {
 
@@ -77248,12 +77524,7 @@ sealed class WalletManagerReconcileMessage: Disposable  {
     )
 
             }
-            is WalletManagerReconcileMessage.UnknownError -> {
-
-    Disposable.destroy(
-        this.v1
-    )
-
+            is WalletManagerReconcileMessage.UnknownError -> {// Nothing to destroy
             }
             is WalletManagerReconcileMessage.WalletScannerResponse -> {
 
@@ -77299,12 +77570,7 @@ sealed class WalletManagerReconcileMessage: Disposable  {
     )
 
             }
-            is WalletManagerReconcileMessage.ReceiveAddressError -> {
-
-    Disposable.destroy(
-        this.v1
-    )
-
+            is WalletManagerReconcileMessage.ReceiveAddressError -> {// Nothing to destroy
             }
             is WalletManagerReconcileMessage.ReceiveAddressClosed -> {
 
@@ -77353,9 +77619,7 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             7 -> WalletManagerReconcileMessage.TransactionDetailsUpdated(
                 FfiConverterTypeTransactionDetailsPresentation.read(buf),
                 )
-            8 -> WalletManagerReconcileMessage.NodeConnectionFailed(
-                FfiConverterString.read(buf),
-                )
+            8 -> WalletManagerReconcileMessage.NodeConnectionFailed
             9 -> WalletManagerReconcileMessage.WalletMetadataChanged(
                 FfiConverterTypeWalletMetadata.read(buf),
                 )
@@ -77365,9 +77629,7 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             11 -> WalletManagerReconcileMessage.WalletException(
                 FfiConverterTypeWalletManagerError.read(buf),
                 )
-            12 -> WalletManagerReconcileMessage.UnknownError(
-                FfiConverterString.read(buf),
-                )
+            12 -> WalletManagerReconcileMessage.UnknownError
             13 -> WalletManagerReconcileMessage.WalletScannerResponse(
                 FfiConverterTypeScannerResponse.read(buf),
                 )
@@ -77387,9 +77649,7 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             19 -> WalletManagerReconcileMessage.ReceiveAddressLoadingChanged(
                 FfiConverterBoolean.read(buf),
                 )
-            20 -> WalletManagerReconcileMessage.ReceiveAddressError(
-                FfiConverterString.read(buf),
-                )
+            20 -> WalletManagerReconcileMessage.ReceiveAddressError
             21 -> WalletManagerReconcileMessage.ReceiveAddressClosed(
                 FfiConverterULong.read(buf),
                 )
@@ -77452,7 +77712,6 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
             )
         }
         is WalletManagerReconcileMessage.WalletMetadataChanged -> {
@@ -77480,7 +77739,6 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
             )
         }
         is WalletManagerReconcileMessage.WalletScannerResponse -> {
@@ -77535,7 +77793,6 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterString.allocationSize(value.v1)
             )
         }
         is WalletManagerReconcileMessage.ReceiveAddressClosed -> {
@@ -77592,7 +77849,6 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             }
             is WalletManagerReconcileMessage.NodeConnectionFailed -> {
                 buf.putInt(8)
-                FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerReconcileMessage.WalletMetadataChanged -> {
@@ -77612,7 +77868,6 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             }
             is WalletManagerReconcileMessage.UnknownError -> {
                 buf.putInt(12)
-                FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerReconcileMessage.WalletScannerResponse -> {
@@ -77651,7 +77906,6 @@ public object FfiConverterTypeWalletManagerReconcileMessage : FfiConverterRustBu
             }
             is WalletManagerReconcileMessage.ReceiveAddressError -> {
                 buf.putInt(20)
-                FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerReconcileMessage.ReceiveAddressClosed -> {
@@ -77956,16 +78210,6 @@ enum class WalletSecretType {
     NONE,
     UNKNOWN;
 
-     fun `displayName`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_walletsecrettype_display_name(FfiConverterTypeWalletSecretType.lower(this),
-        _status)
-}
-    )
-    }
-
-
 
 
 
@@ -78157,16 +78401,6 @@ enum class WalletType {
     COLD,
     XPUB_ONLY,
     WATCH_ONLY;
-
-     fun `displayName`(): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_wallettype_display_name(FfiConverterTypeWalletType.lower(this),
-        _status)
-}
-    )
-    }
-
 
 
 
@@ -81105,6 +81339,38 @@ public object FfiConverterOptionalTypeCloudBackupVerificationSource: FfiConverte
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeCloudCheckIssue: FfiConverterRustBuffer<CloudCheckIssue?> {
+    override fun read(buf: ByteBuffer): CloudCheckIssue? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCloudCheckIssue.read(buf)
+    }
+
+    override fun allocationSize(value: CloudCheckIssue?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCloudCheckIssue.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CloudCheckIssue?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCloudCheckIssue.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeDuplicateTrickPin: FfiConverterRustBuffer<DuplicateTrickPin?> {
     override fun read(buf: ByteBuffer): DuplicateTrickPin? {
         if (buf.get().toInt() == 0) {
@@ -81223,6 +81489,38 @@ public object FfiConverterOptionalTypeOnboardingBranch: FfiConverterRustBuffer<O
         } else {
             buf.put(1)
             FfiConverterTypeOnboardingBranch.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeOnboardingError: FfiConverterRustBuffer<OnboardingError?> {
+    override fun read(buf: ByteBuffer): OnboardingError? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeOnboardingError.read(buf)
+    }
+
+    override fun allocationSize(value: OnboardingError?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeOnboardingError.allocationSize(value)
+        }
+    }
+
+    override fun write(value: OnboardingError?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeOnboardingError.write(value, buf)
         }
     }
 }
@@ -82493,6 +82791,34 @@ public object FfiConverterSequenceTypeBlockExplorerOption: FfiConverterRustBuffe
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeCloudBackupIntegrityIssue: FfiConverterRustBuffer<List<CloudBackupIntegrityIssue>> {
+    override fun read(buf: ByteBuffer): List<CloudBackupIntegrityIssue> {
+        val len = buf.getInt()
+        return List<CloudBackupIntegrityIssue>(len) {
+            FfiConverterTypeCloudBackupIntegrityIssue.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CloudBackupIntegrityIssue>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCloudBackupIntegrityIssue.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CloudBackupIntegrityIssue>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCloudBackupIntegrityIssue.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeCloudBackupInventoryControl: FfiConverterRustBuffer<List<CloudBackupInventoryControl>> {
     override fun read(buf: ByteBuffer): List<CloudBackupInventoryControl> {
         val len = buf.getInt()
@@ -83550,6 +83876,20 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
 
         FfiConverterTypePriceResponse.lower(`lhs`),
         FfiConverterTypePriceResponse.lower(`rhs`),_status)
+}
+    )
+    }
+
+
+        /**
+         * Preserves the failed PIN operation and its reason without sending diagnostic text to the UI
+         */ fun `pinUpdateAlert`(`error`: AuthManagerException): SecurityAlertState {
+            return FfiConverterTypeSecurityAlertState.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_func_pin_update_alert(
+
+
+        FfiConverterTypeAuthManagerError.lower(`error`),_status)
 }
     )
     }

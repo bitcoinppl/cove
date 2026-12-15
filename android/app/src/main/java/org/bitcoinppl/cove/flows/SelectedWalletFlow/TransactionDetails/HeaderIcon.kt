@@ -40,10 +40,11 @@ internal fun CheckWithRingsWidget(
 ) {
     val ringOffset = 10.dp
     val totalSize = diameter + (ringOffset * ringColors.size * 2)
+    val iconTag = if (isConfirmed) "transactionIcon.confirmed" else "transactionIcon.pending"
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(totalSize).testTag(if (isConfirmed) "transactionIcon.confirmed" else "transactionIcon.pending"),
+        modifier = Modifier.size(totalSize).testTag(iconTag),
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val centerX = size.width / 2f

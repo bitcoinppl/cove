@@ -1,7 +1,8 @@
 package org.bitcoinppl.cove.flows.SettingsFlow
 
+
+import android.content.Context
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.documentfile.provider.DocumentFile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,9 +23,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,32 +52,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import org.bitcoinppl.cove.findActivity
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPasswordOption
 import androidx.credentials.PasswordCredential
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.documentfile.provider.DocumentFile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
+import org.bitcoinppl.cove.backupErrorMessage
+import org.bitcoinppl.cove.findActivity
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.rememberLockAwareLauncherForActivityResult
 import org.bitcoinppl.cove_core.AppAction
 import org.bitcoinppl.cove_core.BackupException
 import org.bitcoinppl.cove_core.BackupImportApproval
-import org.bitcoinppl.cove_core.BackupImportReport
 import org.bitcoinppl.cove_core.BackupImportPreparation
+import org.bitcoinppl.cove_core.BackupImportReport
 import org.bitcoinppl.cove_core.BackupManager
 import org.bitcoinppl.cove_core.BackupVerifyReport
-import org.bitcoinppl.cove.Log
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,8 +100,8 @@ fun BackupImportScreen(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
     var isPreparing by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<UiText?>(null) }
+    var infoMessage by remember { mutableStateOf<UiText?>(null) }
     var verifyReport by remember { mutableStateOf<BackupVerifyReport?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     var importReport by remember { mutableStateOf<BackupImportReport?>(null) }
@@ -162,11 +168,12 @@ fun BackupImportScreen(
     }
 
     val isPasswordValid = backupManager.isPasswordValid(password)
+    val defaultBackupFileName = stringResource(R.string.settings_backup_file_default_name)
 
     fun prepareImportForImport() {
         val data = fileData
         if (data == null) {
-            errorMessage = "No backup file loaded, please select a file first"
+            errorMessage = UiText.resource(R.string.settings_backup_error_no_file_loaded)
             return
         }
 
@@ -307,11 +314,11 @@ fun BackupImportScreen(
                                 buffer.write(chunk, 0, read)
                             }
                             buffer.toByteArray()
-                        } ?: throw java.io.IOException("Failed to read file")
+                        } ?: throw java.io.IOException(context.getString(R.string.settings_backup_error_read_file))
 
                         backupManager.validateFormat(bytes)
 
-                        bytes to (DocumentFile.fromSingleUri(context, uri)?.name ?: "backup file")
+                        bytes to (DocumentFile.fromSingleUri(context, uri)?.name ?: defaultBackupFileName)
                     }
                 }.onSuccess { (bytes, name) ->
                     invalidateImportReview()
@@ -334,7 +341,7 @@ fun BackupImportScreen(
             .padding(WindowInsets.safeDrawing.asPaddingValues()),
         topBar = {
             SettingsTopAppBar(
-                title = "Import Backup",
+                title = stringResource(R.string.settings_backup_import_title),
                 onBack = ::handleDismiss,
             )
         },
@@ -361,7 +368,7 @@ fun BackupImportScreen(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !isImporting,
                 ) {
-                    Text("Confirm Import")
+                    Text(stringResource(R.string.settings_action_confirm_import))
                 }
 
                 OutlinedButton(
@@ -371,10 +378,10 @@ fun BackupImportScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Back")
+                    Text(stringResource(R.string.settings_action_back))
                 }
             } else {
-                Text("Backup File", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.settings_backup_file_label), style = MaterialTheme.typography.bodySmall)
 
                 OutlinedButton(
                     onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
@@ -386,16 +393,19 @@ fun BackupImportScreen(
                         tint = if (fileData != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(fileName ?: "Select Backup File")
+                    Text(fileName ?: stringResource(R.string.settings_backup_file_select))
                 }
 
                 if (fileData != null) {
-                    Text("Backup Password", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        stringResource(R.string.settings_backup_password_label),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
 
                     OutlinedTextField(
                         value = password,
                         onValueChange = ::updatePassword,
-                        label = { Text("Password") },
+                        label = { Text(stringResource(R.string.settings_password_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -403,12 +413,17 @@ fun BackupImportScreen(
                             IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
                                 Icon(
                                     if (isPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (isPasswordVisible) "Hide password" else "Show password",
+                                    contentDescription =
+                                        if (isPasswordVisible) {
+                                            stringResource(R.string.settings_content_description_hide_password)
+                                        } else {
+                                            stringResource(R.string.settings_content_description_show_password)
+                                        },
                                 )
                             }
                         },
                         supportingText = if (password.isNotEmpty() && !isPasswordValid) {
-                            { Text("Password must be at least 20 characters (whitespace is removed)") }
+                            { Text(stringResource(R.string.settings_backup_password_supporting_text)) }
                         } else null,
                         isError = password.isNotEmpty() && !isPasswordValid,
                         singleLine = false,
@@ -429,7 +444,7 @@ fun BackupImportScreen(
                                         updatePassword(credential.password)
                                     }
                                 } catch (e: androidx.credentials.exceptions.NoCredentialException) {
-                                    infoMessage = "No saved passwords found"
+                                    infoMessage = UiText.resource(R.string.settings_backup_no_saved_passwords)
                                 } catch (e: GetCredentialException) {
                                     Log.w("BackupImport", "Password retrieval failed: ${e.message}")
                                 }
@@ -439,7 +454,7 @@ fun BackupImportScreen(
                     ) {
                         Icon(Icons.Default.Key, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Retrieve from Password Manager")
+                        Text(stringResource(R.string.settings_action_retrieve_from_password_manager))
                     }
 
                     Spacer(modifier = Modifier.size(32.dp))
@@ -448,7 +463,7 @@ fun BackupImportScreen(
                         onClick = {
                             val data = fileData
                             if (data == null) {
-                                errorMessage = "No backup file loaded, please select a file first"
+                                errorMessage = UiText.resource(R.string.settings_backup_error_no_file_loaded)
                                 return@Button
                             }
 
@@ -484,7 +499,7 @@ fun BackupImportScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = isPasswordValid && !isVerifying,
                     ) {
-                        Text("Preview Backup")
+                        Text(stringResource(R.string.settings_action_preview_backup))
                     }
                 }
             }
@@ -509,7 +524,7 @@ fun BackupImportScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     CircularProgressIndicator()
-                    Text("Loading backup preview...")
+                    Text(stringResource(R.string.settings_backup_verify_preview_progress))
                 }
             }
         }
@@ -533,7 +548,13 @@ fun BackupImportScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     CircularProgressIndicator()
-                    Text(if (isPreparing) "Preparing import..." else "Importing backup...")
+                    Text(
+                        if (isPreparing) {
+                            stringResource(R.string.onboarding_preparing_import)
+                        } else {
+                            stringResource(R.string.settings_backup_import_progress)
+                        },
+                    )
                 }
             }
         }
@@ -545,7 +566,7 @@ fun BackupImportScreen(
                 showConfirmDialog = false
                 clearPreparation()
             },
-            title = { Text("Import Backup?") },
+            title = { Text(stringResource(R.string.settings_backup_import_confirm_title)) },
             text = {
                 Text(
                     "This will import wallets and restore settings from the backup. Existing wallets with the same " +
@@ -614,8 +635,8 @@ fun BackupImportScreen(
                 errorMessage = null
                 clearPreparation()
             },
-            title = { Text("Import Failed") },
-            text = { Text(msg) },
+            title = { Text(stringResource(R.string.settings_backup_import_failed_title)) },
+            text = { Text(msg.asString()) },
             confirmButton = {
                 TextButton(onClick = {
                     errorMessage = null
@@ -630,11 +651,11 @@ fun BackupImportScreen(
     infoMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { infoMessage = null },
-            title = { Text("Password Manager") },
-            text = { Text(msg) },
+            title = { Text(stringResource(R.string.settings_title_password_manager)) },
+            text = { Text(msg.asString()) },
             confirmButton = {
                 TextButton(onClick = { infoMessage = null }) {
-                    Text("OK")
+                    Text(stringResource(R.string.btn_ok))
                 }
             },
         )
@@ -647,15 +668,15 @@ fun BackupImportScreen(
                 app.dispatch(AppAction.RefreshAfterImport)
                 handleDismiss()
             },
-            title = { Text("Import Complete") },
-            text = { Text(formatReport(report)) },
+            title = { Text(stringResource(R.string.settings_backup_import_complete_title)) },
+            text = { Text(formatReport(context, report)) },
             confirmButton = {
                 TextButton(onClick = {
                     importReport = null
                     app.dispatch(AppAction.RefreshAfterImport)
                     handleDismiss()
                 }) {
-                    Text("OK")
+                    Text(stringResource(R.string.btn_ok))
                 }
             },
         )
@@ -689,51 +710,95 @@ private fun ImportConflictSummary(count: Int) {
 private fun loggedBackupErrorMessage(
     operation: String,
     error: Throwable,
-): String {
+): UiText {
     logUnexpectedBackupFailure(operation, error)
 
     return backupErrorMessage(error)
 }
 
-private fun backupErrorMessage(error: Throwable): String {
-    // a non-BackupException carries an arbitrary Throwable.message, which must never reach the user
-    if (error !is BackupException) return "Backup operation failed"
 
-    return error.userMessage()
-}
-
-private fun formatReport(report: BackupImportReport): String {
+private fun formatReport(
+    context: Context,
+    report: BackupImportReport,
+): String {
+    val resources = context.resources
     val lines = mutableListOf<String>()
-    lines.add("${report.walletsImported} wallet(s) imported")
+    lines.add(
+        resources.getQuantityString(
+            R.plurals.settings_backup_report_wallets_imported,
+            report.walletsImported.toInt(),
+            report.walletsImported.toInt(),
+        ),
+    )
     if (report.walletsSkipped > 0u) {
-        lines.add("${report.walletsSkipped} wallet(s) skipped: ${report.skippedWalletNames.joinToString(", ")}")
+        lines.add(
+            resources.getQuantityString(
+                R.plurals.settings_backup_report_wallets_skipped,
+                report.walletsSkipped.toInt(),
+                report.walletsSkipped.toInt(),
+                report.skippedWalletNames.joinToString(", "),
+            ),
+        )
     }
     if (report.walletsFailed > 0u) {
-        lines.add("${report.walletsFailed} wallet(s) failed: ${report.failedWalletNames.joinToString(", ")}")
+        lines.add(
+            resources.getQuantityString(
+                R.plurals.settings_backup_report_wallets_failed,
+                report.walletsFailed.toInt(),
+                report.walletsFailed.toInt(),
+                report.failedWalletNames.joinToString(", "),
+            ),
+        )
     }
+    lines.addAll(formatImportDetails(context, report))
+    return lines.joinToString("\n")
+}
+
+private fun formatImportDetails(
+    context: Context,
+    report: BackupImportReport,
+): List<String> {
+    val resources = context.resources
+    val lines = mutableListOf<String>()
     if (report.walletsWithLabelsImported > 0u) {
-        lines.add("${report.walletsWithLabelsImported} label set(s) imported")
+        lines.add(
+            resources.getQuantityString(
+                R.plurals.settings_backup_report_label_sets_imported,
+                report.walletsWithLabelsImported.toInt(),
+                report.walletsWithLabelsImported.toInt(),
+            ),
+        )
     }
     if (report.labelsFailedWalletNames.isNotEmpty()) {
         val names = report.labelsFailedWalletNames.joinToString(", ")
         if (report.labelsFailedErrors.isNotEmpty()) {
             val errors = report.labelsFailedErrors.joinToString("; ")
-            lines.add("Labels failed for $names: $errors")
+            lines.add(context.getString(R.string.settings_backup_warning_labels_failed_with_errors, names, errors))
         } else {
-            lines.add("Labels failed for: $names")
+            lines.add(context.getString(R.string.settings_backup_warning_labels_failed_for, names))
         }
     }
     if (report.settingsRestored) {
-        lines.add("Settings restored")
+        lines.add(context.getString(R.string.settings_backup_import_settings_restored))
     }
     report.settingsError?.let { error ->
-        lines.add("Settings partially restored: $error")
+        lines.add(context.getString(R.string.settings_backup_warning_settings_partial, error))
     }
     if (report.degradedWalletNames.isNotEmpty()) {
-        lines.add("Wallets imported with limited functionality: ${report.degradedWalletNames.joinToString(", ")}")
+        lines.add(
+            context.getString(
+                R.string.settings_backup_warning_degraded_wallets,
+                report.degradedWalletNames.joinToString(", "),
+            ),
+        )
     }
     if (report.cleanupWarnings.isNotEmpty()) {
-        lines.add("Cleanup warnings: ${report.cleanupWarnings.joinToString(", ")}")
+        lines.add(
+            context.getString(
+                R.string.settings_backup_warning_cleanup,
+                report.cleanupWarnings.joinToString(", "),
+            ),
+        )
     }
-    return lines.joinToString("\n")
+    return lines
 }

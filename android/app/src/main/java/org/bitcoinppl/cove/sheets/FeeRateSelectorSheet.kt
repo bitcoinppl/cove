@@ -12,9 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SendFlow.SendFlowManager
 import org.bitcoinppl.cove.flows.SendFlow.SendFlowPresenter
@@ -58,7 +60,7 @@ fun FeeRateSelectorSheet(
         ) {
             // title
             Text(
-                text = "Network Fee",
+                text = stringResource(R.string.title_network_fee),
                 style = MaterialTheme.typography.title3,
                 fontWeight = FontWeight.Bold,
                 modifier =
@@ -142,7 +144,7 @@ fun FeeRateSelectorSheet(
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(
-                    text = "Customize Fee",
+                    text = stringResource(R.string.btn_customize_fee),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(vertical = 4.dp),

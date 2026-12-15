@@ -22,6 +22,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import org.bitcoinppl.cove.R
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -191,7 +193,7 @@ private fun CustomFeeRateDoneButton(
         shape = RoundedCornerShape(10.dp),
     ) {
         Text(
-            text = "Done",
+            text = stringResource(R.string.btn_done),
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(vertical = 8.dp),

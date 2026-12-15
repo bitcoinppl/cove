@@ -440,21 +440,21 @@ extension FeeBumpAlert: TaggedAlertPresentable {
         case let .continueFailed(message):
             AlertBuilder(
                 title: "Unable to Speed Up",
-                message: message,
+                message: { Text(message) },
                 actions: { Button("OK") { manager.alert = nil } }
             ).eraseToAny()
 
         case let .customRateFailed(message):
             AlertBuilder(
                 title: "Unable to Use This Fee",
-                message: message,
+                message: { Text(message) },
                 actions: { Button("OK") { manager.alert = nil } }
             ).eraseToAny()
 
         case let .feeWarning(warning):
             AlertBuilder(
-                title: warning.title,
-                message: warning.message,
+                title: "\(warning.title)",
+                message: { Text(warning.message) },
                 actions: {
                     Button("Speed Up Anyway") {
                         manager.alert = nil

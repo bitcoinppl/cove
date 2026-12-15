@@ -20,6 +20,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+import org.bitcoinppl.cove.R
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -83,7 +86,9 @@ fun FeeRateOptionRow(
         }
 
     val totalFee = feeOption.totalFee()
-    val totalText = totalFee?.let { "${it.satsString()} sats" } ?: missingTotalText
+    val totalText = totalFee?.let {
+        stringResource(R.string.wallet_send_total_sats_format, it.satsString())
+    } ?: missingTotalText
 
     // a row with no total shows the missing text alone, not a spinner where the fiat would be
     val fiatText = if (totalFee == null && missingTotalText != null) "" else fiatAmount
@@ -122,7 +127,7 @@ private fun FeeRateOptionSpeed(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = feeOption.feeSpeed().toString(),
+                text = feeOption.feeSpeed().localizedLabel(),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium,
                 color = contentColor,
@@ -207,17 +212,21 @@ fun FeeDurationCapsule(
 }
 
 /** How long a rate at this speed should take to confirm, such as "~30 min" */
+@Composable
 fun FeeSpeed.durationText(): String =
     when (this) {
-        is FeeSpeed.Fast -> "~10 min"
-        is FeeSpeed.Medium -> "~30 min"
-        is FeeSpeed.Slow -> "~1 hour"
+        is FeeSpeed.Fast -> stringResource(R.string.wallet_send_fee_eta_fast)
+        is FeeSpeed.Medium -> stringResource(R.string.wallet_send_fee_eta_medium)
+        is FeeSpeed.Slow -> stringResource(R.string.wallet_send_fee_eta_slow)
         is FeeSpeed.Custom -> {
             val mins = durationMins.toInt()
             when {
-                mins < MINUTES_PER_HOUR -> "~$mins min"
-                mins < TWO_HOURS_IN_MINUTES -> "~1 hour"
-                else -> "~${mins / MINUTES_PER_HOUR} hours"
+                mins < MINUTES_PER_HOUR -> pluralStringResource(R.plurals.wallet_send_fee_eta_minutes, mins, mins)
+                mins < TWO_HOURS_IN_MINUTES -> stringResource(R.string.wallet_send_fee_eta_slow)
+                else -> {
+                    val hours = mins / MINUTES_PER_HOUR
+                    pluralStringResource(R.plurals.wallet_send_fee_eta_hours, hours, hours)
+                }
             }
         }
     }
@@ -238,3 +247,12 @@ fun approximateFiat(
     walletManager: WalletManager,
     amount: Amount,
 ): String? = prices?.let { "≈ ${walletManager.convertAndDisplayFiat(amount, it)}" }
+
+@Composable
+private fun FeeSpeed.localizedLabel(): String =
+    when (this) {
+        is FeeSpeed.Fast -> stringResource(R.string.label_fee_fast)
+        is FeeSpeed.Medium -> stringResource(R.string.label_fee_medium)
+        is FeeSpeed.Slow -> stringResource(R.string.label_fee_slow)
+        is FeeSpeed.Custom -> stringResource(R.string.label_fee_custom)
+    }

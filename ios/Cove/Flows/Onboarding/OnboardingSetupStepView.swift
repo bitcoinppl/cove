@@ -31,7 +31,7 @@ private struct OnboardingWelcomeStep: View {
     let manager: OnboardingManager
 
     var body: some View {
-        OnboardingWelcomeScreen(errorMessage: manager.state.errorMessage) {
+        OnboardingWelcomeScreen(errorMessage: manager.state.error?.localizedMessage) {
             manager.dispatch(.continueFromWelcome)
         }
     }
@@ -42,7 +42,7 @@ private struct OnboardingBitcoinChoiceStep: View {
 
     var body: some View {
         OnboardingBitcoinChoiceScreen(
-            errorMessage: manager.state.errorMessage,
+            errorMessage: manager.state.error?.localizedMessage,
             onRestoreFromCoveBackup: { manager.dispatch(.openCloudRestore) },
             onNewHere: { manager.dispatch(.selectHasBitcoin(hasBitcoin: false)) },
             onHasBitcoin: { manager.dispatch(.selectHasBitcoin(hasBitcoin: true)) }
@@ -55,7 +55,7 @@ private struct OnboardingStorageChoiceStep: View {
 
     var body: some View {
         OnboardingStorageChoiceScreen(
-            errorMessage: manager.state.errorMessage,
+            errorMessage: manager.state.error?.localizedMessage,
             onRestoreFromCoveBackup: { manager.dispatch(.openCloudRestore) },
             onSelectStorage: { manager.dispatch(.selectStorage(selection: $0)) },
             onBack: { manager.dispatch(.back) }

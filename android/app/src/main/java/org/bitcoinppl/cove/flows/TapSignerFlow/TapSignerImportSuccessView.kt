@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -37,9 +38,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove_core.types.WalletId
-import org.bitcoinppl.cove.Log
 
 private suspend fun persistWallet(
     tapSigner: org.bitcoinppl.cove_core.tapcard.TapSigner,
@@ -161,7 +163,7 @@ private fun ImportSavingMessage() {
     CircularProgressIndicator(modifier = Modifier.size(60.dp))
     Spacer(modifier = Modifier.height(20.dp))
     Text(
-        text = "Saving wallet...",
+        text = stringResource(R.string.tap_signer_saving_wallet),
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
     )
@@ -186,7 +188,7 @@ private fun ImportFailedMessage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "Import Failed",
+            text = stringResource(R.string.tap_signer_import_failed_title),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
         )
@@ -222,13 +224,13 @@ private fun ImportCompleteMessage() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "Import Complete",
+            text = stringResource(R.string.tap_signer_import_complete_title),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
         )
 
         Text(
-            text = "Your TAPSIGNER wallet has been imported successfully.",
+            text = stringResource(R.string.tap_signer_import_complete_body),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),

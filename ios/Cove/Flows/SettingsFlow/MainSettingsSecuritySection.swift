@@ -23,7 +23,7 @@ struct MainSettingsSecuritySection: View {
             SettingsToggle(title: "Enable PIN", symbol: "lock", item: togglePin)
 
             if togglePin.wrappedValue {
-                SettingsRow(title: "Change PIN", symbol: "lock.open.rotation") {
+                SettingsRow(title: String(localized: "Change PIN"), symbol: "lock.open.rotation") {
                     onChangePin()
                 }
                 .foregroundStyle(.link)

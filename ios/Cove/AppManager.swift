@@ -15,15 +15,15 @@ enum WalletTargetPreparationOutcome {
 }
 
 private enum CorruptedWalletDeletionCall {
-    case initial(walletId: WalletId, databaseError: String)
+    case initial(walletId: WalletId)
     case retry(CorruptedWalletDeletionRetry)
 
-    var context: (walletId: WalletId, databaseError: String) {
+    var walletId: WalletId {
         switch self {
-        case let .initial(walletId, databaseError):
-            (walletId, databaseError)
+        case let .initial(walletId):
+            walletId
         case let .retry(retry):
-            (retry.walletId, retry.databaseError)
+            retry.walletId
         }
     }
 }
@@ -48,7 +48,6 @@ struct WalletTransitionRecoveryPlan {
 
 struct CorruptedWalletDeletionRetry: Equatable {
     let walletId: WalletId
-    let databaseError: String
     let attemptId: ShutdownAttemptId
 }
 
@@ -172,8 +171,8 @@ struct CorruptedWalletDeletionRetry: Equatable {
 
     func showInitialScanIncompleteAlert() {
         alertState = .init(.general(
-            title: "Initial Scan Incomplete",
-            message: "Can't send until initial scan completes."
+            title: String(localized: "Initial Scan Incomplete"),
+            message: String(localized: "Can't send until initial scan completes.")
         ))
     }
 
@@ -576,10 +575,10 @@ struct CorruptedWalletDeletionRetry: Equatable {
 
     @MainActor
     private func handleWalletPreparationError(_ error: Error, walletId: WalletId) {
-        if case let WalletManagerError.DatabaseCorruption(corruptedId, errorMessage) = error {
-            logger.error("Wallet database corrupted for \(corruptedId): \(errorMessage)")
+        if case let WalletManagerError.DatabaseCorruption(corruptedId) = error {
+            logger.error("Wallet database corrupted for \(corruptedId)")
             alertState = TaggedItem(
-                .walletDatabaseCorrupted(walletId: corruptedId, error: errorMessage)
+                .walletDatabaseCorrupted(walletId: corruptedId)
             )
             return
         }
@@ -921,8 +920,8 @@ extension AppManager {
 /// Corrupted wallet deletion, kept out of the class body because that body is at the SwiftLint
 /// length limit
 extension AppManager {
-    func deleteCorruptedWallet(id: WalletId, databaseError: String) {
-        performCorruptedWalletDeletion(.initial(walletId: id, databaseError: databaseError))
+    func deleteCorruptedWallet(id: WalletId) {
+        performCorruptedWalletDeletion(.initial(walletId: id))
     }
 
     func retryCorruptedWalletDeletion(_ retry: CorruptedWalletDeletionRetry) {
@@ -947,7 +946,7 @@ extension AppManager {
         Task { @MainActor in
             do {
                 switch call {
-                case let .initial(walletId, _):
+                case let .initial(walletId):
                     try await rust.deleteCorruptedWallet(id: walletId)
                 case let .retry(retry):
                     try await rust.retryDeleteCorruptedWallet(
@@ -960,25 +959,20 @@ extension AppManager {
             } catch is CancellationError {
                 return
             } catch let AppError.WalletLifecycle(.shutdownBlocked(attemptId, _, _)) {
-                let context = call.context
                 corruptedWalletDeletionRetry = CorruptedWalletDeletionRetry(
-                    walletId: context.walletId,
-                    databaseError: context.databaseError,
+                    walletId: call.walletId,
                     attemptId: attemptId
                 )
                 alertState = .init(
-                    .walletDatabaseCorrupted(
-                        walletId: context.walletId,
-                        error: "Cove could not stop all wallet work. Retry or cancel the deletion."
-                    )
+                    .walletDatabaseCorrupted(walletId: call.walletId)
                 )
             } catch {
                 corruptedWalletDeletionRetry = nil
                 logger.error("Unable to delete corrupted wallet: \(error)")
                 alertState = .init(
                     .general(
-                        title: "Unable to Delete Wallet",
-                        message: "Cove could not delete this wallet. Try again."
+                        title: String(localized: "Unable to Delete Wallet"),
+                        message: String(localized: "Cove could not delete this wallet. Try again.")
                     )
                 )
             }

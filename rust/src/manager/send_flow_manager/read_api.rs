@@ -101,10 +101,7 @@ impl RustSendFlowManager {
             if total_waited >= MAX_WAIT_MS {
                 warn!("wait_for_init timed out after {MAX_WAIT_MS}ms");
 
-                self.reconciler.send(Message::SetAlert(SendFlowAlertState::General {
-                    title: "Unable to Load Fees".to_string(),
-                    message: "Cannot create a transaction without fee information. Please check your internet connection and try again.".to_string(),
-                }));
+                self.reconciler.send(Message::SetAlert(SendFlowAlertState::UnableToLoadFees));
 
                 let mut deferred = DeferredDispatch::<AppAction>::new();
                 deferred.queue(AppAction::PopRoute);

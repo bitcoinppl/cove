@@ -16,7 +16,7 @@ extension View {
     func presentingAlert<Item: TaggedAlertPresentable>(
         _ item: Binding<TaggedItem<Item>?>,
         context: Item.AlertPresentationContext,
-        defaultTitle: String = "Alert"
+        defaultTitle: LocalizedStringKey = "Alert"
     ) -> some View {
         alert(
             item.wrappedValue?.item.alert(context: context).title ?? defaultTitle,
@@ -53,7 +53,7 @@ extension View {
         style: SheetPresentationStyle = .sheet,
         alert: Binding<TaggedItem<AlertItem>?>,
         alertContext: AlertItem.AlertPresentationContext,
-        defaultTitle: String = "Alert"
+        defaultTitle: LocalizedStringKey = "Alert"
     ) -> some View {
         modifier(
             SheetAndAlertPresentation(
@@ -89,7 +89,7 @@ private struct SheetAndAlertPresentation<SheetItem: TaggedSheetPresentable, Aler
     let style: SheetPresentationStyle
     @Binding var alert: TaggedItem<AlertItem>?
     let alertContext: AlertItem.AlertPresentationContext
-    let defaultTitle: String
+    let defaultTitle: LocalizedStringKey
 
     /// The alert cleared to show, once no presentation in the window was sliding in or away
     @State private var releasedAlertID: UUID?

@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -19,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SendFlow.SendFlowManager
@@ -30,7 +32,6 @@ import org.bitcoinppl.cove.views.feerate.CustomFeeRateSlider
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove_core.SendFlowAlertState
 import org.bitcoinppl.cove_core.SendFlowException
-import org.bitcoinppl.cove_core.WalletManagerException
 import org.bitcoinppl.cove_core.types.Amount
 import org.bitcoinppl.cove_core.types.FeeRate
 import org.bitcoinppl.cove_core.types.FeeRateOptionWithTotalFee
@@ -74,7 +75,6 @@ private fun customFeeRateInputError(feeRate: Float?): String? =
 internal fun isTooHighCustomFeeError(error: SendFlowException): Boolean =
     when (error) {
         is SendFlowException.InsufficientFunds -> true
-        is SendFlowException.WalletManager -> error.v1 is WalletManagerException.InsufficientFunds
         else -> false
     }
 
@@ -296,7 +296,7 @@ fun CustomFeeRateSheet(
         ) {
             // title
             Text(
-                text = "Set Custom Network Fee",
+                text = stringResource(R.string.title_set_custom_network_fee),
                 style = MaterialTheme.typography.title3,
                 fontWeight = FontWeight.Bold,
                 modifier =
@@ -309,7 +309,7 @@ fun CustomFeeRateSheet(
             Spacer(modifier = Modifier.height(20.dp))
 
             CustomFeeRateEditor(
-                unitLabel = "satoshi/byte",
+                unitLabel = stringResource(R.string.wallet_send_satoshi_per_byte),
                 feeRateText = feeRateText,
                 onFeeRateTextChange = { feeRateText = it },
                 feeSpeed = feeSpeed,
@@ -319,7 +319,7 @@ fun CustomFeeRateSheet(
                         range = 1f..maxFeeRate,
                         onValueChange = { feeRateText = String.format(Locale.US, "%.2f", it) },
                     ),
-                totalText = totalSats?.let { "$it sats" },
+                totalText = totalSats?.let { stringResource(R.string.wallet_send_total_sats_format, it.toString()) },
                 totalDetail = fiatAmount,
                 message = inputError?.let { CustomFeeRateMessage.Error(it) },
                 onDone = onDismiss,

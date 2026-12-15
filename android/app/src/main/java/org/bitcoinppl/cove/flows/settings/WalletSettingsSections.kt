@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.R
@@ -53,9 +56,6 @@ import org.bitcoinppl.cove_core.WalletManagerAction
 import org.bitcoinppl.cove_core.WalletMetadata
 import org.bitcoinppl.cove_core.WalletSettingsRoute
 import org.bitcoinppl.cove_core.defaultWalletColors
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private const val WALLET_COLOR_COLUMN_COUNT = 5
 private const val WALLET_COLOR_GRID_WEIGHT = 3f
@@ -135,7 +135,7 @@ internal fun WalletSettingsPreferencesSection(
                 trailingContent = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Default.KeyboardArrowRight,
-                        contentDescription = "Edit",
+                        contentDescription = stringResource(R.string.settings_content_description_edit),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
