@@ -77,7 +77,7 @@
     <string name="wallet_send_manage_utxos">Manage UTXOs</string>
     <string name="wallet_send_wallet_settings">Wallet Settings</string>
     <string name="wallet_send_backup_not_available">Backup not available</string>
-    <string name="wallet_send_failed_retrieve_backup">Failed to retrieve backup. Please try again.</string>
+    <string name="wallet_send_failed_retrieve_backup">Failed to retrieve backup: %1$s</string>
 
     <string name="wallet_send_switch_failed_title">Switch Failed</string>
     <string name="wallet_send_could_not_switch_wallet_address_type">Could not switch wallet address type</string>

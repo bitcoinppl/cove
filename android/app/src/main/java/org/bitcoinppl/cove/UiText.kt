@@ -1,9 +1,10 @@
 package org.bitcoinppl.cove
 
 import android.content.Context
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
 
 sealed interface UiText {
     data class Resource(
@@ -13,26 +14,28 @@ sealed interface UiText {
 
     data class Raw(val value: String) : UiText
 
-    fun resolve(context: Context): String =
-        when (this) {
-            is Raw -> value
-            is Resource -> {
-                val resolvedArgs = args.map { arg -> resolveArg(context, arg) }.toTypedArray()
-                if (resolvedArgs.isEmpty()) context.getString(id) else context.getString(id, *resolvedArgs)
-            }
-        }
+    fun resolve(context: Context): String = resolve(context.resources)
 
     @Composable
-    fun asString(): String =
+    fun asString(): String = resolve(LocalResources.current)
+
+    private fun resolve(resources: Resources): String =
         when (this) {
             is Raw -> value
             is Resource -> {
-                val resolvedArgs = mutableListOf<Any>()
-                for (arg in args) {
-                    resolvedArgs.add(resolveArg(arg))
+                if (args.isEmpty()) {
+                    resources.getString(id)
+                } else {
+                    resources.getString(
+                        id,
+                        *Array(args.size) { index ->
+                            when (val arg = args[index]) {
+                                is UiText -> arg.resolve(resources)
+                                else -> arg
+                            }
+                        },
+                    )
                 }
-
-                if (resolvedArgs.isEmpty()) stringResource(id) else stringResource(id, *resolvedArgs.toTypedArray())
             }
         }
 
@@ -43,21 +46,5 @@ sealed interface UiText {
         ): UiText = Resource(id, args.toList())
 
         fun raw(value: String): UiText = Raw(value)
-
-        private fun resolveArg(
-            context: Context,
-            arg: Any,
-        ): Any =
-            when (arg) {
-                is UiText -> arg.resolve(context)
-                else -> arg
-            }
-
-        @Composable
-        private fun resolveArg(arg: Any): Any =
-            when (arg) {
-                is UiText -> arg.asString()
-                else -> arg
-            }
     }
 }

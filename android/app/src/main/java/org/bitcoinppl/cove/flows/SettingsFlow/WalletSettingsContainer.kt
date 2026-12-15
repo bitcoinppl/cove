@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -62,7 +63,7 @@ fun WalletSettingsContainer(
     val tag = "WalletSettingsContainer"
     val loadErrorTitle = stringResource(R.string.settings_wallet_load_error_title)
     val unknownError = stringResource(R.string.common_remaining_unknown_error)
-    val loadErrorMessageWithDetail = stringResource(R.string.settings_wallet_load_error_message_with_detail)
+    val resources = LocalResources.current
 
     fun startWalletSelectionRecovery(message: String) {
         if (loadState is WalletSettingsLoadState.Recovering && !app.isNavigationSettled) return
@@ -121,7 +122,7 @@ fun WalletSettingsContainer(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val message = e.displayMessage("Unknown error")
+            val message = e.displayMessage(unknownError)
 
             Log.e(tag, "failed to load wallet", e)
             recoveryGeneration += 1
@@ -133,7 +134,10 @@ fun WalletSettingsContainer(
                     TaggedItem(
                         AppAlertState.General(
                             title = loadErrorTitle,
-                            message = loadErrorMessageWithDetail.format(message),
+                            message = resources.getString(
+                                R.string.settings_wallet_load_error_message_with_detail,
+                                message,
+                            ),
                         ),
                     )
                 lastLoadFailureAlertMessage = message
@@ -173,9 +177,6 @@ fun WalletSettingsContainer(
 
             WalletSettingsLoadError(
                 message = state.message,
-                title = stringResource(R.string.settings_wallet_load_settings_error_title),
-                retryText = stringResource(R.string.action_try_again),
-                backText = stringResource(R.string.action_go_back),
                 onRetry = {
                     lastLoadFailureAlertMessage = null
                     loadAttempt++
@@ -224,10 +225,7 @@ private sealed interface WalletSettingsLoadState {
 
 @Composable
 private fun WalletSettingsLoadError(
-    title: String,
     message: String,
-    retryText: String,
-    backText: String,
     onRetry: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -242,7 +240,7 @@ private fun WalletSettingsLoadError(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = title,
+                text = stringResource(R.string.settings_wallet_load_settings_error_title),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
@@ -254,10 +252,10 @@ private fun WalletSettingsLoadError(
                 textAlign = TextAlign.Center,
             )
             Button(onClick = onRetry) {
-                Text(retryText)
+                Text(stringResource(R.string.action_try_again))
             }
             TextButton(onClick = onBack) {
-                Text(backText)
+                Text(stringResource(R.string.action_go_back))
             }
         }
     }

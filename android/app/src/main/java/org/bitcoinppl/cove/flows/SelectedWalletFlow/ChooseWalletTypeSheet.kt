@@ -110,7 +110,7 @@ fun ChooseWalletTypeSheet(
                             TaggedItem(
                                 AppAlertState.General(
                                     title = switchFailedTitle,
-                                    message = e.displayMessage("Could not switch wallet address type"),
+                                    message = e.displayMessage(switchFailedFallback),
                                 ),
                             )
                     } finally {

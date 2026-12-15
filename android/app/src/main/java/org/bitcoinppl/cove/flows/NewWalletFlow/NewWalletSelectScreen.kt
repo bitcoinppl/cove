@@ -76,7 +76,6 @@ import org.bitcoinppl.cove_core.RouteFactory
 import org.bitcoinppl.cove_core.Wallet
 import org.bitcoinppl.cove_core.WalletException
 import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
 
 @Preview(showBackground = true, backgroundColor = 0xFF0D1B2A)
 @Composable
@@ -135,7 +134,7 @@ fun NewWalletSelectScreen(
                 app.alertState = TaggedItem(AppAlertState.ImportedSuccessfully)
             }
         } catch (e: WalletException.MultiFormat) {
-            android.util.Log.w("NewWalletSelectScreen", "Invalid hardware wallet export: ${e.v1}")
+            Log.w("NewWalletSelectScreen", "Invalid hardware wallet export: ${e.v1}")
             app.popRoute()
             app.alertState =
                 TaggedItem(

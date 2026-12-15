@@ -72,10 +72,10 @@
     <string name="onboarding_terms_legal">I understand that any unlawful use of Cove is strictly prohibited.</string>
     <string name="onboarding_terms_financial">I understand that Cove is not a bank, exchange, or licensed financial institution, and does not offer financial services.</string>
     <string name="onboarding_terms_recovery">I understand that if I lose access to my wallet, Cove cannot recover my funds or credentials.</string>
-    <string name="onboarding_terms_agreement_prefix">I have read and agree to Cove\'s </string>
+    <string name="onboarding_terms_agreement_prefix">"I have read and agree to Cove\'s "</string>
     <string name="onboarding_terms_privacy_policy">Privacy Policy</string>
-    <string name="onboarding_terms_and"> and </string>
-    <string name="onboarding_terms_agreement_suffix"> as a condition of use.</string>
+    <string name="onboarding_terms_and">" and "</string>
+    <string name="onboarding_terms_agreement_suffix">" as a condition of use."</string>
     <string name="onboarding_terms_acceptance">By checking these boxes, you accept and agree to the above terms.</string>
     <string name="onboarding_terms_agree_continue">Agree and Continue</string>
     <string name="onboarding_restore_found_title">Google Drive Backup Found</string>

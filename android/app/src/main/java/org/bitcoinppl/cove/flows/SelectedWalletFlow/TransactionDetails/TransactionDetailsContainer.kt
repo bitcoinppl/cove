@@ -50,8 +50,6 @@ fun TransactionDetailsContainer(
     val failedToLoadTransaction = stringResource(R.string.transaction_details_failed_to_load_transaction)
     val unableToLoadWalletTitle = stringResource(R.string.transaction_details_unable_to_load_wallet_title)
     val unableToLoadTransactionTitle = stringResource(R.string.transaction_details_unable_to_load_transaction_title)
-    val tryAgainText = stringResource(R.string.action_try_again)
-    val openWalletText = stringResource(R.string.transaction_details_open_wallet)
 
     fun recoverWalletSelection() {
         if (recoveringWalletSelection && !app.isNavigationSettled) return
@@ -105,7 +103,7 @@ fun TransactionDetailsContainer(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load wallet", e)
-            error = e.displayMessage("failed to load wallet")
+            error = e.displayMessage(failedToLoadWallet)
             loading = false
             recoverWalletSelection()
         }
@@ -128,7 +126,7 @@ fun TransactionDetailsContainer(
         } catch (e: KotlinCancellationException) {
             throw e
         } catch (e: Exception) {
-            detailsError = e.displayMessage("failed to load transaction")
+            detailsError = e.displayMessage(failedToLoadTransaction)
             Log.e(TAG, "Failed to load transaction details", e)
         }
     }
@@ -141,8 +139,6 @@ fun TransactionDetailsContainer(
             TransactionDetailsLoadError(
                 title = unableToLoadWalletTitle,
                 message = error!!,
-                retryText = tryAgainText,
-                recoverWalletSelectionText = openWalletText,
                 onRetry = {
                     error = null
                     managerRetryAttempt++
@@ -165,8 +161,6 @@ fun TransactionDetailsContainer(
             TransactionDetailsLoadError(
                 title = unableToLoadTransactionTitle,
                 message = detailsError!!,
-                retryText = tryAgainText,
-                recoverWalletSelectionText = openWalletText,
                 onRetry = {
                     detailsError = null
                     didLoadInitialDetails = false
@@ -183,8 +177,6 @@ fun TransactionDetailsContainer(
 private fun TransactionDetailsLoadError(
     title: String,
     message: String,
-    retryText: String,
-    recoverWalletSelectionText: String,
     onRetry: () -> Unit,
     onRecoverWalletSelection: (() -> Unit)? = null,
 ) {
@@ -199,11 +191,11 @@ private fun TransactionDetailsLoadError(
             androidx.compose.material3.Text(title)
             androidx.compose.material3.Text(message)
             androidx.compose.material3.Button(onClick = onRetry) {
-                androidx.compose.material3.Text(retryText)
+                androidx.compose.material3.Text(stringResource(R.string.action_try_again))
             }
             if (onRecoverWalletSelection != null) {
                 androidx.compose.material3.TextButton(onClick = onRecoverWalletSelection) {
-                    androidx.compose.material3.Text(recoverWalletSelectionText)
+                    androidx.compose.material3.Text(stringResource(R.string.transaction_details_open_wallet))
                 }
             }
         }

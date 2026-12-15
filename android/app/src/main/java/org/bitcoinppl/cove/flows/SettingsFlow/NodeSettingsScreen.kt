@@ -220,7 +220,7 @@ fun NodeSettingsScreen(
                     snackbarHostState.showSnackbar(message.format(node.url))
                 }
             } catch (e: NodeSelectorException.NodeNotFound) {
-                android.util.Log.e("NodeSettingsScreen", "Node not found", e)
+                Log.e("NodeSettingsScreen", "Node not found", e)
                 errorTitle = errorTitleDefault
                 errorMessage = errorNotFound
                 showErrorDialog = true
@@ -324,12 +324,12 @@ fun NodeSettingsScreen(
                     snackbarHostState.showSnackbar(message)
                 }
             } catch (e: NodeSelectorException.ParseNodeUrlException) {
-                android.util.Log.e("NodeSettingsScreen", "Unable to parse node URL", e)
+                Log.e("NodeSettingsScreen", "Unable to parse node URL", e)
                 errorTitle = errorParseTitle
                 errorMessage = errorParseMessage
                 showErrorDialog = true
             } catch (e: NodeSelectorException.NodeAccessException) {
-                android.util.Log.e("NodeSettingsScreen", "Unable to connect to custom node", e)
+                Log.e("NodeSettingsScreen", "Unable to connect to custom node", e)
                 errorTitle = errorConnectionFailed
                 errorMessage = errorConnectionMessage
                 showErrorDialog = true
@@ -340,7 +340,7 @@ fun NodeSettingsScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("NodeSettingsScreen", "Unable to save custom node", e)
+                Log.e("NodeSettingsScreen", "Unable to save custom node", e)
                 errorTitle = errorTitleDefault
                 errorMessage = errorUnknown.format(Locale.ROOT, e.displayMessage(""))
                 showErrorDialog = true

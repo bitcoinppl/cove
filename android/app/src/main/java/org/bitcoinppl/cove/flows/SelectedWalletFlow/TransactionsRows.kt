@@ -60,7 +60,6 @@ import org.bitcoinppl.cove_core.types.SentAndReceived
 import org.bitcoinppl.cove_core.types.TransactionDirection
 import org.bitcoinppl.cove_core.types.TxId
 import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
 
 private const val SCROLL_THRESHOLD_INDEX = 5
 private const val TAG = "TransactionsRows"
@@ -648,7 +647,7 @@ internal fun UnsignedTransactionWidget(
                             TaggedItem(
                                 AppAlertState.General(
                                     title = deleteFailedTitle,
-                                    message = "Unable to delete transaction: ${e.displayMessage("Unknown error")}",
+                                    message = unableToDeleteTransactionMessage,
                                 ),
                             )
                     }

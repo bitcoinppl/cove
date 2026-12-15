@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -71,7 +72,7 @@ fun WalletMoreOptionsSheet(
     val backupNotAvailable = stringResource(R.string.wallet_send_backup_not_available)
     val backupErrorTitle = stringResource(R.string.wallet_send_error)
     val unknownError = stringResource(R.string.wallet_send_unknown_error)
-    val failedRetrieveBackup = stringResource(R.string.wallet_send_failed_retrieve_backup)
+    val resources = LocalResources.current
 
     // track coroutine scope for cancellable jobs
     val scope = rememberCoroutineScope()
@@ -208,7 +209,7 @@ fun WalletMoreOptionsSheet(
                                 val fileName = "${tapSigner.identFileNamePrefix()}_backup.txt"
                                 app.tapSignerBackupExports.request(fileName) {
                                     app.getTapSignerBackup(tapSigner) // throws KeychainException
-                                        ?: throw IllegalStateException("Backup not available")
+                                        ?: error(backupNotAvailable)
                                 }
                             } else {
                                 val route =
@@ -223,7 +224,10 @@ fun WalletMoreOptionsSheet(
                             app.alertState = TaggedItem(
                                 AppAlertState.General(
                                     title = backupErrorTitle,
-                                    message = "Failed to retrieve backup: ${e.displayMessage("Unknown error")}",
+                                    message = resources.getString(
+                                        R.string.wallet_send_failed_retrieve_backup,
+                                        e.displayMessage(unknownError),
+                                    ),
                                 )
                             )
                         }
