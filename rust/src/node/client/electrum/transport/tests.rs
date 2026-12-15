@@ -155,6 +155,22 @@ async fn a_pinned_connection_negotiates_the_protocol_version() {
     assert_eq!(transport.block_headers(TEST_HEIGHT, 1).unwrap().headers.len(), 1);
 }
 
+#[test]
+fn a_reconnect_preserves_certificate_rejection() {
+    let server = TlsElectrumServer::start("localhost");
+    let mut transport = pinned_transport(&server);
+    let replacement = TlsElectrumServer::start("localhost");
+
+    // route only the reconnect to a second server without changing the trusted leaf
+    let Transport::Pinned(client) = &mut transport else { panic!("not a pinned transport") };
+    client.target.port = replacement.port;
+    drop(server);
+
+    let error = transport.block_headers(TEST_HEIGHT, 1).unwrap_err();
+    assert!(ClientError::ElectrumConnect(error).is_certificate_rejected());
+    assert_eq!(connection(&transport).generation, 0);
+}
+
 // a reconnect opens a new session, so it negotiates again instead of keeping the old version
 #[tokio::test]
 async fn a_reconnect_negotiates_again() {
@@ -253,9 +269,13 @@ fn pinned_connections_and_certificate_reads_go_through_tor() {
 fn a_pinned_certificate_needs_an_ssl_url() {
     assert!(matches!(Target::parse("tcp://localhost:50001"), Err(ConnectError::NotSsl)));
 
-    for url in
-        ["ssl://localhost:50002/api", "ssl://localhost:50002/?a=b", "ssl://localhost:50002#x"]
-    {
+    for url in [
+        "ssl://localhost:50002/api",
+        "ssl://localhost:50002/?a=b",
+        "ssl://localhost:50002#x",
+        "ssl://user@localhost:50002",
+        "ssl://user:pass@localhost:50002",
+    ] {
         assert!(matches!(Target::parse(url), Err(ConnectError::InvalidHost)), "{url}");
     }
 }

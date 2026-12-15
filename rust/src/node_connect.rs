@@ -232,12 +232,9 @@ impl NodeSelector {
     /// [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
     /// when the url already trusts a different one
     pub async fn check_and_save_node(&self, node: Node) -> Result<(), Error> {
-        let node = match node.tls {
-            Some(_) => node,
-            None => Node { tls: saved_trust(&node), ..node },
-        };
-
-        save(node).await
+        // only an explicit trust decision can supply a new pin
+        let tls = saved_trust(&node);
+        save(Node { tls, ..node }).await
     }
 
     /// Pins the certificate with `fingerprint` to `node`, then checks and saves it like
@@ -457,6 +454,8 @@ fn parse_node_url(url: &str) -> eyre::Result<Url> {
         Url::parse(&url_str)?
     };
 
+    Target::endpoint_host(&url)?;
+
     // set the scheme properly, use the port as a hint
     match (url.scheme(), url.port()) {
         ("none", Some(50002)) => url
@@ -563,6 +562,13 @@ pub(crate) mod tests {
 
         assert_eq!(node.url, "http://192.168.1.10:3002/");
         assert_eq!(node.name, "192.168.1.10");
+    }
+
+    #[test]
+    fn electrum_urls_cannot_include_user_information() {
+        for url in ["ssl://user:pass@localhost:50002", "user@localhost:50001"] {
+            assert!(matches!(parse_electrum(url), Err(Error::ParseNodeUrlError(_))));
+        }
     }
 
     #[test]
@@ -809,6 +815,11 @@ pub(crate) mod tests {
             let selector = NodeSelector::new();
 
             let error = selector.check_and_save_node(node.clone()).await.unwrap_err();
+            assert!(matches!(error, Error::CertificateChanged), "{error:?}");
+
+            // a stale caller can still hold a different pin for this same endpoint
+            let stale = node.clone().pinned_to(server.fingerprint());
+            let error = selector.check_and_save_node(stale).await.unwrap_err();
             assert!(matches!(error, Error::CertificateChanged), "{error:?}");
 
             let error = selector

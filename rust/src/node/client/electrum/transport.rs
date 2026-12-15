@@ -105,8 +105,18 @@ impl Pinned {
 
             // another caller may already have replaced the dead connection
             if connection.generation == generation {
-                let replacement =
-                    connect(&self.target, self.trust, &self.route).map_err_str(Error::Message)?;
+                let replacement = match connect(&self.target, self.trust, &self.route) {
+                    // preserve the TLS cause just as the default Electrum client does
+                    Err(ConnectError::CertificateRejected(reason)) => {
+                        let cause = rustls::Error::InvalidCertificate(reason);
+                        return Err(Error::IOError(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            cause,
+                        )));
+                    }
+
+                    result => result.map_err_str(Error::Message)?,
+                };
 
                 *connection = Connection { generation: generation + 1, ..replacement };
             }
@@ -169,20 +179,28 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    /// Electrum addresses name only an endpoint, never credentials or an HTTP resource
+    pub(crate) fn endpoint_host(url: &Url) -> Result<Host<&str>, ConnectError> {
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || !matches!(url.path(), "" | "/")
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(ConnectError::InvalidHost);
+        }
+
+        url.host().ok_or(ConnectError::InvalidHost)
+    }
+
     pub(crate) fn parse(url: &str) -> Result<Self, ConnectError> {
         let parsed = Url::parse(url).map_err(|_| ConnectError::InvalidHost)?;
         if parsed.scheme() != "ssl" {
             return Err(ConnectError::NotSsl);
         }
 
-        // an Electrum server is only a host and port, so anything more names something else
-        let extra = !matches!(parsed.path(), "" | "/") || parsed.query().is_some();
-        if extra || parsed.fragment().is_some() {
-            return Err(ConnectError::InvalidHost);
-        }
-
         let port = parsed.port().unwrap_or(DEFAULT_SSL_PORT);
-        let host = match parsed.host().ok_or(ConnectError::InvalidHost)? {
+        let host = match Self::endpoint_host(&parsed)? {
             // an IPv6 host displays with brackets, which neither rustls nor the resolver accepts
             Host::Ipv6(ip) => ip.to_string(),
             // url leaves the case of an ssl:// host as typed, and names are case-insensitive

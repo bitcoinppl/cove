@@ -74,7 +74,7 @@ impl FromStr for CertificateFingerprint {
 
         for byte in &mut bytes {
             let part = parts.next().ok_or(ParseFingerprintError)?;
-            if part.len() != 2 {
+            if part.len() != 2 || !part.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err(ParseFingerprintError);
             }
 
@@ -289,6 +289,7 @@ mod tests {
             &format!("{full}:01"),
             &full.replace(':', ""),
             &full.replacen("01", "0G", 1),
+            &full.replacen("01", "+A", 1),
         ] {
             assert!(text.parse::<CertificateFingerprint>().is_err(), "{text:?} parsed");
         }
