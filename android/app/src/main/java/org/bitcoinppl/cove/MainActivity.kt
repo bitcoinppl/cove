@@ -88,6 +88,7 @@ class MainActivity : FragmentActivity() {
     // view-based privacy cover - updates synchronously (unlike Compose state)
     private var privacyCoverView: View? = null
     private var isBootstrapped = false
+    private var pendingIntent by mutableStateOf<Intent?>(null)
     private var authorizationLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     private var isPrivacyCoverVisible by mutableStateOf(false)
     private val onboardingManagerViewModel by viewModels<OnboardingManagerViewModel>()
@@ -162,6 +163,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingIntent = initialExternalIntent(intent, savedInstanceState)
         resetLocalDataForUiTestsIfRequested()
         enableEdgeToEdge(
             statusBarStyle =
@@ -394,7 +396,6 @@ class MainActivity : FragmentActivity() {
                             isBootstrapped = true
                             bootstrapped = true
                             bdkMigrationWarning = warning
-                            externalKeyTeleportIntents.handle(intent)
 
                             // non-blocking — initData preloads caches and prices but is not
                             // required for core functionality, failures are logged but not surfaced to the user
@@ -546,6 +547,17 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(app.needsOnboarding) {
                     startupMode = resolveStartupMode(app.needsOnboarding)
                 }
+
+                LaunchedEffect(startupMode, pendingIntent) {
+                    if (startupMode != StartupMode.READY) return@LaunchedEffect
+                    val incoming = pendingIntent ?: return@LaunchedEffect
+                    pendingIntent = null
+
+                    if (!ScanManager.getInstance().handlePaymentIntent(incoming)) {
+                        externalKeyTeleportIntents.handle(incoming)
+                    }
+                }
+
                 val onboardingManager =
                     remember(startupMode) {
                         if (startupMode == StartupMode.ONBOARDING) {
@@ -574,12 +586,17 @@ class MainActivity : FragmentActivity() {
         privacyCoverView = setupPrivacyCover()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingIntent?.takeIf { it.action == Intent.ACTION_VIEW }?.let {
+            outState.putParcelable(PENDING_VIEW, it.cloneFilter())
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (isBootstrapped) {
-            externalKeyTeleportIntents.handle(intent)
-        }
+        pendingIntent = intent
     }
 
     private fun resetLocalDataForUiTestsIfRequested() {
@@ -614,3 +631,13 @@ class MainActivity : FragmentActivity() {
         private const val TAG = "MainActivity"
     }
 }
+
+private const val PENDING_VIEW = "org.bitcoinppl.cove.pendingView"
+
+/** Android retains the original launch intent even after Cove has handled it */
+internal fun initialExternalIntent(launch: Intent, savedState: Bundle?): Intent? =
+    when {
+        savedState != null -> savedState.getParcelable(PENDING_VIEW, Intent::class.java)
+        launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 -> null
+        else -> launch
+    }

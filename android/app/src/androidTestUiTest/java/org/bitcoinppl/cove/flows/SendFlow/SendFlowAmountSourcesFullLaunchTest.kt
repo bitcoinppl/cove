@@ -1,7 +1,10 @@
 package org.bitcoinppl.cove.flows.SendFlow
 
+import android.content.Intent
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import org.bitcoinppl.cove.flows.SendFlow.SendDisplayRobot.Companion.FEE_TAG
@@ -59,6 +62,29 @@ class SendFlowAmountSourcesFullLaunchTest {
     fun restoreDevice() {
         qr.remove()
         send.restoreDevice()
+    }
+
+    @Test
+    fun paymentLinkWithoutAmountStartsWithAFreshDraft() {
+        send.launchFundedWallet(listOf(COIN_SATS, COIN_SATS))
+        send.showBalanceAs(BalanceDisplay.SATS)
+        openSendFromScannedPaymentUri()
+        send.waitForAmountText("40,000", "the first payment must have an amount")
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val link =
+            Intent(Intent.ACTION_VIEW, Uri.parse("cove:$EXTERNAL_ADDRESS"))
+                .setPackage(context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        context.startActivity(link)
+        device.waitFor(By.text("Send To Address"), timeoutMs = 20_000L).click()
+        send.wallet.waitUntil("the new payment inherited the previous amount", timeoutMs = 20_000L) {
+            device.hasObject(By.res(SendDisplayRobot.AMOUNT_TAG)) && send.amountText().orEmpty().none { it in '1'..'9' }
+        }
+
+        send.typeAmount("1234")
+        send.waitForBitcoinAmount("1234", "only the new amount should be present")
     }
 
     /** A payment URI's amount opens Send in the wallet's unit, sats here, and is the amount sent */

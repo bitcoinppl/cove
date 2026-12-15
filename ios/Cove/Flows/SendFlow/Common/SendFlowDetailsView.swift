@@ -113,20 +113,11 @@ private struct SendFlowDetailsRecipientCard: View {
 
             Divider()
 
-            // no line limit: the card asks the user to check this address, so it shows all of it
+            // no line limit: the user compares this address, so the card shows all of it
             Text(address: recipient.address)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            // Cove derived a hardware wallet's address from its public key, so the device itself
-            // is the one place that can confirm it
-            if recipient.addressCheck == .onDevice {
-                Text("Check this address on your hardware wallet before you send.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("sendFlowConfirm.transferRecipient.checkOnDevice")
-            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

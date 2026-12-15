@@ -5356,7 +5356,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_routefactory_qr_import() != 52134.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 33032.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 55401.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_routefactory_secret_words() != 29505.toShort()) {
@@ -19907,11 +19907,9 @@ public interface RouteFactoryInterface {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
     fun `routesReplacingOpenSend`(`routes`: List<Route>, `route`: Route): List<Route>?
 
@@ -20243,11 +20241,9 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */override fun `routesReplacingOpenSend`(`routes`: List<Route>, `route`: Route): List<Route>? {
             return FfiConverterOptionalSequenceTypeRoute.lift(
     callWithHandle {
@@ -39180,8 +39176,6 @@ data class TransferRecipient (
     var `color`: WalletColor
     ,
     var `address`: Address
-    ,
-    var `addressCheck`: RecipientAddressCheck
 
 ): Disposable{
 
@@ -39196,8 +39190,7 @@ data class TransferRecipient (
         this.`walletId`,
         this.`name`,
         this.`color`,
-        this.`address`,
-        this.`addressCheck`
+        this.`address`
     )
     }
 
@@ -39214,7 +39207,6 @@ public object FfiConverterTypeTransferRecipient: FfiConverterRustBuffer<Transfer
             FfiConverterString.read(buf),
             FfiConverterTypeWalletColor.read(buf),
             FfiConverterTypeAddress.read(buf),
-            FfiConverterTypeRecipientAddressCheck.read(buf),
         )
     }
 
@@ -39222,8 +39214,7 @@ public object FfiConverterTypeTransferRecipient: FfiConverterRustBuffer<Transfer
             FfiConverterTypeWalletId.allocationSize(value.`walletId`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterTypeWalletColor.allocationSize(value.`color`) +
-            FfiConverterTypeAddress.allocationSize(value.`address`) +
-            FfiConverterTypeRecipientAddressCheck.allocationSize(value.`addressCheck`)
+            FfiConverterTypeAddress.allocationSize(value.`address`)
     )
 
     override fun write(value: TransferRecipient, buf: ByteBuffer) {
@@ -39231,7 +39222,6 @@ public object FfiConverterTypeTransferRecipient: FfiConverterRustBuffer<Transfer
             FfiConverterString.write(value.`name`, buf)
             FfiConverterTypeWalletColor.write(value.`color`, buf)
             FfiConverterTypeAddress.write(value.`address`, buf)
-            FfiConverterTypeRecipientAddressCheck.write(value.`addressCheck`, buf)
     }
 }
 
@@ -63361,50 +63351,6 @@ public object FfiConverterTypeReceiveAddressStatus: FfiConverterRustBuffer<Recei
     override fun allocationSize(value: ReceiveAddressStatus) = 4UL
 
     override fun write(value: ReceiveAddressStatus, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
-
-
-
-/**
- * Whether the user should check the recipient's address on its device before sending
- */
-
-enum class RecipientAddressCheck {
-
-    /**
-     * Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-     */
-    NOT_NEEDED,
-    /**
-     * Cove derived the address from a hardware wallet's public key, and that device can show
-     * the address to compare
-     */
-    ON_DEVICE;
-
-
-
-
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeRecipientAddressCheck: FfiConverterRustBuffer<RecipientAddressCheck> {
-    override fun read(buf: ByteBuffer) = try {
-        RecipientAddressCheck.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: RecipientAddressCheck) = 4UL
-
-    override fun write(value: RecipientAddressCheck, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

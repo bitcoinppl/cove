@@ -353,21 +353,22 @@ pub(crate) fn load_and_reset_nested_to_after(
     Route::LoadAndReset { reset_to: routes, after_millis }
 }
 
-/// Where the send that pushing `route` replaces starts in `routes`, if one does: a send of the
-/// other kind for the same wallet
+/// Where the previous send starts when a new recipient or send kind replaces it
 fn replaced_send_start(routes: &[Route], route: &Route) -> Option<usize> {
     let Route::Send(send) = route else { return None };
     let kind = send.session_kind()?;
     let wallet_id = send.wallet_id();
 
-    let other_kind_open = routes.iter().any(|open| match open {
+    let new_payment = matches!(send, SendRoute::SetAmount { address: Some(_), .. });
+    let replaces_send = routes.iter().any(|open| match open {
         Route::Send(open) => {
-            open.wallet_id() == wallet_id && open.session_kind().is_some_and(|open| open != kind)
+            open.wallet_id() == wallet_id
+                && (new_payment || open.session_kind().is_some_and(|open| open != kind))
         }
         _ => false,
     });
 
-    if !other_kind_open {
+    if !replaces_send {
         return None;
     }
 
@@ -389,11 +390,9 @@ impl RouteFactory {
     /// The nested routes once `route` is pushed onto `routes`, when the push replaces an open
     /// send, or none when `route` is pushed as usual
     ///
-    /// Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-    /// of the other kind for the same wallet, such as a scanned payment address over a coin
-    /// control send, replaces it: the old send's screens, from the coin control list it was opened
-    /// from on, leave with its session instead of staying over a closed one. Rust answers whether
-    /// that happened, since route values that crossed the bridge can't be compared reliably
+    /// Both platforms keep one send session per wallet. A payment with a recipient starts a
+    /// fresh session even for the same kind of send, so it cannot inherit a draft amount.
+    /// The caller must end the old session before installing these routes
     pub fn routes_replacing_open_send(
         &self,
         routes: Vec<Route>,
@@ -603,6 +602,21 @@ impl From<SettingsRoute> for Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_payment_without_an_amount_replaces_the_previous_payment() {
+        let factory = RouteFactory::new();
+        let id = WalletId::preview_new_random();
+        let draft =
+            factory.send_set_amount(id.clone(), None, Some(Arc::new(Amount::from_sat(500_000))));
+        let payment = factory.send_set_amount(id, Some(Arc::new(Address::preview_new())), None);
+        let settings = Route::Settings(SettingsRoute::Main);
+
+        assert_eq!(
+            factory.routes_replacing_open_send(vec![settings.clone(), draft], payment.clone()),
+            Some(vec![settings, payment])
+        );
+    }
 
     #[test]
     fn a_send_of_another_kind_replaces_the_open_send_for_its_wallet() {

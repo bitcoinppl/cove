@@ -165,7 +165,6 @@
     <string name="cd_close_your_wallets">Close</string>
     <string name="label_transfer_destination_not_scanned">Open this wallet once so Cove can scan it</string>
     <string name="label_to_wallet">TO WALLET</string>
-    <string name="label_check_address_on_device">Check this address on your hardware wallet before you send.</string>
     <string name="label_account">Account</string>
     <string name="btn_change_speed">Change speed</string>
     <string name="label_total_spending">Total Spending</string>

@@ -42,16 +42,15 @@ import java.util.regex.Pattern
 /**
  * Sends from the funded test wallet to another of the user's wallets through "Send between
  * wallets", and checks the Your Wallets sheet, the picked wallet's card and its Change link,
- * Done on its address moving on to the amount, editing the address after a pick, the TO WALLET card on Confirm with its hardware wallet note,
- * and the address the broadcast pays
+ * Done on its address moving on to the amount, editing the address after a pick, the TO WALLET
+ * card on Confirm, and the address the broadcast pays
  *
  * There are two other wallets. One is a hardware wallet imported from a second mnemonic's
  * watch-only descriptors through the debug NFC seam. The descriptors carry the key's fingerprint,
  * so it imports as a hardware wallet rather than an xpub-only one, and the signer host derives the
  * account's first receive address, which is the one a wallet with no history hands out next. The
- * other is an emulated TAPSIGNER, which has no screen to check an address on. Runs in the uiTest
- * flavour; needs the fake node, the hardware signer host and its TAPSIGNER bridge up and
- * forwarded, which `just android-instrumented-ci` does
+ * other is an emulated TAPSIGNER. Runs in the uiTest flavour; needs the fake node, the hardware
+ * signer host and its TAPSIGNER bridge up and forwarded, which `just android-instrumented-ci` does
  */
 @LargeTest
 @RunWith(AndroidJUnit4::class)
@@ -64,7 +63,6 @@ class SendToMyWalletFullLaunchTest {
         val DESTINATION_MNEMONIC = List(11) { "zoo" }.plus("wrong").joinToString(" ")
 
         const val TAPSIGNER_BRIDGE_ENV = "COVE_UI_TEST_TAPSIGNER_BRIDGE"
-        const val CHECK_ON_DEVICE_NOTE = "Check this address on your hardware wallet before you send."
         const val KEYBOARD_REQUEST_SETTLE_MS = 1_000L
         val DESTINATION_ROW: Pattern = Pattern.compile("sendFlow\\.transferDestination\\..+")
         val SHEET_TITLE: BySelector = By.res("sendFlow.transferDestinations.title")
@@ -211,14 +209,13 @@ class SendToMyWalletFullLaunchTest {
         }
         assertFalse("an edited address should drop the picked wallet", device.wait(Until.hasObject(RECIPIENT_NAME), 3_000L))
 
-        // 9. Confirm names the picked TAPSIGNER, with no note, since it has no screen
+        // 9. Confirm names the picked TAPSIGNER
         openYourWallets("sendFlow.sendBetweenWallets")
         pickTapSigner(fingerprint)
         waitForText(RECIPIENT_NAME, tapSignerName, "picking the TAPSIGNER again should show its card")
         wallet.tapMax()
         wallet.clickNext()
         assertConfirmRecipient(tapSignerName)
-        assertFalse("a TAPSIGNER has no screen to check the address on", device.hasObject(By.text(CHECK_ON_DEVICE_NOTE)))
 
         // 10. back on Set Amount the pick stays, and Change swaps it for the hardware wallet, whose next
         // address it fills in
@@ -235,11 +232,9 @@ class SendToMyWalletFullLaunchTest {
             showsAddress(destination.firstAddress)
         }
 
-        // 11. Confirm names the hardware wallet with the check-on-device note, and the broadcast pays
-        // its address
+        // 11. Confirm names the hardware wallet, and the broadcast pays its address
         wallet.clickNext()
         assertConfirmRecipient(coldName)
-        device.waitFor(By.text(CHECK_ON_DEVICE_NOTE))
         wallet.waitUntil("Confirm should show ${destination.firstAddress}") {
             showsAddress(destination.firstAddress)
         }
