@@ -473,6 +473,7 @@ class FeeBumpFullLaunchTest {
         device.waitFor(By.res("spedUp.title"), timeoutMs = 60_000L)
         assertFalse("a bump shows Sped Up instead of the sent alert", device.hasObject(By.text("Transaction sent successfully!")))
         assertTrue(device.hasObject(By.res("spedUp.fee")))
+        assertTrue("the replacement is still pending", device.hasObject(By.res("transactionIcon.pending")))
         capture("sped-up")
 
         device.waitFor(By.res("spedUp.done")).click()

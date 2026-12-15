@@ -39,7 +39,6 @@ import org.bitcoinppl.cove_core.Route
 
 private const val HEADER_WIDTH_RATIO = 0.33f
 private const val PATTERN_LIGHT_ALPHA = 0.4f
-private const val SHOWN_CONFIRMATIONS = 3
 
 /**
  * Shown once a fee bump's replacement is broadcast, in place of the send flow's sent alert
@@ -93,9 +92,9 @@ fun SpedUpScreen(
 
             TransactionHeaderIcon(
                 diameter = headerSize,
-                isConfirmed = true,
+                isConfirmed = false,
                 isSent = true,
-                numberOfConfirmations = SHOWN_CONFIRMATIONS,
+                numberOfConfirmations = 0,
             )
 
             Spacer(Modifier.height(32.dp))

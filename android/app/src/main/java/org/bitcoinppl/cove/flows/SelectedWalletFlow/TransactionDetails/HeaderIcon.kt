@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,7 +43,7 @@ internal fun CheckWithRingsWidget(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(totalSize),
+        modifier = Modifier.size(totalSize).testTag(if (isConfirmed) "transactionIcon.confirmed" else "transactionIcon.pending"),
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val centerX = size.width / 2f
