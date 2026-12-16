@@ -220,7 +220,9 @@ The test passes when the node received exactly one broadcast, that broadcast is 
 
 The recovery test stops the sender after it saves the polling state. It reopens the wallet before the receiver replies. Both tests require the same signed proposal and session cleanup.
 
-Wallet actor tests hold the node response during deletion. They check that the wallet sends one request and applies the result when deletion is cancelled, whether the response arrives before or after the wallet resumes. A separate test checks that a new payment cannot change a saved session before startup recovery.
+Wallet actor tests hold the node response during deletion and ordinary close. A reopened wallet joins the pending request. If deletion fails, the wallet waits for permission to write before it applies the result. The tests check for one POST and one completion. A saved transaction that is already in the wallet needs no POST. A separate test checks that a new payment cannot change a saved session before startup recovery.
+
+Payjoin uses a dedicated node connection. It checks that the node is still selected after connecting. Esplora limits request time, and Electrum limits socket I/O and disables automatic broadcast retries. This keeps a retry from starting while a blocking send is still active.
 
 Relays and the session timeout come from `PayjoinConfig`, which the wallet actor receives before startup recovery. The app uses the built-in `https` relays and a ten-minute timeout. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
 

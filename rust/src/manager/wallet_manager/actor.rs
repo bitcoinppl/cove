@@ -27,6 +27,7 @@ use crate::{
 };
 pub(crate) mod fee_bump;
 mod node;
+mod payjoin_broadcast;
 mod pending_send;
 mod receive_address;
 mod scan;
@@ -1936,6 +1937,7 @@ mod tests {
     }
 
     struct TestEsploraNode {
+        broadcast_requests: Arc<AtomicUsize>,
         requests: Arc<AtomicUsize>,
         height_requests: Arc<AtomicUsize>,
         transaction_requests: Arc<AtomicUsize>,
@@ -2355,6 +2357,8 @@ mod tests {
             .set_selected_node(&node)
             .expect("test node config is saved");
 
+        let broadcast_requests = Arc::new(AtomicUsize::new(0));
+        let broadcast_counter = broadcast_requests.clone();
         let requests = Arc::new(AtomicUsize::new(0));
         let request_counter = requests.clone();
         let height_requests = Arc::new(AtomicUsize::new(0));
@@ -2366,6 +2370,7 @@ mod tests {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else { return };
                 let request_counter = request_counter.clone();
+                let broadcast_counter = broadcast_counter.clone();
                 let height_request_counter = height_request_counter.clone();
                 let transaction_request_counter = transaction_request_counter.clone();
                 let block_heights = block_heights.clone();
@@ -2375,6 +2380,9 @@ mod tests {
                     request_counter.fetch_add(1, Ordering::SeqCst);
 
                     let request = String::from_utf8_lossy(&request[..bytes_read]).into_owned();
+                    if request.starts_with("POST /tx ") {
+                        broadcast_counter.fetch_add(1, Ordering::SeqCst);
+                    }
                     let height_index = request
                         .starts_with("GET /blocks/tip/height ")
                         .then(|| height_request_counter.fetch_add(1, Ordering::SeqCst));
@@ -2411,7 +2419,13 @@ mod tests {
             }
         });
 
-        TestEsploraNode { requests, height_requests, transaction_requests, server }
+        TestEsploraNode {
+            broadcast_requests,
+            requests,
+            height_requests,
+            transaction_requests,
+            server,
+        }
     }
 
     async fn wait_for_height_request_count(server: &TestEsploraNode, count: usize) {
@@ -3486,6 +3500,144 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_direct_esplora_stall_ends_without_a_second_post() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        let server = set_pending_broadcast_esplora_node().await;
+        let node = crate::database::Database::global().global_config.selected_node();
+        let client = crate::node::client::NodeClient::for_payjoin(&node).await.unwrap();
+        let timeout = node.route().unwrap().timeouts().request;
+
+        let (result, ()) =
+            tokio::join!(client.broadcast_transaction(test_broadcast_transaction()), async {
+                wait_for_broadcast_request_count(&server.broadcast_requests, 1).await;
+                tokio::time::pause();
+                tokio::time::advance(timeout + Duration::from_secs(1)).await;
+            });
+
+        tokio::time::resume();
+        server.server.abort();
+        restore_default_bitcoin_node();
+
+        assert!(matches!(result, Err(crate::node::client::Error::EsploraBroadcast(_))));
+        assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_skips_a_node_deselected_during_connection() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        let old = set_height_esplora_node(100, Duration::from_millis(500)).await;
+        let wallet = Wallet::preview_new_wallet();
+        let (sender, _receiver) = flume::unbounded();
+        let mut actor = new_test_wallet_actor(wallet, sender);
+        let persister = super::PayjoinSessionPersister::new(actor.db.clone());
+        let tx = test_broadcast_transaction();
+        persister.create_session(&tx).unwrap();
+        persister.set_pending_fallback().unwrap();
+
+        let (outcome, new) =
+            tokio::join!(actor.broadcast_payjoin_terminal_for_shutdown(tx), async {
+                wait_for_height_request_count(&old, 1).await;
+                set_broadcast_esplora_node(200).await
+            });
+
+        old.server.abort();
+        new.server.abort();
+        restore_default_bitcoin_node();
+
+        assert_eq!(old.broadcast_requests.load(Ordering::SeqCst), 0);
+        assert_eq!(new.broadcast_requests.load(Ordering::SeqCst), 0);
+        assert!(outcome.is_err());
+        assert!(persister.pending_txid().is_some());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_reopen_joins_the_pending_broadcast() {
+        use crate::manager::wallet_manager::{RustWalletManager, WalletManagerError};
+        use crate::wallet_lifecycle::WalletLifecycleFailure;
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        test_keychain();
+
+        crate::database::Database::global()
+            .global_config
+            .set_selected_network(CoveNetwork::Bitcoin)
+            .unwrap();
+
+        let server = set_pending_broadcast_esplora_node().await;
+        let PjV2Payment { mut actor, psbt, metadata, .. } =
+            PjV2Payment::new(CoveNetwork::Bitcoin, "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm")
+                .await;
+
+        actor.wallet.persist().unwrap();
+        let db = actor.db.clone();
+        drop(actor);
+
+        let manager = RustWalletManager::try_new(metadata.id.clone()).unwrap();
+        let stop = manager.actor.termination();
+
+        call!(
+            manager
+                .actor
+                .start_payjoin_payment_for_test(psbt, "https://payjoin.example/pj".to_string())
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        wait_for_broadcast_request_count(&server.broadcast_requests, 1).await;
+        let saved = db.get_payjoin_sender_session().unwrap().unwrap();
+        let txid = super::PayjoinSessionPersister::new(db.clone()).pending_txid().unwrap();
+        let count = || server.broadcast_requests.load(Ordering::SeqCst);
+        assert_eq!(count(), 1);
+
+        drop(manager);
+        stop.with_timeout(crate::test_support::loaded_host_wait(Duration::from_secs(15)))
+            .await
+            .expect("ordinary close finishes");
+        assert_eq!(db.get_payjoin_sender_session().unwrap(), Some(saved.clone()));
+
+        let deadline = crate::test_support::LoadedHostDeadline::after(Duration::from_secs(5));
+        let reopened = loop {
+            match RustWalletManager::try_new(metadata.id.clone()) {
+                Err(WalletManagerError::WalletLifecycle(
+                    WalletLifecycleFailure::ManagerClosing { .. },
+                )) => {
+                    assert!(!deadline.has_passed());
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
+
+        call!(reopened.actor.resume_payjoin_session()).await.unwrap();
+        assert!(!call!(reopened.actor.payjoin_phase_is_idle_for_test()).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let held = count();
+        assert_eq!(db.get_payjoin_sender_session().unwrap(), Some(saved));
+
+        server.release.send(true).unwrap();
+        assert!(wait_for_payjoin_idle(&reopened.actor).await);
+        assert!(db.get_payjoin_sender_session().unwrap().is_none());
+
+        let stop = reopened.actor.termination();
+        drop(reopened);
+        stop.with_timeout(crate::test_support::loaded_host_wait(Duration::from_secs(15)))
+            .await
+            .unwrap();
+
+        let wallet = Wallet::try_load_persisted(metadata.id).unwrap();
+        assert!(wallet.bdk.get_tx(txid).is_some());
+        server.server.abort();
+        restore_default_bitcoin_node();
+
+        assert_eq!(held, 1, "reopening must not overlap requests");
+        assert_eq!(count(), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn payjoin_shutdown_keeps_the_held_broadcast() {
         check_payjoin_shutdown(false).await;
     }
@@ -3499,14 +3651,13 @@ mod tests {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         crate::database::test_support::init_test_database();
         let server = set_pending_broadcast_esplora_node().await;
-        let wallet = Wallet::preview_new_wallet();
-        let (sender, _receiver) = flume::unbounded();
-        let mut actor = new_test_wallet_actor(wallet, sender);
-        let (db, _tmp) = new_test_wallet_data_db(actor.wallet.id.clone());
+        let wallet = persisted_preview_wallet(WalletMetadata::preview_new());
+        let (sender, receiver) = flume::unbounded();
+        let actor = new_test_wallet_actor(wallet, sender);
+        let db = actor.db.clone();
         let persister = super::PayjoinSessionPersister::new(db.clone());
         persister.create_session(&test_broadcast_transaction()).unwrap();
         persister.set_pending_fallback().unwrap();
-        actor.db = db.clone();
 
         let addr = spawn_actor(actor);
         wait_for_broadcast_request_count(&server.broadcast_requests, 1).await;
@@ -3535,8 +3686,9 @@ mod tests {
             assert!(db.get_payjoin_sender_session().unwrap().is_some());
         }
 
-        drop(preparation);
         call!(addr.resume_after_failed_quiesce()).await.unwrap();
+        assert!(db.get_payjoin_sender_session().unwrap().is_some());
+        drop(preparation);
 
         if !complete_before_resume {
             server.release.send(true).unwrap();
@@ -3550,6 +3702,17 @@ mod tests {
         assert!(active && idle, "the original request owns the phase until completion");
         assert!(db.get_payjoin_sender_session().unwrap().is_none());
         assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1);
+
+        let completions = receiver
+            .try_iter()
+            .filter(|batch| {
+                matches!(
+                    batch,
+                    SingleOrMany::Single(WalletManagerReconcileMessage::PayjoinTxBroadcast)
+                )
+            })
+            .count();
+        assert_eq!(completions, 1, "the wallet applies the result once");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -5166,6 +5329,7 @@ mod tests {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         crate::database::test_support::init_test_database();
         crate::test_support::ensure_tokio_runtime();
+        let server = set_broadcast_esplora_node(200).await;
         let mut wallet = Wallet::preview_new_wallet();
         mark_wallet_ledger_ready(&mut wallet);
         insert_checkpoint(
@@ -5189,17 +5353,14 @@ mod tests {
 
         call!(addr.resume_payjoin_session()).await.expect("actor responds");
 
-        let deadline = crate::test_support::LoadedHostDeadline::after(Duration::from_millis(500));
-        while !deadline.has_passed() {
-            let session = db.get_payjoin_sender_session().expect("db query succeeded");
-            if session.is_none() {
-                return;
-            }
+        let idle = wait_for_payjoin_idle(&addr).await;
+        let session = db.get_payjoin_sender_session().expect("db query succeeded");
+        server.server.abort();
+        restore_default_bitcoin_node();
 
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-
-        panic!("session should be cleared when terminal tx is already in wallet");
+        assert!(idle);
+        assert!(session.is_none(), "the wallet clears the stored transaction");
+        assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test(flavor = "current_thread")]

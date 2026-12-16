@@ -27,8 +27,13 @@ fn node(host: &str, port: u16, trust: Option<TlsTrust>) -> Node {
 
 async fn client(node: &Node) -> Result<ElectrumClient, ClientError> {
     ensure_tokio_runtime();
-    ElectrumClient::new_from_node(node, ElectrumClient::default_options(), &NetworkRoute::Direct)
-        .await
+    ElectrumClient::new_from_node(
+        node,
+        ElectrumClient::default_options(),
+        &NetworkRoute::Direct,
+        super::ClientPurpose::Standard,
+    )
+    .await
 }
 
 async fn height(node: &Node) -> Result<usize, ClientError> {
@@ -37,7 +42,13 @@ async fn height(node: &Node) -> Result<usize, ClientError> {
 
 fn pinned_transport(server: &TlsElectrumServer) -> Transport {
     let url = format!("ssl://localhost:{}", server.port);
-    Transport::connect_pinned(&url, pinned(server.fingerprint()), NetworkRoute::Direct).unwrap()
+    Transport::connect_pinned(
+        &url,
+        pinned(server.fingerprint()),
+        NetworkRoute::Direct,
+        super::ClientPurpose::Standard,
+    )
+    .unwrap()
 }
 
 fn connection(transport: &Transport) -> RwLockReadGuard<'_, Connection> {
@@ -122,9 +133,14 @@ async fn the_default_trust_rejects_an_address_it_cant_name() {
     let node = node("127.0.0.1", server.port, None);
 
     ensure_tokio_runtime();
-    let error = ElectrumClient::new_from_node(&node, ElectrumClient::default_options(), &route)
-        .await
-        .unwrap_err();
+    let error = ElectrumClient::new_from_node(
+        &node,
+        ElectrumClient::default_options(),
+        &route,
+        super::ClientPurpose::Standard,
+    )
+    .await
+    .unwrap_err();
 
     assert!(error.is_certificate_rejected(), "{error}");
     assert_eq!(
@@ -256,8 +272,13 @@ fn pinned_connections_and_certificate_reads_go_through_tor() {
         let certificate = peer_certificate(&url, &route).unwrap();
         assert_eq!(CertificateFingerprint::of(&certificate), server.fingerprint());
 
-        let transport =
-            Transport::connect_pinned(&url, pinned(server.fingerprint()), route).unwrap();
+        let transport = Transport::connect_pinned(
+            &url,
+            pinned(server.fingerprint()),
+            route,
+            super::ClientPurpose::Standard,
+        )
+        .unwrap();
         assert_eq!(transport.block_headers(TEST_HEIGHT, 1).unwrap().headers.len(), 1);
 
         let expected = ProxiedTarget::Name(PROXY_ONLY_HOST.to_string(), server.port);

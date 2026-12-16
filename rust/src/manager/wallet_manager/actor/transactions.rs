@@ -38,7 +38,7 @@ use crate::{
         },
         payjoin::{CreateSessionError, PayjoinActor, PayjoinSessionPersister, build_sender},
     },
-    node::{Node, client::NodeClient},
+    node::client::NodeClient,
     transaction::{
         FeeRate, SentAndReceived, Transaction, TransactionDetails, TransactionDetailsPresentation,
         TransactionDirection, TxId,
@@ -47,6 +47,7 @@ use crate::{
     },
     transfer_labels::{TransferBroadcast, label_transfer},
     wallet::Address,
+    wallet_lifecycle::WalletLifecycleCoordinator,
     wallet_secret::WalletSecretExt as _,
 };
 
@@ -997,16 +998,10 @@ impl WalletActor {
             return;
         }
 
-        let node = Database::global().global_config.selected_node();
-        let client = self.node_client().ok().cloned();
-
-        cove_tokio::task::spawn(async move {
-            let result = broadcast_payjoin_terminal_with_client(client, node, tx.clone()).await;
-            if let Err(error) = &result {
-                warn!("failed to broadcast committed Payjoin transaction {txid}: {error}");
-            }
-
-            send!(addr.finish_payjoin_broadcast(txid, result.map(|()| tx)));
+        let request = super::payjoin_broadcast::start(self.wallet.id.clone(), tx.clone());
+        addr.send_fut_with(|addr| async move {
+            let result = request.await.map(|()| tx);
+            send!(addr.finish_payjoin_broadcast(txid, result));
         });
     }
 
@@ -1048,10 +1043,7 @@ impl WalletActor {
         &mut self,
         tx: BdkTransaction,
     ) -> Result<(), Error> {
-        let node = Database::global().global_config.selected_node();
-        let node_client = self.node_client().ok().cloned();
-
-        broadcast_payjoin_terminal_with_client(node_client, node, tx.clone()).await?;
+        super::payjoin_broadcast::start(self.wallet.id.clone(), tx.clone()).await?;
 
         // the actor is shutting down, so nothing refreshes and the labels are read when the
         // wallets next load. A wallet being deleted refuses the label's persistence operation
@@ -1098,10 +1090,30 @@ impl WalletActor {
         }
 
         let result = match result {
-            Ok(tx) => self
-                .apply_payjoin_terminal_broadcast(tx)
-                .await
-                .map_err(BroadcastTransactionError::PostBroadcastFailed),
+            Ok(tx) => {
+                let saved = {
+                    let id = self.wallet.id.clone();
+                    let coordinator = WalletLifecycleCoordinator::global();
+
+                    // resume runs before the coordinator releases deletion. A later attempt
+                    // must acquire its own permit in case another deletion has started
+                    let Ok(_operation) = coordinator.begin_persistence_operation(id) else {
+                        self.defer_payjoin_result(tx);
+                        return Produces::ok(());
+                    };
+
+                    self.persist_payjoin_broadcast(tx)
+                };
+
+                match saved {
+                    Ok(cleared) => {
+                        self.notify_payjoin_broadcast(txid, cleared).await;
+                        Ok(())
+                    }
+
+                    Err(error) => Err(BroadcastTransactionError::PostBroadcastFailed(error)),
+                }
+            }
 
             Err(error) => Err(BroadcastTransactionError::BroadcastFailed(error)),
         };
@@ -1109,16 +1121,22 @@ impl WalletActor {
         self.handle_payjoin_terminal_broadcast_result(txid, result).await
     }
 
-    async fn apply_payjoin_terminal_broadcast(&mut self, tx: BdkTransaction) -> Result<(), Error> {
-        use WalletManagerReconcileMessage as Msg;
+    fn defer_payjoin_result(&self, tx: BdkTransaction) {
+        let id = self.wallet.id.clone();
+        let txid = tx.compute_txid();
+        self.addr.send_fut_with(|addr| async move {
+            WalletLifecycleCoordinator::global().wait_for_wallet_writes(&id).await;
+            send!(addr.finish_payjoin_broadcast(txid, Ok(tx)));
+        });
+    }
 
+    fn persist_payjoin_broadcast(&mut self, tx: BdkTransaction) -> Result<bool, Error> {
         let now =
             SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_else(|e| {
                 warn!("System clock skew detected: {e}");
                 0
             });
 
-        let txid = tx.compute_txid();
         self.label_transfer_in_background(tx.clone(), TransferBroadcast::NewPayment);
 
         self.wallet.bdk.apply_unconfirmed_txs([(tx, now)]);
@@ -1142,6 +1160,12 @@ impl WalletActor {
             }
         };
 
+        Ok(session_cleared)
+    }
+
+    async fn notify_payjoin_broadcast(&mut self, txid: Txid, session_cleared: bool) {
+        use WalletManagerReconcileMessage as Msg;
+
         let balance = self.wallet.balance();
         self.send(Msg::WalletBalanceChanged(balance.into()));
 
@@ -1159,8 +1183,6 @@ impl WalletActor {
             // because it is already in the wallet, broadcast is skipped and cleanup is retried
             self.send(Msg::SendFlowError(SendFlowErrorAlert::BroadcastNeedsRestart));
         }
-
-        Ok(())
     }
 
     async fn handle_payjoin_terminal_broadcast_result(
@@ -1469,32 +1491,6 @@ impl WalletActor {
 
 fn payjoin_in_progress_error() -> Error {
     Error::PayjoinSessionError("a payjoin session is already in progress".to_string())
-}
-
-async fn broadcast_payjoin_terminal_with_client(
-    node_client: Option<NodeClient>,
-    node: Node,
-    tx: BdkTransaction,
-) -> Result<(), Error> {
-    let node_client = match node_client {
-        Some(node_client) => node_client,
-        None => super::node::checked_node_client(&node).await?,
-    };
-    let txid = tx.compute_txid();
-
-    if let Err(error) = node_client.broadcast_transaction(tx).await {
-        let known_to_node = node_client
-            .get_transaction(txid)
-            .await
-            .is_ok_and(|found| found.is_some_and(|transaction| transaction.compute_txid() == txid));
-        if !known_to_node {
-            return Err(Error::BroadcastError(format!(
-                "failed to broadcast committed Payjoin transaction: {error}"
-            )));
-        }
-    }
-
-    Ok(())
 }
 
 /// Pick the unsigned transaction records that are settled by the wallet's canonical transactions
