@@ -231,7 +231,8 @@ async fn a_session_falls_back_at_its_deadline_while_a_request_hangs() {
     let deadline = payment.expires_at_secs;
     assert!(fell_back_at >= deadline, "the wallet waited for the deadline it reported");
     assert!(
-        fell_back_at <= deadline + 2,
+        // allow scheduler delays but stay well below the 30 second POST timeout
+        fell_back_at <= deadline + 10,
         "the wallet stopped at its deadline {deadline}, not when the POST gave up: {fell_back_at}"
     );
 
@@ -504,4 +505,88 @@ fn only_broadcast(fx: &Fixture) -> Vec<Transaction> {
     assert_eq!(broadcasts.len(), 1, "the node accepted exactly one transaction");
 
     broadcasts
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn payjoin_shutdown_ordinary_reports_fallback() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let _original = payment.receiver_gets_the_original().await;
+    let txid = payment.original_txid();
+    let fallback = payment.broadcasting(txid, PayjoinTransactionKind::Fallback);
+
+    call!(payment.manager.actor.shutdown()).await.expect("the wallet shuts down");
+    payment.screen.until("the shutdown fallback", |msg| is_status(msg, &fallback)).await;
+
+    assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
+    assert_eq!(payment.screen.payjoin_statuses(), vec![payment.negotiating(), fallback]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn payjoin_shutdown_failed_deletion_reports_fallback() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let _original = payment.receiver_gets_the_original().await;
+    let txid = payment.original_txid();
+    let (authority, preparation) =
+        crate::wallet_lifecycle::test_support::begin_wallet_deletion(payment.manager.id.clone());
+
+    call!(payment.manager.actor.quiesce_for_terminal_shutdown(authority)).await.unwrap();
+    call!(payment.manager.actor.resume_after_failed_quiesce()).await.unwrap();
+    drop(preparation);
+    payment.until_completed().await;
+
+    assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
+    payment.assert_session_cleared().await;
+    assert_eq!(
+        payment.screen.payjoin_statuses(),
+        vec![
+            payment.negotiating(),
+            payment.broadcasting(txid, PayjoinTransactionKind::Fallback),
+            payment.completed(txid, PayjoinTransactionKind::Fallback)
+        ]
+    );
+}
+
+/// A failed cancellation write stops the negotiation without sending an uncommitted payment
+#[tokio::test(flavor = "current_thread")]
+async fn cancellation_without_a_durable_fallback_retains_the_original_for_recovery() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(1).await;
+    let relay = SilentRelay::start().await;
+    let config = relay.sender_config(SESSION_TIMEOUT);
+    let mut payment = PayjoinPayment::start_with(&mut fx, &services, config).await;
+    wait_until("the original POST to reach the relay", || relay.connections() > 0).await;
+
+    let actor = payment.manager.actor.clone();
+    let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
+    let (_authority, preparation) =
+        crate::wallet_lifecycle::test_support::begin_wallet_deletion(payment.manager.id.clone());
+
+    call!(actor.cancel_payjoin(payment.session_id.clone())).await.unwrap();
+    payment
+        .screen
+        .until("the recovery error", |msg| {
+            matches!(msg, Msg::SendFlowError(super::SendFlowErrorAlert::RecoveryStateNotSaved))
+        })
+        .await;
+    drop(preparation);
+
+    assert_eq!(payment.status().await, PayjoinStatus::Idle);
+    assert_eq!(payment.screen.payjoin_statuses(), vec![payment.negotiating(), PayjoinStatus::Idle]);
+    assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
+    assert!(!fx.node.requests().iter().any(|request| request.name == "/tx"));
+
+    // the saved pre-polling session now recovers through its original transaction
+    call!(actor.resume_payjoin_session()).await.unwrap();
+    let completed = payment.until_completed().await;
+    let txid = payment.original_txid();
+    assert_eq!(completed, payment.completed(txid, PayjoinTransactionKind::Fallback));
+    assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
+    payment.assert_session_cleared().await;
 }

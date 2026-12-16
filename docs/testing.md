@@ -222,6 +222,9 @@ The payment test passes when the node received exactly one broadcast, that broad
 - Resuming a session after a relaunch, which reports the same id and deadline.
 - Cancelling after the broadcast has started, which changes nothing.
 - A session falling back at its reported deadline while a request to a silent relay hangs.
+- Closing a wallet during negotiation, which changes the status directly to broadcasting. If deletion fails, the same session completes after the wallet can write again.
+
+If cancellation cannot save the fallback, the sender stops negotiation without broadcasting. A late proposal cannot change the saved record. A restored session can wait at most one configured timeout, even if the clock moved back. An expired record falls back immediately.
 
 The recovery test stops the sender after it saves the polling state. It reopens the wallet before the receiver replies. Both tests require the same signed proposal and session cleanup.
 

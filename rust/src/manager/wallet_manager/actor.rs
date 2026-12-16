@@ -580,8 +580,20 @@ impl WalletActor {
         Produces::ok(())
     }
 
-    pub async fn notify_payjoin_error(&mut self, msg: String) -> ActorResult<()> {
-        self.report_payjoin_error(msg);
+    /// Release a stopped negotiation while retaining its recovery record
+    pub async fn payjoin_fallback_not_saved(
+        &mut self,
+        session_id: PayjoinSessionId,
+    ) -> ActorResult<()> {
+        if let PayjoinPhase::Negotiating(negotiation) = &self.payjoin_phase
+            && negotiation.session_id == session_id
+        {
+            self.set_payjoin_phase(PayjoinPhase::Idle);
+            self.send(WalletManagerReconcileMessage::SendFlowError(
+                SendFlowErrorAlert::RecoveryStateNotSaved,
+            ));
+        }
+
         Produces::ok(())
     }
 
@@ -626,13 +638,6 @@ impl WalletActor {
 
         if status != previous {
             self.send(WalletManagerReconcileMessage::PayjoinStatusChanged(status));
-        }
-    }
-
-    fn payjoin_negotiator(&self) -> Option<Addr<PayjoinActor>> {
-        match &self.payjoin_phase {
-            PayjoinPhase::Negotiating(negotiation) => Some(negotiation.actor.clone()),
-            _ => None,
         }
     }
 
@@ -990,35 +995,33 @@ impl WalletActor {
         self.stop_receive_address_refresh_timer();
         match terminal_payjoin_authority {
             Some(authority) => {
-                if let Some(actor) = self.payjoin_negotiator() {
-                    match call!(actor.cancel_and_fallback_for_terminal_shutdown(authority.clone()))
+                let terminal = if let PayjoinPhase::Negotiating(negotiation) = &self.payjoin_phase {
+                    let actor = negotiation.actor.clone();
+                    call!(actor.cancel_and_fallback_for_terminal_shutdown(authority))
                         .await
-                    {
-                        Ok(_) => self.set_payjoin_phase(PayjoinPhase::Idle),
-                        Err(error) => {
-                            first_error.get_or_insert_with(|| error.to_string());
-                        }
-                    }
-                }
-
-                if self.payjoin_phase.is_idle() {
-                    let terminal_transaction = PayjoinSessionPersister::new(self.db.clone())
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result.map_err(|error| error.to_string()))
+                } else if self.payjoin_phase.is_idle() {
+                    PayjoinSessionPersister::new(self.db.clone())
                         .terminal_transaction_for_shutdown(&authority)
-                        .map_err(|error| error.to_string());
+                        .map_err(|error| error.to_string())
+                } else {
+                    Ok(None)
+                };
 
-                    match terminal_transaction {
-                        Ok(Some(transaction)) => {
-                            // keep node latency outside the destructive shutdown deadline
-                            self.start_payjoin_terminal_broadcast(
-                                transaction.session_id,
-                                transaction.tx,
-                                transaction.kind,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            first_error.get_or_insert(error);
-                        }
+                match terminal {
+                    Ok(Some(transaction)) => {
+                        // keep node latency outside the destructive shutdown deadline
+                        self.start_payjoin_terminal_broadcast(
+                            transaction.session_id,
+                            transaction.tx,
+                            transaction.kind,
+                        );
+                    }
+
+                    Ok(None) => {}
+                    Err(error) => {
+                        first_error.get_or_insert(error);
                     }
                 }
 
@@ -1029,23 +1032,31 @@ impl WalletActor {
             }
 
             None => {
-                if let Some(actor) = self.payjoin_negotiator() {
-                    let terminal_fallback = match call!(actor.cancel_and_fallback()).await {
-                        Ok(fallback) => {
-                            self.set_payjoin_phase(PayjoinPhase::Idle);
-                            fallback
-                        }
-                        Err(error) => {
-                            first_error.get_or_insert_with(|| error.to_string());
-                            None
-                        }
-                    };
+                if let PayjoinPhase::Negotiating(negotiation) = &self.payjoin_phase {
+                    let actor = negotiation.actor.clone();
+                    let session_id = negotiation.session_id.clone();
 
-                    if let Some(fallback) = terminal_fallback
-                        && let Err(error) =
-                            self.broadcast_payjoin_terminal_for_shutdown(fallback).await
-                    {
-                        first_error.get_or_insert_with(|| error.to_string());
+                    match call!(actor.cancel_and_fallback()).await {
+                        Ok(Some(fallback)) => {
+                            self.set_payjoin_phase(PayjoinPhase::Broadcasting(PayjoinBroadcast {
+                                session_id,
+                                txid: fallback.compute_txid(),
+                                kind: PayjoinTransactionKind::Fallback,
+                            }));
+
+                            if let Err(error) =
+                                self.broadcast_payjoin_terminal_for_shutdown(fallback).await
+                            {
+                                self.set_payjoin_phase(PayjoinPhase::Idle);
+                                first_error.get_or_insert_with(|| error.to_string());
+                            }
+                        }
+
+                        Ok(None) => {}
+                        Err(error) => {
+                            self.set_payjoin_phase(PayjoinPhase::Idle);
+                            first_error.get_or_insert_with(|| error.to_string());
+                        }
                     }
                 }
             }
@@ -3810,7 +3821,7 @@ mod tests {
         let persister = super::PayjoinSessionPersister::new(db.clone());
         let session_id = PayjoinSessionId::generate();
         let tx = test_broadcast_transaction();
-        let txid = Arc::new(tx.compute_txid().into());
+        let txid: Arc<super::TxId> = Arc::new(tx.compute_txid().into());
         persister.create_session(session_id.clone(), &tx, unix_now_secs()).unwrap();
         persister.set_pending_fallback().unwrap();
 
