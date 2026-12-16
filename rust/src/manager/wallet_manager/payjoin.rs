@@ -45,6 +45,19 @@ pub(crate) struct PayjoinSessionPersister {
     lock: Arc<Mutex<()>>,
 }
 
+/// A saved payment takes precedence over a new payment
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CreateSessionError {
+    #[error("a payjoin session already exists")]
+    Occupied,
+
+    #[error(transparent)]
+    Read(#[from] WalletDataError),
+
+    #[error(transparent)]
+    Write(WalletDataError),
+}
+
 impl PayjoinSessionPersister {
     pub(crate) fn new(db: WalletDataDb) -> Self {
         Self { db, lock: Arc::new(Mutex::new(())) }
@@ -164,11 +177,9 @@ impl PayjoinSessionPersister {
     pub(crate) fn create_session(
         &self,
         fallback_tx: &BdkTransaction,
-    ) -> Result<(), WalletDataError> {
+    ) -> Result<(), CreateSessionError> {
         if self.db.get_payjoin_sender_session()?.is_some() {
-            return Err(WalletDataError::Save(
-                "payjoin session already exists; clear it before creating a new one".to_string(),
-            ));
+            return Err(CreateSessionError::Occupied);
         }
 
         let created_at_secs =
@@ -179,7 +190,7 @@ impl PayjoinSessionPersister {
             created_at_secs,
             pending_action: None,
         };
-        self.db.set_payjoin_sender_session(session)
+        self.db.set_payjoin_sender_session(session).map_err(CreateSessionError::Write)
     }
 
     /// Returns the txid committed in the session's terminal marker, if any.
@@ -1378,7 +1389,7 @@ mod tests {
 
         let result = persister.create_session(&test_fallback_tx());
 
-        assert!(result.is_err(), "expected error when session already exists");
+        assert!(matches!(result, Err(super::CreateSessionError::Occupied)));
         assert_eq!(persister.load().unwrap().count(), 1, "existing session must be unchanged");
     }
 

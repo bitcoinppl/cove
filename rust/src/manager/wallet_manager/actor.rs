@@ -45,7 +45,9 @@ use bdk_wallet::{
     chain::{ChainPosition, spk_client::FullScanResponse},
     tx_builder::TxBuilder,
 };
-use bitcoin::{Amount, OutPoint, Txid, constants::COINBASE_MATURITY};
+use bitcoin::{
+    Amount, OutPoint, Transaction as BdkTransaction, Txid, constants::COINBASE_MATURITY,
+};
 use cove_bdk_progressive_scan::ScanUpdate;
 use cove_tokio::AbortableTask;
 use cove_tokio::task::spawn_actor;
@@ -139,6 +141,9 @@ enum PayjoinPhase {
 
     /// The committed terminal transaction is being broadcast and applied to the wallet
     Broadcasting(Txid),
+
+    /// The node request survives deletion, but only a resumed wallet can apply its result
+    Quiesced { txid: Txid, completed: Option<Box<Result<BdkTransaction, Error>>> },
 }
 
 impl PayjoinPhase {
@@ -896,7 +901,6 @@ impl WalletActor {
         self.stop_receive_address_refresh_timer();
         match terminal_payjoin_authority {
             Some(authority) => {
-                let mut payjoin_quiesced = true;
                 if let Some(actor) = self.payjoin_phase.take_negotiator()
                     && let Err(error) =
                         call!(actor.cancel_and_fallback_for_terminal_shutdown(authority.clone()))
@@ -904,10 +908,9 @@ impl WalletActor {
                 {
                     first_error.get_or_insert_with(|| error.to_string());
                     self.payjoin_phase = PayjoinPhase::Negotiating(actor);
-                    payjoin_quiesced = false;
                 }
 
-                if payjoin_quiesced {
+                if self.payjoin_phase.is_idle() {
                     let terminal_transaction = PayjoinSessionPersister::new(self.db.clone())
                         .terminal_transaction_for_shutdown(&authority)
                         .map_err(|error| error.to_string());
@@ -915,7 +918,7 @@ impl WalletActor {
                     match terminal_transaction {
                         Ok(Some(transaction)) => {
                             // keep node latency outside the destructive shutdown deadline
-                            self.schedule_payjoin_terminal_broadcast(transaction);
+                            self.start_payjoin_terminal_broadcast(transaction);
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -923,7 +926,12 @@ impl WalletActor {
                         }
                     }
                 }
+
+                if let PayjoinPhase::Broadcasting(txid) = self.payjoin_phase {
+                    self.payjoin_phase = PayjoinPhase::Quiesced { txid, completed: None };
+                }
             }
+
             None => {
                 if let Some(actor) = self.payjoin_phase.take_negotiator() {
                     let terminal_fallback = match call!(actor.cancel_and_fallback()).await {
@@ -984,7 +992,18 @@ impl WalletActor {
             self.spawn_scan_actor();
         }
 
-        self.resume_payjoin_session().await?;
+        if let PayjoinPhase::Quiesced { txid, completed } = &mut self.payjoin_phase {
+            let txid = *txid;
+            let result = completed.take();
+            self.payjoin_phase = PayjoinPhase::Broadcasting(txid);
+
+            if let Some(result) = result {
+                self.finish_payjoin_broadcast(txid, *result).await?;
+            }
+        } else {
+            self.resume_payjoin_session().await?;
+        }
+
         self.resume_receive_address_services();
         self.resume_transaction_watchers().await?;
 
@@ -1961,6 +1980,13 @@ mod tests {
             self.last_height_fetched = Some((now.saturating_sub(age), block_height));
 
             Produces::ok(())
+        }
+
+        async fn payjoin_result_held_for_test(&mut self) -> ActorResult<bool> {
+            Produces::ok(matches!(
+                self.payjoin_phase,
+                super::PayjoinPhase::Quiesced { completed: Some(_), .. }
+            ))
         }
 
         async fn payjoin_phase_is_idle_for_test(&mut self) -> ActorResult<bool> {
@@ -3264,7 +3290,7 @@ mod tests {
         drop(preparation);
         failed_server.server.abort();
 
-        assert!(actor.payjoin_phase.is_idle(), "the failed broadcast leaves no child actor");
+        assert!(matches!(actor.payjoin_phase, super::PayjoinPhase::Quiesced { .. }));
         assert_eq!(
             db.get_payjoin_sender_session().unwrap().unwrap().pending_action,
             Some(crate::database::wallet_data::PendingAction::BroadcastFallback),
@@ -3457,6 +3483,99 @@ mod tests {
         assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1, "fallback broadcasts");
         assert!(idle, "the applied fallback returns the payjoin phase to idle");
         assert!(payjoin_session.is_none(), "the applied fallback clears its session record");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_shutdown_keeps_the_held_broadcast() {
+        check_payjoin_shutdown(false).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_shutdown_holds_the_result_until_resume() {
+        check_payjoin_shutdown(true).await;
+    }
+
+    async fn check_payjoin_shutdown(complete_before_resume: bool) {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        let server = set_pending_broadcast_esplora_node().await;
+        let wallet = Wallet::preview_new_wallet();
+        let (sender, _receiver) = flume::unbounded();
+        let mut actor = new_test_wallet_actor(wallet, sender);
+        let (db, _tmp) = new_test_wallet_data_db(actor.wallet.id.clone());
+        let persister = super::PayjoinSessionPersister::new(db.clone());
+        persister.create_session(&test_broadcast_transaction()).unwrap();
+        persister.set_pending_fallback().unwrap();
+        actor.db = db.clone();
+
+        let addr = spawn_actor(actor);
+        wait_for_broadcast_request_count(&server.broadcast_requests, 1).await;
+        let (authority, preparation) =
+            crate::wallet_lifecycle::test_support::begin_wallet_deletion(db.id.clone());
+
+        call!(addr.quiesce_for_terminal_shutdown(authority))
+            .with_timeout(Duration::from_secs(10))
+            .await
+            .expect("shutdown does not wait for the node")
+            .expect("the wallet quiesces");
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let requests = server.broadcast_requests.load(Ordering::SeqCst);
+        let active = !call!(addr.payjoin_phase_is_idle_for_test()).await.unwrap();
+
+        if complete_before_resume {
+            server.release.send(true).unwrap();
+            let deadline = crate::test_support::LoadedHostDeadline::after(Duration::from_secs(2));
+
+            while !call!(addr.payjoin_result_held_for_test()).await.unwrap() {
+                assert!(!deadline.has_passed(), "the paused wallet receives the result");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            assert!(db.get_payjoin_sender_session().unwrap().is_some());
+        }
+
+        drop(preparation);
+        call!(addr.resume_after_failed_quiesce()).await.unwrap();
+
+        if !complete_before_resume {
+            server.release.send(true).unwrap();
+        }
+
+        let idle = wait_for_payjoin_idle(&addr).await;
+        server.server.abort();
+        restore_default_bitcoin_node();
+
+        assert_eq!(requests, 1, "shutdown must not submit the transaction again");
+        assert!(active && idle, "the original request owns the phase until completion");
+        assert!(db.get_payjoin_sender_session().unwrap().is_none());
+        assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_before_startup_resume_preserves_the_saved_payment() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        test_keychain();
+        crate::database::test_support::init_test_database();
+        let PjV2Payment { mut actor, psbt, endpoint, metadata } =
+            PjV2Payment::new(CoveNetwork::Bitcoin, "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm")
+                .await;
+
+        let (db, _tmp) = new_test_wallet_data_db(actor.wallet.id.clone());
+        actor.db = db.clone();
+        let saved = test_broadcast_transaction();
+        assert_ne!(saved.compute_txid(), psbt.unsigned_tx.compute_txid());
+        super::PayjoinSessionPersister::new(db.clone()).create_session(&saved).unwrap();
+        let before = db.get_payjoin_sender_session().unwrap().unwrap();
+
+        // run the send handler before startup gets its turn to resume the saved session
+        let result = actor_value(actor.start_payjoin_payment_for_test(psbt, endpoint).await).await;
+        let after = db.get_payjoin_sender_session().unwrap().unwrap();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert_eq!(after, before, "the earlier payment must keep its exact recovery record");
+        assert!(actor.payjoin_phase.is_idle(), "no new broadcast started");
+        assert!(matches!(result, Err(super::Error::PayjoinSessionError(_))));
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -220,6 +220,8 @@ The test passes when the node received exactly one broadcast, that broadcast is 
 
 The recovery test stops the sender after it saves the polling state. It reopens the wallet before the receiver replies. Both tests require the same signed proposal and session cleanup.
 
+Wallet actor tests hold the node response during deletion. They check that the wallet sends one request and applies the result when deletion is cancelled, whether the response arrives before or after the wallet resumes. A separate test checks that a new payment cannot change a saved session before startup recovery.
+
 Relays and the session timeout come from `PayjoinConfig`, which the wallet actor receives before startup recovery. The app uses the built-in `https` relays and a ten-minute timeout. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
 
 ```sh
