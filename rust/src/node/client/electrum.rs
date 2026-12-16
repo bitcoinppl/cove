@@ -24,7 +24,7 @@ use tracing::{debug, error, warn};
 
 use cove_http::NetworkRoute;
 
-use super::{ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
+use super::{ClientPurpose, ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
 use crate::node::Node;
 use transport::Transport;
 
@@ -37,9 +37,16 @@ type ElectrumClientInner = BdkElectrumClient<Transport>;
 /// On Tor the client opens its socket through the proxy and sends the node's host name for the
 /// proxy to resolve, so `.onion` nodes work and the system resolver never sees the name. TLS
 /// runs over the proxied stream, so the proxy only sees encrypted bytes
-fn electrum_config(route: &NetworkRoute) -> Config {
+fn electrum_config(route: &NetworkRoute, purpose: ClientPurpose) -> Config {
+    let builder = match purpose {
+        ClientPurpose::Standard => ConfigBuilder::new(),
+        ClientPurpose::PayjoinBroadcast => {
+            ConfigBuilder::new().timeout(Some(route.timeouts().request)).retry(0)
+        }
+    };
+
     match route {
-        NetworkRoute::Direct => Config::default(),
+        NetworkRoute::Direct => builder.build(),
         NetworkRoute::Tor(proxy) => {
             let address = proxy.address.to_string();
             let socks = match &proxy.credentials {
@@ -52,7 +59,7 @@ fn electrum_config(route: &NetworkRoute) -> Config {
             };
 
             // without a timeout a stalled circuit would hold the connection forever
-            ConfigBuilder::new().socks5(Some(socks)).timeout(Some(route.timeouts().request)).build()
+            builder.socks5(Some(socks)).timeout(Some(route.timeouts().request)).build()
         }
     }
 }
@@ -120,6 +127,7 @@ impl ElectrumClient {
         node: &Node,
         options: NodeClientOptions,
         route: &NetworkRoute,
+        purpose: ClientPurpose,
     ) -> Result<Self, Error> {
         let url = node.url.strip_suffix('/').unwrap_or(&node.url).to_string();
         let trust = node.tls;
@@ -127,11 +135,11 @@ impl ElectrumClient {
 
         // use spawn_blocking for the synchronous TCP connection to avoid blocking the async runtime
         let inner_client = cove_tokio::unblock::run_blocking(move || match trust {
-            None => connect(&url, electrum_config(&route))
+            None => connect(&url, electrum_config(&route, purpose))
                 .map(|client| Transport::Default(Box::new(client)))
                 .map_err(Error::CreateElectrumClient),
 
-            Some(trust) => Transport::connect_pinned(&url, trust, route)
+            Some(trust) => Transport::connect_pinned(&url, trust, route, purpose)
                 .map_err(Error::CreatePinnedElectrumClient),
         })
         .await?;
@@ -400,6 +408,15 @@ mod tests {
     use super::*;
     use std::str::FromStr;
 
+    #[test]
+    fn payjoin_direct_electrum_bounds_socket_io_without_retrying() {
+        let route = NetworkRoute::Direct;
+        let config = electrum_config(&route, ClientPurpose::PayjoinBroadcast);
+        assert_eq!(config.timeout(), Some(route.timeouts().request));
+        assert_eq!(config.retry(), 0);
+        assert_eq!(electrum_config(&route, ClientPurpose::Standard).timeout(), None);
+    }
+
     // the server's reply reaches the transaction watcher's log through this error
     #[test]
     fn malformed_transaction_reply_stays_out_of_the_error() {
@@ -434,6 +451,7 @@ mod tests {
             &node,
             ElectrumClient::default_options(),
             &cove_http::NetworkRoute::Direct,
+            super::ClientPurpose::Standard,
         )
         .await
         .unwrap();

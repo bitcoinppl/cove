@@ -23,6 +23,7 @@ use rustls::{
 use tracing::debug;
 use url::{Host, Url};
 
+use super::ClientPurpose;
 use crate::node::tls::{self, TlsTrust};
 
 const DEFAULT_SSL_PORT: u16 = 50002;
@@ -48,10 +49,11 @@ impl Transport {
         url: &str,
         trust: TlsTrust,
         route: NetworkRoute,
+        purpose: ClientPurpose,
     ) -> Result<Self, ConnectError> {
         let target = Target::parse(url)?;
         let connection = connect(&target, trust, &route)?;
-        let pinned = Pinned { target, trust, route, connection: RwLock::new(connection) };
+        let pinned = Pinned { purpose, target, trust, route, connection: RwLock::new(connection) };
 
         Ok(Self::Pinned(Box::new(pinned)))
     }
@@ -64,6 +66,7 @@ impl Transport {
 /// app restarts. A reconnect takes the route the client was built on, like [`Client`]'s own; the
 /// node client drops a client whose route is no longer current
 pub struct Pinned {
+    purpose: ClientPurpose,
     target: Target,
     trust: TlsTrust,
     route: NetworkRoute,
@@ -493,6 +496,12 @@ impl ElectrumApi for Transport {
     }
 
     fn transaction_broadcast_raw(&self, raw_tx: &[u8]) -> Result<Txid, Error> {
+        if let Self::Pinned(pinned) = self
+            && pinned.purpose == ClientPurpose::PayjoinBroadcast
+        {
+            return pinned.read().client.transaction_broadcast_raw(raw_tx);
+        }
+
         dispatch!(self, transaction_broadcast_raw, raw_tx)
     }
 

@@ -19,7 +19,7 @@ use cove_http::NetworkRoute;
 
 use crate::node::Node;
 
-use super::{ESPLORA_BATCH_SIZE, Error, NodeClientOptions};
+use super::{ClientPurpose, ESPLORA_BATCH_SIZE, Error, NodeClientOptions};
 
 #[derive(Debug, Clone)]
 pub struct EsploraClient {
@@ -38,6 +38,7 @@ impl EsploraClient {
         node: &Node,
         options: NodeClientOptions,
         route: &NetworkRoute,
+        purpose: ClientPurpose,
     ) -> Result<Self, Error> {
         // honoring a pinned certificate would take a custom reqwest client, so refuse instead of
         // connecting with weaker trust than the node asked for
@@ -52,6 +53,13 @@ impl EsploraClient {
             NetworkRoute::Direct => builder,
             NetworkRoute::Tor(proxy) => {
                 builder.proxy(&proxy.url()).timeout(route.timeouts().request.as_secs())
+            }
+        };
+
+        let builder = match purpose {
+            ClientPurpose::Standard => builder,
+            ClientPurpose::PayjoinBroadcast => {
+                builder.timeout(route.timeouts().request.as_secs()).max_retries(0)
             }
         };
 
@@ -194,6 +202,7 @@ mod tests {
             &node,
             EsploraClient::default_options(),
             &NetworkRoute::Direct,
+            super::ClientPurpose::Standard,
         )
         .unwrap_err();
 
@@ -217,6 +226,7 @@ mod tests {
             &node,
             EsploraClient::default_options(),
             &NetworkRoute::Direct,
+            super::ClientPurpose::Standard,
         )
         .unwrap();
 

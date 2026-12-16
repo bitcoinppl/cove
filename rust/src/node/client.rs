@@ -213,27 +213,50 @@ pub struct NodeClientOptions {
     pub batch_size: usize,
 }
 
+/// A terminal broadcast must not be retried by the transport
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClientPurpose {
+    Standard,
+    PayjoinBroadcast,
+}
+
 impl NodeClient {
     /// Connects to `node` on the current route, failing rather than leaving Tor when Tor is on
     pub async fn new(node: &Node) -> Result<Self, Error> {
-        let options = match node.api_type {
+        Self::new_with_options(node, Self::default_options(node)).await
+    }
+
+    fn default_options(node: &Node) -> NodeClientOptions {
+        match node.api_type {
             ApiType::Esplora => esplora::EsploraClient::default_options(),
             ApiType::Electrum => electrum::ElectrumClient::default_options(),
-        };
-
-        Self::new_with_options(node, options).await
+        }
     }
 
     pub async fn new_with_options(node: &Node, options: NodeClientOptions) -> Result<Self, Error> {
+        Self::connect(node, options, ClientPurpose::Standard).await
+    }
+
+    /// Open a dedicated connection with bounded I/O and no automatic broadcast retry
+    pub(crate) async fn for_payjoin(node: &Node) -> Result<Self, Error> {
+        Self::connect(node, Self::default_options(node), ClientPurpose::PayjoinBroadcast).await
+    }
+
+    async fn connect(
+        node: &Node,
+        options: NodeClientOptions,
+        purpose: ClientPurpose,
+    ) -> Result<Self, Error> {
         let route = node.route()?;
         let backend = match node.api_type {
             ApiType::Esplora => {
-                let client = esplora::EsploraClient::new_from_node(node, options, &route)?;
+                let client = esplora::EsploraClient::new_from_node(node, options, &route, purpose)?;
                 NodeClientBackend::Esplora(client)
             }
 
             ApiType::Electrum => {
-                let client = electrum::ElectrumClient::new_from_node(node, options, &route).await?;
+                let client =
+                    electrum::ElectrumClient::new_from_node(node, options, &route, purpose).await?;
                 NodeClientBackend::Electrum(client)
             }
         };
