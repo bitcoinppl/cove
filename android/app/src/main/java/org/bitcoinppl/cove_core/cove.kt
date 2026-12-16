@@ -77309,6 +77309,17 @@ sealed class WalletManagerException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
 
+    /**
+     * A payment changed after the user approved the fee
+     */
+    class FeeBumpBlocked(
+
+        val v1: FeeBumpBlocker
+        ) : WalletManagerException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
     class PayjoinSessionException(
 
         val v1: kotlin.String
@@ -77520,44 +77531,47 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
             28 -> WalletManagerException.BroadcastException(
                 FfiConverterString.read(buf),
                 )
-            29 -> WalletManagerException.PayjoinSessionException(
+            29 -> WalletManagerException.FeeBumpBlocked(
+                FfiConverterTypeFeeBumpBlocker.read(buf),
+                )
+            30 -> WalletManagerException.PayjoinSessionException(
                 FfiConverterString.read(buf),
                 )
-            30 -> WalletManagerException.Converter(
+            31 -> WalletManagerException.Converter(
                 FfiConverterTypeConverterError.read(buf),
                 )
-            31 -> WalletManagerException.UnknownException(
+            32 -> WalletManagerException.UnknownException(
                 FfiConverterString.read(buf),
                 )
-            32 -> WalletManagerException.PsbtFinalizeException(
+            33 -> WalletManagerException.PsbtFinalizeException(
                 FfiConverterTypePsbtFinalizeFailure.read(buf),
                 )
-            33 -> WalletManagerException.GetHistoricalPricesException(
+            34 -> WalletManagerException.GetHistoricalPricesException(
                 FfiConverterString.read(buf),
                 )
-            34 -> WalletManagerException.CsvCreationException(
+            35 -> WalletManagerException.CsvCreationException(
                 FfiConverterString.read(buf),
                 )
-            35 -> WalletManagerException.AddUtxosException(
+            36 -> WalletManagerException.AddUtxosException(
                 FfiConverterString.read(buf),
                 )
-            36 -> WalletManagerException.OutputLabelsException(
+            37 -> WalletManagerException.OutputLabelsException(
                 FfiConverterString.read(buf),
                 )
-            37 -> WalletManagerException.DatabaseCorruption(
+            38 -> WalletManagerException.DatabaseCorruption(
                 FfiConverterTypeWalletId.read(buf),
                 )
-            38 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
+            39 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
                 FfiConverterString.read(buf),
                 )
-            39 -> WalletManagerException.ReceiveAddressException(
+            40 -> WalletManagerException.ReceiveAddressException(
                 FfiConverterString.read(buf),
                 )
-            40 -> WalletManagerException.ManagerClosed()
-            41 -> WalletManagerException.WalletLifecycle(
+            41 -> WalletManagerException.ManagerClosed()
+            42 -> WalletManagerException.WalletLifecycle(
                 FfiConverterTypeWalletLifecycleFailure.read(buf),
                 )
-            42 -> WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending(
+            43 -> WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending(
                 FfiConverterTypeWalletAddressType.read(buf),
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(buf),
                 )
@@ -77700,6 +77714,11 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
+            )
+            is WalletManagerException.FeeBumpBlocked -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterTypeFeeBumpBlocker.allocationSize(value.v1)
             )
             is WalletManagerException.PayjoinSessionException -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -77910,72 +77929,77 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.PayjoinSessionException -> {
+            is WalletManagerException.FeeBumpBlocked -> {
                 buf.putInt(29)
+                FfiConverterTypeFeeBumpBlocker.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.PayjoinSessionException -> {
+                buf.putInt(30)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.Converter -> {
-                buf.putInt(30)
+                buf.putInt(31)
                 FfiConverterTypeConverterError.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.UnknownException -> {
-                buf.putInt(31)
+                buf.putInt(32)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.PsbtFinalizeException -> {
-                buf.putInt(32)
+                buf.putInt(33)
                 FfiConverterTypePsbtFinalizeFailure.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.GetHistoricalPricesException -> {
-                buf.putInt(33)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is WalletManagerException.CsvCreationException -> {
                 buf.putInt(34)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.AddUtxosException -> {
+            is WalletManagerException.CsvCreationException -> {
                 buf.putInt(35)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.OutputLabelsException -> {
+            is WalletManagerException.AddUtxosException -> {
                 buf.putInt(36)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.DatabaseCorruption -> {
+            is WalletManagerException.OutputLabelsException -> {
                 buf.putInt(37)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.DatabaseCorruption -> {
+                buf.putInt(38)
                 FfiConverterTypeWalletId.write(value.`id`, buf)
                 Unit
             }
             is WalletManagerException.PendingUnsignedTransactionsLoadException -> {
-                buf.putInt(38)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is WalletManagerException.ReceiveAddressException -> {
                 buf.putInt(39)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.ManagerClosed -> {
+            is WalletManagerException.ReceiveAddressException -> {
                 buf.putInt(40)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.ManagerClosed -> {
+                buf.putInt(41)
                 Unit
             }
             is WalletManagerException.WalletLifecycle -> {
-                buf.putInt(41)
+                buf.putInt(42)
                 FfiConverterTypeWalletLifecycleFailure.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending -> {
-                buf.putInt(42)
+                buf.putInt(43)
                 FfiConverterTypeWalletAddressType.write(value.`addressType`, buf)
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(value.`failures`, buf)
                 Unit

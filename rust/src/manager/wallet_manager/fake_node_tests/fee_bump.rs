@@ -1667,7 +1667,7 @@ async fn cpfp_replacement_does_not_claim_a_child_confirmed_with_its_parent() {
     let signed = sign(&wallet, bump.psbt().0);
     let error =
         manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await.unwrap_err();
-    assert!(error.to_string().contains("A parent transaction confirmed"), "{error}");
+    assert_eq!(error, Error::FeeBumpBlocked(FeeBumpBlocker::ParentConfirmed));
     assert_eq!(chain.location(child), Some(TxLocation::Mempool));
 
     refresh(&manager, &mut screen).await;

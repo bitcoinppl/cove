@@ -14,4 +14,4 @@ Cove stops if it cannot verify the fees or if the chain is longer. The displayed
 
 To speed up again, open the original payment. Cove replaces the pending child or later spend instead of adding another child. The replacement must also pay enough to replace the previous transaction.
 
-If a transaction that your payment depends on confirms while you set a custom fee, Cove shows new choices even if the fee stays the same. Cove also checks for changes when you tap **Continue**. Review the fee and continue again. If an earlier transaction confirms after you approve the fee, Cove stops the broadcast. Open Speed Up again for the payment that is still pending. A higher fee does not guarantee a confirmation time.
+If a transaction that your payment depends on confirms while you set a custom fee, Cove shows new choices even if the fee stays the same. Cove also checks for changes when you tap **Continue**. Review the fee and continue again. If a parent transaction confirms after you approve the fee, Cove stops the broadcast and tells you which condition changed. Open Speed Up again for the payment that is still pending. A higher fee does not guarantee a confirmation time.

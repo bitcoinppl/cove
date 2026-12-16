@@ -54979,6 +54979,11 @@ enum WalletManagerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     )
     case BroadcastError(String
     )
+    /**
+     * A payment changed after the user approved the fee
+     */
+    case FeeBumpBlocked(FeeBumpBlocker
+    )
     case PayjoinSessionError(String
     )
     case Converter(ConverterError
@@ -55117,44 +55122,47 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
         case 28: return .BroadcastError(
             try FfiConverterString.read(from: &buf)
             )
-        case 29: return .PayjoinSessionError(
+        case 29: return .FeeBumpBlocked(
+            try FfiConverterTypeFeeBumpBlocker.read(from: &buf)
+            )
+        case 30: return .PayjoinSessionError(
             try FfiConverterString.read(from: &buf)
             )
-        case 30: return .Converter(
+        case 31: return .Converter(
             try FfiConverterTypeConverterError.read(from: &buf)
             )
-        case 31: return .UnknownError(
+        case 32: return .UnknownError(
             try FfiConverterString.read(from: &buf)
             )
-        case 32: return .PsbtFinalizeError(
+        case 33: return .PsbtFinalizeError(
             try FfiConverterTypePsbtFinalizeFailure.read(from: &buf)
             )
-        case 33: return .GetHistoricalPricesError(
+        case 34: return .GetHistoricalPricesError(
             try FfiConverterString.read(from: &buf)
             )
-        case 34: return .CsvCreationError(
+        case 35: return .CsvCreationError(
             try FfiConverterString.read(from: &buf)
             )
-        case 35: return .AddUtxosError(
+        case 36: return .AddUtxosError(
             try FfiConverterString.read(from: &buf)
             )
-        case 36: return .OutputLabelsError(
+        case 37: return .OutputLabelsError(
             try FfiConverterString.read(from: &buf)
             )
-        case 37: return .DatabaseCorruption(
+        case 38: return .DatabaseCorruption(
             id: try FfiConverterTypeWalletId.read(from: &buf)
             )
-        case 38: return .PendingUnsignedTransactionsLoadError(
+        case 39: return .PendingUnsignedTransactionsLoadError(
             try FfiConverterString.read(from: &buf)
             )
-        case 39: return .ReceiveAddressError(
+        case 40: return .ReceiveAddressError(
             try FfiConverterString.read(from: &buf)
             )
-        case 40: return .ManagerClosed
-        case 41: return .WalletLifecycle(
+        case 41: return .ManagerClosed
+        case 42: return .WalletLifecycle(
             try FfiConverterTypeWalletLifecycleFailure.read(from: &buf)
             )
-        case 42: return .AddressTypeSwitchCommittedWithRecoveryPending(
+        case 43: return .AddressTypeSwitchCommittedWithRecoveryPending(
             addressType: try FfiConverterTypeWalletAddressType.read(from: &buf),
             failures: try FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(from: &buf)
             )
@@ -55304,72 +55312,77 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .PayjoinSessionError(v1):
+        case let .FeeBumpBlocked(v1):
             writeInt(&buf, Int32(29))
+            FfiConverterTypeFeeBumpBlocker.write(v1, into: &buf)
+
+
+        case let .PayjoinSessionError(v1):
+            writeInt(&buf, Int32(30))
             FfiConverterString.write(v1, into: &buf)
 
 
         case let .Converter(v1):
-            writeInt(&buf, Int32(30))
+            writeInt(&buf, Int32(31))
             FfiConverterTypeConverterError.write(v1, into: &buf)
 
 
         case let .UnknownError(v1):
-            writeInt(&buf, Int32(31))
+            writeInt(&buf, Int32(32))
             FfiConverterString.write(v1, into: &buf)
 
 
         case let .PsbtFinalizeError(v1):
-            writeInt(&buf, Int32(32))
+            writeInt(&buf, Int32(33))
             FfiConverterTypePsbtFinalizeFailure.write(v1, into: &buf)
 
 
         case let .GetHistoricalPricesError(v1):
-            writeInt(&buf, Int32(33))
-            FfiConverterString.write(v1, into: &buf)
-
-
-        case let .CsvCreationError(v1):
             writeInt(&buf, Int32(34))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .AddUtxosError(v1):
+        case let .CsvCreationError(v1):
             writeInt(&buf, Int32(35))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .OutputLabelsError(v1):
+        case let .AddUtxosError(v1):
             writeInt(&buf, Int32(36))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .DatabaseCorruption(id):
+        case let .OutputLabelsError(v1):
             writeInt(&buf, Int32(37))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .DatabaseCorruption(id):
+            writeInt(&buf, Int32(38))
             FfiConverterTypeWalletId.write(id, into: &buf)
 
 
         case let .PendingUnsignedTransactionsLoadError(v1):
-            writeInt(&buf, Int32(38))
-            FfiConverterString.write(v1, into: &buf)
-
-
-        case let .ReceiveAddressError(v1):
             writeInt(&buf, Int32(39))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case .ManagerClosed:
+        case let .ReceiveAddressError(v1):
             writeInt(&buf, Int32(40))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case .ManagerClosed:
+            writeInt(&buf, Int32(41))
 
 
         case let .WalletLifecycle(v1):
-            writeInt(&buf, Int32(41))
+            writeInt(&buf, Int32(42))
             FfiConverterTypeWalletLifecycleFailure.write(v1, into: &buf)
 
 
         case let .AddressTypeSwitchCommittedWithRecoveryPending(addressType,failures):
-            writeInt(&buf, Int32(42))
+            writeInt(&buf, Int32(43))
             FfiConverterTypeWalletAddressType.write(addressType, into: &buf)
             FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(failures, into: &buf)
 

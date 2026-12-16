@@ -57,7 +57,10 @@ pub(crate) enum BroadcastTransactionError {
 
 impl From<FeeBumpError> for BroadcastTransactionError {
     fn from(error: FeeBumpError) -> Self {
-        Self::BroadcastFailed(Error::BroadcastError(error.user_message()))
+        Self::BroadcastFailed(match error {
+            FeeBumpError::Blocked(blocker) => blocker.into(),
+            other => Error::BroadcastError(other.user_message()),
+        })
     }
 }
 

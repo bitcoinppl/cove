@@ -195,7 +195,13 @@ struct SendFlowConfirmScreen: View {
             }
         } catch {
             Log.error("Failed to send transaction: \(error)")
-            let message = SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            let message = switch error {
+            case let WalletManagerError.FeeBumpBlocked(blocker):
+                FeeBumpUnavailable.blocked(blocker).localizedMessage
+            default:
+                SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            }
+
             sendState = .error(message)
             presenter.confirmationAlertState = .init(.broadcastError(message))
         }
