@@ -176,16 +176,16 @@ class HardwareSigningFullLaunchTest {
     @Test
     fun reopenedDraftLeavesNoPendingSignatureAfterBroadcast() {
         fundTestWallet()
-        importWatchOnlyWallet()
+        screens.importWatchOnlyWallet(signer, qr, FUNDED_SATS.sum())
 
         // sign the original export so a rebuild cannot silently invalidate it
         startDraftOfHalfTheBalance()
-        val signed = signer.sign(exportUnsignedPsbt("UR"), 1)
+        val signed = signer.sign(screens.exportUnsignedPsbt("UR"), 1)
 
         device.pressBackInApp()
         wallet.clickNext(expecting = By.text("Import Signature"))
 
-        openSignatureScanner()
+        screens.openSignatureScanner()
         qr.show(signed.ur)
 
         assertConfirmationScreen()
