@@ -38048,6 +38048,11 @@ data class FeeBumpOptions (
     var `feeOptions`: FeeRateOptionsWithTotalFee
     ,
     /**
+     * Unadjusted network rates for estimating confirmation times, not for selection
+     */
+    var `networkRates`: FeeRateOptionsWithTotalFee
+    ,
+    /**
      * Where the higher fee comes from, which the screens explain
      */
     var `payment`: FeeBumpPayment
@@ -38066,6 +38071,7 @@ data class FeeBumpOptions (
         this.`originalFeeRate`,
         this.`minimumFeeRate`,
         this.`feeOptions`,
+        this.`networkRates`,
         this.`payment`
     )
     }
@@ -38083,6 +38089,7 @@ public object FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer<FeeBumpOpti
             FfiConverterTypeFeeRate.read(buf),
             FfiConverterTypeFeeRate.read(buf),
             FfiConverterTypeFeeRateOptionsWithTotalFee.read(buf),
+            FfiConverterTypeFeeRateOptionsWithTotalFee.read(buf),
             FfiConverterTypeFeeBumpPayment.read(buf),
         )
     }
@@ -38092,6 +38099,7 @@ public object FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer<FeeBumpOpti
             FfiConverterTypeFeeRate.allocationSize(value.`originalFeeRate`) +
             FfiConverterTypeFeeRate.allocationSize(value.`minimumFeeRate`) +
             FfiConverterTypeFeeRateOptionsWithTotalFee.allocationSize(value.`feeOptions`) +
+            FfiConverterTypeFeeRateOptionsWithTotalFee.allocationSize(value.`networkRates`) +
             FfiConverterTypeFeeBumpPayment.allocationSize(value.`payment`)
     )
 
@@ -38100,6 +38108,7 @@ public object FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer<FeeBumpOpti
             FfiConverterTypeFeeRate.write(value.`originalFeeRate`, buf)
             FfiConverterTypeFeeRate.write(value.`minimumFeeRate`, buf)
             FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.`feeOptions`, buf)
+            FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.`networkRates`, buf)
             FfiConverterTypeFeeBumpPayment.write(value.`payment`, buf)
     }
 }

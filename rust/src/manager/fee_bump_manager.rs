@@ -175,6 +175,9 @@ pub struct FeeBumpOptions {
     /// minimum rate instead
     pub fee_options: Arc<FeeRateOptionsWithTotalFee>,
 
+    /// Unadjusted network rates for estimating confirmation times, not for selection
+    pub network_rates: Arc<FeeRateOptionsWithTotalFee>,
+
     /// Where the higher fee comes from, which the screens explain
     pub payment: FeeBumpPayment,
 }
@@ -485,7 +488,7 @@ impl RustFeeBumpManager {
         fee_rate: Arc<FeeRate>,
     ) -> Result<Arc<FeeRateOptionWithTotalFee>, FeeBumpRateError> {
         let fee_rate = *fee_rate;
-        let Some(fee_options) = self.fee_options() else {
+        let Some(network_rates) = self.network_rates() else {
             return Err(FeeBumpError::Build("the fee options are still loading".to_string()).into());
         };
 
@@ -494,7 +497,7 @@ impl RustFeeBumpManager {
                 |error| debug!("unable to price a fee bump at {fee_rate:?}: {error:?}"),
             )?;
 
-        let fee_speed = fee_options.calculate_custom_fee_speed(fee_rate.sat_per_vb());
+        let fee_speed = network_rates.calculate_custom_fee_speed(fee_rate.sat_per_vb());
         let option = FeeRateOptionWithTotalFee { fee_speed, fee_rate, total_fee: Some(total_fee) };
 
         Ok(Arc::new(option))
@@ -518,9 +521,9 @@ impl RustFeeBumpManager {
         }
     }
 
-    fn fee_options(&self) -> Option<Arc<FeeRateOptionsWithTotalFee>> {
+    fn network_rates(&self) -> Option<Arc<FeeRateOptionsWithTotalFee>> {
         match &self.state.lock().status {
-            FeeBumpStatus::Ready(options) => Some(options.fee_options.clone()),
+            FeeBumpStatus::Ready(options) => Some(options.network_rates.clone()),
             FeeBumpStatus::Loading
             | FeeBumpStatus::LoadingWithSpinner
             | FeeBumpStatus::Unavailable(_) => None,
@@ -582,6 +585,7 @@ impl RustFeeBumpManager {
             return Err(FeeBumpUnavailable::FeeRatesUnavailable);
         };
 
+        let network_rates = Arc::new(FeeRateOptionsWithTotalFee::without_totals(base));
         let base = raised_to(base, minimum);
         let slow = self.with_total_fee_if_payable(base.slow).await;
         let medium = self.with_total_fee_if_payable(base.medium).await;
@@ -591,7 +595,7 @@ impl RustFeeBumpManager {
 
         // with no network rate payable, the minimum is the one rate offered
         if slow.total_fee.is_none() {
-            let fee_speed = fee_options.calculate_custom_fee_speed(minimum.sat_per_vb());
+            let fee_speed = network_rates.calculate_custom_fee_speed(minimum.sat_per_vb());
             let at_minimum = FeeRateOptionWithTotalFee {
                 fee_speed,
                 fee_rate: minimum,
@@ -605,6 +609,7 @@ impl RustFeeBumpManager {
             original_fee_rate: Arc::new(target.original.fee_rate().into()),
             minimum_fee_rate: Arc::new(minimum),
             fee_options: Arc::new(fee_options),
+            network_rates,
             payment: FeeBumpPayment::new(target.original.funding, target.original.fee),
         })
     }

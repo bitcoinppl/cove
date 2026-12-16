@@ -68,6 +68,7 @@ fun FeeRateOptionRow(
     testTagPrefix: String,
     onSelect: () -> Unit,
     missingTotalText: String? = null,
+    estimate: FeeSpeed = feeOption.feeSpeed(),
 ) {
     val shape = RoundedCornerShape(12.dp)
     val backgroundColor =
@@ -109,7 +110,7 @@ fun FeeRateOptionRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FeeRateOptionSpeed(feeOption, contentColor, Modifier.weight(1f))
+            FeeRateOptionSpeed(feeOption, estimate, contentColor, Modifier.weight(1f))
             FeeRateOptionTotal(totalText, fiatText, contentColor)
         }
     }
@@ -118,6 +119,7 @@ fun FeeRateOptionRow(
 @Composable
 private fun FeeRateOptionSpeed(
     feeOption: FeeRateOptionWithTotalFee,
+    estimate: FeeSpeed,
     contentColor: Color,
     modifier: Modifier,
 ) {
@@ -133,7 +135,7 @@ private fun FeeRateOptionSpeed(
                 color = contentColor,
             )
 
-            FeeDurationCapsule(speed = feeOption.feeSpeed(), fontColor = contentColor)
+            FeeDurationCapsule(speed = feeOption.feeSpeed(), fontColor = contentColor, estimate = estimate)
         }
 
         Spacer(modifier = Modifier.height(4.dp))
@@ -183,7 +185,7 @@ fun FeeDurationCapsule(
     fontColor: Color,
     containerColor: Color = fontColor.copy(alpha = CAPSULE_BACKGROUND_ALPHA),
     textStyle: TextStyle = MaterialTheme.typography.labelSmall,
-    fontWeight: FontWeight? = null,
+    estimate: FeeSpeed = speed,
 ) {
     val circleColor = feeSpeedToCircleColor(speed).toColor()
 
@@ -202,9 +204,8 @@ fun FeeDurationCapsule(
             )
 
             Text(
-                text = speed.durationText(),
+                text = estimate.durationText(),
                 style = textStyle,
-                fontWeight = fontWeight,
                 color = fontColor,
             )
         }

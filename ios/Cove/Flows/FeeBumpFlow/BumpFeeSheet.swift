@@ -165,7 +165,7 @@ private struct BumpFeeSheetHeader: View {
     let options: FeeBumpOptions
 
     private var currentSpeed: FeeSpeed {
-        options.feeOptions.calculateCustomFeeSpeed(feeRate: options.originalFeeRate.satPerVb())
+        options.networkRates.calculateCustomFeeSpeed(feeRate: options.originalFeeRate.satPerVb())
     }
 
     var body: some View {
@@ -236,6 +236,7 @@ private struct BumpFeeOptionList: View {
             isSelected: manager.selected?.feeSpeed() == option.feeSpeed(),
             fiatAmount: option.totalFee().flatMap(fiat.approximate),
             missingTotalText: "Not enough funds",
+            estimate: options.networkRates.calculateCustomFeeSpeed(feeRate: option.satPerVb()),
             identifierPrefix: "speedUp.option",
             onSelect: onSelect ?? { manager.select(option) }
         )

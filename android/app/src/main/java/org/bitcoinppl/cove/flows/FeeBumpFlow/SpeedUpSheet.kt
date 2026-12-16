@@ -239,7 +239,7 @@ private fun SpeedUpSheetReady(
 private fun SpeedUpCurrentFee(options: FeeBumpOptions) {
     val currentSpeed =
         remember(options) {
-            options.feeOptions.calculateCustomFeeSpeed(options.originalFeeRate.satPerVb())
+            options.networkRates.calculateCustomFeeSpeed(options.originalFeeRate.satPerVb())
         }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -285,6 +285,7 @@ private fun SpeedUpOptionList(
             testTagPrefix = "speedUp.option",
             onSelect = onSelect,
             missingTotalText = "Not enough funds",
+            estimate = options.networkRates.calculateCustomFeeSpeed(option.satPerVb()),
         )
     }
 

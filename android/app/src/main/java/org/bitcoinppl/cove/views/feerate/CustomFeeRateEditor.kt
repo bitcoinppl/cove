@@ -166,8 +166,7 @@ private fun CustomFeeRateField(
             speed = feeSpeed,
             fontColor = MaterialTheme.colorScheme.onSurface,
             containerColor = Color.Gray.copy(alpha = CAPSULE_BACKGROUND_ALPHA),
-            textStyle = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
+            textStyle = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
         )
     }
 }

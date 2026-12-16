@@ -194,7 +194,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         XCTAssertTrue(app.element("speedUp.customSheet").waitForExistence(timeout: 10))
         let slider = app.sliders["customFeeRate.slider"]
         XCTAssertTrue(slider.waitForExistence(timeout: 10))
-        slider.adjust(toNormalizedSliderPosition: 0.15)
+        slider.adjust(toNormalizedSliderPosition: 0.5)
         waitUntil(app.element("customFeeRate.total"), matches: NSPredicate(format: "exists == true"), timeout: 15, "the custom rate was never priced")
         screens.capture("custom-rate")
         assertCustomFeeFooter()
@@ -209,6 +209,14 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
 
         // the second bump takes the sheet's default
         openBumpSheetFromMenu(of: firstBump.txid)
+
+        // every rate now exceeds the fastest network rate
+        for speed in ["fast", "medium", "slow"] {
+            let row = app.element("speedUp.option.\(speed)")
+            XCTAssertTrue(row.waitForExistence(timeout: 30))
+            XCTAssertTrue(row.label.contains("10 minutes"), row.label)
+        }
+
         XCTAssertTrue(app.buttons["speedUp.continue"].waitForExistence(timeout: 30))
         continueToConfirm()
         try swipeAndFinishFeeBump(replacing: firstBump)

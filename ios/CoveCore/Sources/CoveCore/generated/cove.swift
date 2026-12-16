@@ -21021,6 +21021,10 @@ public struct FeeBumpOptions {
      */
     public var feeOptions: FeeRateOptionsWithTotalFee
     /**
+     * Unadjusted network rates for estimating confirmation times, not for selection
+     */
+    public var networkRates: FeeRateOptionsWithTotalFee
+    /**
      * Where the higher fee comes from, which the screens explain
      */
     public var payment: FeeBumpPayment
@@ -21040,12 +21044,16 @@ public struct FeeBumpOptions {
          * minimum rate instead
          */feeOptions: FeeRateOptionsWithTotalFee,
         /**
+         * Unadjusted network rates for estimating confirmation times, not for selection
+         */networkRates: FeeRateOptionsWithTotalFee,
+        /**
          * Where the higher fee comes from, which the screens explain
          */payment: FeeBumpPayment) {
         self.originalFee = originalFee
         self.originalFeeRate = originalFeeRate
         self.minimumFeeRate = minimumFeeRate
         self.feeOptions = feeOptions
+        self.networkRates = networkRates
         self.payment = payment
     }
 
@@ -21069,6 +21077,7 @@ public struct FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer {
                 originalFeeRate: FfiConverterTypeFeeRate.read(from: &buf),
                 minimumFeeRate: FfiConverterTypeFeeRate.read(from: &buf),
                 feeOptions: FfiConverterTypeFeeRateOptionsWithTotalFee.read(from: &buf),
+                networkRates: FfiConverterTypeFeeRateOptionsWithTotalFee.read(from: &buf),
                 payment: FfiConverterTypeFeeBumpPayment.read(from: &buf)
         )
     }
@@ -21078,6 +21087,7 @@ public struct FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer {
         FfiConverterTypeFeeRate.write(value.originalFeeRate, into: &buf)
         FfiConverterTypeFeeRate.write(value.minimumFeeRate, into: &buf)
         FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.feeOptions, into: &buf)
+        FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.networkRates, into: &buf)
         FfiConverterTypeFeeBumpPayment.write(value.payment, into: &buf)
     }
 }

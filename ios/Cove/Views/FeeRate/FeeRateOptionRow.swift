@@ -21,6 +21,7 @@ struct FeeRateOptionRow: View {
 
     /// Shown in place of the total when the option has none, `nil` shows a spinner instead
     var missingTotalText: String? = nil
+    var estimate: FeeSpeed? = nil
 
     /// Prefix of the row's accessibility identifier, followed by its speed
     let identifierPrefix: String
@@ -56,7 +57,7 @@ struct FeeRateOptionRow: View {
                         .font(.headline)
                         .foregroundColor(fontColor)
 
-                    SendFlowDurationCapsule(speed: feeOption.feeSpeed(), fontColor: fontColor)
+                    SendFlowDurationCapsule(speed: feeOption.feeSpeed(), fontColor: fontColor, estimate: estimate)
                         .font(.caption2)
                 }
 

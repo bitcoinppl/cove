@@ -63,7 +63,7 @@ class FeeBumpFullLaunchTest {
         const val PENDING_SEND_DELAY_SECS = "40"
 
         const val RECEIVED_SATS = 25_000L
-        const val CUSTOM_SLIDER_POSITION = 0.15
+        const val CUSTOM_SLIDER_POSITION = 0.5
     }
 
     @get:Rule
@@ -254,7 +254,7 @@ class FeeBumpFullLaunchTest {
         device.scrollTo(By.res("speedUp.option.custom")).click()
         device.waitFor(By.res("speedUp.customSheet"), timeoutMs = 10_000L)
 
-        // a tap along the slider sets the rate there, a little above the lowest a bump takes
+        // a tap along the slider sets the rate there, above the fastest network rate
         val slider = device.waitFor(By.res("customFeeRate.slider")).visibleBounds
         device.click(slider.left + (slider.width() * CUSTOM_SLIDER_POSITION).toInt(), slider.centerY())
         wallet.waitUntil("the custom rate was never priced", timeoutMs = 15_000L) {
@@ -272,6 +272,14 @@ class FeeBumpFullLaunchTest {
 
         // the second bump takes the sheet's default
         openBumpSheetFromMenu(firstBump.txid)
+        device.waitFor(By.res("speedUp.option.medium"), timeoutMs = 30_000L)
+
+        // every rate now exceeds the fastest network rate
+        for (speed in listOf("fast", "medium", "slow")) {
+            val row = device.scrollTo(By.res("speedUp.option.$speed"))
+            assertTrue("$speed should estimate ten minutes", row.hasObject(By.text("~10 minutes")))
+        }
+
         continueToConfirm()
         swipeAndFinishFeeBump()
         val secondBump = assertReplaced(firstBump)

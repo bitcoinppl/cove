@@ -56,7 +56,7 @@ struct BumpFeeCustomRateSheet: View {
             CustomFeeRateForm(
                 title: nil,
                 unitLabel: "sats/vbyte",
-                feeOptions: options.feeOptions,
+                feeOptions: options.networkRates,
                 initialFeeRate: initialFeeRate,
                 policy: policy,
                 totalText: { "\($0.satsString()) sats" },

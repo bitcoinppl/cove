@@ -71,7 +71,7 @@ internal fun SpeedUpCustomRateSheet(
     val isBelowMinimum = typed == null || typed < minimum
     val feeSpeed =
         remember(typed) {
-            options.feeOptions.calculateCustomFeeSpeed(typed ?: initial)
+            options.networkRates.calculateCustomFeeSpeed(typed ?: initial)
         }
 
     val price by rememberBumpRatePrice(manager, typed.takeUnless { isBelowMinimum })
