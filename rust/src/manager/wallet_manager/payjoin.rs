@@ -403,7 +403,7 @@ async fn http_post(
 enum RelayFailure {
     /// The request could not be sent or the relay answered with an error status
     Unreachable,
-    /// The relay answered, but its answer did not pass `process_response`
+    /// The response was malformed or the poll could not advance
     InvalidResponse,
 }
 
@@ -683,9 +683,8 @@ enum PayjoinSession {
     Posting,
     /// POST was accepted by the directory; now polling for the receiver's proposal
     ///
-    /// `relay` carried the accepted POST, and every poll goes through it alone, so over the
-    /// whole session only that relay sees the sender's IP. A directory colluding with any
-    /// relay the sender touched could link that IP to the payment (#910)
+    /// Earlier POST attempts may have reached other relays. After the first accepted POST,
+    /// every poll uses its relay so that polling exposes the sender to no additional relays
     Polling { polling_sender: V2Sender<PollingForProposal>, relay: Url },
     /// Session is canceled or terminal; late async completions must be ignored
     Closed,
@@ -826,20 +825,22 @@ impl PayjoinActor {
                 |relay| sender.create_v2_post_request(relay),
                 // the relay is saved with the event that records the POST as accepted, so it is
                 // adopted only once its answer passes process_response
-                |relay, response, ctx| match sender
-                    .clone()
-                    .process_response(response, ctx)
-                    .save(&PostPersister { persister: &persister, relay })
-                {
-                    Ok(polling_sender) => Ok(polling_sender),
+                |relay, response, ctx| {
+                    // a wrong-size reply cannot carry a directory status. A valid frame may
+                    // contain a transient directory error, which must not trigger another POST
+                    let response: &[u8; payjoin::directory::ENCAPSULATED_MESSAGE_BYTES] =
+                        response.try_into().map_err(|_| {
+                            AttemptError::Relay(
+                                RelayFailure::InvalidResponse,
+                                eyre::eyre!("invalid OHTTP response size"),
+                            )
+                        })?;
 
-                    // nothing was persisted, so the POST can still go through another relay
-                    Err(e) if e.is_transient() => Err(AttemptError::Relay(
-                        RelayFailure::InvalidResponse,
-                        eyre::eyre!("transient directory response error"),
-                    )),
-
-                    Err(e) => Err(AttemptError::Session(Box::new(e))),
+                    sender
+                        .clone()
+                        .process_response(response, ctx)
+                        .save(&PostPersister { persister: &persister, relay })
+                        .map_err(|error| AttemptError::Session(Box::new(error)))
                 },
             )
             .await;

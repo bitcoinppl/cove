@@ -55,7 +55,7 @@ async fn a_session_skips_a_down_relay_and_keeps_the_next_one() {
     assert!(working.requests() >= 3, "the POST and every poll went through the working relay");
 }
 
-/// The first relay answers the POST, but its answer fails `process_response`, so the session
+/// The first relay answers the POST, but its answer has the wrong size, so the session
 /// does not adopt it and moves on to the second relay for the POST and every poll
 #[tokio::test(flavor = "current_thread")]
 async fn a_relay_whose_answer_fails_processing_is_not_adopted() {
@@ -208,6 +208,7 @@ async fn a_hanging_adopted_relay_still_falls_back_at_the_deadline() {
     let services = PayjoinServices::start(2).await;
     let adopted = TestRelay::forwarding_to(&services, 0).await;
     let other = TestRelay::forwarding_to(&services, 1).await;
+
     // far shorter than the 35 seconds the sender lets a poll run
     let session_timeout = Duration::from_secs(10);
     let mut payment = Payment::start(
@@ -233,7 +234,8 @@ async fn a_hanging_adopted_relay_still_falls_back_at_the_deadline() {
 
     assert!(fell_back_at >= deadline, "the session waited for its deadline {deadline}");
     assert!(
-        fell_back_at <= deadline + 2,
+        // allow scheduling delays while staying below the 35 second poll timeout
+        fell_back_at <= deadline + 10,
         "the session fell back at its deadline {deadline}, not when the poll gave up: {fell_back_at}"
     );
     assert_eq!(adopted.held(), 1, "no poll started while one hung on the adopted relay");
@@ -357,4 +359,24 @@ impl Payment {
             "the broadcast is the receiver's proposal, spending the receiver's coin"
         );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_authenticated_directory_error_does_not_switch_relays() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut services = PayjoinServices::start(1).await;
+    let first = TestRelay::directory_unavailable(&mut services).await;
+    let other = TestRelay::start(TestRelayBehavior::Down, services.http_client()).await;
+    let payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&first, &other], SESSION_TIMEOUT),
+    )
+    .await;
+
+    payment.wait_for_fallback(&fx).await;
+
+    assert_eq!(first.requests(), 1);
+    assert_eq!(other.requests(), 0, "an authenticated 503 must not cause a second POST");
 }

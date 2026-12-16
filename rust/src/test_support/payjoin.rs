@@ -51,6 +51,7 @@ const DIRECTORY_LONG_POLL: Duration = Duration::from_secs(2);
 /// A running directory and its relays, stopped when dropped
 pub(crate) struct PayjoinServices {
     directory: Mailroom,
+    test_directory_keys: Option<OhttpKeys>,
     relays: Vec<Mailroom>,
     certificate: CertificateDer<'static>,
 }
@@ -79,7 +80,7 @@ impl PayjoinServices {
             relays.push(Mailroom::start(None, roots.clone()).await);
         }
 
-        Self { directory, relays, certificate }
+        Self { directory, relays, certificate, test_directory_keys: None }
     }
 
     pub(crate) fn directory_url(&self) -> Url {
@@ -119,6 +120,10 @@ impl PayjoinServices {
 
     /// The directory's OHTTP gateway keys, fetched directly as a receiver bootstraps them
     pub(crate) async fn ohttp_keys(&self) -> OhttpKeys {
+        if let Some(keys) = &self.test_directory_keys {
+            return keys.clone();
+        }
+
         let url = self.directory_url().join("/.well-known/ohttp-gateway").expect("a valid URL");
         let body = self
             .http_client()
@@ -193,8 +198,10 @@ pub(crate) enum TestRelayBehavior {
     /// Answers every request with 502, as a relay that cannot reach the directory does
     Down,
     /// Answers every request with 200 and a body that is not an OHTTP response, so the request
-    /// itself succeeds but the sender's `process_response` rejects the answer
+    /// itself succeeds but the sender rejects the response size
     Garbled,
+    /// Sends an authenticated 503 inside a successful relay response
+    DirectoryUnavailable(bitcoin_ohttp::Server),
     /// Answers every request with a 307 redirect to the same path on another relay
     Redirect(Url),
     /// Holds every request open without answering, as a relay that stops responding does
@@ -217,6 +224,15 @@ struct TestRelayState {
 }
 
 impl TestRelay {
+    /// Sets the receiver URI keys to the test gateway that returns the encrypted error
+    pub(crate) async fn directory_unavailable(services: &mut PayjoinServices) -> Self {
+        let server: bitcoin_ohttp::Server =
+            payjoin_mailroom::key_config::gen_ohttp_server_config().unwrap().into();
+        services.test_directory_keys =
+            Some(OhttpKeys::decode(&server.config().encode().unwrap()).unwrap());
+        Self::start(TestRelayBehavior::DirectoryUnavailable(server), services.http_client()).await
+    }
+
     /// A relay that forwards to the services' relay at `index`
     pub(crate) async fn forwarding_to(services: &PayjoinServices, index: usize) -> Self {
         let upstream = services.relay_urls().into_iter().nth(index).expect("the relay exists");
@@ -293,6 +309,23 @@ async fn relay_request(
     let behavior = state.behavior.lock().clone();
     let upstream = match behavior {
         TestRelayBehavior::Forward(upstream) => upstream,
+        TestRelayBehavior::DirectoryUnavailable(server) => {
+            // measure encryption overhead to pad the reply to the BIP 77 envelope size
+            let (_, probe) = server.decapsulate(&body).unwrap();
+            let overhead = probe.encapsulate(&[]).unwrap().len();
+
+            let (_, context) = server.decapsulate(&body).unwrap();
+            let mut bytes = vec![0; payjoin::directory::ENCAPSULATED_MESSAGE_BYTES - overhead];
+
+            bhttp::Message::response(bhttp::StatusCode::try_from(503u16).unwrap())
+                .write_bhttp(bhttp::Mode::KnownLength, &mut bytes.as_mut_slice())
+                .unwrap();
+
+            let encrypted = context.encapsulate(&bytes).unwrap();
+            assert_eq!(encrypted.len(), payjoin::directory::ENCAPSULATED_MESSAGE_BYTES);
+
+            return (StatusCode::OK, encrypted).into_response();
+        }
         TestRelayBehavior::Down => return StatusCode::BAD_GATEWAY.into_response(),
         TestRelayBehavior::Garbled => {
             return (StatusCode::OK, "not an OHTTP response").into_response();
