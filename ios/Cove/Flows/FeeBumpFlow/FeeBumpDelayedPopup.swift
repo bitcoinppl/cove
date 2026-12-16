@@ -262,7 +262,8 @@ private struct FeeBumpComparison: View {
                     .accessibilityIdentifier("speedUpPopup.suggestedFee")
 
                 if let suggested {
-                    Text("\(suggested.satsPerVbyteString()) · ~\(suggested.feeSpeed().duration)")
+                    let estimate = options.networkRates.calculateCustomFeeSpeed(feeRate: suggested.satPerVb())
+                    Text("\(suggested.satsPerVbyteString()) · ~\(estimate.duration)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

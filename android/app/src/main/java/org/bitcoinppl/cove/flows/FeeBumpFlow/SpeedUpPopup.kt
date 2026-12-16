@@ -228,7 +228,8 @@ private fun SpeedUpComparison(
                 )
 
                 suggested?.let {
-                    SpeedUpComparisonCaption("${it.satsPerVbyteString()} · ${it.feeSpeed().durationText()}")
+                    val estimate = options.networkRates.calculateCustomFeeSpeed(it.satPerVb())
+                    SpeedUpComparisonCaption("${it.satsPerVbyteString()} · ${estimate.durationText()}")
                 }
             }
         }
