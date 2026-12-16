@@ -38,7 +38,8 @@ use crate::{
         },
         payjoin::{
             CreateSessionError, PayjoinActor, PayjoinDeadline, PayjoinIntent, PayjoinSessionId,
-            PayjoinSessionPersister, PayjoinTransactionKind, build_sender, unix_now_secs,
+            PayjoinSessionPersister, PayjoinTransactionKind, TerminalTransaction, build_sender,
+            unix_now_secs,
         },
     },
     node::client::NodeClient,
@@ -653,6 +654,11 @@ impl WalletActor {
             return Produces::ok(Err(error));
         }
 
+        if matches!(self.payjoin_phase, PayjoinPhase::UnsavedFallback { .. }) {
+            self.resume_payjoin_session().await?;
+            return Produces::ok(Err(payjoin_in_progress_error()));
+        }
+
         if !self.payjoin_phase.is_idle() {
             return Produces::ok(Err(payjoin_in_progress_error()));
         }
@@ -660,23 +666,25 @@ impl WalletActor {
         match self.db.get_payjoin_sender_session() {
             Ok(None) => {}
 
-            Ok(Some(_)) => {
-                // If the session has a terminal marker and the tx is already in the local
-                // wallet, the only remaining work is session cleanup — no network needed.
-                // Attempt it here so this send can proceed without requiring a restart.
-                let persister = PayjoinSessionPersister::new(self.db.clone());
-                let can_cleanup = persister
-                    .pending_txid()
-                    .is_some_and(|txid| self.wallet.bdk.get_tx(txid).is_some());
+            Ok(Some(session)) => {
+                let completed = TerminalTransaction::committed(session).and_then(|terminal| {
+                    let txid = terminal.tx.compute_txid();
+                    self.wallet.bdk.get_tx(txid)?;
+                    Some(PayjoinBroadcast {
+                        session_id: terminal.session_id,
+                        txid,
+                        kind: terminal.kind,
+                    })
+                });
 
-                if !can_cleanup {
+                let Some(completed) = completed else {
                     // Broadcast hasn't completed yet, re-dispatch so the user doesn't need to restart.
                     send!(self.addr.resume_payjoin_session());
                     return Produces::ok(Err(Error::PayjoinSessionError(
                         "retrying a previous payjoin broadcast; please try again in a moment"
                             .to_string(),
                     )));
-                }
+                };
 
                 // Retry persistence before cleanup — a prior broadcast may have applied the tx
                 // in memory without flushing to disk; only drop the session once it is durable.
@@ -695,6 +703,8 @@ impl WalletActor {
                             .to_string(),
                     )));
                 }
+
+                self.set_payjoin_phase(PayjoinPhase::Completed(completed));
 
                 // The completed tx may have been the payjoin proposal, so reusing the
                 // supplied PSBT (which is still the fallback) could cause a conflict.
@@ -1349,6 +1359,7 @@ impl WalletActor {
             session_id,
             deadline,
             actor,
+            shutdown: None,
         }));
     }
 
@@ -1660,6 +1671,11 @@ pub(crate) mod test_support {
     };
 
     impl WalletActor {
+        pub(crate) async fn saved_polling_for_test(&self) -> ActorResult<bool> {
+            let persister = PayjoinSessionPersister::new(self.db.clone());
+            Produces::ok(payjoin::test_support::session_is_polling(&persister))
+        }
+
         /// Simulates an exit after the post is durable, without triggering shutdown's fallback
         pub(crate) async fn interrupt_polling_for_test(&mut self) -> ActorResult<bool> {
             let persister = PayjoinSessionPersister::new(self.db.clone());

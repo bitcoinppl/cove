@@ -64,27 +64,7 @@ async fn pay_receiver(launch: Launch) {
     if matches!(launch, Launch::ReopenWhilePolling) {
         payment.interrupt_polling().await;
 
-        let id = payment.manager.id.clone();
-        drop(payment.manager);
-
-        // the coordinator releases the registration after the wallet actor stops
-        let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
-        payment.manager = loop {
-            match RustWalletManager::try_new_with_payjoin_config(
-                id.clone(),
-                services.sender_config(SESSION_TIMEOUT),
-            ) {
-                Err(WalletManagerError::WalletLifecycle(
-                    WalletLifecycleFailure::ManagerClosing { .. },
-                )) => {
-                    assert!(!deadline.has_passed(), "the original manager finishes closing");
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-
-                result => break result.expect("the wallet reopens"),
-            }
-        };
-        payment.screen = ScreenUpdates::listen(&payment.manager);
+        payment = payment.reopen(&services).await;
         assert_eq!(payment.status().await, payment.negotiating());
     }
 
@@ -399,6 +379,31 @@ impl PayjoinPayment {
     }
 
     /// The txid of the payment as built, which signing does not change for segwit inputs
+    async fn reopen(mut self, services: &PayjoinServices) -> Self {
+        let id = self.manager.id.clone();
+        drop(self.manager);
+
+        // the coordinator releases the registration after the wallet actor stops
+        let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
+        self.manager = loop {
+            match RustWalletManager::try_new_with_payjoin_config(
+                id.clone(),
+                services.sender_config(SESSION_TIMEOUT),
+            ) {
+                Err(WalletManagerError::WalletLifecycle(
+                    WalletLifecycleFailure::ManagerClosing { .. },
+                )) => {
+                    assert!(!deadline.has_passed(), "the original manager finishes closing");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+
+                result => break result.expect("the wallet reopens"),
+            }
+        };
+        self.screen = ScreenUpdates::listen(&self.manager);
+        self
+    }
+
     fn original_txid(&self) -> Txid {
         self.psbt.unsigned_tx.compute_txid()
     }
@@ -430,6 +435,29 @@ impl PayjoinPayment {
             assert!(!deadline.has_passed(), "the sender saves the POST's answer");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    async fn fail_fallback_save(&mut self, fx: &Fixture) {
+        let actor = self.manager.actor.clone();
+        let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
+        let (_authority, preparation) =
+            crate::wallet_lifecycle::test_support::begin_wallet_deletion(self.manager.id.clone());
+
+        call!(actor.cancel_payjoin(self.session_id.clone())).await.unwrap();
+        self.screen
+            .until("the recovery error", |msg| {
+                matches!(
+                    msg,
+                    Msg::SendFlowError(super::SendFlowErrorAlert::PayjoinCancellationNotSaved)
+                )
+            })
+            .await;
+        drop(preparation);
+
+        assert_eq!(self.status().await, PayjoinStatus::Idle);
+        assert_eq!(self.screen.payjoin_statuses(), vec![self.negotiating(), PayjoinStatus::Idle]);
+        assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
+        assert!(!fx.node.requests().iter().any(|request| request.name == "/tx"));
     }
 
     fn cancel(&self) {
@@ -563,29 +591,60 @@ async fn cancellation_without_a_durable_fallback_retains_the_original_for_recove
     let mut payment = PayjoinPayment::start_with(&mut fx, &services, config).await;
     wait_until("the original POST to reach the relay", || relay.connections() > 0).await;
 
-    let actor = payment.manager.actor.clone();
-    let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
-    let (_authority, preparation) =
-        crate::wallet_lifecycle::test_support::begin_wallet_deletion(payment.manager.id.clone());
-
-    call!(actor.cancel_payjoin(payment.session_id.clone())).await.unwrap();
-    payment
-        .screen
-        .until("the recovery error", |msg| {
-            matches!(msg, Msg::SendFlowError(super::SendFlowErrorAlert::RecoveryStateNotSaved))
-        })
-        .await;
-    drop(preparation);
-
-    assert_eq!(payment.status().await, PayjoinStatus::Idle);
-    assert_eq!(payment.screen.payjoin_statuses(), vec![payment.negotiating(), PayjoinStatus::Idle]);
-    assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
-    assert!(!fx.node.requests().iter().any(|request| request.name == "/tx"));
-
+    payment.fail_fallback_save(&fx).await;
     // the saved pre-polling session now recovers through its original transaction
-    call!(actor.resume_payjoin_session()).await.unwrap();
+    call!(payment.manager.actor.resume_payjoin_session()).await.unwrap();
     let completed = payment.until_completed().await;
     let txid = payment.original_txid();
+    assert_eq!(completed, payment.completed(txid, PayjoinTransactionKind::Fallback));
+    assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
+    payment.assert_session_cleared().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_cancel_during_polling_retries_the_original() {
+    retry_failed_cancel(Launch::Uninterrupted).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_cancel_during_polling_saves_the_original_on_close() {
+    retry_failed_cancel(Launch::ReopenWhilePolling).await;
+}
+
+async fn retry_failed_cancel(launch: Launch) {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    let deadline = LoadedHostDeadline::after(Duration::from_secs(10));
+
+    while !call!(payment.manager.actor.saved_polling_for_test()).await.unwrap() {
+        assert!(!deadline.has_passed(), "the sender saves the POST's answer");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    payment.fail_fallback_save(&fx).await;
+    payment.receiver.respond(original).await;
+    let (gate, rule) = fx.node.on("/tx").hold();
+
+    match launch {
+        Launch::Uninterrupted => {
+            call!(payment.manager.actor.resume_payjoin_session()).await.unwrap();
+        }
+        Launch::ReopenWhilePolling => payment = payment.reopen(&services).await,
+    }
+
+    wait_until("the fallback to reach the node", || gate.waiting() == 1).await;
+    let txid = payment.original_txid();
+    assert_eq!(
+        payment.status().await,
+        payment.broadcasting(txid, PayjoinTransactionKind::Fallback)
+    );
+    drop(rule);
+    gate.open();
+
+    let completed = payment.until_completed().await;
     assert_eq!(completed, payment.completed(txid, PayjoinTransactionKind::Fallback));
     assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
     payment.assert_session_cleared().await;

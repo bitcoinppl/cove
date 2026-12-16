@@ -68,10 +68,18 @@ pub(crate) enum CreateSessionError {
     Write(WalletDataError),
 }
 
+#[derive(Debug)]
 pub(crate) struct TerminalTransaction {
     pub(crate) session_id: PayjoinSessionId,
     pub(crate) kind: PayjoinTransactionKind,
     pub(crate) tx: BdkTransaction,
+}
+
+/// Why a negotiation stopped before receiving a proposal
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FallbackReason {
+    Automatic,
+    Cancelled,
 }
 
 impl PayjoinSessionPersister {
@@ -123,6 +131,21 @@ impl PayjoinSessionPersister {
 
     /// Stop event writes and commit the fallback unless a proposal already owns the session
     pub(crate) fn set_pending_fallback(&self) -> Result<(), WalletDataError> {
+        self.commit_pending_fallback(None)
+    }
+
+    /// Retry a failed save only for the original session
+    pub(crate) fn retry_fallback(
+        &self,
+        session_id: &PayjoinSessionId,
+    ) -> Result<(), WalletDataError> {
+        self.commit_pending_fallback(Some(session_id))
+    }
+
+    fn commit_pending_fallback(
+        &self,
+        expected: Option<&PayjoinSessionId>,
+    ) -> Result<(), WalletDataError> {
         let mut events = self
             .events
             .lock()
@@ -135,6 +158,10 @@ impl PayjoinSessionPersister {
             .db
             .get_payjoin_sender_session()?
             .ok_or_else(|| WalletDataError::Save("no payjoin session record".to_string()))?;
+
+        if expected.is_some_and(|id| id != &session.session_id) {
+            return Err(WalletDataError::Save("payjoin session changed before retry".to_string()));
+        }
 
         match &session.pending_action {
             None => {}
@@ -211,24 +238,22 @@ impl PayjoinSessionPersister {
         };
         self.db.set_payjoin_sender_session(session).map_err(CreateSessionError::Write)
     }
+}
 
-    /// Returns the txid committed in the session's terminal marker, if any.
-    /// Used by the send gate to detect stale-cleanup state without a network call.
-    pub(crate) fn pending_txid(&self) -> Option<bitcoin::Txid> {
-        let session = self.db.get_payjoin_sender_session().ok()??;
-        match &session.pending_action {
-            None => None,
-            Some(PendingAction::BroadcastFallback) => {
-                consensus::deserialize::<BdkTransaction>(session.fallback_tx.as_ref())
-                    .ok()
-                    .map(|tx| tx.compute_txid())
+impl TerminalTransaction {
+    /// The payment identified by a saved terminal marker
+    pub(crate) fn committed(session: PayjoinSenderSession) -> Option<Self> {
+        let (kind, bytes) = match session.pending_action? {
+            PendingAction::BroadcastFallback => {
+                (PayjoinTransactionKind::Fallback, session.fallback_tx)
             }
-            Some(PendingAction::BroadcastProposal { transaction }) => {
-                consensus::deserialize::<BdkTransaction>(transaction.as_ref())
-                    .ok()
-                    .map(|tx| tx.compute_txid())
+            PendingAction::BroadcastProposal { transaction } => {
+                (PayjoinTransactionKind::Proposal, transaction)
             }
-        }
+        };
+
+        let tx = consensus::deserialize(bytes.as_ref()).ok()?;
+        Some(Self { session_id: session.session_id, tx, kind })
     }
 }
 
@@ -652,7 +677,7 @@ impl Actor for PayjoinActor {
 
     async fn error(&mut self, error: ActorError) -> bool {
         error!("PayjoinActor error: {error:?}");
-        self.complete_with_fallback();
+        self.complete_with_fallback(FallbackReason::Automatic);
         false
     }
 }
@@ -849,7 +874,7 @@ impl PayjoinActor {
         warn!(
             "payjoin session deadline passed without a proposal, broadcasting fallback, last poll failure: {last_failure:?}"
         );
-        self.complete_with_fallback();
+        self.complete_with_fallback(FallbackReason::Automatic);
     }
 
     /// Stop waiting for the receiver and hand the original back for broadcast, exactly as
@@ -859,8 +884,8 @@ impl PayjoinActor {
     /// its network requests. A request still in flight finds the session closed, and its
     /// late event is rejected once the fallback is committed
     pub(crate) async fn cancel_negotiation(&mut self) -> ActorResult<()> {
-        info!("payjoin negotiation cancelled, broadcasting fallback");
-        self.complete_with_fallback();
+        info!("payjoin cancellation requested");
+        self.complete_with_fallback(FallbackReason::Cancelled);
         Produces::ok(())
     }
 
@@ -905,7 +930,7 @@ impl PayjoinActor {
     }
 
     async fn complete_with_fallback_msg(&mut self) -> ActorResult<()> {
-        self.complete_with_fallback();
+        self.complete_with_fallback(FallbackReason::Automatic);
         Produces::ok(())
     }
 
@@ -919,7 +944,7 @@ impl PayjoinActor {
         Ok(Some(self.fallback_tx.clone()))
     }
 
-    fn complete_with_fallback(&mut self) {
+    fn complete_with_fallback(&mut self, reason: FallbackReason) {
         let session_id = self.session_id.clone();
         match self.commit_fallback() {
             Ok(Some(tx)) => send!(self.wallet_addr.handle_payjoin_fallback(session_id, tx)),
@@ -927,7 +952,7 @@ impl PayjoinActor {
 
             Err(error) => {
                 error!("failed to persist fallback intent, keeping the recovery record: {error}");
-                send!(self.wallet_addr.payjoin_fallback_not_saved(session_id));
+                send!(self.wallet_addr.payjoin_fallback_not_saved(session_id, reason));
             }
         }
     }

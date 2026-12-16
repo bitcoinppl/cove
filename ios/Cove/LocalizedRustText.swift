@@ -416,6 +416,8 @@ extension SendFlowErrorAlert {
             String(localized: "Unable to broadcast this transaction. Please try again.")
         case .recoveryStateNotSaved:
             String(localized: "Failed to persist recovery state. Please restart the app.")
+        case .payjoinCancellationNotSaved:
+            String(localized: "Could not save your cancellation. The payment may still complete if you restart the app.")
         case .broadcastNeedsRestart:
             String(localized: "Transaction was broadcast. Restart the app to unlock sending.")
         case .confirmDetails:

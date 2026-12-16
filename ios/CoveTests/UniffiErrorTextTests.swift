@@ -5,6 +5,17 @@ import XCTest
 /// Generated UniFFI errors default `localizedDescription` to a reflection dump such as
 /// `CoveCore.AuthManagerError.DecoySet(...)`, and `uniffi_error_text.swift` routes it to the Rust text
 final class UniffiErrorTextTests: XCTestCase {
+    func testPayjoinCancellationWarningIsDistinctFromRecoveryFailure() {
+        XCTAssertEqual(
+            SendFlowErrorAlert.payjoinCancellationNotSaved.localizedMessage,
+            "Could not save your cancellation. The payment may still complete if you restart the app."
+        )
+        XCTAssertEqual(
+            SendFlowErrorAlert.recoveryStateNotSaved.localizedMessage,
+            "Failed to persist recovery state. Please restart the app."
+        )
+    }
+
     func testBackupExportAndVerificationMessages() {
         XCTAssertEqual(
             BackupError.localizedMessage(for: BackupError.PasswordTooShort),

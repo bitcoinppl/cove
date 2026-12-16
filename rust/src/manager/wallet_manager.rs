@@ -178,6 +178,7 @@ pub enum SendFlowErrorAlert {
     RecoveryStateNotSaved,
     BroadcastNeedsRestart,
     ConfirmDetails,
+    PayjoinCancellationNotSaved,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

@@ -184,6 +184,7 @@
     <string name="cloud_backup_busy_checking_existing">Checking for existing backups...</string>
     <string name="cloud_backup_busy_progress">Completed %1$d of %2$d</string>
     <string name="send_recovery_not_saved">Failed to persist recovery state. Please restart the app.</string>
+    <string name="send_payjoin_cancellation_not_saved">Could not save your cancellation. The payment may still complete if you restart the app.</string>
     <string name="send_broadcast_needs_restart">Transaction was broadcast. Restart the app to unlock sending.</string>
     <string name="send_anyway">Send Anyway</string>
     <string name="send_alert_small_amount">Small On-chain Payment</string>

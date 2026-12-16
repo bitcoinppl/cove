@@ -48731,6 +48731,7 @@ public enum SendFlowErrorAlert: Equatable, Hashable {
     case recoveryStateNotSaved
     case broadcastNeedsRestart
     case confirmDetails
+    case payjoinCancellationNotSaved
 
 
 
@@ -48760,6 +48761,8 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
 
         case 4: return .confirmDetails
 
+        case 5: return .payjoinCancellationNotSaved
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -48782,6 +48785,10 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
 
         case .confirmDetails:
             writeInt(&buf, Int32(4))
+
+
+        case .payjoinCancellationNotSaved:
+            writeInt(&buf, Int32(5))
 
         }
     }
