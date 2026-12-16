@@ -156,7 +156,8 @@ private fun SpeedUpSheetContent(
     when (val status = manager.status) {
         FeeBumpStatus.Loading -> FeeBumpLoadingView(showsSpinner = false)
         FeeBumpStatus.LoadingWithSpinner -> FeeBumpLoadingView()
-        is FeeBumpStatus.Unavailable -> FeeBumpUnavailableView(message = status.v1.localizedText().asString(), onClose = onClose)
+        is FeeBumpStatus.Unavailable ->
+            FeeBumpUnavailableView(message = status.v1.localizedText().asString(), onClose = onClose)
         is FeeBumpStatus.Ready ->
             SpeedUpSheetReady(
                 manager = manager,
@@ -213,9 +214,14 @@ private fun SpeedUpSheetReady(
                 fiat = fiatCost(options.originalFee, total),
             )
 
-            manager.childQuote(selected)?.let { child ->
+            manager.selectedChildQuote?.let { child ->
                 Text(
-                    text = stringResource(R.string.speed_up_combined, (child.ancestorVbytes + child.childVbytes).toString(), selected.feeRate().satsPerVbyteString()),
+                    text =
+                        stringResource(
+                            R.string.speed_up_combined,
+                            (child.ancestorVbytes + child.childVbytes).toString(),
+                            selected.feeRate().satsPerVbyteString(),
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("speedUp.package"),
                 )
@@ -227,16 +233,16 @@ private fun SpeedUpSheetReady(
                 if (options.payment.isChild()) {
                     stringResource(R.string.speed_up_note)
                 } else {
-                    "Replaces your pending transaction with the same one at a higher fee (RBF). " + options.recipientNote(selected)
+                    "Replaces your pending transaction with the same one at a higher fee (RBF). " +
+                        options.recipientNote(selected)
                 },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("speedUp.note"),
         )
 
-        val total = selected?.totalFee()?.let { Amount.fromSat(it.asSats() - minOf(it.asSats(), options.originalFee.asSats())) }
         FeeBumpPrimaryButton(
-            text = total?.let { stringResource(R.string.speed_up_cost, it.satsString()) } ?: stringResource(R.string.speed_up_title),
+            text = speedUpButtonText(selected, options.originalFee),
             onClick = manager::continueWithSelected,
             enabled = manager.canContinue,
             isLoading = manager.isContinuing,
@@ -250,6 +256,13 @@ private fun SpeedUpSheetReady(
 }
 
 @Composable
+private fun speedUpButtonText(selected: FeeRateOptionWithTotalFee?, originalFee: Amount): String {
+    val total = selected?.totalFee()?.asSats() ?: return stringResource(R.string.speed_up_title)
+    val extra = Amount.fromSat(total - minOf(total, originalFee.asSats()))
+    return stringResource(R.string.speed_up_cost, extra.satsString())
+}
+
+@Composable
 private fun SpeedUpCurrentFee(options: FeeBumpOptions) {
     val currentSpeed =
         remember(options) {
@@ -258,14 +271,24 @@ private fun SpeedUpCurrentFee(options: FeeBumpOptions) {
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = if (options.payment.isChild()) stringResource(R.string.speed_up_current_rate) else stringResource(R.string.speed_up_current_fee),
+            text =
+                if (options.payment.isChild()) {
+                    stringResource(R.string.speed_up_current_rate)
+                } else {
+                    stringResource(R.string.speed_up_current_fee)
+                },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (options.payment.isChild()) options.originalFeeRate.satsPerVbyteString() else "${options.originalFee.satsString()} sats · ${options.originalFeeRate.satsPerVbyteString()}",
+                text =
+                    if (options.payment.isChild()) {
+                        options.originalFeeRate.satsPerVbyteString()
+                    } else {
+                        "${options.originalFee.satsString()} sats · ${options.originalFeeRate.satsPerVbyteString()}"
+                    },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("speedUp.currentFee"),

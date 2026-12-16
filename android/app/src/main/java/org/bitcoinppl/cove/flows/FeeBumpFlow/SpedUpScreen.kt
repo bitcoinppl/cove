@@ -138,7 +138,13 @@ private fun SpedUpMessage(broadcast: FeeBumpBroadcast, child: ChildPayment?) {
         )
 
         if (child != null) {
-            Text(stringResource(R.string.speed_up_receipt, broadcast.feeRate.satsPerVbyteString(), (child.ancestorVbytes + child.childVbytes).toString()))
+            Text(
+                stringResource(
+                    R.string.speed_up_receipt,
+                    broadcast.feeRate.satsPerVbyteString(),
+                    (child.ancestorVbytes + child.childVbytes).toString(),
+                ),
+            )
         }
 
         broadcast.confirmationEstimate()?.let {

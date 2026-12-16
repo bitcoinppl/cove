@@ -204,22 +204,36 @@ fun SendFlowConfirmScreen(
                             if (child != null) {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.speed_up_advanced)) {
-                                        sheetState = SheetState.AdvancedDetails
-                                    }.padding(vertical = 16.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClickLabel = stringResource(R.string.speed_up_advanced)) {
+                                                sheetState = SheetState.AdvancedDetails
+                                            }.padding(vertical = 16.dp),
                                 ) {
-                                    Text(stringResource(R.string.speed_up_only_fee), modifier = Modifier.testTag("sendFlowConfirm.childFee"))
+                                    Text(
+                                        stringResource(R.string.speed_up_only_fee),
+                                        modifier = Modifier.testTag("sendFlowConfirm.childFee"),
+                                    )
                                     Text(stringResource(R.string.speed_up_return))
                                     if (child.confirmedFunds.asSats() > 0uL) {
                                         Text(
-                                            stringResource(R.string.speed_up_confirmed, child.confirmedFunds.satsString()),
+                                            stringResource(
+                                                R.string.speed_up_confirmed,
+                                                child.confirmedFunds.satsString(),
+                                            ),
                                             modifier = Modifier.testTag("sendFlowConfirm.confirmedFunds"),
                                         )
                                     }
 
                                     Text(stringResource(R.string.speed_up_network_fee, networkFee))
                                     Text(stringResource(R.string.speed_up_rate, details.feeRate().satsPerVbyteString()))
-                                    Text(stringResource(R.string.speed_up_size, (child.ancestorVbytes + child.childVbytes).toString()))
+                                    Text(
+                                        stringResource(
+                                            R.string.speed_up_size,
+                                            (child.ancestorVbytes + child.childVbytes).toString(),
+                                        ),
+                                    )
                                 }
                             } else {
                                 SummaryWidget(

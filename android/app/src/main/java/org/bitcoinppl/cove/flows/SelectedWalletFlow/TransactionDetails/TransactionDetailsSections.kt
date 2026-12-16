@@ -332,7 +332,8 @@ private fun transactionHeaderTitle(transactionDetails: TransactionDetails): Stri
     stringResource(
         id =
             when {
-                transactionDetails.isPendingFeeBump || transactionDetails.pendingChildFee() != null -> R.string.title_transaction_sped_up
+                transactionDetails.isPendingFeeBump || transactionDetails.pendingChildFee() != null ->
+                    R.string.title_transaction_sped_up
                 !transactionDetails.isConfirmed() -> R.string.title_transaction_pending
                 transactionDetails.isSent() -> R.string.title_transaction_sent
                 else -> R.string.title_transaction_received

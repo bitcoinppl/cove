@@ -148,16 +148,17 @@ internal fun rememberFeeBumpFiat(
 
 /** What a bump at [option] changes for the recipient, as the Speed Up screens say it */
 @Composable
-internal fun FeeBumpOptions.recipientNote(option: FeeRateOptionWithTotalFee?): String {
-    if (payment is FeeBumpPayment.WalletReturn) return stringResource(R.string.speed_up_wallet)
+internal fun FeeBumpOptions.recipientNote(option: FeeRateOptionWithTotalFee?): String =
+    when (val payment = payment) {
+        is FeeBumpPayment.WalletReturn -> stringResource(R.string.speed_up_wallet)
+        is FeeBumpPayment.FromAmount ->
+            option
+                ?.let(payment::amountTaken)
+                ?.let { "The recipient receives ${it.satsString()} sats less." }
+                ?: "The recipient receives less, by the extra fee."
 
-    val payment = payment as? FeeBumpPayment.FromAmount ?: return "The amount and recipient stay the same."
-
-    return option
-        ?.let(payment::amountTaken)
-        ?.let { "The recipient receives ${it.satsString()} sats less." }
-        ?: "The recipient receives less, by the extra fee."
-}
+        else -> "The amount and recipient stay the same."
+    }
 
 /** The manager's alerts: why Continue failed, or a high fee to accept before signing */
 @Composable
@@ -182,16 +183,22 @@ internal fun FeeBumpAlertDialog(manager: FeeBumpManager) {
                 confirmButton = { TextButton(onClick = dismiss) { Text("OK") } },
             )
 
-        is FeeBumpAlert.FeeWarning ->
+        is FeeBumpAlert.FeeWarning -> {
+            val high = alert.warning.level == FeeWarningLevel.HIGH
+
             AlertDialog(
                 onDismissRequest = dismiss,
-                title = { Text(stringResource(if (alert.warning.level == FeeWarningLevel.HIGH) R.string.send_alert_high_fee else R.string.send_alert_very_high_fee)) },
+                title = {
+                    Text(stringResource(if (high) R.string.send_alert_high_fee else R.string.send_alert_very_high_fee))
+                },
                 text = {
                     val percentage = alert.warning.childPercentage
-                    Text(if (percentage == null) alert.warning.message else stringResource(
-                        if (alert.warning.level == FeeWarningLevel.HIGH) R.string.speed_up_high else R.string.speed_up_very_high,
-                        percentage,
-                    ))
+                    if (percentage == null) {
+                        Text(alert.warning.message)
+                    } else {
+                        val message = if (high) R.string.speed_up_high else R.string.speed_up_very_high
+                        Text(stringResource(message, percentage))
+                    }
                 },
                 confirmButton = {
                     TextButton(
@@ -205,5 +212,6 @@ internal fun FeeBumpAlertDialog(manager: FeeBumpManager) {
                 },
                 dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
             )
+        }
     }
 }

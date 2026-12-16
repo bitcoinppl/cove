@@ -107,8 +107,9 @@ class FeeBumpManager internal constructor(
             customFeeOption(feeRate)
         }
 
-    fun childQuote(option: FeeRateOptionWithTotalFee): ChildPayment? =
-        rustGuard.withHandleOr(rust, null) { this.childQuote(option) }
+    /** The child payment for the selected rate, if the bump needs one */
+    val selectedChildQuote: ChildPayment?
+        get() = selected?.let { option -> rustGuard.withHandleOr(rust, null) { childQuote(option) } }
 
     fun select(option: FeeRateOptionWithTotalFee) {
         if (isContinuing) return
