@@ -176,6 +176,30 @@ class FeeBumpFullLaunchTest {
     }
 
     @Test
+    fun delayedPopupMatchesRaisedMediumEstimate() {
+        // Slow is below Medium, but the replacement must pay more than Fast
+        Os.setenv("COVE_FEE_URL", "$FAKE_NODE_ESPLORA_URL/api/v1/fees/close-tiers", true)
+        Os.setenv(PENDING_SEND_DELAY_ENV, "10", true)
+        fundTestWallet()
+        launchAndImportHotWallet()
+
+        val original = sendSlowPayment()
+        val icon = By.res("transactionRow.delayedIcon")
+        device.waitFor(transactionRow(original.txid).hasDescendant(icon), timeoutMs = 60_000L).findObject(icon).click()
+
+        device.waitFor(By.res("speedUpPopup.suggestedFee"), timeoutMs = 30_000L)
+        val caption = device.waitFor(By.textContains(" · ~")).text
+        assertTrue(caption, caption.substringBefore(" ").toDouble() > 2.75)
+
+        device.waitFor(By.res("speedUpPopup.customize")).click()
+        val medium = device.waitFor(By.res("speedUp.option.medium"), timeoutMs = 30_000L)
+        val rate = medium.findObject(By.textContains("sats/vbyte")).text
+        val estimate = medium.findObject(By.textContains("minutes")).text
+        assertEquals("~10 minutes", estimate)
+        assertEquals("$rate · $estimate", caption)
+    }
+
+    @Test
     fun delayedPopupBumpsInOneTap() {
         // the list reads this on every rebuild, so setting it in process before launch is enough
         Os.setenv(PENDING_SEND_DELAY_ENV, PENDING_SEND_DELAY_SECS, true)

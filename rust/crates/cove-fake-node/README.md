@@ -56,6 +56,8 @@ Point the app at the node with a custom Esplora node at its Esplora port: `http:
 
 The Esplora port also answers mempool.space's `GET /api/v1/fees/recommended` with fixed fee rates. Debug builds of the app fetch fees from `COVE_FEE_URL` when it is set, so pointing it at `/api/v1/fees/recommended` on the Esplora port, such as `http://127.0.0.1:39001/api/v1/fees/recommended` on Android, keeps sends off the internet.
 
+For delayed payment tests, `GET /api/v1/fees/close-tiers` sets Slow, Medium and Fast to 2.25, 2.5 and 2.75 sat/vB. A Slow payment can become delayed, but adding the minimum replacement fee puts the suggested Medium rate above Fast. The popup and fee sheet must show the same rate and confirmation time.
+
 ## Control API
 
 Every response is JSON. Errors are `{"error":"…"}` with status 400 for bad input and 404 for an unknown route or output. Unknown request fields are rejected, and an empty body is treated as `{}`.

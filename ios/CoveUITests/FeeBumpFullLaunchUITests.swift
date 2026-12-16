@@ -110,6 +110,36 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         XCTAssertLessThan(replacement.outputs[0].sats, original.outputs[0].sats)
     }
 
+    func testDelayedPopupMatchesRaisedMediumEstimate() throws {
+        // Slow is below Medium, but the replacement must pay more than Fast
+        app.launchEnvironment["COVE_FEE_URL"] = "\(Self.esploraUrl)/api/v1/fees/close-tiers"
+        app.launchEnvironment["COVE_UI_TEST_PENDING_SEND_DELAY_SECS"] = "10"
+        try fundTestWallet()
+        launchAndImportHotWallet()
+
+        let original = try sendSlowPayment()
+        let icon = transactionRow(original.txid).buttons["transactionRow.delayedIcon"]
+        XCTAssertTrue(icon.waitForExistence(timeout: 60))
+        XCTAssertTrue(waitUntilSettledOnScreen(icon, timeout: 15))
+        center(of: icon).tap()
+
+        let comparison = app.element("speedUpPopup.comparison")
+        XCTAssertTrue(comparison.waitForExistence(timeout: 30))
+        let label = comparison.label
+        let suggested = try XCTUnwrap(label.components(separatedBy: ", ").last { $0.contains("sats/vbyte") })
+        let rate = try XCTUnwrap(suggested.split(separator: " ").first.flatMap { Double($0) })
+        XCTAssertGreaterThan(rate, 2.75, label)
+
+        app.buttons["speedUpPopup.customize"].tap()
+        let medium = app.element("speedUp.option.medium")
+        XCTAssertTrue(medium.waitForExistence(timeout: 30))
+        XCTAssertTrue(medium.label.contains("10 minutes"), medium.label)
+        let fields = medium.label.components(separatedBy: ", ")
+        let sheetRate = try XCTUnwrap(fields.first { $0.contains("sats/vbyte") })
+        let estimate = try XCTUnwrap(fields.first { $0.contains("minutes") })
+        XCTAssertEqual(suggested, "\(sheetRate) · ~\(estimate)")
+    }
+
     func testDelayedPopupBumpsInOneTap() throws {
         // waiting after 20 seconds and delayed after 40, since a Slow send pays under Medium
         app.launchEnvironment["COVE_UI_TEST_PENDING_SEND_DELAY_SECS"] = "40"
