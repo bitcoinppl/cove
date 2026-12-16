@@ -44,8 +44,8 @@ use crate::{
     psbt::Psbt,
     router::Route,
     transaction::{
-        Amount, Transaction, TransactionDetailsPresentation, TxId, Unit, ffi::BitcoinTransaction,
-        unsigned_transaction::UnsignedTransaction,
+        Amount, Transaction, TransactionDetailsPresentation, TxId, Unit, fee_bump::FeeBumpBlocker,
+        ffi::BitcoinTransaction, unsigned_transaction::UnsignedTransaction,
     },
     wallet::{
         AddressInfo, Wallet, WalletAddressType, WalletError,
@@ -387,6 +387,10 @@ pub enum WalletManagerError {
 
     #[error("broadcast failed: {0}")]
     BroadcastError(String),
+
+    /// A payment changed after the user approved the fee
+    #[error("broadcast failed: {}", .0.user_message())]
+    FeeBumpBlocked(#[from] FeeBumpBlocker),
 
     #[error("{0}")]
     PayjoinSessionError(String),

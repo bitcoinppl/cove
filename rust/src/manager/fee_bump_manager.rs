@@ -6,7 +6,7 @@
 //! on continue builds the replacement and hands the frontend the send flow's confirm route for a
 //! hot wallet, or its hardware export route for one whose keys live elsewhere
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use act_zero::{call, send};
 use cove_types::{
@@ -26,7 +26,10 @@ use crate::{
     loading_popup::{LoadingIndicatorTiming, with_delayed_indicator},
     manager::{
         send_flow_manager::alert_state::{FeeShare, FeeWarningLevel},
-        wallet_manager::RustWalletManager,
+        wallet_manager::{
+            RustWalletManager,
+            actor::fee_bump::{FeePreview, FeePricing, PaymentBasis, Plan},
+        },
     },
     router::{Route, RouteFactory},
     transaction::{
@@ -73,6 +76,9 @@ pub enum FeeBumpManagerReconcileMessage {
     /// Building the replacement failed after the user picked a rate, the message is for an alert
     ContinueFailed(String),
 
+    /// The package changed and the new quote needs approval
+    QuoteChanged,
+
     /// The replacement's fee is high for the amount it sends, continuing needs
     /// [`FeeBumpManagerAction::AcknowledgeFeeWarning`] with this warning
     FeeWarning(FeeBumpFeeWarning),
@@ -108,6 +114,8 @@ pub struct FeeBumpFeeWarning {
     /// The rate of the replacement it warns about, so accepting it can't approve another rate
     pub fee_rate: Arc<FeeRate>,
     pub level: FeeWarningLevel,
+    /// Share of the payment being accelerated, for a separate fee transaction
+    pub child_percentage: Option<String>,
     pub title: String,
     pub message: String,
 }
@@ -120,6 +128,7 @@ impl FeeBumpFeeWarning {
         fee: Amount,
         amount: Amount,
         acknowledged: Option<FeeWarningLevel>,
+        is_child: bool,
     ) -> Option<Self> {
         let share = FeeShare::of(fee.as_sats(), amount.as_sats())?;
         let level = share.warning_level()?;
@@ -143,7 +152,13 @@ impl FeeBumpFeeWarning {
             ),
         };
 
-        Some(Self { fee_rate: Arc::new(fee_rate), level, title: title.to_string(), message })
+        Some(Self {
+            fee_rate: Arc::new(fee_rate),
+            child_percentage: is_child.then_some(percent),
+            level,
+            title: title.to_string(),
+            message,
+        })
     }
 }
 
@@ -185,6 +200,10 @@ pub struct FeeBumpOptions {
 /// Where a replacement's higher fee comes from
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FeeBumpPayment {
+    /// A separate fee paid by moving a wallet output back to this wallet
+    Child,
+    /// A replacement that sends the funds back to this wallet without a separate payment
+    WalletReturn,
     /// The change pays it, so the recipient receives the same amount
     FromChange,
 
@@ -203,6 +222,7 @@ impl FeeBumpPayment {
     fn new(funding: ReplacementFunding, original_fee: bitcoin::Amount) -> Self {
         match funding {
             ReplacementFunding::Change => Self::FromChange,
+            ReplacementFunding::Wallet => Self::WalletReturn,
             ReplacementFunding::Amount { sent } => Self::FromAmount {
                 original_amount: Arc::new(sent.into()),
                 original_fee: Arc::new(original_fee.into()),
@@ -234,6 +254,11 @@ impl FeeBumpPayment {
 
 #[uniffi::export]
 impl FeeBumpPayment {
+    #[uniffi::method(name = "isChild")]
+    fn is_child(&self) -> bool {
+        matches!(self, Self::Child)
+    }
+
     #[uniffi::method(name = "amountTaken")]
     fn ffi_amount_taken(&self, option: Arc<FeeRateOptionWithTotalFee>) -> Option<Arc<Amount>> {
         self.amount_taken(&option).map(Arc::new)
@@ -367,21 +392,30 @@ enum ContinueState {
 
 #[derive(Debug)]
 struct State {
-    status: FeeBumpStatus,
+    sheet: Sheet,
     selected: Option<Arc<FeeRateOptionWithTotalFee>>,
     continue_state: ContinueState,
+    pending_warning: Option<Arc<FeeRate>>,
 
     /// The most severe fee warning the user accepted for the selected rate
     acknowledged_fee_warning: Option<FeeWarningLevel>,
 }
 
 impl State {
+    fn start_reload(&mut self) {
+        self.sheet = Sheet::Loading;
+        self.selected = None;
+        self.pending_warning = None;
+        self.acknowledged_fee_warning = None;
+    }
+
     fn select(&mut self, option: Arc<FeeRateOptionWithTotalFee>) -> bool {
         if self.continue_state != ContinueState::Idle {
             return false;
         }
 
         self.selected = Some(option);
+        self.pending_warning = None;
         self.acknowledged_fee_warning = None;
         true
     }
@@ -393,10 +427,11 @@ impl State {
     /// Records that the user accepted `warning`, unless it came from a build started before
     /// they picked another rate, which approves nothing
     fn acknowledge(&mut self, warning: &FeeBumpFeeWarning) -> bool {
-        if !self.is_selected(*warning.fee_rate) {
+        if !self.pending_warning.as_ref().is_some_and(|rate| Arc::ptr_eq(rate, &warning.fee_rate)) {
             return false;
         }
 
+        self.pending_warning = None;
         self.acknowledged_fee_warning = self.acknowledged_fee_warning.max(Some(warning.level));
         true
     }
@@ -406,6 +441,40 @@ impl State {
 enum ContinueOutcome {
     Ready(Route),
     NeedsAcknowledgement(FeeBumpFeeWarning),
+    QuoteChanged,
+}
+
+#[derive(Debug)]
+enum Sheet {
+    Loading,
+    LoadingWithSpinner,
+    Ready(Quote),
+    Unavailable(FeeBumpUnavailable),
+}
+
+#[derive(Debug)]
+struct Quote {
+    basis: Arc<PaymentBasis>,
+    options: FeeBumpOptions,
+    previews: HashMap<Arc<FeeRateOptionWithTotalFee>, FeePreview>,
+}
+
+impl Sheet {
+    fn status(&self) -> FeeBumpStatus {
+        match self {
+            Self::Loading => FeeBumpStatus::Loading,
+            Self::LoadingWithSpinner => FeeBumpStatus::LoadingWithSpinner,
+            Self::Ready(quote) => FeeBumpStatus::Ready(quote.options.clone()),
+            Self::Unavailable(reason) => FeeBumpStatus::Unavailable(reason.clone()),
+        }
+    }
+
+    fn quote(&self) -> Option<&Quote> {
+        match self {
+            Self::Ready(quote) => Some(quote),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, uniffi::Object)]
@@ -461,7 +530,7 @@ impl RustFeeBumpManager {
     /// The status when the frontend first renders, later changes arrive as reconcile messages
     #[uniffi::method]
     pub fn status(&self) -> FeeBumpStatus {
-        self.state.lock().status.clone()
+        self.state.lock().sheet.status()
     }
 
     #[uniffi::method]
@@ -479,37 +548,83 @@ impl RustFeeBumpManager {
         }
     }
 
+    /// The combined size and funding for this exact quoted rate and fee
+    #[uniffi::method]
+    pub fn child_quote(
+        &self,
+        option: Arc<FeeRateOptionWithTotalFee>,
+    ) -> Option<crate::transaction::fee_bump::ChildPayment> {
+        self.state.lock().sheet.quote()?.previews.get(&option)?.context.child.clone()
+    }
+
     /// A custom rate with the replacement's total fee at it
     ///
     /// Fails below the rate a node would accept, and above the rate the wallet can pay
     #[uniffi::method]
     pub async fn custom_fee_option(
-        &self,
+        self: Arc<Self>,
         fee_rate: Arc<FeeRate>,
     ) -> Result<Arc<FeeRateOptionWithTotalFee>, FeeBumpRateError> {
         let fee_rate = *fee_rate;
-        let Some(network_rates) = self.network_rates() else {
-            return Err(FeeBumpError::Build("the fee options are still loading".to_string()).into());
+        let basis = {
+            let state = self.state.lock();
+            let Some(quote) = state.sheet.quote() else {
+                return Err(FeeBumpRateError::Unavailable(
+                    "The fee options are still loading.".into(),
+                ));
+            };
+
+            quote.basis.clone()
         };
 
-        let total_fee =
-            self.wallet_manager.fee_bump_total_fee(self.txid, fee_rate).await.inspect_err(
-                |error| debug!("unable to price a fee bump at {fee_rate:?}: {error:?}"),
-            )?;
+        let pricing = self.wallet_manager.fee_bump_pricing(self.txid, fee_rate).await;
+        let changed = || FeeBumpRateError::Unavailable("Review the updated fee.".into());
 
-        let fee_speed = network_rates.calculate_custom_fee_speed(fee_rate.sat_per_vb());
-        let option = FeeRateOptionWithTotalFee { fee_speed, fee_rate, total_fee: Some(total_fee) };
+        {
+            let mut state = self.state.lock();
+            let Sheet::Ready(quote) = &mut state.sheet else { return Err(changed()) };
 
-        Ok(Arc::new(option))
+            // only the load that started this request can accept it or initiate a reload
+            if !Arc::ptr_eq(&quote.basis, &basis) {
+                return Err(changed());
+            }
+
+            if let Ok(price) = pricing
+                && price.basis == *basis
+            {
+                let preview = price.preview?;
+                let fee_speed =
+                    quote.options.network_rates.calculate_custom_fee_speed(fee_rate.sat_per_vb());
+                let option =
+                    FeeRateOptionWithTotalFee { fee_speed, fee_rate, total_fee: Some(preview.fee) };
+
+                if let Some((handle, previous)) = quote.previews.get_key_value(&option) {
+                    if previous.context == preview.context {
+                        return Ok(handle.clone());
+                    }
+                } else {
+                    let handle = Arc::new(option);
+                    quote.previews.insert(handle.clone(), preview);
+                    return Ok(handle);
+                }
+            }
+
+            state.start_reload();
+        }
+
+        // the slider can cancel its request when the user types again; the reload must finish
+        let _ = cove_tokio::task::spawn(self.load_options(true)).await;
+        Err(changed())
     }
 }
 
 impl RustFeeBumpManager {
     fn new(wallet_manager: Arc<RustWalletManager>, txid: bitcoin::Txid) -> Self {
         let state = State {
-            status: FeeBumpStatus::Loading,
+            sheet: Sheet::Loading,
             selected: None,
             continue_state: ContinueState::Idle,
+            pending_warning: None,
             acknowledged_fee_warning: None,
         };
 
@@ -521,38 +636,44 @@ impl RustFeeBumpManager {
         }
     }
 
-    fn network_rates(&self) -> Option<Arc<FeeRateOptionsWithTotalFee>> {
-        match &self.state.lock().status {
-            FeeBumpStatus::Ready(options) => Some(options.network_rates.clone()),
-            FeeBumpStatus::Loading
-            | FeeBumpStatus::LoadingWithSpinner
-            | FeeBumpStatus::Unavailable(_) => None,
-        }
+    async fn load(self: Arc<Self>) {
+        self.load_options(false).await;
     }
 
-    async fn load(self: Arc<Self>) {
-        let spinner = self.clone();
-        let show_spinner = move || spinner.show_loading_spinner();
+    async fn load_options(self: Arc<Self>, changed: bool) {
         let (options, _) =
-            with_delayed_indicator(LOADING_SPINNER_TIMING, self.ready_options(), show_spinner)
-                .await;
+            with_delayed_indicator(LOADING_SPINNER_TIMING, self.ready_options(), || {
+                self.show_loading_spinner()
+            })
+            .await;
 
-        let (status, selected) = match options {
-            Ok(options) => {
-                let selected = default_selection(&options.fee_options);
-                (FeeBumpStatus::Ready(options), Some(selected))
-            }
-
-            Err(unavailable) => (FeeBumpStatus::Unavailable(unavailable), None),
+        let sheet = match options {
+            Ok(quote) => Sheet::Ready(quote),
+            Err(reason) => Sheet::Unavailable(reason),
         };
+
+        let selected = sheet.quote().map(|quote| default_selection(&quote.options.fee_options));
+        let status = sheet.status();
 
         {
             let mut state = self.state.lock();
-            state.status = status.clone();
+            state.sheet = sheet;
             state.selected.clone_from(&selected);
+            state.acknowledged_fee_warning = None;
+            state.continue_state = ContinueState::Idle;
         }
 
-        let mut messages = vec![Message::UpdateStatus(status)];
+        let mut messages = Vec::new();
+        if changed {
+            messages.push(match &status {
+                FeeBumpStatus::Unavailable(reason) => {
+                    Message::ContinueFailed(reason.user_message())
+                }
+                _ => Message::QuoteChanged,
+            });
+        }
+
+        messages.push(Message::UpdateStatus(status));
         messages.extend(selected.map(Message::UpdateSelectedFeeRate));
         self.reconciler.send_async(messages).await;
     }
@@ -561,72 +682,97 @@ impl RustFeeBumpManager {
     fn show_loading_spinner(&self) {
         {
             let mut state = self.state.lock();
-            if !matches!(state.status, FeeBumpStatus::Loading) {
+            if !matches!(state.sheet, Sheet::Loading) {
                 return;
             }
 
-            state.status = FeeBumpStatus::LoadingWithSpinner;
+            state.sheet = Sheet::LoadingWithSpinner;
         }
 
         self.reconciler.send(vec![Message::UpdateStatus(FeeBumpStatus::LoadingWithSpinner)]);
     }
 
-    async fn ready_options(&self) -> Result<FeeBumpOptions, FeeBumpUnavailable> {
-        let target = self.wallet_manager.fee_bump_target(self.txid).await.inspect_err(|error| {
-            warn!("unable to speed up {}: {error:?}", self.txid);
-        })?;
+    async fn ready_options(&self) -> Result<Quote, FeeBumpUnavailable> {
+        let mut target = self.wallet_manager.fee_bump_target(self.txid).await?;
+        let base =
+            network_fee_rate_options().await.ok_or(FeeBumpUnavailable::FeeRatesUnavailable)?;
 
-        // the minimum is the cheapest a replacement can be, so only failing there blocks the
-        // screen; a network rate the wallet can't pay just shows no total
-        let minimum = FeeRate::from(target.minimum_fee_rate);
-        let minimum_total = self.total_fee(minimum).await?;
-
-        let Some(base) = network_fee_rate_options().await else {
-            return Err(FeeBumpUnavailable::FeeRatesUnavailable);
-        };
-
-        let network_rates = Arc::new(FeeRateOptionsWithTotalFee::without_totals(base));
-        let base = raised_to(base, minimum);
-        let slow = self.with_total_fee_if_payable(base.slow).await;
-        let medium = self.with_total_fee_if_payable(base.medium).await;
-        let fast = self.with_total_fee_if_payable(base.fast).await;
-
-        let mut fee_options = FeeRateOptionsWithTotalFee { fast, medium, slow, custom: None };
-
-        // with no network rate payable, the minimum is the one rate offered
-        if slow.total_fee.is_none() {
-            let fee_speed = network_rates.calculate_custom_fee_speed(minimum.sat_per_vb());
-            let at_minimum = FeeRateOptionWithTotalFee {
-                fee_speed,
-                fee_rate: minimum,
-                total_fee: Some(minimum_total),
-            };
-            fee_options = fee_options.add_custom_fee_rate(Arc::new(at_minimum));
-        }
-
-        Ok(FeeBumpOptions {
-            original_fee: Arc::new(target.original.fee.into()),
-            original_fee_rate: Arc::new(target.original.fee_rate().into()),
-            minimum_fee_rate: Arc::new(minimum),
-            fee_options: Arc::new(fee_options),
-            network_rates,
-            payment: FeeBumpPayment::new(target.original.funding, target.original.fee),
-        })
-    }
-
-    async fn total_fee(&self, fee_rate: FeeRate) -> Result<Amount, FeeBumpError> {
-        self.wallet_manager.fee_bump_total_fee(self.txid, fee_rate).await
-    }
-
-    /// Leaves the total out when the wallet can't pay this rate, continuing at it then explains
-    async fn with_total_fee_if_payable(&self, option: FeeRateOption) -> FeeRateOptionWithTotalFee {
-        match self.total_fee(option.fee_rate).await {
-            Ok(total_fee) => FeeRateOptionWithTotalFee::new(option, total_fee),
-            Err(error) => {
-                debug!("no total fee at {} sat/vB: {error}", option.sat_per_vb());
-                FeeRateOptionWithTotalFee::without_total(option)
+        // a scan can replace the package between any two actor calls; never publish a partial set
+        for attempt in 0..2 {
+            if attempt != 0 {
+                target = self.wallet_manager.fee_bump_target(self.txid).await?;
             }
+
+            let minimum = FeeRate::from(target.minimum_fee_rate);
+            let network_rates = Arc::new(FeeRateOptionsWithTotalFee::without_totals(base));
+            let rates = raised_to(base, minimum);
+            let price = |rate| self.wallet_manager.fee_bump_pricing(self.txid, rate);
+            let floor = price(minimum).await?;
+            let slow = price(rates.slow.fee_rate).await?;
+            let medium = price(rates.medium.fee_rate).await?;
+            let fast = price(rates.fast.fee_rate).await?;
+
+            if [&floor, &slow, &medium, &fast].iter().any(|price| price.basis != target.basis) {
+                continue;
+            }
+
+            let minimum_preview = floor.preview?;
+            let mut previews = HashMap::new();
+            let mut row = |option: FeeRateOption, price: FeePricing| match price.preview {
+                Ok(preview) => {
+                    let option = FeeRateOptionWithTotalFee::new(option, preview.fee);
+                    previews.insert(Arc::new(option), preview);
+                    option
+                }
+
+                Err(error) => {
+                    debug!("no total fee at {} sat/vB: {error}", option.sat_per_vb());
+                    FeeRateOptionWithTotalFee::without_total(option)
+                }
+            };
+
+            let mut fee_options = FeeRateOptionsWithTotalFee {
+                slow: row(rates.slow, slow),
+                medium: row(rates.medium, medium),
+                fast: row(rates.fast, fast),
+                custom: None,
+            };
+
+            // with no network rate payable, the minimum is the one rate offered
+            if fee_options.slow.total_fee.is_none() {
+                let fee_speed = network_rates.calculate_custom_fee_speed(minimum.sat_per_vb());
+                let at_minimum = Arc::new(FeeRateOptionWithTotalFee {
+                    fee_speed,
+                    fee_rate: minimum,
+                    total_fee: Some(minimum_preview.fee),
+                });
+                previews.insert(at_minimum.clone(), minimum_preview);
+                fee_options = fee_options.add_custom_fee_rate(at_minimum);
+            }
+
+            let (original_fee, payment) = match target.basis.plan {
+                Plan::Child { .. } => (bitcoin::Amount::ZERO, FeeBumpPayment::Child),
+                Plan::Reprice { original, child: Some(_), .. } => {
+                    (original.fee, FeeBumpPayment::Child)
+                }
+                Plan::Replace(original) | Plan::Reprice { original, .. } => {
+                    (original.fee, FeeBumpPayment::new(original.funding, original.fee))
+                }
+            };
+
+            let options = FeeBumpOptions {
+                original_fee: Arc::new(original_fee.into()),
+                original_fee_rate: Arc::new(target.basis.plan.current_rate().into()),
+                minimum_fee_rate: Arc::new(minimum),
+                fee_options: Arc::new(fee_options),
+                network_rates,
+                payment,
+            };
+
+            return Ok(Quote { basis: Arc::new(target.basis), options, previews });
         }
+
+        Err(FeeBumpUnavailable::Blocked(FeeBumpBlocker::UnknownPackage))
     }
 
     fn select_fee_rate(&self, fee_rate: Arc<FeeRateOptionWithTotalFee>) {
@@ -634,17 +780,35 @@ impl RustFeeBumpManager {
 
         {
             let mut state = self.state.lock();
+            let Some(quote) = state.sheet.quote() else { return };
+            let rows = &quote.options.fee_options;
+
+            if matches!(fee_rate.fee_speed, FeeSpeed::Custom { .. }) {
+                // custom handles belong to one load even if a new package costs exactly as much
+                if !quote
+                    .previews
+                    .get_key_value(&fee_rate)
+                    .is_some_and(|(handle, _)| Arc::ptr_eq(handle, &fee_rate))
+                {
+                    if let Some(selected) = &state.selected {
+                        self.reconciler.send(Message::UpdateSelectedFeeRate(selected.clone()));
+                    }
+                    return;
+                }
+            } else if ![rows.fast, rows.medium, rows.slow].contains(&fee_rate) {
+                return;
+            }
+
             if !state.select(fee_rate.clone()) {
                 return;
             }
 
-            // a custom rate becomes the options' custom row, so the picker can show it
-            if let (FeeSpeed::Custom { .. }, FeeBumpStatus::Ready(options)) =
-                (fee_rate.fee_speed, &mut state.status)
+            if matches!(fee_rate.fee_speed, FeeSpeed::Custom { .. })
+                && let Sheet::Ready(quote) = &mut state.sheet
             {
-                options.fee_options =
-                    Arc::new(options.fee_options.add_custom_fee_rate(fee_rate.clone()));
-                messages.push(Message::UpdateStatus(state.status.clone()));
+                quote.options.fee_options =
+                    Arc::new(quote.options.fee_options.add_custom_fee_rate(fee_rate.clone()));
+                messages.push(Message::UpdateStatus(state.sheet.status()));
             }
         }
 
@@ -671,7 +835,7 @@ impl RustFeeBumpManager {
     }
 
     fn continue_with_selected_fee_rate(self: Arc<Self>) {
-        let (selected, acknowledged) = {
+        let (selected, quoted, acknowledged, basis) = {
             let mut state = self.state.lock();
             let Some(selected) = state.selected.clone() else { return };
             if state.continue_state != ContinueState::Idle {
@@ -679,40 +843,59 @@ impl RustFeeBumpManager {
             }
 
             state.continue_state = ContinueState::Building;
-            (selected, state.acknowledged_fee_warning)
+            let Some(quote) = state.sheet.quote() else { return };
+            let quoted = quote.previews.get(&selected).cloned();
+            (selected, quoted, state.acknowledged_fee_warning, quote.basis.clone())
         };
 
         cove_tokio::task::spawn(async move {
-            let result = self.confirm_route(selected.fee_rate, acknowledged).await;
+            let result = self.confirm_route(&selected, quoted, acknowledged, &basis).await;
 
-            let continue_state = match &result {
-                Ok(ContinueOutcome::Ready(_)) => ContinueState::Ready,
-                Ok(ContinueOutcome::NeedsAcknowledgement(_)) | Err(_) => ContinueState::Idle,
-            };
-            self.state.lock().continue_state = continue_state;
+            {
+                let mut state = self.state.lock();
 
-            let error = match result {
-                Ok(ContinueOutcome::Ready(route)) => {
-                    return self.reconciler.send_async(Message::ReadyToConfirm(route)).await;
+                if !state.sheet.quote().is_some_and(|quote| Arc::ptr_eq(&quote.basis, &basis)) {
+                    return;
                 }
 
-                Ok(ContinueOutcome::NeedsAcknowledgement(warning)) => {
-                    return self.reconciler.send_async(Message::FeeWarning(warning)).await;
+                state.continue_state = ContinueState::Idle;
+
+                match result {
+                    Ok(ContinueOutcome::QuoteChanged) => state.start_reload(),
+                    Err(
+                        FeeBumpError::FeeRateTooLow { .. } | FeeBumpError::InsufficientFunds { .. },
+                    ) if selected.total_fee.is_some() => state.start_reload(),
+
+                    Ok(ContinueOutcome::Ready(route)) => {
+                        state.continue_state = ContinueState::Ready;
+                        return self.reconciler.send(Message::ReadyToConfirm(route));
+                    }
+
+                    Ok(ContinueOutcome::NeedsAcknowledgement(warning)) => {
+                        if state.is_selected(*warning.fee_rate) {
+                            state.pending_warning = Some(warning.fee_rate.clone());
+                            self.reconciler.send(Message::FeeWarning(warning));
+                        }
+
+                        return;
+                    }
+
+                    Err(error) => {
+                        warn!("unable to build the replacement for {}: {error:?}", self.txid);
+                        let mut messages = vec![Message::ContinueFailed(error.user_message())];
+
+                        if let FeeBumpError::Blocked(blocker) = error {
+                            state.sheet = Sheet::Unavailable(FeeBumpUnavailable::Blocked(blocker));
+                            state.selected = None;
+                            messages.push(Message::UpdateStatus(state.sheet.status()));
+                        }
+
+                        return self.reconciler.send(messages);
+                    }
                 }
-                Err(error) => error,
-            };
-
-            warn!("unable to build the replacement for {}: {error:?}", self.txid);
-
-            // a transaction that confirmed or was replaced meanwhile can't be sped up any more
-            let mut messages = vec![Message::ContinueFailed(error.user_message())];
-            if let FeeBumpError::Blocked(blocker) = error {
-                let status = FeeBumpStatus::Unavailable(FeeBumpUnavailable::Blocked(blocker));
-                self.state.lock().status = status.clone();
-                messages.push(Message::UpdateStatus(status));
             }
 
-            self.reconciler.send_async(messages).await;
+            self.load_options(true).await;
         });
     }
 
@@ -721,33 +904,44 @@ impl RustFeeBumpManager {
     /// Stops short of signing when the replacement's fee needs a warning the user hasn't accepted
     async fn confirm_route(
         &self,
-        fee_rate: FeeRate,
+        selected: &FeeRateOptionWithTotalFee,
+        quoted: Option<FeePreview>,
         acknowledged: Option<FeeWarningLevel>,
+        basis: &PaymentBasis,
     ) -> Result<ContinueOutcome, FeeBumpError> {
-        let details = self.wallet_manager.confirm_fee_bump_txn(self.txid, fee_rate).await?;
+        let fee_rate = selected.fee_rate;
+        let (details, current) =
+            self.wallet_manager.confirm_fee_bump_with_basis(self.txid, fee_rate).await?;
+        let details = Arc::new(details);
+        let context = self
+            .wallet_manager
+            .fee_bump_context(details.clone())
+            .await
+            .ok_or(FeeBumpBlocker::Replaced)?;
+        if current != *basis
+            || selected.total_fee != Some(details.fee_total)
+            || !quoted.is_some_and(|preview| {
+                preview.context == context && preview.fee == details.fee_total
+            })
+        {
+            send!(self.wallet_manager.actor.cancel_txn(details.psbt.0.unsigned_tx.clone()));
+            return Ok(ContinueOutcome::QuoteChanged);
+        }
 
-        // checked on the replacement as built, whose fee and amount are the ones the user signs
-        let warning = FeeBumpFeeWarning::check(
+        let amount = context.child.as_ref().map_or(details.sending_amount, |child| *child.amount);
+        if let Some(warning) = FeeBumpFeeWarning::check(
             fee_rate,
             details.fee_total,
-            details.sending_amount,
+            amount,
             acknowledged,
-        );
-        if let Some(warning) = warning {
-            // acknowledging the warning builds a fresh transaction
-            send!(self.wallet_manager.actor.cancel_txn(details.psbt.0.unsigned_tx));
+            context.child.is_some(),
+        ) {
+            send!(self.wallet_manager.actor.cancel_txn(details.psbt.0.unsigned_tx.clone()));
             return Ok(ContinueOutcome::NeedsAcknowledgement(warning));
         }
 
-        let details = Arc::new(details);
+        let fee_bump = Some(context);
         let metadata = self.wallet_manager.current_metadata();
-
-        // the replacement isn't in the wallet yet, so the send it replaces is still there to find
-        let fee_bump = self.wallet_manager.fee_bump_context(details.clone()).await;
-        if fee_bump.is_none() {
-            warn!("the replacement for {} replaces nothing the wallet still lists", self.txid);
-        }
-
         let route = match metadata.wallet_type {
             WalletType::Hot => {
                 RouteFactory::new().send_confirm(metadata.id, details, None, fee_bump)
@@ -815,6 +1009,7 @@ mod tests {
             Amount::from_sat(fee),
             Amount::from_sat(amount),
             acknowledged,
+            false,
         );
 
         warning.map(|warning| format!("{:?}: {}", warning.level, warning.message))
@@ -851,7 +1046,8 @@ mod tests {
         };
 
         let mut state = State {
-            status: FeeBumpStatus::Loading,
+            sheet: Sheet::Loading,
+            pending_warning: None,
             selected: Some(option(10.0)),
             continue_state: ContinueState::Building,
             acknowledged_fee_warning: None,
@@ -875,9 +1071,10 @@ mod tests {
         };
 
         let mut state = State {
-            status: FeeBumpStatus::Loading,
+            sheet: Sheet::Loading,
             selected: Some(Arc::new(option)),
             continue_state: ContinueState::Idle,
+            pending_warning: None,
             acknowledged_fee_warning: None,
         };
 
@@ -888,15 +1085,20 @@ mod tests {
                 Amount::from_sat(2_500),
                 Amount::from_sat(10_000),
                 None,
+                false,
             )
             .unwrap()
         };
+
+        let current = warn_at(10.0);
+        state.pending_warning = Some(current.fee_rate.clone());
+        assert!(!state.acknowledge(&warn_at(10.0)));
 
         // a warning from a build at the rate the user just moved away from
         assert!(!state.acknowledge(&warn_at(5.0)));
         assert_eq!(state.acknowledged_fee_warning, None);
 
-        assert!(state.acknowledge(&warn_at(10.0)));
+        assert!(state.acknowledge(&current));
         assert_eq!(state.acknowledged_fee_warning, Some(FeeWarningLevel::VeryHigh));
     }
 }

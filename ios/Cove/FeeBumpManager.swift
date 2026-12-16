@@ -56,8 +56,12 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
         return nil
     }
 
+    func childQuote(_ option: FeeRateOptionWithTotalFee) -> ChildPayment? {
+        rust.childQuote(option: option)
+    }
+
     var unavailableMessage: String? {
-        if case let .unavailable(unavailable) = status { return unavailable.userMessage() }
+        if case let .unavailable(unavailable) = status { return unavailable.localizedMessage }
         return nil
     }
 
@@ -86,6 +90,10 @@ extension WeakReconciler: FeeBumpManagerReconciler where Reconciler == FeeBumpMa
 
         case let .updateSelectedFeeRate(selected):
             withAnimation { self.selected = selected }
+
+        case .quoteChanged:
+            phase = .choosing
+            alert = TaggedItem(.continueFailed(String(localized: "The payment changed. Review the updated fee before continuing.")))
 
         case let .continueFailed(message):
             phase = .choosing
@@ -187,4 +195,32 @@ enum FeeBumpAlert {
     case continueFailed(String)
     case customRateFailed(String)
     case feeWarning(FeeBumpFeeWarning)
+}
+
+extension FeeBumpUnavailable {
+    var localizedMessage: String {
+        switch self {
+        case .blocked(.lockedCoin): String(localized: "Unlock this coin to speed it up.")
+        case .blocked(.draftCoin): String(localized: "A saved transaction uses this coin. Finish or delete it first.")
+        case .blocked(.unknownPackage): String(localized: "The node could not verify the pending payments. Refresh and try again.")
+        case .blocked(.tooManyAncestors): String(localized: "More than 25 transactions are pending in this chain. Wait for a confirmation.")
+        case .blocked(.parentConfirmed): String(localized: "A parent transaction confirmed. Open Speed Up again to review the new fee.")
+        default: userMessage()
+        }
+    }
+}
+
+extension FeeBumpFeeWarning {
+    var localizedTitle: String {
+        level == .high ? String(localized: "High Network Fee") : String(localized: "Very High Network Fee")
+    }
+
+    var localizedMessage: String {
+        guard let childPercentage else { return message }
+
+        switch level {
+        case .high: return String(localized: "The new network fee is \(childPercentage)% of the payment you are speeding up.")
+        case .veryHigh: return String(localized: "The new network fee is \(childPercentage)% of the payment you are speeding up. That is unusually high for an on-chain payment, check the fee rate before continuing.")
+        }
+    }
 }

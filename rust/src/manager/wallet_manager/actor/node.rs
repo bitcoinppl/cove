@@ -482,7 +482,7 @@ async fn fetch_node_block_id(
     NodeRefreshResult { key, result }
 }
 
-async fn node_client_or_new(
+pub(crate) async fn node_client_or_new(
     node: &Node,
     node_client: Option<NodeClient>,
 ) -> Result<NodeClient, Error> {

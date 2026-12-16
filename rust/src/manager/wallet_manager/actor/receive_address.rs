@@ -654,6 +654,7 @@ impl WalletActor {
         derivation_index: u32,
         sync_result: SyncResponse,
     ) -> Result<(), Error> {
+        self.package_quote = None;
         self.wallet.bdk.apply_update(sync_result).map_err_str(Error::ReceiveAddressError)?;
 
         if self.wallet.receive_address_is_unused(derivation_index) {
@@ -703,6 +704,7 @@ impl WalletActor {
             })
             .map_err_str(Error::ReceiveAddressError)?;
 
+        self.package_quote = None;
         self.wallet.bdk.apply_update(sync_result)?;
 
         if !self.receive_address.is_current(request_id) {

@@ -283,13 +283,23 @@ impl FakeChain {
     /// Mines `count` blocks, the first of which confirms every pending
     /// transaction, and returns the new tip height
     pub fn mine_with_mempool(&self, count: u32) -> u32 {
+        self.mine_at_rate(count, 0)
+    }
+
+    /// Mines packages that pay at least the given number of satoshis per virtual byte
+    pub fn mine_at_rate(&self, count: u32, minimum: u64) -> u32 {
         let mut state = self.state.lock();
-        let pending = state
+        let mut pending = state
             .order
             .iter()
             .filter(|txid| state.txs[*txid].location == TxLocation::Mempool)
             .copied()
             .collect::<Vec<_>>();
+
+        if minimum > 0 {
+            let selected = state.select_packages(&pending, minimum);
+            pending.retain(|id| selected.contains(id));
+        }
 
         // insertion order keeps every parent ahead of its children in the block
         for block in 0..count {
@@ -357,6 +367,27 @@ impl FakeChain {
 
         state.order.iter().copied().find(|txid| {
             state.txs[txid].tx.input.iter().any(|input| input.previous_output == *outpoint)
+        })
+    }
+
+    /// Pays from a confirmed, retrievable output so clients can price a pending receipt
+    pub fn pay_with_fee(&self, script: &ScriptBuf, amount: Amount, fee: Amount) -> Txid {
+        let source = ScriptBuf::builder().push_opcode(OP_PUSHNUM_1).into_script();
+        let funding = self.pay(&source, amount + fee);
+        self.confirm(funding);
+        self.pay_from(funding, script, amount)
+    }
+
+    pub(crate) fn pay_from(&self, funding: Txid, script: &ScriptBuf, amount: Amount) -> Txid {
+        self.add_to_mempool(Transaction {
+            version: TxVersion::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::new(funding, 0),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                ..TxIn::default()
+            }],
+            output: vec![TxOut { value: amount, script_pubkey: script.clone() }],
         })
     }
 
@@ -618,6 +649,54 @@ impl ChainState {
         self.txs.insert(txid, ChainTx { tx, location: TxLocation::Mempool, position: None });
 
         txid
+    }
+
+    fn select_packages(&self, pending: &[Txid], minimum: u64) -> HashSet<Txid> {
+        let mut selected = HashSet::new();
+
+        // a sibling can pay for a shared ancestor, so reconsider skipped packages
+        loop {
+            let before = selected.len();
+            for &root in pending {
+                let mut package = HashSet::new();
+                let mut stack = vec![root];
+                let mut fees = 0_u128;
+                let mut size = 0_u128;
+
+                while let Some(id) = stack.pop() {
+                    if selected.contains(&id) || !package.insert(id) {
+                        continue;
+                    }
+
+                    let tx = &self.txs[&id].tx;
+                    let Some(fee) = self.fee(tx) else {
+                        package.clear();
+                        break;
+                    };
+
+                    fees += u128::from(fee.to_sat());
+                    size += u128::from(self.policy_vsize(tx));
+                    for input in &tx.input {
+                        let parent = input.previous_output.txid;
+                        if self
+                            .txs
+                            .get(&parent)
+                            .is_some_and(|entry| entry.location == TxLocation::Mempool)
+                        {
+                            stack.push(parent);
+                        }
+                    }
+                }
+
+                if fees >= size * u128::from(minimum) {
+                    selected.extend(package);
+                }
+            }
+
+            if selected.len() == before {
+                return selected;
+            }
+        }
     }
 
     fn tip_height(&self) -> u32 {

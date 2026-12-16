@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
@@ -28,6 +29,7 @@ import org.bitcoinppl.cove.QrCodeScanView
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.WalletManager
+import org.bitcoinppl.cove.localizedText
 import org.bitcoinppl.cove.shouldShowNoBalanceAlertOnEntry
 import org.bitcoinppl.cove.flows.FeeBumpFlow.SpedUpScreen
 import org.bitcoinppl.cove.flows.SendFlow.ConfirmScreen.SendFlowConfirmScreen
@@ -484,6 +486,7 @@ private fun SendFlowRouteToScreen(
             // the pending send this transaction replaces when it is a fee bump, which the route
             // carries so the screen shows Speed Up from its first frame
             val feeBump = sendRoute.v1.feeBump
+            val context = LocalContext.current
 
             var sendState by remember { mutableStateOf<SendState>(SendState.Idle) }
             var finalizedTransaction by remember { mutableStateOf<BitcoinTransaction?>(null) }
@@ -582,7 +585,7 @@ private fun SendFlowRouteToScreen(
             }
 
             spedUp?.let {
-                SpedUpScreen(app = app, walletManager = walletManager, broadcast = it)
+                SpedUpScreen(app = app, walletManager = walletManager, broadcast = it, child = feeBump?.child)
                 return@SendFlowRouteToScreen
             }
 
@@ -631,7 +634,13 @@ private fun SendFlowRouteToScreen(
                             }
                         } catch (e: Exception) {
                             Log.e("SendFlowContainer", "Unable to send transaction", e)
-                            sendState = SendState.Error(failedToSendMessage)
+                            val message = when (e) {
+                                is WalletManagerException.FeeBumpBlocked ->
+                                    FeeBumpUnavailable.Blocked(e.v1).localizedText().resolve(context)
+                                else -> failedToSendMessage
+                            }
+
+                            sendState = SendState.Error(message)
                             showErrorAlert = true
                         }
                     }

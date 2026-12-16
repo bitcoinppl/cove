@@ -52,7 +52,7 @@ struct SendFlowConfirmScreen: View {
             return "---"
         }
 
-        let amount = details.sendingAmount()
+        let amount = feeBump?.child == nil ? details.sendingAmount() : details.feeTotal()
         return manager.convertAndDisplayFiat(amount: amount, prices: prices)
     }
 
@@ -80,7 +80,7 @@ struct SendFlowConfirmScreen: View {
 
     var body: some View {
         if let spedUp, let feeBump {
-            FeeBumpedScreen(broadcast: spedUp, previousFee: feeBump.previousFee, manager: manager)
+            FeeBumpedScreen(broadcast: spedUp, previousFee: feeBump.previousFee, manager: manager, child: feeBump.child)
         } else if case let .signedPsbt(psbt) = input, finalizedTransaction == nil {
             SendFlowFinalizePsbtView(
                 manager: manager,
@@ -195,7 +195,13 @@ struct SendFlowConfirmScreen: View {
             }
         } catch {
             Log.error("Failed to send transaction: \(error)")
-            let message = SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            let message = switch error {
+            case let WalletManagerError.FeeBumpBlocked(blocker):
+                FeeBumpUnavailable.blocked(blocker).localizedMessage
+            default:
+                SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            }
+
             sendState = .error(message)
             presenter.confirmationAlertState = .init(.broadcastError(message))
         }
@@ -304,7 +310,7 @@ private struct SendFlowConfirmationBody: View {
             VStack(spacing: 24) {
                 SendFlowConfirmationSummary(
                     manager: manager,
-                    details: details,
+                    amount: feeBump?.child == nil ? details.sendingAmount() : details.feeTotal(),
                     isFeeBump: feeBump != nil,
                     fiatAmount: fiatAmount,
                     showingMenu: $showingMenu
@@ -342,7 +348,7 @@ private struct SendFlowConfirmationBody: View {
 private struct SendFlowConfirmationSummary: View {
     @Bindable var manager: WalletManager
 
-    let details: ConfirmDetails
+    let amount: Amount
     let isFeeBump: Bool
     let fiatAmount: String
     @Binding var showingMenu: Bool
@@ -353,7 +359,7 @@ private struct SendFlowConfirmationSummary: View {
                 .padding(.top, 10)
 
             SendFlowConfirmationAmount(
-                amount: manager.amountFmt(details.sendingAmount()),
+                amount: manager.amountFmt(amount),
                 unit: manager.walletMetadata.selectedUnit,
                 fiatAmount: fiatAmount,
                 showingMenu: $showingMenu,

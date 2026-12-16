@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="speed_up_title">Speed Up</string>
+    <string name="speed_up_cost">Speed Up for %1$s sats</string>
+    <string name="speed_up_combined">Combined size: up to %1$s vB · %2$s</string>
+    <string name="speed_up_note">A separate transaction moves funds back to your wallet. You pay only the fee. The sender can still replace the payment.</string>
+    <string name="speed_up_current_rate">Current combined rate</string>
+    <string name="speed_up_current_fee">Current fee</string>
+    <string name="speed_up_receipt">Combined rate: %1$s · up to %2$s vB</string>
+    <string name="speed_up_waiting">Waiting for confirmation</string>
+    <string name="speed_up_fee">Speed Up fee: %1$s sats</string>
+    <string name="speed_up_advanced">Show advanced details</string>
+    <string name="speed_up_only_fee">You pay only the network fee.</string>
+    <string name="speed_up_return">The remaining funds return to this wallet. The sender can still replace the payment.</string>
+    <string name="speed_up_confirmed">Includes %1$s sats from confirmed coins.</string>
+    <string name="speed_up_network_fee">Network fee: %1$s</string>
+    <string name="speed_up_rate">Combined rate: %1$s</string>
+    <string name="speed_up_size">Combined size: up to %1$s vB</string>
+    <string name="speed_up_wallet">The funds stay in your wallet, minus the fee.</string>
+    <string name="speed_up_anyway">Speed Up Anyway</string>
+    <string name="speed_up_unable">Unable to Speed Up</string>
+    <string name="speed_up_high">The new network fee is %1$s%% of the payment you are speeding up.</string>
+    <string name="speed_up_very_high">The new network fee is %1$s%% of the payment you are speeding up. That is unusually high for an on-chain payment, check the fee rate before continuing.</string>
+    <string name="speed_up_changed">The payment changed. Review the updated fee before continuing.</string>
+    <string name="speed_up_locked_coin">Unlock this coin to speed it up.</string>
+    <string name="speed_up_draft_coin">A saved transaction uses this coin. Finish or delete it first.</string>
+    <string name="speed_up_unknown_package">The node could not verify the pending payments. Refresh and try again.</string>
+    <string name="speed_up_too_many_ancestors">More than 25 transactions are pending in this chain. Wait for a confirmation.</string>
+    <string name="speed_up_parent_confirmed">A parent transaction confirmed. Open Speed Up again to review the new fee.</string>
+</resources>

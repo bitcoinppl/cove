@@ -34,7 +34,7 @@ const DELAY_OVERRIDE_ENV: &str = "COVE_UI_TEST_PENDING_SEND_DELAY_SECS";
 
 /// How a pending payment this wallet sent is doing
 ///
-/// A received or confirmed transaction has none. A send the wallet can't bump, such as one
+/// Receipts never show a delay warning. Confirmed transactions have no status. A send the wallet can't bump, such as one
 /// paying several recipients, is never delayed, since nothing could be done about it
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum PendingSendStatus {
@@ -241,13 +241,28 @@ impl PendingSendContext {
         direction: TransactionDirection,
         is_canonical: impl Fn(Txid) -> bool,
     ) -> Option<PendingSendStatus> {
-        if tx.chain_position.is_confirmed() || direction != TransactionDirection::Outgoing {
+        if tx.chain_position.is_confirmed() {
             return None;
         }
 
-        let replaceable_at = fee_bump::check_replaceable(bdk, self.wallet, tx, is_canonical)
-            .ok()
-            .map(|replaceable| replaceable.fee_rate());
+        let can_sign = self.wallet.completed_initial_scan
+            && self.wallet.wallet_type != crate::wallet::metadata::WalletType::WatchOnly;
+        if direction != TransactionDirection::Outgoing {
+            return Some(PendingSendStatus::Recent { bumpable: can_sign });
+        }
+
+        let replacement = fee_bump::check_replaceable(bdk, self.wallet, tx, is_canonical);
+        if can_sign
+            && replacement.is_err()
+            && tx.tx_node.tx.output.iter().any(|output| {
+                bdk.derivation_of_spk(output.script_pubkey.clone())
+                    .is_some_and(|(keychain, _)| keychain == bdk_wallet::KeychainKind::Internal)
+            })
+        {
+            return Some(PendingSendStatus::Recent { bumpable: true });
+        }
+
+        let replaceable_at = replacement.ok().map(|replaceable| replaceable.fee_rate());
 
         let since = self.since(&tx.chain_position);
         Some(self.thresholds.classify(since, self.now, replaceable_at, self.medium))

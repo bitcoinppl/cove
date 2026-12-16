@@ -272,23 +272,50 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         screens.capture("details-fee-history")
     }
 
-    func testReceivedPendingTransactionOffersNoBump() throws {
+    func testSpeedUpReceiptFromDetailsAndReplaceChildFromMenu() throws {
         try fundTestWallet()
-        let received = try node.fundWallet(mnemonic: XCUIApplication.testMnemonic, sats: [25000], firstIndex: 2, confirm: false)[0]
+        let received = try node.fundWallet(mnemonic: XCUIApplication.testMnemonic, sats: [100_000], firstIndex: 2, confirm: false, feeSats: 90)[0]
         launchAndImportHotWallet()
 
         let row = transactionRow(received.txid)
-        XCTAssertTrue(row.waitForExistence(timeout: 120), "the pending receive never showed")
-        center(of: row).press(forDuration: 1.2)
-
-        XCTAssertTrue(app.buttons["Copy Transaction ID"].waitForExistence(timeout: 5))
-        XCTAssertFalse(bumpMenuItem.exists, "a received payment can't be bumped")
-        screens.capture("menu-received")
-
-        app.buttons["View Transaction Details"].tap()
-        XCTAssertTrue(app.buttons["transactionDetails.showDetails"].waitForExistence(timeout: 30))
-        XCTAssertFalse(app.buttons["transactionDetails.speedUp"].exists)
+        XCTAssertTrue(row.waitForExistence(timeout: 120))
+        XCTAssertFalse(row.buttons["transactionRow.delayedIcon"].exists)
+        openDetails(of: received.txid)
         XCTAssertFalse(app.element("transactionDetails.delayedBanner").exists)
+        let speedUp = app.buttons["transactionDetails.speedUp"]
+        XCTAssertTrue(speedUp.waitForExistence(timeout: 30))
+        speedUp.tap()
+        assertBumpSheetSelects("medium")
+        assertNote("speedUp.note", contains: "You pay only the fee")
+        try confirmChild()
+        let child = try node.waitForBroadcasts(count: 1)[0]
+        XCTAssertEqual(child.inputs, [received.outpoint])
+        XCTAssertEqual(child.outputs.count, 1)
+        XCTAssertLessThan(child.outputs[0].sats, received.sats)
+        XCTAssertEqual(try node.outspend(received).spendingTxid, child.txid)
+
+        openBumpSheetFromMenu(of: received.txid)
+        let fast = app.element("speedUp.option.fast")
+        XCTAssertTrue(fast.waitForExistence(timeout: 30))
+        fast.tap()
+        try confirmChild()
+        let replacement = try waitForReplacement(of: child)
+        XCTAssertEqual(replacement.inputs, [received.outpoint])
+        XCTAssertLessThan(replacement.outputs[0].sats, child.outputs[0].sats)
+        XCTAssertEqual(try node.outspend(received).spendingTxid, replacement.txid)
+    }
+
+    private func confirmChild() throws {
+        let next = app.buttons["speedUp.continue"]
+        XCTAssertTrue(next.waitForExistence(timeout: 30))
+        next.tap()
+        XCTAssertTrue(app.element("sendFlowConfirm.childFee").waitForExistence(timeout: 30))
+        XCTAssertEqual(app.element("sendFlowConfirm.title").label, "Speed Up")
+        app.swipeConfirmHandle()
+        XCTAssertTrue(app.element("spedUp.title").waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Waiting for confirmation"].exists)
+        app.buttons["spedUp.done"].tap()
+        XCTAssertTrue(app.element("selectedWallet.balance").waitForExistence(timeout: 30))
     }
 
     // MARK: - Hardware wallet

@@ -87,17 +87,22 @@ fun TransactionActionsSheet(
     onSpeedUp: (TxId) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val summary = remember(target.transaction) { TransactionSummary(target.transaction) }
-    var details by remember { mutableStateOf<TransactionDetailsPresentation?>(null) }
+    val txId = remember(target.transaction) {
+        when (val transaction = target.transaction) {
+            is Transaction.Confirmed -> transaction.v1.id()
+            is Transaction.Unconfirmed -> transaction.v1.id()
+        }
+    }
+    val details = walletManager.transactionDetailsPresentations[txId]
+    val summary = remember(target.transaction, details) { TransactionSummary(txId, target.transaction, details) }
     var isLoaded by remember { mutableStateOf(false) }
 
     CloseOnRouteChange(app, onDismiss)
 
-    LaunchedEffect(summary.txId) {
-        details =
-            runCatchingCancellable(TAG, "Unable to load details of ${summary.txId}") {
-                walletManager.transactionDetails(summary.txId)
-            }.getOrNull()
+    LaunchedEffect(txId) {
+        runCatchingCancellable(TAG, "Unable to load details of $txId") {
+            walletManager.transactionDetails(txId)
+        }
 
         isLoaded = true
     }
@@ -148,11 +153,12 @@ fun TransactionActionsSheet(
     }
 }
 
-/** What the card shows of a transaction, read once from its row */
+/** The initial scan can change eligibility while the menu stays open */
 private class TransactionSummary(
+    val txId: TxId,
     transaction: Transaction,
+    details: TransactionDetailsPresentation?,
 ) {
-    val txId: TxId
     val isConfirmed: Boolean
     val label: String
     val pendingSend: PendingSendStatus?
@@ -165,7 +171,6 @@ private class TransactionSummary(
         when (transaction) {
             is Transaction.Confirmed -> {
                 val txn = transaction.v1
-                txId = txn.id()
                 isConfirmed = true
                 label = txn.label()
                 pendingSend = null
@@ -176,10 +181,9 @@ private class TransactionSummary(
 
             is Transaction.Unconfirmed -> {
                 val txn = transaction.v1
-                txId = txn.id()
-                isConfirmed = false
+                isConfirmed = details?.confirmations() != null
                 label = txn.label()
-                pendingSend = txn.pendingSend()
+                pendingSend = if (details == null) txn.pendingSend() else details.pendingSend()
                 amountSource = txn.sentAndReceived()
                 fiat = txn.fiatAmount()?.amount
                 date =

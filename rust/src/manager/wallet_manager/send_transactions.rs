@@ -4,12 +4,13 @@ use act_zero::call;
 use tracing::debug;
 
 use crate::{
-    manager::wallet_manager::actor::fee_bump::FeeBumpTarget,
+    manager::wallet_manager::actor::fee_bump::{
+        FeeBumpTarget, FeePricing, PackageQuote, PaymentBasis, QuoteUse,
+    },
     transaction::{Amount, FeeRate, fee_bump::FeeBumpError},
     wallet::Address,
 };
 use cove_types::confirm::ConfirmDetails;
-use cove_util::result_ext::ResultExt as _;
 
 use super::{Error, RustWalletManager};
 
@@ -60,42 +61,53 @@ impl RustWalletManager {
         Ok(details)
     }
 
+    async fn speed_up_quote(
+        &self,
+        txid: bitcoin::Txid,
+        purpose: QuoteUse,
+    ) -> Result<PackageQuote, FeeBumpError> {
+        let lookup = call!(self.actor.prepare_speed_up(txid, purpose))
+            .await
+            .map_err(|_| Error::ActorNotFound)??;
+        lookup.resolve().await
+    }
+
     /// Whether the pending transaction `txid` can be fee bumped, and its lowest replacement rate
     pub async fn fee_bump_target(
         &self,
         txid: bitcoin::Txid,
     ) -> Result<FeeBumpTarget, FeeBumpError> {
         self.ensure_ledger_ready_for_spend()?;
-        call!(self.actor.fee_bump_target(txid)).await.map_err(|_| Error::ActorNotFound)?
+        let quote = self.speed_up_quote(txid, QuoteUse::Fresh).await?;
+        call!(self.actor.fee_bump_target(quote)).await.map_err(|_| Error::ActorNotFound)?
     }
 
     /// What the replacement for `txid` would pay in total at `fee_rate`, without reserving
     /// its change address
-    pub async fn fee_bump_total_fee(
+    pub(crate) async fn fee_bump_pricing(
         &self,
         txid: bitcoin::Txid,
         fee_rate: FeeRate,
-    ) -> Result<Amount, FeeBumpError> {
+    ) -> Result<FeePricing, FeeBumpError> {
         self.ensure_ledger_ready_for_spend()?;
-        let psbt = call!(self.actor.build_ephemeral_fee_bump(txid, fee_rate.into()))
+        let quote = self.speed_up_quote(txid, QuoteUse::Preview).await?;
+        call!(self.actor.build_ephemeral_fee_bump(quote, fee_rate.into()))
             .await
-            .map_err(|_| Error::ActorNotFound)??;
-
-        let fee = psbt.fee().map_err_str(FeeBumpError::Build)?;
-        Ok(fee.into())
+            .map_err(|_| Error::ActorNotFound)?
     }
 
     /// Build the replacement for `txid` at `fee_rate`, ready to sign like any other send
-    pub async fn confirm_fee_bump_txn(
+    pub(crate) async fn confirm_fee_bump_with_basis(
         &self,
         txid: bitcoin::Txid,
         fee_rate: FeeRate,
-    ) -> Result<ConfirmDetails, FeeBumpError> {
+    ) -> Result<(ConfirmDetails, PaymentBasis), FeeBumpError> {
         debug!("confirm_fee_bump_txn {txid} fee_rate: {:?}", fee_rate.sat_per_vb());
         self.ensure_ledger_ready_for_spend()?;
         let fee_rate = fee_rate.into();
 
-        let psbt = call!(self.actor.build_fee_bump(txid, fee_rate))
+        let quote = self.speed_up_quote(txid, QuoteUse::Fresh).await?;
+        let (psbt, basis) = call!(self.actor.build_fee_bump(quote, fee_rate))
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
@@ -103,6 +115,6 @@ impl RustWalletManager {
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
-        Ok(details)
+        Ok((details, basis))
     }
 }

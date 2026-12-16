@@ -103,4 +103,27 @@ impl WalletActor {
             }
         }
     }
+
+    /// Both apps keep details open across scans, including the first scan that enables spending
+    pub(crate) fn refresh_pending_details(&mut self) {
+        for (id, previous) in std::mem::take(&mut self.pending_details) {
+            let current = match self.transaction_details_presentation_for_tx_id(id) {
+                Ok(current) => current,
+                Err(error) => {
+                    warn!("unable to refresh the details of pending payment {id}: {error}");
+                    continue;
+                }
+            };
+
+            if current != previous {
+                self.send(WalletManagerReconcileMessage::TransactionDetailsUpdated(
+                    current.clone().into(),
+                ));
+            }
+
+            if current.pending_send().is_some() {
+                self.pending_details.insert(id, current);
+            }
+        }
+    }
 }

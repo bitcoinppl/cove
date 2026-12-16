@@ -31,6 +31,10 @@ paths = ["ios/CoveUITests/BiometricLockFullLaunchUITests.swift"]
 suites = ["CoveUITests/BiometricLockFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/CpfpFullLaunchUITests.swift"]
+suites = ["CoveUITests/CpfpFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/FeeBumpFullLaunchUITests.swift"]
 suites = ["CoveUITests/FeeBumpFullLaunchUITests"]
 

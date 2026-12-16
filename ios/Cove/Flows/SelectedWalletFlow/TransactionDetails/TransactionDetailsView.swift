@@ -362,6 +362,7 @@ private struct TransactionDetailsDirectionContent: View {
                 manager: manager,
                 metadata: metadata,
                 numberOfConfirmations: numberOfConfirmations,
+                pendingSend: pendingSend,
                 lockState: lockState,
                 isUpdatingLockState: isUpdatingLockState,
                 showLockStateUpdatingIndicator: showLockStateUpdatingIndicator,

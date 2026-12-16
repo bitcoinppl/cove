@@ -19,7 +19,7 @@ use cove_http::NetworkRoute;
 
 use crate::node::Node;
 
-use super::{ESPLORA_BATCH_SIZE, Error, NodeClientOptions};
+use super::{ESPLORA_BATCH_SIZE, Error, NodeClientOptions, package::PackageStatus};
 
 #[derive(Debug, Clone)]
 pub struct EsploraClient {
@@ -167,6 +167,18 @@ impl EsploraClient {
             .await
             .map_err(|error| Error::EsploraAddress(error.into()))?;
         Ok(stats.chain_stats.tx_count > 0 || stats.mempool_stats.tx_count > 0)
+    }
+}
+
+impl EsploraClient {
+    pub(crate) async fn package_status(&self, txid: Txid) -> Result<Option<PackageStatus>, Error> {
+        let status = self
+            .client
+            .get_tx_status(&txid)
+            .await
+            .map_err(|error| Error::EsploraGetTransaction(error.into()))?;
+
+        Ok(Some(if status.confirmed { PackageStatus::Confirmed } else { PackageStatus::Pending }))
     }
 }
 

@@ -12,6 +12,7 @@ struct TransactionReceivedDetailsSection: View {
     let manager: WalletManager
     let metadata: WalletMetadata
     let numberOfConfirmations: Int?
+    let pendingSend: PendingSendStatus?
     let lockState: TransactionLockState?
     let isUpdatingLockState: Bool
     let showLockStateUpdatingIndicator: Bool
@@ -34,6 +35,11 @@ struct TransactionReceivedDetailsSection: View {
         ReceivedTransactionStatus(transactionDetails: transactionDetails)
         TransactionDetailsAmount(transactionDetails: transactionDetails, metadata: metadata)
         ReceivedTransactionCapsule(isConfirmed: transactionDetails.isConfirmed())
+
+        if let pendingSend {
+            FeeBumpDetailsEntry(transactionDetails: transactionDetails, pendingSend: pendingSend)
+        }
+
         TransactionConfirmationProgress(numberOfConfirmations: numberOfConfirmations)
 
         if metadata.detailsExpanded {
@@ -130,7 +136,7 @@ private struct TransactionDetailsHeader: View {
     let direction: TransactionDetailsDirection
 
     private var title: String {
-        if transactionDetails.isPendingFeeBump { return "Sped Up" }
+        if transactionDetails.isPendingFeeBump || transactionDetails.pendingChildFee() != nil { return String(localized: "Sped Up") }
         guard transactionDetails.isConfirmed() else { return "Transaction Pending" }
 
         return direction == .received ? "Transaction Received" : "Transaction Sent"
@@ -174,6 +180,10 @@ private struct ReceivedTransactionStatus: View {
                 Text(transactionDetails.confirmationDateTime() ?? "Unknown")
                     .fontWeight(.semibold)
                     .foregroundColor(.secondary)
+            } else if let fee = transactionDetails.pendingChildFee() {
+                Text("Speed Up fee: \(fee.satsString()) sats")
+                    .foregroundColor(.secondary)
+                    .accessibilityIdentifier("transactionDetails.childFee")
             } else {
                 Text("Your transaction is pending. ")
                     .foregroundColor(.secondary)
@@ -207,6 +217,10 @@ private struct SentTransactionStatus: View {
                         .fontWeight(.semibold)
                         .foregroundColor(.secondary)
                 }
+            } else if let fee = transactionDetails.pendingChildFee() {
+                Text("Speed Up fee: \(fee.satsString()) sats")
+                    .foregroundColor(.secondary)
+                    .accessibilityIdentifier("transactionDetails.childFee")
             } else {
                 Text("Your transaction is pending. ")
                     .foregroundColor(.secondary)

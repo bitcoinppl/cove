@@ -41,8 +41,20 @@ const FEE_RATE_STEP_SAT_PER_KWU: u64 = 25;
 /// Why a transaction can't be fee bumped
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error, uniffi::Enum)]
 pub enum FeeBumpBlocker {
+    #[error("unlock this coin to speed it up")]
+    LockedCoin,
+    #[error("a saved transaction uses this coin")]
+    DraftCoin,
+    #[error("unknown package data")]
+    UnknownPackage,
+    #[error("too many pending ancestors")]
+    TooManyAncestors,
     #[error("the transaction is already confirmed")]
     Confirmed,
+
+    /// A replacement needs a new fee calculation after its dependencies confirm
+    #[error("a parent transaction confirmed")]
+    ParentConfirmed,
 
     /// Another transaction spending the same coins took its place
     #[error("the transaction was already replaced")]
@@ -113,7 +125,18 @@ impl FeeBumpBlocker {
     /// A sentence explaining the blocker to the user
     pub fn user_message(&self) -> String {
         let message = match self {
+            Self::LockedCoin => "Unlock this coin to speed it up.",
+            Self::DraftCoin => "A saved transaction uses this coin. Finish or delete it first.",
+            Self::UnknownPackage => {
+                "The node could not verify the pending payments. Refresh and try again."
+            }
+            Self::TooManyAncestors => {
+                "More than 25 transactions are pending in this chain. Wait for a confirmation."
+            }
             Self::Confirmed => "This transaction is already confirmed.",
+            Self::ParentConfirmed => {
+                "A parent transaction confirmed. Open Speed Up again to review the new fee."
+            }
             Self::Replaced => "This transaction was already replaced by another one.",
             Self::NotSentByWallet => "Only a transaction sent from this wallet can be sped up.",
             Self::WatchOnly => {
@@ -213,6 +236,8 @@ impl From<CreateTxError> for FeeBumpError {
 /// Where a replacement takes its higher fee from
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplacementFunding {
+    /// A single output back to this wallet can use extra confirmed inputs
+    Wallet,
     /// The change output, with a confirmed coin added when the change can't cover it
     Change,
 
@@ -277,14 +302,20 @@ impl ReplaceableTransaction {
         round_up_to_step(BdkFeeRate::from_sat_per_kwu(sat_per_kwu))
     }
 
-    /// The least a replacement of `weight` must pay: the original's fee plus its own relay at
-    /// the incremental rate (BIP 125 rules 3 and 4)
+    /// The replacement must pay for its relay and beat the original's standalone rate
     pub fn minimum_fee(&self, replacement_weight: Weight) -> Amount {
         let relay = BdkFeeRate::from_sat_per_kwu(INCREMENTAL_RELAY_SAT_PER_KWU)
             .fee_wu(replacement_weight)
             .unwrap_or(Amount::MAX);
 
-        self.fee.checked_add(relay).unwrap_or(Amount::MAX)
+        // absolute-fee builds can grow when they add inputs. Core compares whole sat/kvB
+        let original_rate =
+            u128::from(self.fee.to_sat()) * 1000 / u128::from(self.weight.to_vbytes_ceil().max(1));
+        let higher =
+            ((original_rate + 1) * u128::from(replacement_weight.to_vbytes_ceil())).div_ceil(1000);
+        let rate_floor = Amount::from_sat(u64::try_from(higher).unwrap_or(u64::MAX));
+
+        self.fee.checked_add(relay).unwrap_or(Amount::MAX).max(rate_floor)
     }
 
     /// The rate at which a replacement of `replacement_weight` pays [`Self::minimum_fee`]
@@ -410,7 +441,11 @@ fn replaceable_canonical(
         txid,
         fee,
         weight: tx.weight(),
-        funding: ReplacementFunding::of(bdk, tx, fee),
+        funding: if external_outputs == 0 && tx.output.len() == 1 {
+            ReplacementFunding::Wallet
+        } else {
+            ReplacementFunding::of(bdk, tx, fee)
+        },
     })
 }
 
@@ -438,7 +473,7 @@ pub(crate) fn check_replacement_descendants(
 ///
 /// Replacing `tx` would drop it too, and BIP 125 would make the replacement pay its fee,
 /// so the descendant is the one to speed up instead
-fn pending_spender_of_outputs(
+pub(crate) fn pending_spender_of_outputs(
     bdk: &BdkWallet,
     txid: Txid,
     tx: &BdkTransaction,
@@ -476,6 +511,38 @@ pub struct PreviousFee {
     pub fee_rate: Arc<FeeRate>,
 }
 
+/// Inputs and pending ancestors covered by a fee approval, also saved with hardware drafts
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Object,
+)]
+pub struct PackageApproval {
+    pub(crate) inputs: BTreeSet<OutPoint>,
+    pub(crate) package: crate::node::client::package::ResolvedPackage,
+}
+
+impl PackageApproval {
+    pub(crate) fn roots(&self) -> Vec<OutPoint> {
+        self.inputs
+            .iter()
+            .copied()
+            .filter(|coin| self.package.pending.contains(&coin.txid))
+            .collect()
+    }
+}
+
+/// A payment accelerated by a separate spend back to the wallet
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Record,
+)]
+pub struct ChildPayment {
+    pub parent: Arc<TxId>,
+    pub amount: Arc<CoveAmount>,
+    pub confirmed_funds: Arc<CoveAmount>,
+    pub ancestor_fee: Arc<CoveAmount>,
+    pub ancestor_vbytes: u64,
+    pub child_vbytes: u64,
+}
+
 /// Shown on the confirm screen when the transaction being signed replaces a pending one
 ///
 /// Saved with a hardware wallet's draft of the replacement, so the confirm screen it returns to
@@ -484,8 +551,14 @@ pub struct PreviousFee {
     Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, uniffi::Record,
 )]
 pub struct FeeBumpConfirmContext {
-    /// The pending transaction the signed one takes the place of
-    pub replaces: Arc<TxId>,
+    /// The exact pending package approved before signing
+    #[serde(default)]
+    pub package: Option<Arc<PackageApproval>>,
+    /// Previous drafts always replaced a payment
+    #[serde(default)]
+    pub child: Option<ChildPayment>,
+    #[serde(rename = "replaces")]
+    pub original: Arc<TxId>,
     pub previous_fee: Arc<CoveAmount>,
     pub previous_fee_rate: Arc<FeeRate>,
 
@@ -551,10 +624,12 @@ pub fn replaced_payment(
     let previous = PreviousFee::from(version);
 
     Some(FeeBumpConfirmContext {
-        replaces: previous.tx_id,
+        package: None,
+        child: None,
+        original: previous.tx_id,
         previous_fee: previous.fee,
         previous_fee_rate: previous.fee_rate,
-        recipient_receives_less: amount_taken_from_recipient(&replaced, tx)
+        recipient_receives_less: amount_taken_from_recipient(bdk, &replaced, tx)
             .map(|less| Arc::new(less.into())),
     })
 }
@@ -562,6 +637,7 @@ pub fn replaced_payment(
 /// What `replacement` takes from the one output of `replaced` to pay its higher fee, when both
 /// pay a single output to the same script, as a bump of a send with no change does
 fn amount_taken_from_recipient(
+    bdk: &BdkWallet,
     replaced: &BdkTransaction,
     replacement: &BdkTransaction,
 ) -> Option<Amount> {
@@ -569,7 +645,7 @@ fn amount_taken_from_recipient(
         return None;
     };
 
-    if before.script_pubkey != after.script_pubkey {
+    if before.script_pubkey != after.script_pubkey || bdk.is_mine(before.script_pubkey.clone()) {
         return None;
     }
 
@@ -610,14 +686,14 @@ fn earlier_versions(bdk: &BdkWallet, tx: &BdkTransaction, fee: Amount) -> Vec<Ea
 /// The lowest rate at which `weight` pays at least `fee`
 ///
 /// Rounds up, where `Amount / Weight` rounds down and divides by zero on an empty weight
-fn fee_rate_covering(fee: Amount, weight: Weight) -> BdkFeeRate {
+pub(crate) fn fee_rate_covering(fee: Amount, weight: Weight) -> BdkFeeRate {
     let weight = weight.to_wu().max(1);
 
     BdkFeeRate::from_sat_per_kwu(fee.to_sat().saturating_mul(1_000).div_ceil(weight))
 }
 
 /// Rounds `rate` up to the next [`FEE_RATE_STEP_SAT_PER_KWU`]
-fn round_up_to_step(rate: BdkFeeRate) -> BdkFeeRate {
+pub(crate) fn round_up_to_step(rate: BdkFeeRate) -> BdkFeeRate {
     let sat_per_kwu = rate.to_sat_per_kwu().div_ceil(FEE_RATE_STEP_SAT_PER_KWU);
 
     BdkFeeRate::from_sat_per_kwu(sat_per_kwu.saturating_mul(FEE_RATE_STEP_SAT_PER_KWU))

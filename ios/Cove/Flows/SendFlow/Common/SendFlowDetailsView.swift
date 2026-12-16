@@ -51,25 +51,28 @@ struct SendFlowDetailsView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
-                if let recipient {
-                    SendFlowDetailsRecipientCard(recipient: recipient)
-                } else {
-                    SendFlowDetailsAddressRow(address: details.sendingTo())
-                }
-            }
-            .padding(.top, 6)
-            .onTapGesture { presentingInputOutputDetails = true }
+            if let child = feeBump?.child {
+                SendFlowChildFeeDetails(
+                    child: child,
+                    details: details,
+                    feeAmount: displayFiatOrBtcAmount(details.feeTotal())
+                )
+                .onTapGesture { presentingInputOutputDetails = true }
+            } else {
+                SendFlowDetailsDestination(recipient: recipient, details: details)
+                    .padding(.top, 6)
+                    .onTapGesture { presentingInputOutputDetails = true }
 
-            SendFlowDetailsAmountRows(
-                previousFeeAmount: feeBump.map { displayFiatOrBtcAmount($0.previousFee) },
-                recipientReceivesLess: feeBump?.recipientReceivesLess.map { "\($0.satsString()) sats" },
-                feeAmount: displayFiatOrBtcAmount(details.feeTotal()),
-                feePercentage: details.feePercentage(),
-                receiveAmount: displayFiatOrBtcAmount(details.sendingAmount()),
-                spendingAmount: displayFiatOrBtcAmount(details.spendingAmount())
-            )
-            .onTapGesture { manager.dispatch(action: .toggleFiatOrBtc) }
+                SendFlowDetailsAmountRows(
+                    previousFeeAmount: feeBump.map { displayFiatOrBtcAmount($0.previousFee) },
+                    recipientReceivesLess: feeBump?.recipientReceivesLess.map { "\($0.satsString()) sats" },
+                    feeAmount: displayFiatOrBtcAmount(details.feeTotal()),
+                    feePercentage: details.feePercentage(),
+                    receiveAmount: displayFiatOrBtcAmount(details.sendingAmount()),
+                    spendingAmount: displayFiatOrBtcAmount(details.spendingAmount())
+                )
+                .onTapGesture { manager.dispatch(action: .toggleFiatOrBtc) }
+            }
         }
         .onChange(of: app.prices, initial: true) { _, newPrices in
             guard let prices = newPrices else { return }
@@ -89,6 +92,45 @@ struct SendFlowDetailsView: View {
         if total == 3 { presentationSize = .height(300) }
         if total > 3 { presentationSize = .height(400) }
         if total > 5 { presentationSize = .height(500) }
+    }
+}
+
+private struct SendFlowDetailsDestination: View {
+    let recipient: TransferRecipient?
+    let details: ConfirmDetails
+
+    var body: some View {
+        if let recipient {
+            SendFlowDetailsRecipientCard(recipient: recipient)
+        } else {
+            SendFlowDetailsAddressRow(address: details.sendingTo())
+        }
+    }
+}
+
+private struct SendFlowChildFeeDetails: View {
+    let child: ChildPayment
+    let details: ConfirmDetails
+    let feeAmount: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("You pay only the network fee.")
+                .font(.headline)
+                .accessibilityIdentifier("sendFlowConfirm.childFee")
+
+            Text("The remaining funds return to this wallet. The sender can still replace the payment.")
+
+            if child.confirmedFunds.asSats() > 0 {
+                Text("Includes \(child.confirmedFunds.satsString()) sats from confirmed coins.")
+                    .accessibilityIdentifier("sendFlowConfirm.confirmedFunds")
+            }
+
+            LabeledContent("Network fee", value: feeAmount)
+            LabeledContent("Combined rate", value: details.feeRate().satsPerVbyteString())
+            LabeledContent("Combined size", value: String(localized: "Up to \(child.ancestorVbytes + child.childVbytes) vB"))
+        }
+        .font(.subheadline)
     }
 }
 

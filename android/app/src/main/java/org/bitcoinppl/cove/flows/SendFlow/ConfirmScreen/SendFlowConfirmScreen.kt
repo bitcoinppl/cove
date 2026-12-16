@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -99,6 +100,8 @@ fun SendFlowConfirmScreen(
     feeBump: FeeBumpConfirmContext? = null,
 ) {
     var sheetState by remember { mutableStateOf<SheetState?>(null) }
+    val child = feeBump?.child
+    val displayedAmount = if (child == null) details.sendingAmount() else details.feeTotal()
     val address = details.sendingTo().spacedOut()
     val recipient = remember(details) { sendFlowManager.transferRecipientPaying(details.sendingTo()) }
 
@@ -106,7 +109,7 @@ fun SendFlowConfirmScreen(
     var fiatAmount by remember { mutableStateOf("---") }
     LaunchedEffect(app.prices) {
         app.prices?.let { prices ->
-            val amount = details.sendingAmount()
+            val amount = displayedAmount
             fiatAmount = walletManager.convertAndDisplayFiat(amount, prices)
         } ?: run {
             app.dispatch(org.bitcoinppl.cove_core.AppAction.UpdateFiatPrices)
@@ -118,7 +121,7 @@ fun SendFlowConfirmScreen(
     val isBalanceHidden = !(metadata?.sensitiveVisible ?: false)
     val balanceAmount = walletManager.amountFmt(walletManager.balance.spendable())
     val balanceDenomination = walletManager.unit
-    val sendingAmount = walletManager.amountFmt(details.sendingAmount())
+    val sendingAmount = walletManager.amountFmt(displayedAmount)
     val sendingAmountDenomination = walletManager.unit
     val dollarEquivalentText = fiatAmount
     val networkFee = walletManager.amountFmtUnit(details.feeTotal())
@@ -198,18 +201,54 @@ fun SendFlowConfirmScreen(
                                 isFeeBump = feeBump != null,
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
-                            SummaryWidget(
-                                networkFee = networkFee,
-                                previousFee = previousFee,
-                                recipientReceivesLess = recipientReceivesLess,
-                                willReceive = willReceive,
-                                willPay = willPay,
-                            ) {
-                                SendingTo(
-                                    address = address,
-                                    recipient = recipient,
-                                    onClick = { sheetState = SheetState.AdvancedDetails },
-                                )
+                            if (child != null) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClickLabel = stringResource(R.string.speed_up_advanced)) {
+                                                sheetState = SheetState.AdvancedDetails
+                                            }.padding(vertical = 16.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.speed_up_only_fee),
+                                        modifier = Modifier.testTag("sendFlowConfirm.childFee"),
+                                    )
+                                    Text(stringResource(R.string.speed_up_return))
+                                    if (child.confirmedFunds.asSats() > 0uL) {
+                                        Text(
+                                            stringResource(
+                                                R.string.speed_up_confirmed,
+                                                child.confirmedFunds.satsString(),
+                                            ),
+                                            modifier = Modifier.testTag("sendFlowConfirm.confirmedFunds"),
+                                        )
+                                    }
+
+                                    Text(stringResource(R.string.speed_up_network_fee, networkFee))
+                                    Text(stringResource(R.string.speed_up_rate, details.feeRate().satsPerVbyteString()))
+                                    Text(
+                                        stringResource(
+                                            R.string.speed_up_size,
+                                            (child.ancestorVbytes + child.childVbytes).toString(),
+                                        ),
+                                    )
+                                }
+                            } else {
+                                SummaryWidget(
+                                    networkFee = networkFee,
+                                    previousFee = previousFee,
+                                    recipientReceivesLess = recipientReceivesLess,
+                                    willReceive = willReceive,
+                                    willPay = willPay,
+                                ) {
+                                    SendingTo(
+                                        address = address,
+                                        recipient = recipient,
+                                        onClick = { sheetState = SheetState.AdvancedDetails },
+                                    )
+                                }
                             }
                         }
 
@@ -352,7 +391,7 @@ private fun AmountWidget(
     Column(modifier = Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(16.dp))
         Text(
-            if (isFeeBump) "Speed Up" else stringResource(R.string.label_you_are_sending),
+            if (isFeeBump) stringResource(R.string.speed_up_title) else stringResource(R.string.label_you_are_sending),
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,

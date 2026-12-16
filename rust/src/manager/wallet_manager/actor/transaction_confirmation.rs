@@ -266,6 +266,7 @@ impl WalletActor {
         }
 
         let scan_result: SyncResponse = scan_result?;
+        self.package_quote = None;
         self.wallet.bdk.apply_update(scan_result)?;
         self.wallet.persist()?;
         self.update_visible_receive_address_payment_status(None);

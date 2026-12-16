@@ -174,10 +174,15 @@ fn handle(chain: &FakeChain, method: &str, params: &[Value]) -> Result<Value, Rp
             }))
         }
 
-        "blockchain.scripthash.get_history" => {
+        "blockchain.scripthash.get_history" | "blockchain.scripthash.get_mempool" => {
             let history = history_for(chain, params)?;
-
-            let entries = history.iter().map(|entry| history_json(chain, entry)).collect();
+            let entries = history
+                .iter()
+                .filter(|entry| {
+                    method.ends_with("get_history") || entry.location == TxLocation::Mempool
+                })
+                .map(|entry| history_json(chain, entry))
+                .collect();
 
             Ok(Value::Array(entries))
         }
@@ -309,7 +314,15 @@ fn history_height(chain: &FakeChain, entry: &HistoryEntry) -> i64 {
 }
 
 fn history_json(chain: &FakeChain, entry: &HistoryEntry) -> Value {
-    json!({ "height": history_height(chain, entry), "tx_hash": entry.txid })
+    let mut result = json!({ "height": history_height(chain, entry), "tx_hash": entry.txid });
+    if entry.location == TxLocation::Mempool
+        && let Some(tx) = chain.tx(entry.txid)
+        && let Some(fee) = chain.fee(&tx.tx)
+    {
+        result["fee"] = json!(fee.to_sat());
+    }
+
+    result
 }
 
 fn status_hash(chain: &FakeChain, history: &[HistoryEntry]) -> Option<String> {

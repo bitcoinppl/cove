@@ -19,6 +19,10 @@ use super::{
     Fixture, Msg, ScreenUpdates, fresh_mnemonic, listed_label, paste_hardware_export,
     receive_script, transaction_list, tx_id, wait_for_refresh_to_settle,
 };
+use crate::manager::fee_bump_manager::{
+    FeeBumpManagerAction as Action, FeeBumpManagerReconcileMessage as Message,
+    FeeBumpManagerReconciler, FeeBumpPayment, FeeBumpStatus, RustFeeBumpManager,
+};
 use crate::{
     database::Database,
     label_manager::LabelManager,
@@ -219,7 +223,9 @@ async fn paid(manager: &RustWalletManager, txid: Txid) -> PreviousFee {
 /// The confirm context of a bump of a payment with change, which `previous` paid before
 fn bump_of(previous: &PreviousFee) -> FeeBumpConfirmContext {
     FeeBumpConfirmContext {
-        replaces: previous.tx_id.clone(),
+        package: None,
+        child: None,
+        original: previous.tx_id.clone(),
         previous_fee: previous.fee.clone(),
         previous_fee_rate: previous.fee_rate.clone(),
         recipient_receives_less: None,
@@ -261,12 +267,16 @@ async fn speeding_up_a_payment_replaces_it_at_the_lowest_rate_a_node_accepts() {
 
     // one step above the original's 2 sat/vB at least
     let target = manager.fee_bump_target(sent).await.expect("the payment can be sped up");
+    let crate::manager::wallet_manager::actor::fee_bump::Plan::Replace(original) =
+        target.basis.plan
+    else {
+        panic!("expected a replacement")
+    };
     assert!(target.minimum_fee_rate >= sat_per_vb(3), "{target:?}");
 
     // the minimum is rounded up to a 0.1 sat/vB step, so only the original's own rate is
     // certain to be refused
-    let refused =
-        manager.confirm_fee_bump_txn(sent, FeeRate::from(target.original.fee_rate())).await;
+    let refused = manager.confirm_fee_bump_txn(sent, FeeRate::from(original.fee_rate())).await;
     assert!(matches!(refused, Err(FeeBumpError::FeeRateTooLow { .. })), "{refused:?}");
 
     // the replacement keeps the recipient and amount, and the node takes it at the minimum
@@ -277,7 +287,7 @@ async fn speeding_up_a_payment_replaces_it_at_the_lowest_rate_a_node_accepts() {
 
     assert_eq!(confirm.sending_amount().to_sat(), 10_000);
     assert_eq!(confirm.sending_to().to_string(), destination.to_string());
-    assert!(confirm.fee_total.to_sat() > target.original.fee.to_sat());
+    assert!(confirm.fee_total.to_sat() > original.fee.to_sat());
 
     let replacement = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
     assert_eq!(fx.node.chain().location(sent), None, "the node dropped the original");
@@ -313,7 +323,7 @@ async fn transactions_that_cannot_be_sped_up_say_why() {
     let script = receive_script(&manager, 5).await;
     let received = fx.node.chain().pay(&script, Amount::from_sat(5_000));
     refresh(&manager, &mut screen).await;
-    assert_eq!(blocker(&manager, received).await, FeeBumpBlocker::NotSentByWallet);
+    assert_eq!(blocker(&manager, received).await, FeeBumpBlocker::UnknownPackage);
 
     // spending a payment's change pends behind it, so the later payment is the one to speed up
     let first = pay(&manager, &mut screen, &signer, &destination, 90_000, sat_per_vb(2)).await;
@@ -321,7 +331,10 @@ async fn transactions_that_cannot_be_sped_up_say_why() {
     let second = pay(&manager, &mut screen, &signer, &destination, 5_000, sat_per_vb(2)).await;
     let second_tx = fx.node.chain().tx(second).unwrap().tx;
     assert!(second_tx.input.iter().any(|input| input.previous_output.txid == first));
-    assert_eq!(blocker(&manager, first).await, FeeBumpBlocker::PendingDescendant);
+    assert_eq!(
+        manager.fee_bump_target(first).await.unwrap(),
+        manager.fee_bump_target(second).await.unwrap()
+    );
     manager.fee_bump_target(second).await.expect("the later payment can be sped up");
 
     // the original gained a dependent payment while the replacement was out for signing
@@ -422,7 +435,12 @@ async fn a_max_send_is_sped_up_from_the_amount_sent() {
     refresh(&manager, &mut screen).await;
 
     let target = manager.fee_bump_target(sent).await.expect("the amount sent pays for the bump");
-    assert_eq!(target.original.funding, ReplacementFunding::Amount { sent: sent_amount });
+    let crate::manager::wallet_manager::actor::fee_bump::Plan::Replace(original) =
+        target.basis.plan
+    else {
+        panic!("expected a replacement")
+    };
+    assert_eq!(original.funding, ReplacementFunding::Amount { sent: sent_amount });
 
     let confirm = manager
         .confirm_fee_bump_txn(sent, FeeRate::from(target.minimum_fee_rate))
@@ -430,7 +448,7 @@ async fn a_max_send_is_sped_up_from_the_amount_sent() {
         .expect("the replacement builds");
 
     // the recipient receives less by exactly the extra fee
-    let extra_fee = confirm.fee_total.0.checked_sub(target.original.fee).unwrap();
+    let extra_fee = confirm.fee_total.0.checked_sub(original.fee).unwrap();
     assert!(extra_fee > Amount::ZERO);
     assert_eq!(confirm.sending_amount().0, sent_amount.checked_sub(extra_fee).unwrap());
 
@@ -450,7 +468,7 @@ async fn a_max_send_is_sped_up_from_the_amount_sent() {
     assert_eq!(replacement_tx.output[0].value, sent_amount.checked_sub(extra_fee).unwrap());
 
     // a rate that would shrink the one output below dust has nothing left to pay it from
-    let too_high = manager.fee_bump_total_fee(replacement, FeeRate::from(sat_per_vb(500))).await;
+    let too_high = manager.fee_bump_preview(replacement, FeeRate::from(sat_per_vb(500))).await;
     assert!(matches!(too_high, Err(FeeBumpError::InsufficientFunds { .. })), "{too_high:?}");
 }
 
@@ -869,7 +887,7 @@ async fn a_payment_bumped_twice_keeps_every_earlier_fee_oldest_first() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn only_a_pending_send_has_a_status_and_only_a_replaceable_one_is_bumpable() {
+async fn pending_receipts_and_sends_share_speed_up_without_receipt_delay_warnings() {
     let _guard = crate::test_support::global_state_test_lock().lock().await;
     let mut fx = Fixture::signet();
     let (mnemonic, manager, mut screen, fundings) =
@@ -896,12 +914,12 @@ async fn only_a_pending_send_has_a_status_and_only_a_replaceable_one_is_bumpable
     let blocked = Some(PendingSendStatus::Recent { bumpable: false });
     assert_eq!(listed_pending_send(&manager, sent).await, bumpable);
     assert_eq!(listed_pending_send(&manager, batch).await, blocked);
-    assert_eq!(listed_pending_send(&manager, received).await, None);
+    assert_eq!(listed_pending_send(&manager, received).await, bumpable);
 
     // details show the same status as the row
     assert_eq!(details_pending_send(&manager, sent).await, bumpable);
     assert_eq!(details_pending_send(&manager, batch).await, blocked);
-    assert_eq!(details_pending_send(&manager, received).await, None);
+    assert_eq!(details_pending_send(&manager, received).await, bumpable);
 
     // a watch-only wallet can't sign a replacement, so nothing it sent is bumpable
     manager.set_wallet_type(WalletType::WatchOnly).await.expect("the wallet type changes");
@@ -960,4 +978,990 @@ async fn a_pending_send_moves_on_from_recent_without_a_sync() {
     let status = row.pending_send().expect("a pending send has a status");
     assert!(status.is_bumpable());
     assert!(status.elapsed_fmt_at(row.first_seen + 2).is_some(), "{status:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_receipt_signs_and_replaces_the_child_on_both_protocols() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[100_000]).await;
+        let signer = signer(&mnemonic, fx.network);
+        let script = receive_script(&manager, 1).await;
+        let chain = fx.node.chain();
+        let parent = chain.pay_with_fee(&script, Amount::from_sat(50_000), Amount::from_sat(90));
+        refresh(&manager, &mut screen).await;
+
+        manager.toggle_transaction_lock_state(tx_id(parent)).await.unwrap();
+        assert_eq!(blocker(&manager, parent).await, FeeBumpBlocker::LockedCoin);
+        manager.toggle_transaction_lock_state(tx_id(parent)).await.unwrap();
+
+        let rate = FeeRate::from(sat_per_vb(5));
+        let preview = manager.fee_bump_preview(parent, rate).await.unwrap().fee;
+        let confirm = manager.confirm_fee_bump_txn(parent, rate).await.unwrap();
+        assert_eq!(confirm.fee_total, preview);
+        let signed = sign(&signer, confirm.psbt().0);
+        assert_eq!(signed.input.len(), 1);
+        assert_eq!(signed.input[0].previous_output, OutPoint::new(parent, 0));
+        assert_eq!(signed.output.len(), 1);
+        assert_ne!(signed.output[0].script_pubkey, script);
+        let size = (chain.tx(parent).unwrap().tx.vsize() + signed.vsize()) as u64;
+        assert!((5 * size..=5 * (size + 1)).contains(&(preview.to_sat() + 90)));
+
+        let child = broadcast(&manager, &mut screen, signed).await;
+        assert_eq!(
+            listed_label(&manager, child).await,
+            Some(format!("Speed Up for {}", &parent.to_string()[..12]))
+        );
+        let row =
+            transaction_list(&manager).await.into_iter().find(|row| row.id().0 == child).unwrap();
+        assert_eq!(row.sent_and_received().amount(), preview);
+        let parent_details = manager.transaction_details(tx_id(parent)).await.unwrap().details();
+        assert_eq!(parent_details.pending_child_fee().as_deref(), Some(&preview));
+        chain.mine_at_rate(1, 6);
+        assert_eq!(chain.location(child), Some(TxLocation::Mempool));
+        let again =
+            manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(9))).await.unwrap();
+        let replacement = sign(&signer, again.psbt().0);
+        assert_eq!(replacement.input[0].previous_output, OutPoint::new(parent, 0));
+        let next = broadcast(&manager, &mut screen, replacement).await;
+        assert_eq!(chain.location(child), None);
+        let height = chain.mine_at_rate(1, 9);
+        assert_eq!(chain.location(next), Some(TxLocation::Confirmed { height }));
+        assert_eq!(chain.location(parent), Some(TxLocation::Confirmed { height }));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_supplements_dust_only_with_unlocked_confirmed_coins() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (_, manager, mut screen, coins) = funded_wallet(&mut fx, &[20_000]).await;
+    let script = receive_script(&manager, 1).await;
+    let parent = fx.node.chain().pay_with_fee(&script, Amount::from_sat(500), Amount::from_sat(90));
+    refresh(&manager, &mut screen).await;
+
+    let rate = FeeRate::from(sat_per_vb(5));
+    manager.toggle_transaction_lock_state(tx_id(coins[0])).await.unwrap();
+    assert!(matches!(
+        manager.confirm_fee_bump_txn(parent, rate).await,
+        Err(FeeBumpError::InsufficientFunds { .. })
+    ));
+    manager.toggle_transaction_lock_state(tx_id(coins[0])).await.unwrap();
+    let confirm = manager.confirm_fee_bump_txn(parent, rate).await.unwrap();
+    let tx = confirm.psbt().0.unsigned_tx;
+    assert_eq!(tx.input.len(), 2);
+    assert!(tx.input.iter().any(|input| input.previous_output.txid == coins[0]));
+    assert_eq!(tx.output[0].value.to_sat() + confirm.fee_total.to_sat(), 20_500);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_uses_change_when_replacement_is_not_possible() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let (mnemonic, manager, mut screen, coins) = funded_wallet(&mut fx, &[100_000; 3]).await;
+        let wallet = signer(&mnemonic, fx.network);
+        let destination = outside_address(fx.network);
+        let chain = fx.node.chain();
+        let foreign = chain.pay(&destination.script_pubkey(), Amount::from_sat(10_000));
+        chain.confirm(foreign);
+
+        for (index, coin) in coins.into_iter().enumerate() {
+            let mut inputs = vec![OutPoint::new(coin, 0)];
+            let mut outputs = vec![output(&destination, 50_000)];
+            match index {
+                1 => outputs.push(output(&outside_address(fx.network), 10_000)),
+                2 => inputs.push(OutPoint::new(foreign, 0)),
+                _ => {}
+            }
+
+            let change = wallet.peek_address(KeychainKind::Internal, index as u32);
+            let value = [49_800, 39_800, 59_800][index];
+            outputs.push(TxOut {
+                script_pubkey: change.script_pubkey(),
+                value: Amount::from_sat(value),
+            });
+            let mut send = unchecked_spend(&inputs, outputs);
+            if index == 0 {
+                send.input[0].sequence = Sequence::MAX;
+            }
+
+            let vout = send.output.len() as u32 - 1;
+            let parent = chain.add_to_mempool(send);
+            refresh(&manager, &mut screen).await;
+            let confirm =
+                manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(8))).await.unwrap();
+            let child = sign(&wallet, confirm.psbt().0);
+            assert_eq!(child.input.len(), 1);
+            assert_eq!(child.input[0].previous_output, OutPoint::new(parent, vout));
+            let id = broadcast(&manager, &mut screen, child).await;
+            let height = chain.mine_at_rate(1, 8);
+            assert_eq!(chain.location(id), Some(TxLocation::Confirmed { height }));
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_hardware_draft_preserves_cost_and_rejects_a_confirmed_parent() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mnemonic = fresh_mnemonic();
+    let hardware = signer(&mnemonic, fx.network);
+    let script = hardware.peek_address(KeychainKind::External, 0).script_pubkey();
+    let parent =
+        fx.node.chain().pay_with_fee(&script, Amount::from_sat(50_000), Amount::from_sat(90));
+    let id = paste_hardware_export(&mnemonic, fx.network).metadata.id;
+    let (manager, mut screen) = fx.open(id);
+    manager.start_wallet_scan().await.unwrap();
+    screen.until_scan_settles().await;
+
+    let details =
+        Arc::new(manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(5))).await.unwrap());
+    let context = manager.fee_bump_context(details.clone()).await.unwrap();
+    manager.save_unsigned_transaction_internal(details.clone(), Some(context.clone())).unwrap();
+    assert_eq!(blocker(&manager, parent).await, FeeBumpBlocker::DraftCoin);
+    let draft =
+        Database::global().unsigned_transactions().get_tx(&details.psbt.tx_id()).unwrap().unwrap();
+    assert_eq!(draft.fee_bump(), Some(context));
+    let child = draft.fee_bump().unwrap().child.unwrap();
+    assert_eq!(child.parent.0, parent);
+    assert_eq!(child.amount.to_sat(), 50_000);
+    assert_eq!(child.confirmed_funds.to_sat(), 0);
+    let signed = sign(&hardware, details.psbt().0);
+    fx.node.chain().confirm(parent);
+    let result = manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await;
+    assert!(result.unwrap_err().to_string().contains("already confirmed"));
+    assert!(fx.node.chain().broadcasts().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_sender_replacement_drops_the_child_and_releases_confirmed_funds() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[20_000]).await;
+        let script = receive_script(&manager, 1).await;
+        let chain = fx.node.chain();
+        let parent = chain.pay_with_fee(&script, Amount::from_sat(500), Amount::from_sat(90));
+        refresh(&manager, &mut screen).await;
+
+        let confirm =
+            manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(5))).await.unwrap();
+        let child = broadcast(
+            &manager,
+            &mut screen,
+            sign(&signer(&mnemonic, fx.network), confirm.psbt().0),
+        )
+        .await;
+        let mut replacement = chain.tx(parent).unwrap().tx;
+        let extra = chain.pay(&ScriptBuf::from_bytes(vec![0x51]), Amount::from_sat(10_000));
+        chain.confirm(extra);
+        replacement
+            .input
+            .push(TxIn { previous_output: OutPoint::new(extra, 0), ..TxIn::default() });
+        replacement.output[0].value = Amount::from_sat(6_000);
+        wait_past_last_seen(&manager, child).await;
+        let new_id = chain.broadcast(replacement).unwrap();
+        assert_eq!(chain.location(child), None);
+        refresh(&manager, &mut screen).await;
+
+        let listed = transaction_list(&manager).await;
+        assert!(listed.iter().any(|row| row.id().0 == new_id));
+        assert!(!listed.iter().any(|row| [parent, child].contains(&row.id().0)));
+        assert_eq!(manager.balance().await.unwrap().0.confirmed.to_sat(), 20_000);
+        assert_eq!(blocker(&manager, parent).await, FeeBumpBlocker::Replaced);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_external_dependency_and_hardware_draft_survive_reopening() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let mnemonic = fresh_mnemonic();
+        let hardware = signer(&mnemonic, fx.network);
+        let script = hardware.peek_address(KeychainKind::External, 0).script_pubkey();
+        let chain = fx.node.chain().clone();
+        let grandparent = chain.pay_with_fee(
+            &ScriptBuf::from_bytes(vec![0x51]),
+            Amount::from_sat(50_100),
+            Amount::from_sat(65),
+        );
+        let incoming = unchecked_spend(
+            &[OutPoint::new(grandparent, 0)],
+            vec![TxOut { value: Amount::from_sat(50_000), script_pubkey: script }],
+        );
+        let parent = chain.broadcast(incoming).unwrap();
+        let id = paste_hardware_export(&mnemonic, fx.network).metadata.id.clone();
+        let draft_id = {
+            let (manager, mut screen) = fx.open(id.clone());
+            manager.start_wallet_scan().await.unwrap();
+            screen.until_scan_settles().await;
+            let confirm = Arc::new(
+                manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(7))).await.unwrap(),
+            );
+            let context = manager.fee_bump_context(confirm.clone()).await.unwrap();
+            let child = context.child.as_ref().unwrap();
+            assert_eq!(child.ancestor_fee.to_sat(), 165);
+            assert_eq!(
+                confirm.fee_total.to_sat() + 165,
+                (child.ancestor_vbytes + child.child_vbytes) * 7
+            );
+            manager.save_unsigned_transaction_internal(confirm.clone(), Some(context)).unwrap();
+            confirm.psbt.tx_id()
+        };
+
+        let manager = crate::hardware_signing_tests::reopen_manager(&id).await;
+        let mut screen = ScreenUpdates::listen(&manager);
+        manager.force_wallet_scan().await.unwrap();
+        screen.until_scan_settles().await;
+        let draft = Database::global().unsigned_transactions().get_tx(&draft_id).unwrap().unwrap();
+        assert_eq!(draft.fee_bump().unwrap().child.unwrap().parent.0, parent);
+        let signed = sign(&hardware, draft.confirm_details.psbt().0);
+        let child = broadcast(&manager, &mut screen, signed).await;
+        assert!(manager.get_unsigned_transactions().unwrap().is_empty());
+        assert_eq!(
+            listed_label(&manager, child).await,
+            Some(format!("Speed Up for {}", &parent.to_string()[..12]))
+        );
+        chain.mine_at_rate(1, 8);
+        assert_eq!(chain.location(child), Some(TxLocation::Mempool));
+        let height = chain.mine_at_rate(1, 7);
+        for txid in [grandparent, parent, child] {
+            assert_eq!(chain.location(txid), Some(TxLocation::Confirmed { height }));
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repricing_accepts_a_smaller_replacement_when_change_becomes_dust() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+    let wallet = signer(&mnemonic, fx.network);
+    let script = receive_script(&manager, 1).await;
+    let chain = fx.node.chain();
+    let parent = chain.pay_with_fee(&script, Amount::from_sat(50_000), Amount::from_sat(90));
+    let mut send = unchecked_spend(
+        &[OutPoint::new(parent, 0)],
+        vec![
+            output(&outside_address(fx.network), 49_200),
+            TxOut {
+                value: Amount::from_sat(600),
+                script_pubkey: wallet.peek_address(KeychainKind::Internal, 0).script_pubkey(),
+            },
+        ],
+    );
+    send.input[0].witness.push([0; 106]);
+    let id = chain.add_to_mempool(send);
+    refresh(&manager, &mut screen).await;
+
+    let lower = manager
+        .fee_bump_preview(id, FeeRate::from(BdkFeeRate::from_sat_per_kwu(625)))
+        .await
+        .unwrap();
+    assert_eq!(lower.fee.to_sat(), 468);
+
+    let confirm = manager.confirm_fee_bump_txn(id, FeeRate::from(sat_per_vb(3))).await.unwrap();
+    assert_eq!(confirm.fee_total.to_sat(), 800);
+    assert_eq!(confirm.psbt().0.unsigned_tx.output.len(), 1);
+    chain.confirm(parent);
+    let signed = sign(&wallet, confirm.psbt().0);
+    let error =
+        manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await.unwrap_err();
+    assert!(error.to_string().contains("A parent transaction confirmed"), "{error}");
+    assert!(chain.broadcasts().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repricing_supplements_a_dust_return_with_a_confirmed_coin() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, coins) = funded_wallet(&mut fx, &[50_000]).await;
+    let wallet = signer(&mnemonic, fx.network);
+    let script = receive_script(&manager, 1).await;
+    let chain = fx.node.chain();
+    let parent = chain.pay_with_fee(&script, Amount::from_sat(1_500), Amount::from_sat(90));
+    let send = unchecked_spend(
+        &[OutPoint::new(parent, 0)],
+        vec![TxOut {
+            value: Amount::from_sat(1_300),
+            script_pubkey: wallet.peek_address(KeychainKind::Internal, 0).script_pubkey(),
+        }],
+    );
+    let id = chain.add_to_mempool(send);
+    refresh(&manager, &mut screen).await;
+
+    let lower = manager.fee_bump_preview(id, FeeRate::from(sat_per_vb(6))).await.unwrap();
+    assert_eq!(lower.context.child.unwrap().confirmed_funds.to_sat(), 0);
+    assert_eq!(lower.fee.to_sat(), 1_062);
+
+    let rate = FeeRate::from(sat_per_vb(7));
+    manager.toggle_transaction_lock_state(tx_id(coins[0])).await.unwrap();
+    assert!(matches!(
+        manager.confirm_fee_bump_txn(id, rate).await,
+        Err(FeeBumpError::InsufficientFunds { .. })
+    ));
+    manager.toggle_transaction_lock_state(tx_id(coins[0])).await.unwrap();
+    let confirm = manager.confirm_fee_bump_txn(id, rate).await.unwrap();
+    let tx = sign(&wallet, confirm.psbt().0);
+    assert_eq!(tx.input.len(), 2);
+    assert_eq!(tx.output[0].value.to_sat() + confirm.fee_total.to_sat(), 51_500);
+    assert!(confirm.fee_total.to_sat() + 90 >= (tx.vsize() as u64 + 82) * 7);
+    broadcast(&manager, &mut screen, tx).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repricing_preserves_self_send_outputs_and_checks_all_pending_inputs() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+        let wallet = signer(&mnemonic, fx.network);
+        let chain = fx.node.chain();
+        let mut inputs = Vec::new();
+        for index in [1, 2] {
+            let script = receive_script(&manager, index).await;
+            let parent =
+                chain.pay_with_fee(&script, Amount::from_sat(25_000), Amount::from_sat(90));
+            inputs.push(OutPoint::new(parent, 0));
+        }
+
+        let recipient = TxOut {
+            value: Amount::from_sat(10_000),
+            script_pubkey: receive_script(&manager, 3).await,
+        };
+        let change = TxOut {
+            value: Amount::from_sat(39_500),
+            script_pubkey: wallet.peek_address(KeychainKind::Internal, 0).script_pubkey(),
+        };
+        let id = chain.add_to_mempool(unchecked_spend(&inputs, vec![recipient.clone(), change]));
+        refresh(&manager, &mut screen).await;
+
+        let confirm =
+            Arc::new(manager.confirm_fee_bump_txn(id, FeeRate::from(sat_per_vb(8))).await.unwrap());
+        assert!(manager.fee_bump_context(confirm.clone()).await.unwrap().child.is_none());
+        let tx = sign(&wallet, confirm.psbt().0);
+        assert!(tx.output.contains(&recipient));
+        assert_eq!(tx.input.len(), 2);
+        broadcast(&manager, &mut screen, tx).await;
+        assert_eq!(chain.location(id), None);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repricing_does_not_block_the_wallet_and_discards_a_previous_node_quote() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (_, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+    let script = receive_script(&manager, 1).await;
+    let parent =
+        fx.node.chain().pay_with_fee(&script, Amount::from_sat(50_000), Amount::from_sat(90));
+    refresh(&manager, &mut screen).await;
+
+    let (gate, _rule) = fx.node.on(&format!("/tx/{parent}/raw")).hold();
+    let switch = async {
+        super::wait_until("the package request", || gate.waiting() > 0).await;
+        let rows = tokio::time::timeout(Duration::from_secs(2), transaction_list(&manager)).await;
+        fx.node.select_electrum();
+        gate.open();
+        rows
+    };
+    let (result, rows) = tokio::join!(manager.fee_bump_target(parent), switch);
+    assert!(rows.expect("the actor still answers").iter().any(|row| row.id().0 == parent));
+    assert!(matches!(result, Err(FeeBumpError::Blocked(FeeBumpBlocker::UnknownPackage))));
+    assert!(manager.fee_bump_target(parent).await.unwrap().minimum_fee_rate > BdkFeeRate::ZERO);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_prices_25_ancestors_and_reports_a_stricter_node_rejection() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    fx.node.select_electrum();
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+    let wallet = signer(&mnemonic, fx.network);
+    let chain = fx.node.chain();
+    let foreign = ScriptBuf::from_bytes(vec![0x51]);
+    let mut prev = chain.pay_with_fee(&foreign, Amount::from_sat(60_000), Amount::from_sat(100));
+    for index in 1..=24 {
+        let script_pubkey =
+            if index == 24 { receive_script(&manager, 1).await } else { foreign.clone() };
+        let next = unchecked_spend(
+            &[OutPoint::new(prev, 0)],
+            vec![TxOut { value: Amount::from_sat(60_000 - index * 100), script_pubkey }],
+        );
+        prev = chain.add_to_mempool(next);
+    }
+    refresh(&manager, &mut screen).await;
+
+    let confirm =
+        Arc::new(manager.confirm_fee_bump_txn(prev, FeeRate::from(sat_per_vb(5))).await.unwrap());
+    let context = manager.fee_bump_context(confirm.clone()).await.unwrap();
+    assert_eq!(context.child.unwrap().ancestor_fee.to_sat(), 2_500);
+    let _rule = fx.node.on("blockchain.transaction.broadcast").fail(400, "too-long-mempool-chain");
+    let signed = sign(&wallet, confirm.psbt().0);
+    let error =
+        manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await.unwrap_err();
+    assert!(error.to_string().contains("too-long-mempool-chain"), "{error}");
+    assert!(chain.broadcasts().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn repricing_reopens_a_consolidation_and_rechecks_both_parents_before_broadcast() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for confirm_one in [false, true] {
+        let mut fx = Fixture::signet();
+        let mnemonic = fresh_mnemonic();
+        let hardware = signer(&mnemonic, fx.network);
+        let chain = fx.node.chain().clone();
+        let inputs = [0, 1].map(|index| {
+            let script = hardware.peek_address(KeychainKind::External, index).script_pubkey();
+            let parent =
+                chain.pay_with_fee(&script, Amount::from_sat(25_000), Amount::from_sat(90));
+            OutPoint::new(parent, 0)
+        });
+        let to = hardware.peek_address(KeychainKind::External, 2).script_pubkey();
+        let original = chain.add_to_mempool(unchecked_spend(
+            &inputs,
+            vec![TxOut { value: Amount::from_sat(49_500), script_pubkey: to }],
+        ));
+        let id = paste_hardware_export(&mnemonic, fx.network).metadata.id.clone();
+        let (draft_id, approved) = {
+            let (manager, mut screen) = fx.open(id.clone());
+            manager.start_wallet_scan().await.unwrap();
+            screen.until_scan_settles().await;
+            let rate = FeeRate::from(sat_per_vb(8));
+            let preview = manager.fee_bump_preview(original, rate).await.unwrap();
+            let confirm = Arc::new(manager.confirm_fee_bump_txn(original, rate).await.unwrap());
+            let context = manager.fee_bump_context(confirm.clone()).await.unwrap();
+            assert_eq!(preview.context, context);
+            assert!(context.child.is_none());
+            let approval = context.package.as_ref().unwrap();
+            assert_eq!(approval.roots().len(), 2);
+            assert_eq!(approval.package.totals.fee.to_sat(), 180);
+            manager
+                .save_unsigned_transaction_internal(confirm.clone(), Some(context.clone()))
+                .unwrap();
+            (confirm.psbt.tx_id(), context)
+        };
+
+        let manager = crate::hardware_signing_tests::reopen_manager(&id).await;
+        let mut screen = ScreenUpdates::listen(&manager);
+        let draft = Database::global().unsigned_transactions().get_tx(&draft_id).unwrap().unwrap();
+        assert_eq!(draft.fee_bump(), Some(approved.clone()));
+        assert_eq!(
+            manager.fee_bump_context(Arc::new(draft.confirm_details.clone())).await,
+            Some(approved)
+        );
+        let signed = sign(&hardware, draft.confirm_details.psbt().0);
+        fx.node.select_electrum();
+
+        if confirm_one {
+            chain.confirm(inputs[1].txid);
+            let error = manager
+                .broadcast_transaction(Arc::new(BitcoinTransaction(signed)))
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("A parent transaction confirmed"), "{error}");
+            assert!(chain.broadcasts().is_empty());
+            assert_eq!(manager.get_unsigned_transactions().unwrap().len(), 1);
+        } else {
+            let accepted = broadcast(&manager, &mut screen, signed).await;
+            assert_eq!(chain.location(accepted), Some(TxLocation::Mempool));
+            assert_eq!(chain.location(original), None);
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_broadcast_discards_a_package_if_its_coin_was_locked_during_lookup() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+    let script = receive_script(&manager, 1).await;
+    let parent =
+        fx.node.chain().pay_with_fee(&script, Amount::from_sat(50_000), Amount::from_sat(90));
+    refresh(&manager, &mut screen).await;
+    let details = manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(5))).await.unwrap();
+    let tx = sign(&signer(&mnemonic, fx.network), details.psbt().0);
+    let (gate, _rule) = fx.node.on(&format!("/tx/{parent}/raw")).hold();
+    let lock = async {
+        super::wait_until("the broadcast package request", || gate.waiting() > 0).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            manager.toggle_transaction_lock_state(tx_id(parent)),
+        )
+        .await;
+        gate.open();
+        result
+    };
+
+    let (result, locked) =
+        tokio::join!(manager.broadcast_transaction(Arc::new(BitcoinTransaction(tx))), lock);
+    locked.expect("the wallet answered before the node did").unwrap();
+    assert!(result.unwrap_err().to_string().contains("Unlock this coin"));
+    assert!(fx.node.chain().broadcasts().is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_wallet_return_replaces_the_transfer_without_reducing_a_recipient_payment() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, coins) = funded_wallet(&mut fx, &[50_000]).await;
+    let wallet = signer(&mnemonic, fx.network);
+    let to = receive_script(&manager, 1).await;
+    let send = unchecked_spend(
+        &[OutPoint::new(coins[0], 0)],
+        vec![TxOut { value: Amount::from_sat(49_800), script_pubkey: to.clone() }],
+    );
+    let id = fx.node.chain().add_to_mempool(send);
+    refresh(&manager, &mut screen).await;
+
+    let confirm =
+        Arc::new(manager.confirm_fee_bump_txn(id, FeeRate::from(sat_per_vb(8))).await.unwrap());
+    let context = manager.fee_bump_context(confirm.clone()).await.unwrap();
+    assert_eq!(context.original.0, id);
+    assert_eq!(context.previous_fee.to_sat(), 200);
+    assert_eq!(context.recipient_receives_less, None);
+    assert!(context.child.is_none() && context.package.is_none());
+
+    let signed = sign(&wallet, confirm.psbt().0);
+    assert_eq!(signed.output.len(), 1);
+    assert_eq!(signed.output[0].script_pubkey, to);
+    assert_eq!(signed.output[0].value.to_sat() + confirm.fee_total.to_sat(), 50_000);
+    let accepted = broadcast(&manager, &mut screen, signed).await;
+    assert_eq!(fx.node.chain().location(id), None);
+    assert_eq!(fx.node.chain().location(accepted), Some(TxLocation::Mempool));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_high_fee_ancestor_can_mine_before_the_receipt_and_repeat_bump() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+        let manager = Arc::new(manager);
+        let _fees = crate::fee_client::test_support::cache_fees(fee_response(2.0, 3.0, 4.0, 12.0));
+        let wallet = signer(&mnemonic, fx.network);
+        let chain = fx.node.chain();
+        let grandparent = chain.pay_with_fee(
+            &ScriptBuf::from_bytes(vec![0x51]),
+            Amount::from_sat(50_090),
+            Amount::from_sat(5_000),
+        );
+        let parent = chain
+            .broadcast(unchecked_spend(
+                &[OutPoint::new(grandparent, 0)],
+                vec![TxOut {
+                    value: Amount::from_sat(50_000),
+                    script_pubkey: receive_script(&manager, 1).await,
+                }],
+            ))
+            .unwrap();
+        refresh(&manager, &mut screen).await;
+
+        let target = manager.fee_bump_target(parent).await.unwrap();
+        assert_eq!(target.minimum_fee_rate, BdkFeeRate::from_sat_per_kwu(275));
+        let mut last = None;
+        for rate in [5, 9] {
+            let target = FeeRate::from(sat_per_vb(rate));
+            let preview = manager.fee_bump_preview(parent, target).await.unwrap();
+            let details = Arc::new(manager.confirm_fee_bump_txn(parent, target).await.unwrap());
+            let context = manager.fee_bump_context(details.clone()).await.unwrap();
+            assert_eq!(preview.context, context);
+            assert_eq!(preview.fee, details.fee_total);
+            assert_eq!(details.fee_rate, target);
+            let child = context.child.unwrap();
+            assert_eq!((child.ancestor_fee.to_sat(), child.ancestor_vbytes), (90, 82));
+            assert_eq!(
+                details.fee_total.to_sat(),
+                u64::from(rate) * (82 + child.child_vbytes) - 90
+            );
+            let approval = context.package.unwrap();
+            assert_eq!(approval.package.pending, [parent, grandparent].into());
+            assert_eq!(approval.package.totals.fee.to_sat(), 5_090);
+            let signed = sign(&wallet, details.psbt().0);
+            let id = broadcast(&manager, &mut screen, signed).await;
+            if let Some(prior) = last {
+                assert_eq!(chain.location(prior), None);
+            }
+            last = Some(id);
+        }
+
+        // removing a separately mineable transaction changes approval even when the price is identical
+        let rate = FeeRate::from(sat_per_vb(14));
+        let stale = manager.confirm_fee_bump_txn(parent, rate).await.unwrap();
+        let signed = sign(&wallet, stale.psbt().0);
+        let (bump, updates) =
+            open_quote(manager.clone(), last.unwrap(), FeeBumpPayment::Child).await;
+        let old = bump.clone().custom_fee_option(Arc::new(rate)).await.unwrap();
+        assert_eq!(old.total_fee, Some(stale.fee_total));
+        chain.confirm(grandparent);
+        refresh(&manager, &mut screen).await;
+        assert!(bump.clone().custom_fee_option(Arc::new(rate)).await.is_err());
+        expect_review(&updates).await;
+        let repriced = bump.clone().custom_fee_option(Arc::new(rate)).await.unwrap();
+        assert_eq!(repriced.total_fee, old.total_fee);
+        let default = bump.selected_fee_rate().unwrap();
+        bump.clone().dispatch(Action::SelectFeeRate(old));
+        assert_eq!(bump.selected_fee_rate().unwrap(), default);
+        bump.clone().dispatch(Action::SelectFeeRate(repriced.clone()));
+        assert_eq!(bump.selected_fee_rate().unwrap(), repriced);
+
+        let error =
+            manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await.unwrap_err();
+        assert!(error.to_string().contains("A parent transaction confirmed"), "{error}");
+        let fresh = manager.confirm_fee_bump_txn(parent, rate).await.unwrap();
+        assert_eq!(fresh.fee_total, stale.fee_total);
+        chain.mine_at_rate(1, 10);
+        assert_eq!(chain.location(last.unwrap()), Some(TxLocation::Mempool));
+        let height = chain.mine_at_rate(1, 9);
+        assert_eq!(chain.location(last.unwrap()), Some(TxLocation::Confirmed { height }));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_replacement_does_not_claim_a_child_confirmed_with_its_parent() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+    let wallet = signer(&mnemonic, fx.network);
+    let chain = fx.node.chain();
+    let parent = chain.pay_with_fee(
+        &receive_script(&manager, 1).await,
+        Amount::from_sat(50_000),
+        Amount::from_sat(90),
+    );
+    refresh(&manager, &mut screen).await;
+
+    let first = manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(3))).await.unwrap();
+    let child = broadcast(&manager, &mut screen, sign(&wallet, first.psbt().0)).await;
+    let rate = FeeRate::from(sat_per_vb(8));
+    let bump = manager.confirm_fee_bump_txn(child, rate).await.unwrap();
+    chain.confirm(parent);
+    let signed = sign(&wallet, bump.psbt().0);
+    let error =
+        manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await.unwrap_err();
+    assert_eq!(error, Error::FeeBumpBlocked(FeeBumpBlocker::ParentConfirmed));
+    assert_eq!(chain.location(child), Some(TxLocation::Mempool));
+
+    refresh(&manager, &mut screen).await;
+    let replacement = manager.confirm_fee_bump_txn(child, rate).await.unwrap();
+    let txid = broadcast(&manager, &mut screen, sign(&wallet, replacement.psbt().0)).await;
+    assert_eq!(chain.location(child), None);
+    assert_eq!(chain.location(txid), Some(TxLocation::Mempool));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn plain_replacement_requires_approval_when_a_rate_becomes_payable() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let _fees = crate::fee_client::test_support::cache_fees(fee_response(2.0, 3.0, 4.0, 12.0));
+    let (mnemonic, manager, mut screen, coins) = funded_wallet(&mut fx, &[50_000, 50_000]).await;
+    let manager = Arc::new(manager);
+    let wallet = signer(&mnemonic, fx.network);
+    manager.toggle_transaction_lock_state(tx_id(coins[1])).await.unwrap();
+    let sent =
+        pay(&manager, &mut screen, &wallet, &outside_address(fx.network), 49_000, sat_per_vb(1))
+            .await;
+    let bump = manager.clone().new_fee_bump_manager(tx_id(sent));
+    let (tx, rx) = flume::unbounded();
+    bump.listen_for_updates(Box::new(Updates(tx)));
+    let next = || async {
+        tokio::time::timeout(Duration::from_secs(10), rx.recv_async()).await.unwrap().unwrap()
+    };
+    let fast = loop {
+        match next().await {
+            Message::UpdateStatus(FeeBumpStatus::Ready(options)) => break options.fee_options.fast,
+            Message::UpdateStatus(FeeBumpStatus::LoadingWithSpinner) => {}
+            other => panic!("expected rates, got {other:?}"),
+        }
+    };
+    assert_eq!(fast.total_fee, None);
+    bump.clone().dispatch(Action::SelectFeeRate(Arc::new(fast)));
+    manager.toggle_transaction_lock_state(tx_id(coins[1])).await.unwrap();
+    bump.clone().dispatch(Action::Continue);
+    loop {
+        match next().await {
+            Message::QuoteChanged => break,
+            Message::UpdateSelectedFeeRate(_) | Message::UpdateStatus(_) => {}
+            other => panic!("unapproved route: {other:?}"),
+        }
+    }
+
+    let FeeBumpStatus::Ready(options) = bump.status() else { panic!("expected new quote") };
+    let fresh = options.fee_options.fast;
+    assert!(fresh.total_fee.unwrap().to_sat() > 1_000);
+    assert_eq!(fx.node.chain().broadcasts().len(), 1);
+    bump.clone().dispatch(Action::SelectFeeRate(Arc::new(fresh)));
+    bump.clone().dispatch(Action::Continue);
+    let warning = loop {
+        match next().await {
+            Message::FeeWarning(warning) => break warning,
+            Message::UpdateSelectedFeeRate(_) | Message::UpdateStatus(_) => {}
+            other => panic!("expected a fresh fee warning, got {other:?}"),
+        }
+    };
+
+    assert_eq!(*warning.fee_rate, fresh.fee_rate);
+    assert!(warning.message.contains("5%"));
+    bump.dispatch(Action::AcknowledgeFeeWarning(warning));
+    assert!(matches!(next().await, Message::ReadyToConfirm(_)));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cpfp_shared_ancestor_needs_both_branches_to_clear_the_target() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let (_, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+        let chain = fx.node.chain();
+        let script = ScriptBuf::from_bytes(vec![0x51]);
+        let funding = chain.pay(&script, Amount::from_sat(60_010));
+        chain.confirm(funding);
+        let split = chain.add_to_mempool(unchecked_spend(
+            &[OutPoint::new(funding, 0)],
+            vec![TxOut { value: Amount::from_sat(30_000), script_pubkey: script.clone() }; 2],
+        ));
+        let branches = [0, 1].map(|vout| {
+            let branch = chain.add_to_mempool(unchecked_spend(
+                &[OutPoint::new(split, vout)],
+                vec![TxOut { value: Amount::from_sat(29_500), script_pubkey: script.clone() }],
+            ));
+            OutPoint::new(branch, 0)
+        });
+        let parent = chain.add_to_mempool(unchecked_spend(
+            &branches,
+            vec![TxOut {
+                value: Amount::from_sat(58_900),
+                script_pubkey: receive_script(&manager, 1).await,
+            }],
+        ));
+        refresh(&manager, &mut screen).await;
+
+        // each branch pays 500/61, each with the split pays 510/132, together 1010/193
+        for (rate, fee, size) in [(6, 1_110, 316), (5, 100, 123)] {
+            let quote =
+                manager.fee_bump_preview(parent, FeeRate::from(sat_per_vb(rate))).await.unwrap();
+            let child = quote.context.child.unwrap();
+            assert_eq!((child.ancestor_fee.to_sat(), child.ancestor_vbytes), (fee, size));
+            assert_eq!(quote.fee.to_sat(), (size + child.child_vbytes) * u64::from(rate) - fee);
+            assert_eq!(quote.context.package.unwrap().package.pending.len(), 4);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Updates(flume::Sender<Message>);
+
+impl FeeBumpManagerReconciler for Updates {
+    fn reconcile(&self, message: Message) {
+        let _ = self.0.send(message);
+    }
+
+    fn reconcile_many(&self, messages: Vec<Message>) {
+        for message in messages {
+            self.reconcile(message);
+        }
+    }
+}
+
+async fn open_quote(
+    manager: Arc<RustWalletManager>,
+    id: Txid,
+    payment: FeeBumpPayment,
+) -> (Arc<RustFeeBumpManager>, flume::Receiver<Message>) {
+    let bump = manager.new_fee_bump_manager(tx_id(id));
+    let (tx, rx) = flume::unbounded();
+    bump.listen_for_updates(Box::new(Updates(tx)));
+
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv_async()).await.unwrap().unwrap()
+        {
+            Message::UpdateStatus(FeeBumpStatus::Ready(options)) => {
+                assert_eq!(options.payment, payment);
+                return (bump, rx);
+            }
+            Message::UpdateStatus(FeeBumpStatus::LoadingWithSpinner) => {}
+            other => panic!("expected rates, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn overlapping_custom_rates_share_the_same_payment() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let _fees = crate::fee_client::test_support::cache_fees(fee_response(2.0, 3.0, 4.0, 12.0));
+    let (_, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+    let manager = Arc::new(manager);
+    let parent = fx.node.chain().pay_with_fee(
+        &receive_script(&manager, 1).await,
+        Amount::from_sat(50_000),
+        Amount::from_sat(90),
+    );
+    refresh(&manager, &mut screen).await;
+    let (bump, updates) = open_quote(manager.clone(), parent, FeeBumpPayment::Child).await;
+    let first = bump.clone().custom_fee_option(Arc::new(sat_per_vb(7).into())).await.unwrap();
+    refresh(&manager, &mut screen).await;
+
+    let mut second = std::pin::pin!(bump.clone().custom_fee_option(Arc::new(sat_per_vb(9).into())));
+    assert!(futures::poll!(&mut second).is_pending());
+    bump.clone().dispatch(Action::SelectFeeRate(first.clone()));
+    let second = second.await.unwrap();
+
+    assert!(second.total_fee > first.total_fee);
+    assert_eq!(bump.selected_fee_rate().unwrap(), first);
+    assert!(bump.child_quote(second).is_some());
+    assert!(
+        !updates
+            .try_iter()
+            .any(|msg| matches!(msg, Message::ContinueFailed(_) | Message::QuoteChanged))
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn custom_rate_requires_new_approval_after_parent_confirmation() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    for electrum in [false, true] {
+        let mut fx = Fixture::signet();
+        if electrum {
+            fx.node.select_electrum();
+        }
+
+        let _fees = crate::fee_client::test_support::cache_fees(fee_response(2.0, 3.0, 4.0, 12.0));
+        let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[50_000]).await;
+        let manager = Arc::new(manager);
+        let wallet = signer(&mnemonic, fx.network);
+        let chain = fx.node.chain();
+        let parent = chain.pay_with_fee(
+            &receive_script(&manager, 1).await,
+            Amount::from_sat(50_000),
+            Amount::from_sat(90),
+        );
+        refresh(&manager, &mut screen).await;
+        let first =
+            manager.confirm_fee_bump_txn(parent, FeeRate::from(sat_per_vb(3))).await.unwrap();
+        let child = broadcast(&manager, &mut screen, sign(&wallet, first.psbt().0)).await;
+        let (bump, updates) = open_quote(manager.clone(), child, FeeBumpPayment::Child).await;
+        let old = bump.clone().custom_fee_option(Arc::new(sat_per_vb(8).into())).await.unwrap();
+        let mut late =
+            std::pin::pin!(bump.clone().custom_fee_option(Arc::new(sat_per_vb(9).into())));
+        assert!(futures::poll!(&mut late).is_pending());
+
+        chain.confirm(parent);
+        refresh(&manager, &mut screen).await;
+        let changed = bump.clone().custom_fee_option(Arc::new(sat_per_vb(10).into())).await;
+        assert!(changed.is_err(), "mixed standalone price into child quote: {changed:?}");
+        expect_review(&updates).await;
+        let FeeBumpStatus::Ready(options) = bump.status() else { panic!("expected fresh quote") };
+        assert_eq!(options.payment, FeeBumpPayment::WalletReturn);
+        let fresh = bump.clone().custom_fee_option(Arc::new(sat_per_vb(11).into())).await.unwrap();
+        bump.clone().dispatch(Action::SelectFeeRate(fresh.clone()));
+        assert!(late.await.is_err());
+        bump.clone().dispatch(Action::SelectFeeRate(old.clone()));
+        assert_eq!(bump.selected_fee_rate().unwrap(), fresh);
+        assert!(bump.child_quote(old).is_none());
+        expect_confirm(bump.clone(), &updates).await;
+        assert_eq!(chain.broadcasts().len(), 1);
+    }
+}
+
+async fn expect_review(updates: &flume::Receiver<Message>) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), updates.recv_async())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            Message::QuoteChanged => return,
+            Message::UpdateStatus(_) | Message::UpdateSelectedFeeRate(_) => {}
+            other => panic!("unexpected approval: {other:?}"),
+        }
+    }
+}
+
+async fn expect_confirm(bump: Arc<RustFeeBumpManager>, updates: &flume::Receiver<Message>) {
+    bump.dispatch(Action::Continue);
+
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), updates.recv_async())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            Message::ReadyToConfirm(_) => return,
+            Message::UpdateStatus(_) | Message::UpdateSelectedFeeRate(_) => {}
+            other => panic!("expected a confirmation route, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn standalone_custom_rate_still_confirms_after_an_unchanged_scan() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let _fees = crate::fee_client::test_support::cache_fees(fee_response(2.0, 3.0, 4.0, 12.0));
+    let (mnemonic, manager, mut screen, _) = funded_wallet(&mut fx, &[100_000]).await;
+    let manager = Arc::new(manager);
+    let wallet = signer(&mnemonic, fx.network);
+    let sent =
+        pay(&manager, &mut screen, &wallet, &outside_address(fx.network), 50_000, sat_per_vb(2))
+            .await;
+    let (bump, updates) = open_quote(manager.clone(), sent, FeeBumpPayment::FromChange).await;
+    refresh(&manager, &mut screen).await;
+
+    let option = bump.clone().custom_fee_option(Arc::new(sat_per_vb(6).into())).await.unwrap();
+    assert!(option.total_fee.unwrap().to_sat() > 500);
+    assert!(bump.child_quote(option.clone()).is_none());
+    bump.clone().dispatch(Action::SelectFeeRate(option.clone()));
+    assert_eq!(bump.selected_fee_rate().unwrap(), option);
+    expect_confirm(bump, &updates).await;
+}
+
+impl RustWalletManager {
+    async fn confirm_fee_bump_txn(
+        &self,
+        txid: Txid,
+        fee_rate: FeeRate,
+    ) -> Result<cove_types::confirm::ConfirmDetails, FeeBumpError> {
+        self.confirm_fee_bump_with_basis(txid, fee_rate).await.map(|(details, _)| details)
+    }
+
+    async fn fee_bump_preview(
+        &self,
+        txid: Txid,
+        rate: FeeRate,
+    ) -> Result<crate::manager::wallet_manager::actor::fee_bump::FeePreview, FeeBumpError> {
+        self.fee_bump_pricing(txid, rate).await?.preview
+    }
 }

@@ -1681,6 +1681,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rustconnectivitymanager_state(
     ): Short
+    external fun uniffi_cove_checksum_method_rustfeebumpmanager_child_quote(
+    ): Short
     external fun uniffi_cove_checksum_method_rustfeebumpmanager_custom_fee_option(
     ): Short
     external fun uniffi_cove_checksum_method_rustfeebumpmanager_dispatch(
@@ -2124,6 +2126,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_transactiondetails_is_received(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_is_sent(
+    ): Short
+    external fun uniffi_cove_checksum_method_transactiondetails_pending_child_fee(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_previous_fee(
     ): Short
@@ -2960,6 +2964,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_free_rustfeebumpmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_cove_fn_method_rustfeebumpmanager_child_quote(`ptr`: Long,`option`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustfeebumpmanager_custom_fee_option(`ptr`: Long,`feeRate`: Long,
     ): Long
     external fun uniffi_cove_fn_method_rustfeebumpmanager_dispatch(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -3500,6 +3506,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_unconfirmedtransaction_sent_and_received(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_cove_fn_clone_packageapproval(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_cove_fn_free_packageapproval(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_cove_fn_clone_bitcointransaction(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_free_bitcointransaction(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3578,6 +3588,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cove_fn_method_transactiondetails_is_sent(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_cove_fn_method_transactiondetails_pending_child_fee(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_previous_fee(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_sent_sans_fee_fiat_fmt(`ptr`: Long,
@@ -3836,6 +3848,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_feebumppayment_amounttaken(`ptr`: RustBuffer.ByValue,`option`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumppayment_ischild(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_cove_fn_method_feebumppayment_recipientamount(`ptr`: RustBuffer.ByValue,`option`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_feebumprateerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -5041,6 +5055,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustconnectivitymanager_state() != 43225.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_child_quote() != 46880.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_custom_fee_option() != 13724.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5705,6 +5722,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_is_sent() != 49296.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_transactiondetails_pending_child_fee() != 1222.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_previous_fee() != 10288.toShort()) {
@@ -19041,6 +19061,252 @@ public object FfiConverterTypeNodeSelector: FfiConverter<NodeSelector, Long> {
 //
 
 
+/**
+ * Inputs and pending ancestors covered by a fee approval, also saved with hardware drafts
+ */
+public interface PackageApprovalInterface {
+
+    companion object
+}
+
+/**
+ * Inputs and pending ancestors covered by a fee approval, also saved with hardware drafts
+ */
+open class PackageApproval: Disposable, AutoCloseable, PackageApprovalInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_cove_fn_free_packageapproval(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_cove_fn_clone_packageapproval(handle, status)
+        }
+    }
+
+
+
+
+
+
+
+
+    /**
+     * @suppress
+     */
+    companion object
+
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePackageApproval: FfiConverter<PackageApproval, Long> {
+    override fun lower(value: PackageApproval): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): PackageApproval {
+        return PackageApproval(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): PackageApproval {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: PackageApproval) = 8UL
+
+    override fun write(value: PackageApproval, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
 public interface PendingWalletInterface {
 
     companion object
@@ -22979,6 +23245,11 @@ public object FfiConverterTypeRustConnectivityManager: FfiConverter<RustConnecti
 public interface RustFeeBumpManagerInterface {
 
     /**
+     * The combined size and funding for this exact quoted rate and fee
+     */
+    fun `childQuote`(`option`: FeeRateOptionWithTotalFee): ChildPayment?
+
+    /**
      * A custom rate with the replacement's total fee at it
      *
      * Fails below the rate a node would accept, and above the rate the wallet can pay
@@ -23099,6 +23370,23 @@ open class RustFeeBumpManager: Disposable, AutoCloseable, RustFeeBumpManagerInte
             UniffiLib.uniffi_cove_fn_clone_rustfeebumpmanager(handle, status)
         }
     }
+
+
+    /**
+     * The combined size and funding for this exact quoted rate and fee
+     */override fun `childQuote`(`option`: FeeRateOptionWithTotalFee): ChildPayment? {
+            return FfiConverterOptionalTypeChildPayment.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustfeebumpmanager_child_quote(
+        it,
+
+        FfiConverterTypeFeeRateOptionWithTotalFee.lower(`option`),_status)
+}
+    }
+    )
+    }
+
 
 
     /**
@@ -29932,6 +30220,11 @@ public interface TransactionDetailsInterface {
     fun `isSent`(): kotlin.Boolean
 
     /**
+     * Fee paid by the pending spend that returns this payment to the wallet
+     */
+    fun `pendingChildFee`(): Amount?
+
+    /**
      * The fee it paid just before the current one, `None` when it was never fee bumped
      */
     fun `previousFee`(): PreviousFee?
@@ -30420,6 +30713,22 @@ open class TransactionDetails: Disposable, AutoCloseable, TransactionDetailsInte
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_transactiondetails_is_sent(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Fee paid by the pending spend that returns this payment to the wallet
+     */override fun `pendingChildFee`(): Amount? {
+            return FfiConverterOptionalTypeAmount.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetails_pending_child_fee(
         it,
         _status)
 }
@@ -35059,6 +35368,80 @@ public object FfiConverterTypeBalancePresentation: FfiConverterRustBuffer<Balanc
 
 
 /**
+ * A payment accelerated by a separate spend back to the wallet
+ */
+data class ChildPayment (
+    var `parent`: TxId
+    ,
+    var `amount`: Amount
+    ,
+    var `confirmedFunds`: Amount
+    ,
+    var `ancestorFee`: Amount
+    ,
+    var `ancestorVbytes`: kotlin.ULong
+    ,
+    var `childVbytes`: kotlin.ULong
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`parent`,
+        this.`amount`,
+        this.`confirmedFunds`,
+        this.`ancestorFee`,
+        this.`ancestorVbytes`,
+        this.`childVbytes`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChildPayment: FfiConverterRustBuffer<ChildPayment> {
+    override fun read(buf: ByteBuffer): ChildPayment {
+        return ChildPayment(
+            FfiConverterTypeTxId.read(buf),
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChildPayment) = (
+            FfiConverterTypeTxId.allocationSize(value.`parent`) +
+            FfiConverterTypeAmount.allocationSize(value.`amount`) +
+            FfiConverterTypeAmount.allocationSize(value.`confirmedFunds`) +
+            FfiConverterTypeAmount.allocationSize(value.`ancestorFee`) +
+            FfiConverterULong.allocationSize(value.`ancestorVbytes`) +
+            FfiConverterULong.allocationSize(value.`childVbytes`)
+    )
+
+    override fun write(value: ChildPayment, buf: ByteBuffer) {
+            FfiConverterTypeTxId.write(value.`parent`, buf)
+            FfiConverterTypeAmount.write(value.`amount`, buf)
+            FfiConverterTypeAmount.write(value.`confirmedFunds`, buf)
+            FfiConverterTypeAmount.write(value.`ancestorFee`, buf)
+            FfiConverterULong.write(value.`ancestorVbytes`, buf)
+            FfiConverterULong.write(value.`childVbytes`, buf)
+    }
+}
+
+
+
+/**
  * One global action and whether it can run now
  */
 data class CloudBackupActionEntry (
@@ -37897,9 +38280,16 @@ public object FfiConverterTypeFeeBumpBroadcast: FfiConverterRustBuffer<FeeBumpBr
  */
 data class FeeBumpConfirmContext (
     /**
-     * The pending transaction the signed one takes the place of
+     * The exact pending package approved before signing
      */
-    var `replaces`: TxId
+    var `package`: PackageApproval?
+    ,
+    /**
+     * Previous drafts always replaced a payment
+     */
+    var `child`: ChildPayment?
+    ,
+    var `original`: TxId
     ,
     var `previousFee`: Amount
     ,
@@ -37921,7 +38311,9 @@ data class FeeBumpConfirmContext (
     override fun destroy() {
 
     Disposable.destroy(
-        this.`replaces`,
+        this.`package`,
+        this.`child`,
+        this.`original`,
         this.`previousFee`,
         this.`previousFeeRate`,
         this.`recipientReceivesLess`
@@ -37937,6 +38329,8 @@ data class FeeBumpConfirmContext (
 public object FfiConverterTypeFeeBumpConfirmContext: FfiConverterRustBuffer<FeeBumpConfirmContext> {
     override fun read(buf: ByteBuffer): FeeBumpConfirmContext {
         return FeeBumpConfirmContext(
+            FfiConverterOptionalTypePackageApproval.read(buf),
+            FfiConverterOptionalTypeChildPayment.read(buf),
             FfiConverterTypeTxId.read(buf),
             FfiConverterTypeAmount.read(buf),
             FfiConverterTypeFeeRate.read(buf),
@@ -37945,14 +38339,18 @@ public object FfiConverterTypeFeeBumpConfirmContext: FfiConverterRustBuffer<FeeB
     }
 
     override fun allocationSize(value: FeeBumpConfirmContext) = (
-            FfiConverterTypeTxId.allocationSize(value.`replaces`) +
+            FfiConverterOptionalTypePackageApproval.allocationSize(value.`package`) +
+            FfiConverterOptionalTypeChildPayment.allocationSize(value.`child`) +
+            FfiConverterTypeTxId.allocationSize(value.`original`) +
             FfiConverterTypeAmount.allocationSize(value.`previousFee`) +
             FfiConverterTypeFeeRate.allocationSize(value.`previousFeeRate`) +
             FfiConverterOptionalTypeAmount.allocationSize(value.`recipientReceivesLess`)
     )
 
     override fun write(value: FeeBumpConfirmContext, buf: ByteBuffer) {
-            FfiConverterTypeTxId.write(value.`replaces`, buf)
+            FfiConverterOptionalTypePackageApproval.write(value.`package`, buf)
+            FfiConverterOptionalTypeChildPayment.write(value.`child`, buf)
+            FfiConverterTypeTxId.write(value.`original`, buf)
             FfiConverterTypeAmount.write(value.`previousFee`, buf)
             FfiConverterTypeFeeRate.write(value.`previousFeeRate`, buf)
             FfiConverterOptionalTypeAmount.write(value.`recipientReceivesLess`, buf)
@@ -37972,6 +38370,11 @@ data class FeeBumpFeeWarning (
     ,
     var `level`: FeeWarningLevel
     ,
+    /**
+     * Share of the payment being accelerated, for a separate fee transaction
+     */
+    var `childPercentage`: kotlin.String?
+    ,
     var `title`: kotlin.String
     ,
     var `message`: kotlin.String
@@ -37988,6 +38391,7 @@ data class FeeBumpFeeWarning (
     Disposable.destroy(
         this.`feeRate`,
         this.`level`,
+        this.`childPercentage`,
         this.`title`,
         this.`message`
     )
@@ -38004,6 +38408,7 @@ public object FfiConverterTypeFeeBumpFeeWarning: FfiConverterRustBuffer<FeeBumpF
         return FeeBumpFeeWarning(
             FfiConverterTypeFeeRate.read(buf),
             FfiConverterTypeFeeWarningLevel.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
         )
@@ -38012,6 +38417,7 @@ public object FfiConverterTypeFeeBumpFeeWarning: FfiConverterRustBuffer<FeeBumpF
     override fun allocationSize(value: FeeBumpFeeWarning) = (
             FfiConverterTypeFeeRate.allocationSize(value.`feeRate`) +
             FfiConverterTypeFeeWarningLevel.allocationSize(value.`level`) +
+            FfiConverterOptionalString.allocationSize(value.`childPercentage`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`message`)
     )
@@ -38019,6 +38425,7 @@ public object FfiConverterTypeFeeBumpFeeWarning: FfiConverterRustBuffer<FeeBumpF
     override fun write(value: FeeBumpFeeWarning, buf: ByteBuffer) {
             FfiConverterTypeFeeRate.write(value.`feeRate`, buf)
             FfiConverterTypeFeeWarningLevel.write(value.`level`, buf)
+            FfiConverterOptionalString.write(value.`childPercentage`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`message`, buf)
     }
@@ -56954,7 +57361,15 @@ public object FfiConverterTypeDuplicateTrickPin: FfiConverterRustBuffer<Duplicat
 
 enum class FeeBumpBlocker {
 
+    LOCKED_COIN,
+    DRAFT_COIN,
+    UNKNOWN_PACKAGE,
+    TOO_MANY_ANCESTORS,
     CONFIRMED,
+    /**
+     * A replacement needs a new fee calculation after its dependencies confirm
+     */
+    PARENT_CONFIRMED,
     /**
      * Another transaction spending the same coins took its place
      */
@@ -57299,6 +57714,12 @@ sealed class FeeBumpManagerReconcileMessage: Disposable  {
     }
 
     /**
+     * The package changed and the new quote needs approval
+     */
+    object QuoteChanged : FeeBumpManagerReconcileMessage()
+
+
+    /**
      * The replacement's fee is high for the amount it sends, continuing needs
      * [`FeeBumpManagerAction::AcknowledgeFeeWarning`] with this warning
      */
@@ -57353,6 +57774,8 @@ sealed class FeeBumpManagerReconcileMessage: Disposable  {
     )
 
             }
+            is FeeBumpManagerReconcileMessage.QuoteChanged -> {// Nothing to destroy
+            }
             is FeeBumpManagerReconcileMessage.FeeWarning -> {
 
     Disposable.destroy(
@@ -57393,10 +57816,11 @@ public object FfiConverterTypeFeeBumpManagerReconcileMessage : FfiConverterRustB
             3 -> FeeBumpManagerReconcileMessage.ContinueFailed(
                 FfiConverterString.read(buf),
                 )
-            4 -> FeeBumpManagerReconcileMessage.FeeWarning(
+            4 -> FeeBumpManagerReconcileMessage.QuoteChanged
+            5 -> FeeBumpManagerReconcileMessage.FeeWarning(
                 FfiConverterTypeFeeBumpFeeWarning.read(buf),
                 )
-            5 -> FeeBumpManagerReconcileMessage.ReadyToConfirm(
+            6 -> FeeBumpManagerReconcileMessage.ReadyToConfirm(
                 FfiConverterTypeRoute.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -57423,6 +57847,12 @@ public object FfiConverterTypeFeeBumpManagerReconcileMessage : FfiConverterRustB
             (
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpManagerReconcileMessage.QuoteChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
             )
         }
         is FeeBumpManagerReconcileMessage.FeeWarning -> {
@@ -57458,13 +57888,17 @@ public object FfiConverterTypeFeeBumpManagerReconcileMessage : FfiConverterRustB
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is FeeBumpManagerReconcileMessage.FeeWarning -> {
+            is FeeBumpManagerReconcileMessage.QuoteChanged -> {
                 buf.putInt(4)
+                Unit
+            }
+            is FeeBumpManagerReconcileMessage.FeeWarning -> {
+                buf.putInt(5)
                 FfiConverterTypeFeeBumpFeeWarning.write(value.v1, buf)
                 Unit
             }
             is FeeBumpManagerReconcileMessage.ReadyToConfirm -> {
-                buf.putInt(5)
+                buf.putInt(6)
                 FfiConverterTypeRoute.write(value.v1, buf)
                 Unit
             }
@@ -57480,6 +57914,18 @@ public object FfiConverterTypeFeeBumpManagerReconcileMessage : FfiConverterRustB
  * Where a replacement's higher fee comes from
  */
 sealed class FeeBumpPayment: Disposable  {
+
+    /**
+     * A separate fee paid by moving a wallet output back to this wallet
+     */
+    object Child : FeeBumpPayment()
+
+
+    /**
+     * A replacement that sends the funds back to this wallet without a separate payment
+     */
+    object WalletReturn : FeeBumpPayment()
+
 
     /**
      * The change pays it, so the recipient receives the same amount
@@ -57512,6 +57958,10 @@ sealed class FeeBumpPayment: Disposable  {
     @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
     override fun destroy() {
         when(this) {
+            is FeeBumpPayment.Child -> {// Nothing to destroy
+            }
+            is FeeBumpPayment.WalletReturn -> {// Nothing to destroy
+            }
             is FeeBumpPayment.FromChange -> {// Nothing to destroy
             }
             is FeeBumpPayment.FromAmount -> {
@@ -57533,6 +57983,16 @@ sealed class FeeBumpPayment: Disposable  {
     UniffiLib.uniffi_cove_fn_method_feebumppayment_amounttaken(FfiConverterTypeFeeBumpPayment.lower(this),
 
         FfiConverterTypeFeeRateOptionWithTotalFee.lower(`option`),_status)
+}
+    )
+    }
+
+
+     fun `isChild`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumppayment_ischild(FfiConverterTypeFeeBumpPayment.lower(this),
+        _status)
 }
     )
     }
@@ -57561,8 +58021,10 @@ sealed class FeeBumpPayment: Disposable  {
 public object FfiConverterTypeFeeBumpPayment : FfiConverterRustBuffer<FeeBumpPayment>{
     override fun read(buf: ByteBuffer): FeeBumpPayment {
         return when(buf.getInt()) {
-            1 -> FeeBumpPayment.FromChange
-            2 -> FeeBumpPayment.FromAmount(
+            1 -> FeeBumpPayment.Child
+            2 -> FeeBumpPayment.WalletReturn
+            3 -> FeeBumpPayment.FromChange
+            4 -> FeeBumpPayment.FromAmount(
                 FfiConverterTypeAmount.read(buf),
                 FfiConverterTypeAmount.read(buf),
                 )
@@ -57571,6 +58033,18 @@ public object FfiConverterTypeFeeBumpPayment : FfiConverterRustBuffer<FeeBumpPay
     }
 
     override fun allocationSize(value: FeeBumpPayment): ULong = when(value) {
+        is FeeBumpPayment.Child -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpPayment.WalletReturn -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
         is FeeBumpPayment.FromChange -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -57589,12 +58063,20 @@ public object FfiConverterTypeFeeBumpPayment : FfiConverterRustBuffer<FeeBumpPay
 
     override fun write(value: FeeBumpPayment, buf: ByteBuffer) {
         when(value) {
-            is FeeBumpPayment.FromChange -> {
+            is FeeBumpPayment.Child -> {
                 buf.putInt(1)
                 Unit
             }
-            is FeeBumpPayment.FromAmount -> {
+            is FeeBumpPayment.WalletReturn -> {
                 buf.putInt(2)
+                Unit
+            }
+            is FeeBumpPayment.FromChange -> {
+                buf.putInt(3)
+                Unit
+            }
+            is FeeBumpPayment.FromAmount -> {
+                buf.putInt(4)
                 FfiConverterTypeAmount.write(value.`originalAmount`, buf)
                 FfiConverterTypeAmount.write(value.`originalFee`, buf)
                 Unit
@@ -65538,7 +66020,7 @@ public object FfiConverterTypePendingOrConfirmed : FfiConverterRustBuffer<Pendin
 /**
  * How a pending payment this wallet sent is doing
  *
- * A received or confirmed transaction has none. A send the wallet can't bump, such as one
+ * Receipts never show a delay warning. Confirmed transactions have no status. A send the wallet can't bump, such as one
  * paying several recipients, is never delayed, since nothing could be done about it
  */
 sealed class PendingSendStatus: Disposable  {
@@ -76827,6 +77309,17 @@ sealed class WalletManagerException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
 
+    /**
+     * A payment changed after the user approved the fee
+     */
+    class FeeBumpBlocked(
+
+        val v1: FeeBumpBlocker
+        ) : WalletManagerException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
     class PayjoinSessionException(
 
         val v1: kotlin.String
@@ -77038,44 +77531,47 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
             28 -> WalletManagerException.BroadcastException(
                 FfiConverterString.read(buf),
                 )
-            29 -> WalletManagerException.PayjoinSessionException(
+            29 -> WalletManagerException.FeeBumpBlocked(
+                FfiConverterTypeFeeBumpBlocker.read(buf),
+                )
+            30 -> WalletManagerException.PayjoinSessionException(
                 FfiConverterString.read(buf),
                 )
-            30 -> WalletManagerException.Converter(
+            31 -> WalletManagerException.Converter(
                 FfiConverterTypeConverterError.read(buf),
                 )
-            31 -> WalletManagerException.UnknownException(
+            32 -> WalletManagerException.UnknownException(
                 FfiConverterString.read(buf),
                 )
-            32 -> WalletManagerException.PsbtFinalizeException(
+            33 -> WalletManagerException.PsbtFinalizeException(
                 FfiConverterTypePsbtFinalizeFailure.read(buf),
                 )
-            33 -> WalletManagerException.GetHistoricalPricesException(
+            34 -> WalletManagerException.GetHistoricalPricesException(
                 FfiConverterString.read(buf),
                 )
-            34 -> WalletManagerException.CsvCreationException(
+            35 -> WalletManagerException.CsvCreationException(
                 FfiConverterString.read(buf),
                 )
-            35 -> WalletManagerException.AddUtxosException(
+            36 -> WalletManagerException.AddUtxosException(
                 FfiConverterString.read(buf),
                 )
-            36 -> WalletManagerException.OutputLabelsException(
+            37 -> WalletManagerException.OutputLabelsException(
                 FfiConverterString.read(buf),
                 )
-            37 -> WalletManagerException.DatabaseCorruption(
+            38 -> WalletManagerException.DatabaseCorruption(
                 FfiConverterTypeWalletId.read(buf),
                 )
-            38 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
+            39 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
                 FfiConverterString.read(buf),
                 )
-            39 -> WalletManagerException.ReceiveAddressException(
+            40 -> WalletManagerException.ReceiveAddressException(
                 FfiConverterString.read(buf),
                 )
-            40 -> WalletManagerException.ManagerClosed()
-            41 -> WalletManagerException.WalletLifecycle(
+            41 -> WalletManagerException.ManagerClosed()
+            42 -> WalletManagerException.WalletLifecycle(
                 FfiConverterTypeWalletLifecycleFailure.read(buf),
                 )
-            42 -> WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending(
+            43 -> WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending(
                 FfiConverterTypeWalletAddressType.read(buf),
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(buf),
                 )
@@ -77218,6 +77714,11 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
+            )
+            is WalletManagerException.FeeBumpBlocked -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterTypeFeeBumpBlocker.allocationSize(value.v1)
             )
             is WalletManagerException.PayjoinSessionException -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -77428,72 +77929,77 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.PayjoinSessionException -> {
+            is WalletManagerException.FeeBumpBlocked -> {
                 buf.putInt(29)
+                FfiConverterTypeFeeBumpBlocker.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.PayjoinSessionException -> {
+                buf.putInt(30)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.Converter -> {
-                buf.putInt(30)
+                buf.putInt(31)
                 FfiConverterTypeConverterError.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.UnknownException -> {
-                buf.putInt(31)
+                buf.putInt(32)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.PsbtFinalizeException -> {
-                buf.putInt(32)
+                buf.putInt(33)
                 FfiConverterTypePsbtFinalizeFailure.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.GetHistoricalPricesException -> {
-                buf.putInt(33)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is WalletManagerException.CsvCreationException -> {
                 buf.putInt(34)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.AddUtxosException -> {
+            is WalletManagerException.CsvCreationException -> {
                 buf.putInt(35)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.OutputLabelsException -> {
+            is WalletManagerException.AddUtxosException -> {
                 buf.putInt(36)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.DatabaseCorruption -> {
+            is WalletManagerException.OutputLabelsException -> {
                 buf.putInt(37)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.DatabaseCorruption -> {
+                buf.putInt(38)
                 FfiConverterTypeWalletId.write(value.`id`, buf)
                 Unit
             }
             is WalletManagerException.PendingUnsignedTransactionsLoadException -> {
-                buf.putInt(38)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is WalletManagerException.ReceiveAddressException -> {
                 buf.putInt(39)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.ManagerClosed -> {
+            is WalletManagerException.ReceiveAddressException -> {
                 buf.putInt(40)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.ManagerClosed -> {
+                buf.putInt(41)
                 Unit
             }
             is WalletManagerException.WalletLifecycle -> {
-                buf.putInt(41)
+                buf.putInt(42)
                 FfiConverterTypeWalletLifecycleFailure.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending -> {
-                buf.putInt(42)
+                buf.putInt(43)
                 FfiConverterTypeWalletAddressType.write(value.`addressType`, buf)
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(value.`failures`, buf)
                 Unit
@@ -80287,6 +80793,38 @@ public object FfiConverterOptionalTypeMigration: FfiConverterRustBuffer<Migratio
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypePackageApproval: FfiConverterRustBuffer<PackageApproval?> {
+    override fun read(buf: ByteBuffer): PackageApproval? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePackageApproval.read(buf)
+    }
+
+    override fun allocationSize(value: PackageApproval?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePackageApproval.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PackageApproval?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePackageApproval.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeTapSignerOperationContinuation: FfiConverterRustBuffer<TapSignerOperationContinuation?> {
     override fun read(buf: ByteBuffer): TapSignerOperationContinuation? {
         if (buf.get().toInt() == 0) {
@@ -80533,6 +81071,38 @@ public object FfiConverterOptionalTypePsbt: FfiConverterRustBuffer<Psbt?> {
         } else {
             buf.put(1)
             FfiConverterTypePsbt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeChildPayment: FfiConverterRustBuffer<ChildPayment?> {
+    override fun read(buf: ByteBuffer): ChildPayment? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeChildPayment.read(buf)
+    }
+
+    override fun allocationSize(value: ChildPayment?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeChildPayment.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ChildPayment?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeChildPayment.write(value, buf)
         }
     }
 }
