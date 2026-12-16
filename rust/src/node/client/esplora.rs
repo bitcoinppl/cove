@@ -170,6 +170,18 @@ impl EsploraClient {
     }
 }
 
+impl EsploraClient {
+    pub(crate) async fn package_status(&self, txid: Txid) -> Result<Option<PackageStatus>, Error> {
+        let status = self
+            .client
+            .get_tx_status(&txid)
+            .await
+            .map_err(|error| Error::EsploraGetTransaction(error.into()))?;
+
+        Ok(Some(if status.confirmed { PackageStatus::Confirmed } else { PackageStatus::Pending }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -225,17 +237,5 @@ mod tests {
         assert!(!error.to_string().contains(token), "node error text quotes the node URL");
         assert!(!format!("{error:?}").contains(token), "node error debug quotes the node URL");
         assert_eq!(error.kind(), "esplora_connect");
-    }
-}
-
-impl EsploraClient {
-    pub(crate) async fn package_status(&self, txid: Txid) -> Result<Option<PackageStatus>, Error> {
-        let status = self
-            .client
-            .get_tx_status(&txid)
-            .await
-            .map_err(|error| Error::EsploraGetTransaction(error.into()))?;
-
-        Ok(Some(if status.confirmed { PackageStatus::Confirmed } else { PackageStatus::Pending }))
     }
 }

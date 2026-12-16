@@ -302,25 +302,7 @@ private struct BumpFeeCostSummary: View {
 
             Divider()
 
-            HStack(alignment: .firstTextBaseline) {
-                Text("New network fee")
-                    .fontWeight(.semibold)
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(newFee.satsString()) sats")
-                        .fontWeight(.bold)
-
-                    if let fiat = cost?.newFee {
-                        Text("≈ \(fiat)")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("speedUp.newFee")
+            BumpFeeTotalRow(newFee: newFee, fiat: cost?.newFee)
         }
     }
 
@@ -342,6 +324,33 @@ private struct BumpFeeCostSummary: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct BumpFeeTotalRow: View {
+    let newFee: Amount
+    let fiat: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("New network fee")
+                .fontWeight(.semibold)
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(newFee.satsString()) sats")
+                    .fontWeight(.bold)
+
+                if let fiat {
+                    Text("≈ \(fiat)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("speedUp.newFee")
     }
 }
 

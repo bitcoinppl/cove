@@ -1119,7 +1119,7 @@ async fn cpfp_hardware_draft_preserves_cost_and_rejects_a_confirmed_parent() {
     let script = hardware.peek_address(KeychainKind::External, 0).script_pubkey();
     let parent =
         fx.node.chain().pay_with_fee(&script, Amount::from_sat(50_000), Amount::from_sat(90));
-    let id = paste_hardware_export(&mnemonic, fx.network).metadata.id.clone();
+    let id = paste_hardware_export(&mnemonic, fx.network).metadata.id;
     let (manager, mut screen) = fx.open(id);
     manager.start_wallet_scan().await.unwrap();
     screen.until_scan_settles().await;
