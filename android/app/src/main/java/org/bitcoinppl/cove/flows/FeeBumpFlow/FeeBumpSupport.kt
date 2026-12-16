@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.FeeBumpAlert
 import org.bitcoinppl.cove.FeeBumpManager
 import org.bitcoinppl.cove.Log
@@ -63,6 +65,7 @@ import org.bitcoinppl.cove.views.feerate.approximateFiat
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.AppAction
 import org.bitcoinppl.cove_core.FeeBumpOptions
+import org.bitcoinppl.cove_core.FeeWarningLevel
 import org.bitcoinppl.cove_core.FeeBumpPayment
 import org.bitcoinppl.cove_core.types.Amount
 import org.bitcoinppl.cove_core.types.FeeRateOptionWithTotalFee
@@ -144,7 +147,10 @@ internal fun rememberFeeBumpFiat(
 }
 
 /** What a bump at [option] changes for the recipient, as the Speed Up screens say it */
+@Composable
 internal fun FeeBumpOptions.recipientNote(option: FeeRateOptionWithTotalFee?): String {
+    if (payment is FeeBumpPayment.WalletReturn) return stringResource(R.string.speed_up_wallet)
+
     val payment = payment as? FeeBumpPayment.FromAmount ?: return "The amount and recipient stay the same."
 
     return option
@@ -163,8 +169,8 @@ internal fun FeeBumpAlertDialog(manager: FeeBumpManager) {
         is FeeBumpAlert.ContinueFailed ->
             AlertDialog(
                 onDismissRequest = dismiss,
-                title = { Text("Unable to Speed Up") },
-                text = { Text(alert.message) },
+                title = { Text(stringResource(R.string.speed_up_unable)) },
+                text = { Text(alert.message.asString()) },
                 confirmButton = { TextButton(onClick = dismiss) { Text("OK") } },
             )
 
@@ -179,8 +185,14 @@ internal fun FeeBumpAlertDialog(manager: FeeBumpManager) {
         is FeeBumpAlert.FeeWarning ->
             AlertDialog(
                 onDismissRequest = dismiss,
-                title = { Text(alert.warning.title) },
-                text = { Text(alert.warning.message) },
+                title = { Text(stringResource(if (alert.warning.level == FeeWarningLevel.HIGH) R.string.send_alert_high_fee else R.string.send_alert_very_high_fee)) },
+                text = {
+                    val percentage = alert.warning.childPercentage
+                    Text(if (percentage == null) alert.warning.message else stringResource(
+                        if (alert.warning.level == FeeWarningLevel.HIGH) R.string.speed_up_high else R.string.speed_up_very_high,
+                        percentage,
+                    ))
+                },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -188,7 +200,7 @@ internal fun FeeBumpAlertDialog(manager: FeeBumpManager) {
                             manager.acknowledge(alert.warning)
                         },
                     ) {
-                        Text("Speed Up Anyway")
+                        Text(stringResource(R.string.speed_up_anyway))
                     }
                 },
                 dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },

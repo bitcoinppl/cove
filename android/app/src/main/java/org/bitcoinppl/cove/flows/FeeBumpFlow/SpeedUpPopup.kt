@@ -173,7 +173,7 @@ private fun SpeedUpPopupComparison(
     manager: FeeBumpManager?,
     loadFailed: Boolean,
 ) {
-    val unavailable = if (loadFailed) FEE_BUMP_OPEN_FAILED else manager?.unavailableMessage
+    val unavailable = if (loadFailed) FEE_BUMP_OPEN_FAILED else manager?.unavailableMessage?.asString()
     val options = manager?.options
 
     when {

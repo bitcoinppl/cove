@@ -154,7 +154,7 @@ private struct FeeBumpPopupAlert: ViewModifier {
 
     private var alertTitle: String {
         switch manager?.alert?.item {
-        case let .feeWarning(warning): warning.title
+        case let .feeWarning(warning): warning.localizedTitle
         case .customRateFailed: "Unable to Use This Fee"
         case .continueFailed, nil: "Unable to Speed Up"
         }
@@ -178,7 +178,7 @@ private struct FeeBumpPopupAlert: ViewModifier {
     private func alertMessage(_ alert: FeeBumpAlert) -> Text {
         switch alert {
         case let .continueFailed(message), let .customRateFailed(message): Text(message)
-        case let .feeWarning(warning): Text(warning.message)
+        case let .feeWarning(warning): Text(warning.localizedMessage)
         }
     }
 }

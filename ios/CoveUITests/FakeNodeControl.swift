@@ -90,9 +90,10 @@ struct FakeNodeControl {
 
     /// Pays the mnemonic's receive addresses from `firstIndex` on, one amount each, leaving the
     /// payments in the mempool unless `confirm`
-    func fundWallet(mnemonic: String, sats: [UInt64], firstIndex: Int = 0, confirm: Bool = true) throws -> [FundedOutput] {
+    func fundWallet(mnemonic: String, sats: [UInt64], firstIndex: Int = 0, confirm: Bool = true, feeSats: UInt64? = nil) throws -> [FundedOutput] {
         let outputs = sats.enumerated().map { index, sats in ["index": firstIndex + index, "sats": sats] as [String: Any] }
-        let body: [String: Any] = ["mnemonic": mnemonic, "outputs": outputs, "confirm": confirm]
+        var body: [String: Any] = ["mnemonic": mnemonic, "outputs": outputs, "confirm": confirm]
+        body["fee_sats"] = feeSats
 
         return try decode(Funded.self, request("POST", "fund-wallet", body: body)).outputs
     }

@@ -64,7 +64,7 @@ pub struct UnconfirmedTransaction {
     pub fiat: Option<FiatAmount>,
     pub labels: Labels,
 
-    /// How it is doing when this wallet sent it, `None` for a payment it received
+    /// Receipts offer Speed Up without delay warnings
     pub pending_send: Option<PendingSendStatus>,
 }
 

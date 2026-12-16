@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use bdk_electrum::{
     BdkElectrumClient,
-    electrum_client::{self, Client, Config, ConfigBuilder, ElectrumApi as _, Param, Socks5Config},
+    electrum_client::{
+        self, Client, Config, ConfigBuilder, ElectrumApi as _, GetHistoryRes, Param, Socks5Config,
+        ToElectrumScriptHash as _,
+    },
 };
 use bdk_wallet::chain::{
     BlockId, ConfirmationBlockTime, TxGraph,
@@ -24,7 +27,7 @@ use tracing::{debug, error, warn};
 
 use cove_http::NetworkRoute;
 
-use super::{ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
+use super::{ELECTRUM_BATCH_SIZE, Error, NodeClientOptions, package::PackageStatus};
 use crate::node::Node;
 use transport::Transport;
 
@@ -400,6 +403,21 @@ mod tests {
     use super::*;
     use std::str::FromStr;
 
+    #[test]
+    fn package_history_requires_a_matching_entry_and_a_known_height() {
+        use bitcoin::hashes::Hash as _;
+
+        let id = Txid::all_zeros();
+        let entry = |height| GetHistoryRes { height, tx_hash: id, fee: None };
+        assert_eq!(history_status(&[], id), None);
+        assert_eq!(history_status(&[entry(2)], Txid::from_byte_array([1; 32])), None);
+        assert_eq!(history_status(&[entry(-2)], id), None);
+        assert_eq!(history_status(&[entry(-1)], id), Some(PackageStatus::PendingInputs));
+        assert_eq!(history_status(&[entry(0)], id), Some(PackageStatus::AllInputsConfirmed));
+        assert_eq!(history_status(&[entry(2)], id), Some(PackageStatus::Confirmed));
+        assert_eq!(pending_status(2), None);
+    }
+
     // the server's reply reaches the transaction watcher's log through this error
     #[test]
     fn malformed_transaction_reply_stays_out_of_the_error() {
@@ -448,5 +466,56 @@ mod tests {
             Ok(None) => panic!("Expected confirmed transaction but got None"),
             Err(e) => panic!("Fallback method failed: {e:?}"),
         }
+    }
+}
+
+impl ElectrumClient {
+    pub(crate) async fn package_status(
+        &self,
+        txid: Txid,
+        script: bitcoin::ScriptBuf,
+    ) -> Result<Option<PackageStatus>, Error> {
+        let client = self.client.clone();
+
+        cove_tokio::unblock::run_blocking(move || {
+            let hash = hex::encode(*script.to_electrum_scripthash());
+            let response =
+                client.inner.raw_call("blockchain.scripthash.get_mempool", [Param::String(hash)]);
+
+            match response {
+                Ok(value) => {
+                    let entries: Vec<GetHistoryRes> = serde_json::from_value(value)?;
+                    if let Some(entry) = entries.iter().find(|entry| entry.tx_hash == txid) {
+                        return Ok(pending_status(entry.height));
+                    }
+                }
+
+                // some servers implement history but not the mempool-only method
+                Err(electrum_client::Error::Protocol(_)) => {}
+                Err(error) => return Err(error),
+            }
+
+            // absence from the mempool does not distinguish confirmation from eviction
+            let history = client.inner.script_get_history(&script)?;
+            Ok(history_status(&history, txid))
+        })
+        .await
+        .map_err(Error::ElectrumGetTransaction)
+    }
+}
+
+fn history_status(history: &[GetHistoryRes], txid: Txid) -> Option<PackageStatus> {
+    let entry = history.iter().find(|entry| entry.tx_hash == txid)?;
+    match entry.height {
+        1.. => Some(PackageStatus::Confirmed),
+        height => pending_status(height),
+    }
+}
+
+fn pending_status(height: i32) -> Option<PackageStatus> {
+    match height {
+        0 => Some(PackageStatus::AllInputsConfirmed),
+        -1 => Some(PackageStatus::PendingInputs),
+        _ => None,
     }
 }

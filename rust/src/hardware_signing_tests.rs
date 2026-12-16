@@ -506,7 +506,7 @@ async fn close_manager(manager: RustWalletManager) {
 }
 
 /// Opens the wallet again as a relaunch does, once the previous manager has finished closing
-async fn reopen_manager(id: &WalletId) -> RustWalletManager {
+pub(crate) async fn reopen_manager(id: &WalletId) -> RustWalletManager {
     async {
         loop {
             match RustWalletManager::try_new(id.clone()) {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -34,6 +35,7 @@ import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SelectedWalletFlow.TransactionDetails.TransactionHeaderIcon
 import org.bitcoinppl.cove.ui.theme.ResetStatusBarToTheme
 import org.bitcoinppl.cove.ui.theme.isLight
+import org.bitcoinppl.cove_core.ChildPayment
 import org.bitcoinppl.cove_core.FeeBumpBroadcast
 import org.bitcoinppl.cove_core.Route
 
@@ -51,6 +53,7 @@ fun SpedUpScreen(
     app: AppManager,
     walletManager: WalletManager,
     broadcast: FeeBumpBroadcast,
+    child: ChildPayment?,
 ) {
     val fiat = rememberFeeBumpFiat(app, walletManager)
     val headerSize = (LocalConfiguration.current.screenWidthDp * HEADER_WIDTH_RATIO).dp
@@ -98,7 +101,7 @@ fun SpedUpScreen(
             )
 
             Spacer(Modifier.height(32.dp))
-            SpedUpMessage(broadcast)
+            SpedUpMessage(broadcast, child)
             Spacer(Modifier.height(24.dp))
             SpedUpFee(fee = "${broadcast.fee.satsString()} sats", fiat = fiat(broadcast.fee))
             Spacer(Modifier.weight(2f))
@@ -113,7 +116,7 @@ fun SpedUpScreen(
 }
 
 @Composable
-private fun SpedUpMessage(broadcast: FeeBumpBroadcast) {
+private fun SpedUpMessage(broadcast: FeeBumpBroadcast, child: ChildPayment?) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(
@@ -128,11 +131,15 @@ private fun SpedUpMessage(broadcast: FeeBumpBroadcast) {
         )
 
         Text(
-            text = "Rebroadcast with a higher fee.",
+            text = if (child == null) "Rebroadcast with a higher fee." else stringResource(R.string.speed_up_waiting),
             style = MaterialTheme.typography.bodyMedium,
             color = secondary,
             textAlign = TextAlign.Center,
         )
+
+        if (child != null) {
+            Text(stringResource(R.string.speed_up_receipt, broadcast.feeRate.satsPerVbyteString(), (child.ancestorVbytes + child.childVbytes).toString()))
+        }
 
         broadcast.confirmationEstimate()?.let {
             Text(

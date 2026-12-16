@@ -88,6 +88,9 @@ pub(crate) struct WalletActor {
 
     /// When the list rebuilds next because a pending send's status changes with time alone
     pending_send_refresh_at: Option<u64>,
+    speed_up_contexts: HashMap<TxId, crate::transaction::fee_bump::FeeBumpConfirmContext>,
+    package_quote: Option<fee_bump::PackageQuote>,
+    pending_details: HashMap<TxId, TransactionDetailsPresentation>,
     scan_actor: Option<Addr<WalletScanActor>>,
     scan_generation: WalletScanGeneration,
     payjoin_actor: Option<Addr<PayjoinActor>>,
@@ -442,6 +445,9 @@ impl WalletActor {
             receive_address_watcher: None,
             receive_address_refresh_timer: None,
             pending_send_refresh_at: None,
+            speed_up_contexts: HashMap::default(),
+            package_quote: None,
+            pending_details: HashMap::default(),
             scan_actor: None,
             scan_generation: WalletScanGeneration::INITIAL,
             payjoin_actor: None,
@@ -787,7 +793,12 @@ impl WalletActor {
         &mut self,
         tx_id: TxId,
     ) -> ActorResult<TransactionDetailsPresentation> {
-        Produces::ok(self.transaction_details_presentation_for_tx_id(tx_id)?)
+        let presentation = self.transaction_details_presentation_for_tx_id(tx_id)?;
+        if presentation.pending_send().is_some() {
+            self.pending_details.insert(tx_id, presentation.clone());
+        }
+
+        Produces::ok(presentation)
     }
 
     pub async fn current_wallet_unspent_outpoints_for_txn(
@@ -1176,6 +1187,8 @@ impl WalletActor {
     }
 
     fn apply_scan_update(&mut self, update: FullScanResponse<KeychainKind>) -> Result<()> {
+        self.package_quote = None;
+
         // only a transition from a listed payment should carry locks; replaying a scan or
         // receiving a late broadcast result must not undo a subsequent unlock
         let replacements = update
@@ -1324,6 +1337,7 @@ impl WalletActor {
             self.transactions().await?.await.map_err_str(Error::TransactionsRetrievalError)?;
 
         self.send(Msg::ScanComplete(transactions));
+        self.refresh_pending_details();
         self.prune_settled_unsigned_transactions();
 
         Produces::ok(())

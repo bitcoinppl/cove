@@ -41,7 +41,7 @@ use crate::{
     transaction::{
         FeeRate, SentAndReceived, Transaction, TransactionDetails, TransactionDetailsPresentation,
         TransactionDirection, TxId,
-        fee_bump::check_replacement_descendants,
+        fee_bump::{FeeBumpBlocker, FeeBumpError, check_replacement_descendants},
         pending_send::{PendingSendContext, PendingSendStatus},
     },
     transfer_labels::{TransferBroadcast, label_transfer},
@@ -53,6 +53,12 @@ use crate::{
 pub(crate) enum BroadcastTransactionError {
     BroadcastFailed(Error),
     PostBroadcastFailed(Error),
+}
+
+impl From<FeeBumpError> for BroadcastTransactionError {
+    fn from(error: FeeBumpError) -> Self {
+        Self::BroadcastFailed(Error::BroadcastError(error.user_message()))
+    }
 }
 
 impl BroadcastTransactionError {
@@ -270,6 +276,7 @@ impl WalletActor {
             }
         };
 
+        self.speed_up_contexts.remove(&TxId::for_unsigned(&txn));
         self.wallet.unreserve_tx_change_addresses(&txn);
         self.wallet.reserve_draft_change_addresses(&remaining);
     }
@@ -866,9 +873,16 @@ impl WalletActor {
             None => TransferBroadcast::NewPayment,
         };
 
+        if replaced.is_empty() {
+            self.label_child(&transaction);
+        } else {
+            self.speed_up_contexts.remove(&crate::transaction::TxId::for_unsigned(&transaction));
+        }
+
         self.label_transfer_in_background(transaction.clone(), broadcast);
 
         // insert the unconfirmed transaction into the local wallet
+        self.package_quote = None;
         self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
 
         // persist the wallet to save the new transaction
@@ -887,6 +901,7 @@ impl WalletActor {
         // send updated transactions to UI
         let transactions = self.do_transactions().await;
         self.send(Msg::UpdatedTransactions(transactions));
+        self.refresh_pending_details();
 
         // keep the unsigned record until the wallet state is durable, the next scan prunes it
         if persisted {
@@ -1033,6 +1048,7 @@ impl WalletActor {
         let txid = tx.compute_txid();
         self.label_transfer_in_background(tx.clone(), TransferBroadcast::NewPayment);
 
+        self.package_quote = None;
         self.wallet.bdk.apply_unconfirmed_txs([(tx, now)]);
 
         // keep the session record until wallet state is durable so startup can recover
@@ -1521,6 +1537,25 @@ async fn broadcast_to_node_with_connection(
         .await
         .map_err(|_| BroadcastTransactionError::BroadcastFailed(Error::ActorNotFound))?
         .map_err(BroadcastTransactionError::BroadcastFailed)?;
+    let check = async || {
+        let tx = transaction.clone();
+        let identity = node_client.connection_identity().clone();
+
+        call!(addr.broadcast_approval(tx, identity))
+            .await
+            .map_err(|_| BroadcastTransactionError::BroadcastFailed(Error::ActorNotFound))?
+            .map_err(BroadcastTransactionError::from)
+    };
+
+    if let Some(expected) = check().await? {
+        let package =
+            node_client.package(expected.roots.clone()).await.map_err(FeeBumpError::from)?;
+        expected.verify(&package.membership)?;
+
+        if check().await?.as_ref() != Some(&expected) {
+            return Err(FeeBumpError::from(FeeBumpBlocker::UnknownPackage).into());
+        }
+    }
 
     node_client.broadcast_transaction(transaction.clone()).await.map_err(|error| {
         BroadcastTransactionError::BroadcastFailed(Error::BroadcastError(format!(

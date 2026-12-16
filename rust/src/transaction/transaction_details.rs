@@ -79,6 +79,7 @@ pub struct TransactionDetails {
     /// The fees earlier versions of this payment paid before fee bumps replaced them, oldest
     /// first, see [`fee_bump::fee_history`]
     pub fee_history: Vec<PreviousFee>,
+    pending_child_fee: Option<Amount>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -306,6 +307,23 @@ impl TransactionDetails {
             }
         };
 
+        let pending_child_fee = if chain_postition.is_confirmed() {
+            None
+        } else {
+            fee_bump::pending_spender_of_outputs(wallet, txid, &tx_details, |id| {
+                wallet.get_tx(id).is_some_and(|spend| {
+                    let outputs = &spend.tx_node.tx.output;
+                    outputs.len() == 1
+                        && wallet
+                            .derivation_of_spk(outputs[0].script_pubkey.clone())
+                            .is_some_and(|(kind, _)| kind == bdk_wallet::KeychainKind::Internal)
+                })
+            })
+            .and_then(|id| wallet.tx_graph().get_tx(id))
+            .and_then(|spend| wallet.calculate_fee(&spend).ok())
+            .map(Into::into)
+        };
+
         let me = Self {
             tx_id: txid.into(),
             network,
@@ -320,6 +338,7 @@ impl TransactionDetails {
             change_address,
             is_rbf_signaling,
             fee_history,
+            pending_child_fee,
         };
 
         Ok(me)
@@ -536,6 +555,12 @@ impl TransactionDetails {
         self.fee_history.clone()
     }
 
+    /// Fee paid by the pending spend that returns this payment to the wallet
+    #[uniffi::method]
+    pub fn pending_child_fee(&self) -> Option<Arc<Amount>> {
+        self.pending_child_fee.map(Arc::new)
+    }
+
     /// The fee it paid just before the current one, `None` when it was never fee bumped
     #[uniffi::method]
     pub fn previous_fee(&self) -> Option<PreviousFee> {
@@ -663,6 +688,7 @@ impl TransactionDetails {
             change_address: None,
             is_rbf_signaling: false,
             fee_history: Vec::new(),
+            pending_child_fee: None,
         }
     }
 

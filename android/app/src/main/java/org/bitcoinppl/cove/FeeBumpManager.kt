@@ -9,7 +9,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.bitcoinppl.cove_core.FeeBumpBlocker
+import org.bitcoinppl.cove_core.FeeBumpUnavailable
 import org.bitcoinppl.cove_core.FeeBumpFeeWarning
+import org.bitcoinppl.cove_core.ChildPayment
 import org.bitcoinppl.cove_core.FeeBumpManagerAction
 import org.bitcoinppl.cove_core.FeeBumpManagerReconcileMessage
 import org.bitcoinppl.cove_core.FeeBumpManagerReconciler
@@ -87,8 +90,8 @@ class FeeBumpManager internal constructor(
     val options: FeeBumpOptions?
         get() = (status as? FeeBumpStatus.Ready)?.v1
 
-    val unavailableMessage: String?
-        get() = (status as? FeeBumpStatus.Unavailable)?.v1?.userMessage()
+    val unavailableMessage: UiText?
+        get() = (status as? FeeBumpStatus.Unavailable)?.v1?.localizedText()
 
     /** Whether the options are still loading, with or without a spinner yet */
     val isLoading: Boolean
@@ -103,6 +106,9 @@ class FeeBumpManager internal constructor(
         rustGuard.withHandleSuspend(rust) {
             customFeeOption(feeRate)
         }
+
+    fun childQuote(option: FeeRateOptionWithTotalFee): ChildPayment? =
+        rustGuard.withHandleOr(rust, null) { this.childQuote(option) }
 
     fun select(option: FeeRateOptionWithTotalFee) {
         if (isContinuing) return
@@ -173,7 +179,12 @@ class FeeBumpManager internal constructor(
 
             is FeeBumpManagerReconcileMessage.ContinueFailed -> {
                 phase = Phase.Choosing
-                alert = TaggedItem(FeeBumpAlert.ContinueFailed(message.v1))
+                alert = TaggedItem(FeeBumpAlert.ContinueFailed(UiText.raw(message.v1)))
+            }
+
+            FeeBumpManagerReconcileMessage.QuoteChanged -> {
+                phase = Phase.Choosing
+                alert = TaggedItem(FeeBumpAlert.ContinueFailed(UiText.resource(R.string.speed_up_changed)))
             }
 
             is FeeBumpManagerReconcileMessage.FeeWarning -> {
@@ -220,7 +231,7 @@ class FeeBumpManager internal constructor(
 /** What the Speed Up screens tell the user in an alert */
 sealed interface FeeBumpAlert {
     data class ContinueFailed(
-        val message: String,
+        val message: UiText,
     ) : FeeBumpAlert
 
     data class CustomRateFailed(
@@ -234,3 +245,13 @@ sealed interface FeeBumpAlert {
 
 /** Rust's message for a custom rate that can't pay for the replacement */
 internal fun customRateFailureMessage(error: Throwable): String? = (error as? FeeBumpRateException.Unavailable)?.v1
+
+internal fun FeeBumpUnavailable.localizedText(): UiText =
+    when ((this as? FeeBumpUnavailable.Blocked)?.v1) {
+        FeeBumpBlocker.LOCKED_COIN -> UiText.resource(R.string.speed_up_locked_coin)
+        FeeBumpBlocker.DRAFT_COIN -> UiText.resource(R.string.speed_up_draft_coin)
+        FeeBumpBlocker.UNKNOWN_PACKAGE -> UiText.resource(R.string.speed_up_unknown_package)
+        FeeBumpBlocker.TOO_MANY_ANCESTORS -> UiText.resource(R.string.speed_up_too_many_ancestors)
+        FeeBumpBlocker.PARENT_CONFIRMED -> UiText.resource(R.string.speed_up_parent_confirmed)
+        else -> UiText.raw(userMessage())
+    }

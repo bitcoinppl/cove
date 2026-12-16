@@ -51,25 +51,46 @@ struct SendFlowDetailsView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
-                if let recipient {
-                    SendFlowDetailsRecipientCard(recipient: recipient)
-                } else {
-                    SendFlowDetailsAddressRow(address: details.sendingTo())
-                }
-            }
-            .padding(.top, 6)
-            .onTapGesture { presentingInputOutputDetails = true }
+            if let child = feeBump?.child {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("You pay only the network fee.")
+                        .font(.headline)
+                        .accessibilityIdentifier("sendFlowConfirm.childFee")
 
-            SendFlowDetailsAmountRows(
-                previousFeeAmount: feeBump.map { displayFiatOrBtcAmount($0.previousFee) },
-                recipientReceivesLess: feeBump?.recipientReceivesLess.map { "\($0.satsString()) sats" },
-                feeAmount: displayFiatOrBtcAmount(details.feeTotal()),
-                feePercentage: details.feePercentage(),
-                receiveAmount: displayFiatOrBtcAmount(details.sendingAmount()),
-                spendingAmount: displayFiatOrBtcAmount(details.spendingAmount())
-            )
-            .onTapGesture { manager.dispatch(action: .toggleFiatOrBtc) }
+                    Text("The remaining funds return to this wallet. The sender can still replace the payment.")
+
+                    if child.confirmedFunds.asSats() > 0 {
+                        Text("Includes \(child.confirmedFunds.satsString()) sats from confirmed coins.")
+                            .accessibilityIdentifier("sendFlowConfirm.confirmedFunds")
+                    }
+
+                    LabeledContent("Network fee", value: displayFiatOrBtcAmount(details.feeTotal()))
+                    LabeledContent("Combined rate", value: details.feeRate().satsPerVbyteString())
+                    LabeledContent("Combined size", value: String(localized: "Up to \(child.ancestorVbytes + child.childVbytes) vB"))
+                }
+                .font(.subheadline)
+                .onTapGesture { presentingInputOutputDetails = true }
+            } else {
+                Group {
+                    if let recipient {
+                        SendFlowDetailsRecipientCard(recipient: recipient)
+                    } else {
+                        SendFlowDetailsAddressRow(address: details.sendingTo())
+                    }
+                }
+                .padding(.top, 6)
+                .onTapGesture { presentingInputOutputDetails = true }
+
+                SendFlowDetailsAmountRows(
+                    previousFeeAmount: feeBump.map { displayFiatOrBtcAmount($0.previousFee) },
+                    recipientReceivesLess: feeBump?.recipientReceivesLess.map { "\($0.satsString()) sats" },
+                    feeAmount: displayFiatOrBtcAmount(details.feeTotal()),
+                    feePercentage: details.feePercentage(),
+                    receiveAmount: displayFiatOrBtcAmount(details.sendingAmount()),
+                    spendingAmount: displayFiatOrBtcAmount(details.spendingAmount())
+                )
+                .onTapGesture { manager.dispatch(action: .toggleFiatOrBtc) }
+            }
         }
         .onChange(of: app.prices, initial: true) { _, newPrices in
             guard let prices = newPrices else { return }

@@ -15,7 +15,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bip39::Mnemonic;
 use bitcoin::{
-    Address, Amount, Network, OutPoint, Txid,
+    Address, Amount, Network, OutPoint, ScriptBuf, Txid,
     bip32::{self, ChildNumber, DerivationPath, Xpriv, Xpub},
     hex::HexToArrayError,
     secp256k1::Secp256k1,
@@ -196,6 +196,7 @@ struct ResetRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FundRequest {
+    fee_sats: Option<u64>,
     address: String,
     sats: Vec<u64>,
     #[serde(default = "confirm_by_default")]
@@ -205,6 +206,8 @@ struct FundRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FundWalletRequest {
+    fee_sats: Option<u64>,
+    ancestor_fee_sats: Option<u64>,
     mnemonic: String,
     #[serde(default)]
     address_type: AddressType,
@@ -258,6 +261,9 @@ struct WalletOutput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MineRequest {
+    only: Option<Txid>,
+    #[serde(default)]
+    min_sat_vb: u64,
     #[serde(default = "one_block")]
     blocks: u32,
 }
@@ -359,7 +365,7 @@ fn fund(chain: &FakeChain, request: FundRequest) -> Result<Value, ApiError> {
     let address = Address::from_str(&request.address)?.require_network(chain.network())?;
     let outputs = request.sats.into_iter().map(|sats| (address.clone(), sats)).collect();
 
-    pay_outputs(chain, outputs, request.confirm)
+    pay_outputs(chain, outputs, request.confirm, request.fee_sats, None)
 }
 
 /// Funds receive addresses of a mnemonic, so a test can fund the wallet it
@@ -388,7 +394,7 @@ fn fund_wallet(chain: &FakeChain, request: FundWalletRequest) -> Result<Value, A
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
 
-    pay_outputs(chain, outputs, request.confirm)
+    pay_outputs(chain, outputs, request.confirm, request.fee_sats, request.ancestor_fee_sats)
 }
 
 /// The first account of `address_type`'s BIP on `network`
@@ -408,7 +414,13 @@ fn pay_outputs(
     chain: &FakeChain,
     outputs: Vec<(Address, u64)>,
     confirm: bool,
+    fee_sats: Option<u64>,
+    ancestor_fee_sats: Option<u64>,
 ) -> Result<Value, ApiError> {
+    if ancestor_fee_sats.is_some() && (confirm || fee_sats.is_none()) {
+        return Err(ApiError::bad_request("an ancestor needs a pending payment with a fee"));
+    }
+
     if outputs.is_empty() {
         return Err(ApiError::bad_request("at least one output is required"));
     }
@@ -417,10 +429,34 @@ fn pay_outputs(
         return Err(ApiError::bad_request("every output needs a positive amount"));
     }
 
+    if outputs.iter().any(|(_, sats)| {
+        sats.checked_add(fee_sats.unwrap_or_default())
+            .and_then(|sum| sum.checked_add(ancestor_fee_sats.unwrap_or_default()))
+            .is_none_or(|sum| sum > Amount::MAX_MONEY.to_sat())
+    }) {
+        return Err(ApiError::bad_request("amount plus fee exceeds the money supply"));
+    }
+
     let paid = outputs
         .into_iter()
         .map(|(address, sats)| {
-            (chain.pay(&address.script_pubkey(), Amount::from_sat(sats)), address, sats)
+            let script = address.script_pubkey();
+            let amount = Amount::from_sat(sats);
+            let txid = match (fee_sats, ancestor_fee_sats) {
+                (Some(fee), Some(ancestor_fee)) => {
+                    let funding = chain.pay_with_fee(
+                        &ScriptBuf::from_bytes(vec![0x51]),
+                        amount + Amount::from_sat(fee),
+                        Amount::from_sat(ancestor_fee),
+                    );
+                    chain.pay_from(funding, &script, amount)
+                }
+
+                (Some(fee), None) => chain.pay_with_fee(&script, amount, Amount::from_sat(fee)),
+                (None, _) => chain.pay(&script, amount),
+            };
+
+            (txid, address, sats)
         })
         .collect::<Vec<_>>();
 
@@ -440,11 +476,25 @@ fn pay_outputs(
 }
 
 fn mine(chain: &FakeChain, request: MineRequest) -> Result<Value, ApiError> {
+    if let Some(id) = request.only {
+        if request.blocks != 1
+            || request.min_sat_vb != 0
+            || chain.location(id) != Some(crate::TxLocation::Mempool)
+            || chain.has_unconfirmed_parent(id)
+        {
+            return Err(ApiError::bad_request(
+                "only requires one independently mineable transaction",
+            ));
+        }
+
+        return Ok(json!({ "tip": chain.confirm(id) }));
+    }
+
     if request.blocks == 0 {
         return Err(ApiError::bad_request("blocks must be at least 1"));
     }
 
-    Ok(json!({ "tip": chain.mine_with_mempool(request.blocks) }))
+    Ok(json!({ "tip": chain.mine_at_rate(request.blocks, request.min_sat_vb) }))
 }
 
 fn broadcasts(chain: &FakeChain) -> Value {

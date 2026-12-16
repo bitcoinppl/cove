@@ -8,6 +8,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import kotlinx.coroutines.runBlocking
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.test.AndroidDeviceStayAwakeRule
 import org.bitcoinppl.cove.test.EXTERNAL_ADDRESS
@@ -62,7 +63,6 @@ class FeeBumpFullLaunchTest {
         const val PENDING_SEND_DELAY_ENV = "COVE_UI_TEST_PENDING_SEND_DELAY_SECS"
         const val PENDING_SEND_DELAY_SECS = "40"
 
-        const val RECEIVED_SATS = 25_000L
         const val CUSTOM_SLIDER_POSITION = 0.5
     }
 
@@ -142,6 +142,28 @@ class FeeBumpFullLaunchTest {
         device.scrollTo(By.res("transactionDetails.speedUpNote"))
         assertFalse("one bump has no fee history to show", device.hasObject(By.res("transactionDetails.feeHistory")))
         capture("details-bumped")
+    }
+
+    @Test
+    fun selfSendShowsReplacement() {
+        node.reset()
+        val coin = node.fundWallet(TEST_MNEMONIC, listOf(0 to 100_000L)).single()
+        launchAndImportHotWallet()
+        wallet.waitForBalance(coin.sats)
+        wallet.startSend(coin.address)
+        wallet.tapMax()
+        wallet.clickNext()
+        wallet.swipeToSend()
+
+        val original = node.broadcasts().single()
+        assertEquals(coin.address, original.outputs.single().address)
+        device.waitFor(transactionRow(original.txid), timeoutMs = 60_000L).longClick()
+        device.waitFor(By.res("transactionMenu.speedUp")).click()
+        device.waitFor(By.res("speedUp.option.medium"), timeoutMs = 30_000L)
+        assertNote("speedUp.note", contains = "Replaces your pending transaction")
+        continueToConfirm()
+        assertFalse(device.hasObject(By.res("sendFlowConfirm.recipientReceivesLess")))
+        assertFalse(device.hasObject(By.res("sendFlowConfirm.childFee")))
     }
 
     @Test
@@ -322,20 +344,135 @@ class FeeBumpFullLaunchTest {
     }
 
     @Test
-    fun receivedPendingTransactionOffersNoBump() {
+    fun speedUpReceiptFromDetailsAndReplaceChildFromMenu() {
         fundTestWallet()
-        val received = node.fundWallet(TEST_MNEMONIC, listOf(2 to RECEIVED_SATS), confirm = false).single()
+        val received = node.fundWallet(TEST_MNEMONIC, listOf(2 to 100_000L), confirm = false, feeSats = 90L).single()
         launchAndImportHotWallet()
 
-        device.waitFor(transactionRow(received.outpoint.txid), timeoutMs = 120_000L).longClick()
-        device.waitFor(By.res("transactionMenu.copyTxId"), timeoutMs = 10_000L)
-        assertFalse("a received payment can't be sped up", device.hasObject(By.res("transactionMenu.speedUp")))
-        capture("menu-received")
-
-        device.waitFor(By.res("transactionMenu.details")).click()
-        device.scrollTo(By.res("transactionDetails.showDetails"), timeoutMs = 30_000L)
-        assertFalse(device.hasObject(By.res("transactionDetails.speedUp")))
+        device.waitFor(transactionRow(received.outpoint.txid), timeoutMs = 120_000L).click()
+        device.waitFor(By.res("transactionDetails.speedUp"), timeoutMs = 30_000L)
         assertFalse(device.hasObject(By.res("transactionDetails.delayedBanner")))
+        device.waitFor(By.res("transactionDetails.speedUp")).click()
+        assertBumpSheetSelects("medium")
+        assertNote("speedUp.note", contains = "You pay only the fee")
+        confirmChild()
+        val child = node.broadcasts().single()
+        assertEquals(listOf(received.outpoint), child.inputs)
+        assertTrue(child.outputs.single().sats < received.sats)
+        assertEquals(child.txid, node.spendingTxid(received.outpoint))
+
+        openBumpSheetFromMenu(received.outpoint.txid)
+        device.waitFor(By.res("speedUp.option.fast"), timeoutMs = 30_000L).click()
+        confirmChild()
+        val replacement = waitForReplacement(child)
+        assertEquals(listOf(received.outpoint), replacement.inputs)
+        assertTrue(replacement.outputs.single().sats < child.outputs.single().sats)
+        assertEquals(replacement.txid, node.spendingTxid(received.outpoint))
+    }
+
+    @Test
+    fun highFeeAncestorDoesNotRaiseReceiptFee() {
+        fundTestWallet()
+        val receipt =
+            node.fundWallet(
+                TEST_MNEMONIC,
+                listOf(2 to 100_000L),
+                confirm = false,
+                feeSats = 90L,
+                ancestorFeeSats = 5_000L,
+            ).single()
+        launchAndImportHotWallet()
+        openSpeedUpFromDetails(receipt.outpoint.txid)
+        assertBumpSheetSelects("medium")
+        val summary = device.scrollTo(By.res("speedUp.package")).anyText().orEmpty()
+        assertTrue("unexpected package: $summary", summary.contains("192 vB") && summary.contains("5.50"))
+        confirmChild()
+        assertEquals(966L, receipt.sats - node.broadcasts().single().outputs.single().sats)
+    }
+
+    @Test
+    fun openReceiptMenuTracksScanCompletion() {
+        fundTestWallet()
+        val receipt = node.fundWallet(TEST_MNEMONIC, listOf(2 to 100_000L), confirm = false, feeSats = 90L).single()
+        launchAndImportHotWallet()
+
+        // open the list row immediately, before the initial scan enables Speed Up
+        openBumpSheetFromMenu(receipt.outpoint.txid)
+        assertBumpSheetSelects("medium")
+        assertNote("speedUp.note", contains = "You pay only the fee")
+    }
+
+    private fun openSpeedUpFromDetails(txid: String) {
+        device.waitFor(transactionRow(txid), timeoutMs = 120_000L).click()
+        device.waitFor(By.res("transactionDetails.speedUp"), timeoutMs = 30_000L).click()
+        device.waitFor(By.res("speedUp.sheet"), timeoutMs = 15_000L)
+    }
+
+    private fun openChildReplacement(): String {
+        fundTestWallet()
+        val receipt = node.fundWallet(TEST_MNEMONIC, listOf(2 to 100_000L), confirm = false, feeSats = 90L).single()
+        launchAndImportHotWallet()
+        openSpeedUpFromDetails(receipt.outpoint.txid)
+        device.waitFor(By.res("speedUp.option.slow"), timeoutMs = 30_000L).click()
+        confirmChild()
+        openSpeedUpFromDetails(node.broadcasts().single().txid)
+        device.waitFor(By.res("speedUp.option.fast"), timeoutMs = 30_000L).click()
+        device.scrollTo(By.res("speedUp.package"))
+        return receipt.outpoint.txid
+    }
+
+    @Test
+    fun customRateAfterParentConfirmationRequiresNewApproval() {
+        val parent = openChildReplacement()
+        val manager = checkNotNull(AppManager.getInstance().walletManager)
+        val id = manager.transactionDetailsPresentations.keys.single { it.toString() == parent }
+        node.confirmOnly(parent)
+        runBlocking { manager.forceWalletScan() }
+        wallet.waitUntil("the wallet did not scan the parent confirmation", timeoutMs = 60_000L) {
+            runBlocking { manager.refreshTransactionDetails(id).details().isConfirmed() }
+        }
+
+        device.scrollTo(By.res("speedUp.option.custom")).click()
+        device.waitFor(By.textContains("Review the updated fee"), timeoutMs = 30_000L)
+        assertEquals(1, node.broadcasts().size)
+        assertFalse(device.hasObject(By.res("sendFlowConfirm.swipeToSend")))
+    }
+
+    @Test
+    fun parentConfirmationDoesNotConfirmReplacement() {
+        val parent = openChildReplacement()
+        device.scrollTo(By.res("speedUp.continue")).click()
+        device.waitFor(By.res("sendFlowConfirm.childFee"), timeoutMs = 30_000L)
+        node.confirmOnly(parent)
+        val track = device.scrollTo(By.res("sendFlowConfirm.swipeToSend")).visibleBounds
+        device.swipe(track.left + 40, track.centerY(), track.right - 4, track.centerY(), 40)
+        device.waitFor(By.text("Error"), timeoutMs = 30_000L)
+        assertTrue(device.findObjects(By.clazz("android.widget.TextView")).map { it.text }.toString(), device.hasObject(By.textContains("A parent transaction confirmed")))
+        assertEquals(1, node.broadcasts().size)
+    }
+
+    @Test
+    fun changedQuoteRequiresNewApproval() {
+        val parent = openChildReplacement()
+        node.confirmOnly(parent)
+        device.scrollTo(By.res("speedUp.continue")).click()
+        device.waitFor(By.text("Unable to Speed Up"), timeoutMs = 30_000L)
+        assertTrue(device.findObjects(By.clazz("android.widget.TextView")).map { it.text }.toString(), device.hasObject(By.textContains("Review the updated fee")))
+        device.waitFor(By.text("OK")).click()
+        assertEquals(1, node.broadcasts().size)
+        device.waitFor(By.res("speedUp.option.fast"), timeoutMs = 30_000L).click()
+        continueToConfirm()
+        assertFalse(device.hasObject(By.res("sendFlowConfirm.childFee")))
+        swipeAndFinishFeeBump()
+        assertEquals(1, node.broadcasts().size)
+    }
+
+    private fun confirmChild() {
+        device.scrollTo(By.res("speedUp.continue"), timeoutMs = 30_000L)
+        device.waitFor(By.res("speedUp.continue").enabled(true)).click()
+        device.waitFor(By.res("sendFlowConfirm.childFee"), timeoutMs = 30_000L)
+        assertEquals("Speed Up", device.waitForText(By.res("sendFlowConfirm.title")))
+        swipeAndFinishFeeBump()
     }
 
     // MARK: hardware wallet

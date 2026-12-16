@@ -19,6 +19,8 @@ Esplora `POST /tx` and Electrum `blockchain.transaction.broadcast` check a new t
 
 Esplora replies with status 400 and the message, and Electrum replies with a JSON-RPC error. Other mempool policy is not checked: the fee of a transaction that replaces nothing, dust, standardness and coinbase maturity all pass. Funding transactions from `pay`, `/fund` and `/fund-wallet` spend synthetic `OP_1` outputs and skip the check, since they never go through a broadcast.
 
+Electrum `blockchain.scripthash.get_mempool` returns only pending entries. As in `get_history`, height 0 means all inputs are confirmed and -1 means at least one input is pending. A missing entry does not establish confirmation.
+
 ## Running the binary
 
 ```sh
@@ -104,9 +106,17 @@ Pays each amount to the address from its own funding transaction, so each amount
 
 Derives the receive address `account_path/0/index` of the mnemonic (no passphrase) on the node's network and funds it as `/fund` does. `address_type` is `native_segwit` (BIP84 P2WPKH, the default), `wrapped_segwit` (BIP49 P2SH-P2WPKH) or `legacy` (BIP44 P2PKH). `account_path` defaults to that BIP's first account: purpose 84, 49 or 44, coin type 0 on mainnet and 1 elsewhere, account 0. Returns the same shape as `/fund`. For the abandon ×11 about mnemonic, index 0 is `tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl` native segwit on Signet, and on mainnet `bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu` native segwit, `37VucYSaXLCAsxYyAPfbSi9eh4iEcbShgf` wrapped segwit and `1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA` legacy.
 
+Both funding requests accept `fee_sats`. Set it to create each payment from a separate confirmed output visible to both protocols. For a pending receipt with a 90 sat fee, use `"fee_sats":90,"confirm":false`.
+
+For a pending `/fund-wallet` payment with `fee_sats`, set `ancestor_fee_sats` to add a pending funding transaction with that fee.
+
 ### `POST /mine`
 
 `{"blocks":1}` (the default) mines that many blocks. The first one confirms every transaction in the mempool. Returns `{"tip":<height>}`.
+
+`{"only":"<txid>"}` confirms one pending transaction with no pending parents. Its children stay in the mempool.
+
+Set `min_sat_vb` to a positive integer to confirm only transactions that meet that rate together with their pending ancestors. For example, `{"blocks":1,"min_sat_vb":5}` leaves cheaper packages pending.
 
 ### `GET /broadcasts`
 

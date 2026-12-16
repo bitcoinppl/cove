@@ -19,7 +19,7 @@ use cove_http::NetworkRoute;
 
 use crate::node::Node;
 
-use super::{ESPLORA_BATCH_SIZE, Error, NodeClientOptions};
+use super::{ESPLORA_BATCH_SIZE, Error, NodeClientOptions, package::PackageStatus};
 
 #[derive(Debug, Clone)]
 pub struct EsploraClient {
@@ -225,5 +225,17 @@ mod tests {
         assert!(!error.to_string().contains(token), "node error text quotes the node URL");
         assert!(!format!("{error:?}").contains(token), "node error debug quotes the node URL");
         assert_eq!(error.kind(), "esplora_connect");
+    }
+}
+
+impl EsploraClient {
+    pub(crate) async fn package_status(&self, txid: Txid) -> Result<Option<PackageStatus>, Error> {
+        let status = self
+            .client
+            .get_tx_status(&txid)
+            .await
+            .map_err(|error| Error::EsploraGetTransaction(error.into()))?;
+
+        Ok(Some(if status.confirmed { PackageStatus::Confirmed } else { PackageStatus::Pending }))
     }
 }

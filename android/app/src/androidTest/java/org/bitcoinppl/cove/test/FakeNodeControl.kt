@@ -107,6 +107,8 @@ class FakeNodeControl(
         satsByIndex: List<Pair<Int, Long>>,
         addressType: WalletAddressType = WalletAddressType.NATIVE_SEGWIT,
         confirm: Boolean = true,
+        feeSats: Long? = null,
+        ancestorFeeSats: Long? = null,
     ): List<FakeNodeFundedOutput> {
         val outputs = JSONArray()
         satsByIndex.forEach { (index, sats) ->
@@ -119,12 +121,19 @@ class FakeNodeControl(
                 .put("address_type", addressType.fakeNodeName())
                 .put("outputs", outputs)
                 .put("confirm", confirm)
+                .put("fee_sats", feeSats)
+                .put("ancestor_fee_sats", ancestorFeeSats)
 
         return fundedOutputs(request("POST", "/fund-wallet", body))
     }
 
     /** Mines blocks, the first confirming every mempool transaction, and returns the new tip */
     fun mine(blocks: Int = 1): Int = JSONObject(request("POST", "/mine", JSONObject().put("blocks", blocks))).getInt("tip")
+
+    /** Confirms one payment without including its pending children */
+    fun confirmOnly(txid: String) {
+        request("POST", "/mine", JSONObject().put("only", txid))
+    }
 
     fun broadcasts(): List<FakeNodeBroadcast> =
         JSONArray(request("GET", "/broadcasts")).objects().map { broadcast ->

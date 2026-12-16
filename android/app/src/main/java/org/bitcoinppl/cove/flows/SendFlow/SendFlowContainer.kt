@@ -582,7 +582,7 @@ private fun SendFlowRouteToScreen(
             }
 
             spedUp?.let {
-                SpedUpScreen(app = app, walletManager = walletManager, broadcast = it)
+                SpedUpScreen(app = app, walletManager = walletManager, broadcast = it, child = feeBump?.child)
                 return@SendFlowRouteToScreen
             }
 

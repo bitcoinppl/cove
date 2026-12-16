@@ -332,7 +332,7 @@ private fun transactionHeaderTitle(transactionDetails: TransactionDetails): Stri
     stringResource(
         id =
             when {
-                transactionDetails.isPendingFeeBump -> R.string.title_transaction_sped_up
+                transactionDetails.isPendingFeeBump || transactionDetails.pendingChildFee() != null -> R.string.title_transaction_sped_up
                 !transactionDetails.isConfirmed() -> R.string.title_transaction_pending
                 transactionDetails.isSent() -> R.string.title_transaction_sent
                 else -> R.string.title_transaction_received
@@ -401,6 +401,11 @@ private fun TransactionStatusSection(
                     secondaryColor,
                 )
                 TransactionStatusText(formattedDate, secondaryColor, fontWeight = FontWeight.Medium)
+            }
+            transactionDetails.pendingChildFee() != null -> {
+                transactionDetails.pendingChildFee()?.let { fee ->
+                    TransactionStatusText(stringResource(R.string.speed_up_fee, fee.satsString()), secondaryColor)
+                }
             }
             transactionDetails.isPendingFeeBump -> {
                 TransactionStatusText("Rebroadcast with a higher fee.", secondaryColor)

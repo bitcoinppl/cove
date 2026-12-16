@@ -1,5 +1,6 @@
 pub mod electrum;
 pub mod esplora;
+pub(crate) mod package;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

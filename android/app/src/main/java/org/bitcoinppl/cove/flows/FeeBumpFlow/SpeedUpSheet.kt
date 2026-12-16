@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.localizedText
 import org.bitcoinppl.cove.FeeBumpManager
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.views.feerate.FeeRateOptionRow
@@ -124,7 +127,7 @@ private fun SpeedUpSheetTopBar(onClose: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Speed Up",
+            text = stringResource(R.string.speed_up_title),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
@@ -153,7 +156,7 @@ private fun SpeedUpSheetContent(
     when (val status = manager.status) {
         FeeBumpStatus.Loading -> FeeBumpLoadingView(showsSpinner = false)
         FeeBumpStatus.LoadingWithSpinner -> FeeBumpLoadingView()
-        is FeeBumpStatus.Unavailable -> FeeBumpUnavailableView(message = status.v1.userMessage(), onClose = onClose)
+        is FeeBumpStatus.Unavailable -> FeeBumpUnavailableView(message = status.v1.localizedText().asString(), onClose = onClose)
         is FeeBumpStatus.Ready ->
             SpeedUpSheetReady(
                 manager = manager,
@@ -209,20 +212,31 @@ private fun SpeedUpSheetReady(
                 originalFee = options.originalFee,
                 fiat = fiatCost(options.originalFee, total),
             )
+
+            manager.childQuote(selected)?.let { child ->
+                Text(
+                    text = stringResource(R.string.speed_up_combined, (child.ancestorVbytes + child.childVbytes).toString(), selected.feeRate().satsPerVbyteString()),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("speedUp.package"),
+                )
+            }
         }
 
         Text(
             text =
-                "Replaces your pending transaction with the same one at a higher fee (RBF). " +
-                    options.recipientNote(selected),
+                if (options.payment.isChild()) {
+                    stringResource(R.string.speed_up_note)
+                } else {
+                    "Replaces your pending transaction with the same one at a higher fee (RBF). " + options.recipientNote(selected)
+                },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("speedUp.note"),
         )
 
-        val total = selected?.totalFee()
+        val total = selected?.totalFee()?.let { Amount.fromSat(it.asSats() - minOf(it.asSats(), options.originalFee.asSats())) }
         FeeBumpPrimaryButton(
-            text = total?.let { "Speed Up for ${it.satsString()} sats" } ?: "Speed Up",
+            text = total?.let { stringResource(R.string.speed_up_cost, it.satsString()) } ?: stringResource(R.string.speed_up_title),
             onClick = manager::continueWithSelected,
             enabled = manager.canContinue,
             isLoading = manager.isContinuing,
@@ -244,14 +258,14 @@ private fun SpeedUpCurrentFee(options: FeeBumpOptions) {
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = "Current fee",
+            text = if (options.payment.isChild()) stringResource(R.string.speed_up_current_rate) else stringResource(R.string.speed_up_current_fee),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "${options.originalFee.satsString()} sats · ${options.originalFeeRate.satsPerVbyteString()}",
+                text = if (options.payment.isChild()) options.originalFeeRate.satsPerVbyteString() else "${options.originalFee.satsString()} sats · ${options.originalFeeRate.satsPerVbyteString()}",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("speedUp.currentFee"),
@@ -350,12 +364,14 @@ private fun SpeedUpCostSummary(
         }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SpeedUpCostPartRow(
-            title = "Current fee",
-            sats = "${originalFee.satsString()} sats",
-            fiat = fiat?.currentFee,
-            modifier = Modifier.testTag("speedUp.cost.currentFee"),
-        )
+        if (originalFee.asSats() > 0uL) {
+            SpeedUpCostPartRow(
+                title = stringResource(R.string.speed_up_current_fee),
+                sats = "${originalFee.satsString()} sats",
+                fiat = fiat?.currentFee,
+                modifier = Modifier.testTag("speedUp.cost.currentFee"),
+            )
+        }
 
         SpeedUpCostPartRow(
             title = "Additional cost",

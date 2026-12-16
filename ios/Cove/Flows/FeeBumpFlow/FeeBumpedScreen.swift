@@ -17,6 +17,7 @@ struct FeeBumpedScreen: View {
     let broadcast: FeeBumpBroadcast
     let previousFee: Amount
     let manager: WalletManager
+    let child: ChildPayment?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -25,6 +26,11 @@ struct FeeBumpedScreen: View {
                     VStack(spacing: 32) {
                         FeeBumpRipple()
                         FeeBumpPendingStatus()
+
+                        if let child {
+                            Text("Combined rate: \(broadcast.feeRate.satsPerVbyteString()) · up to \(child.ancestorVbytes + child.childVbytes) vB")
+                                .font(.subheadline)
+                        }
 
                         if let speed = broadcast.confirmationSpeed() {
                             FeeBumpEstimate(speed: speed)

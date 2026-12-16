@@ -41,6 +41,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and build instructions.
 - Set up, import, back up, change PIN, and sign with TAPSIGNER over NFC
 - Send Bitcoin with hot wallets or hardware wallets using QR (BBQr and UR), NFC, or files for PSBT transfer
 - Open Bitcoin payment links from other apps on iOS and Android. Use `bitcoin:<address>?amount=0.001` as the standard Bitcoin payment link or `cove:<address>?amount=0.001` for Cove. The amount is optional and in BTC. Select **Send To Address** to review the payment.
+- [Speed up pending payments](docs/speed_up.md) with a replacement or a separate fee transaction
 - Choose custom fee rates and review fee warnings before sending
 - Create and manage multiple wallets across Bitcoin, Signet, Testnet, and Testnet4
 - Use Native Segwit, Wrapped Segwit, and Legacy address types

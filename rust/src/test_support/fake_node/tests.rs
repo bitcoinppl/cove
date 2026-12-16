@@ -199,3 +199,79 @@ async fn pending_transactions_are_not_reported_as_confirmed() {
         assert_eq!(confirmed.map(|tx| tx.compute_txid()), Some(txid), "{api:?} confirmed");
     }
 }
+
+#[tokio::test]
+async fn both_protocols_price_distinct_pending_ancestors_and_enforce_the_limit() {
+    use crate::node::client::package::PackageError;
+    use bitcoin::{FeeRate, OutPoint};
+
+    let node = FakeNode::start(Network::Bitcoin);
+    let chain = node.chain();
+    let id = chain.pay_with_fee(&test_script(1), Amount::from_sat(50_000), Amount::from_sat(90));
+    let mut tx = chain.tx(id).unwrap().tx;
+    let size = tx.vsize() as u64;
+    let first = OutPoint::new(id, 0);
+    let mut last = first;
+    for _ in 1..25 {
+        tx.input[0].previous_output = last;
+        tx.output[0].value -= Amount::from_sat(100);
+        last = OutPoint::new(chain.add_to_mempool(tx.clone()), 0);
+    }
+
+    tx.input[0].previous_output = last;
+    tx.output[0].value -= Amount::from_sat(100);
+    let over = OutPoint::new(chain.add_to_mempool(tx), 0);
+
+    for (api, client) in clients(&node).await {
+        let package = client.package(vec![first, last, last]).await.unwrap().membership.totals;
+        assert_eq!(package.vbytes, 25 * size, "{api:?}");
+        assert_eq!(package.fee.to_sat(), 2490);
+        assert_eq!(
+            package.required_fee(FeeRate::from_sat_per_vb(5).unwrap(), 110).unwrap().to_sat(),
+            5 * (25 * size + 110) - 2490
+        );
+        assert!(matches!(client.package(vec![over]).await, Err(PackageError::TooMany)));
+        assert!(matches!(
+            client.package(vec![OutPoint::new(id, 1)]).await,
+            Err(PackageError::Unknown)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn electrum_package_does_not_need_history_for_pending_payments() {
+    use bitcoin::OutPoint;
+
+    let node = FakeNode::start(Network::Bitcoin);
+    let chain = node.chain();
+    let id = chain.pay_with_fee(&test_script(1), Amount::from_sat(50_000), Amount::from_sat(90));
+    let mut tx = chain.tx(id).unwrap().tx;
+    tx.input[0].previous_output = OutPoint::new(id, 0);
+    tx.output[0].value -= Amount::from_sat(100);
+    tx.output[0].script_pubkey = test_script(2);
+    let child = chain.add_to_mempool(tx);
+    let (_, client) = clients(&node).await.pop().unwrap();
+    let limit = node.on("blockchain.scripthash.get_history").fail(400, "history limit");
+    let package = client.package(vec![OutPoint::new(child, 0)]).await.unwrap().membership;
+    assert_eq!(package.pending, [id, child].into());
+    assert_eq!(package.totals.fee.to_sat(), 190);
+    assert_eq!(limit.hits(), 0);
+    assert_eq!(node.requests().iter().filter(|r| r.name.ends_with("get_mempool")).count(), 2);
+
+    node.clear_rules();
+    let unsupported = node.on("blockchain.scripthash.get_mempool").fail(400, "method not found");
+    let fallback = client.package(vec![OutPoint::new(child, 0)]).await.unwrap();
+    assert_eq!(fallback.membership, package);
+    assert_eq!(unsupported.hits(), 2);
+
+    chain.confirm(id);
+    chain.confirm(child);
+    node.clear_rules();
+    let limit = node.on("blockchain.scripthash.get_history").fail(400, "history limit");
+    assert!(client.package(vec![OutPoint::new(child, 0)]).await.is_err());
+    assert_eq!(limit.hits(), 1);
+    node.clear_rules();
+    assert!(
+        client.package(vec![OutPoint::new(child, 0)]).await.unwrap().membership.pending.is_empty()
+    );
+}

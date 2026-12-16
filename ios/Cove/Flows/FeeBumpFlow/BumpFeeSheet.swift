@@ -98,7 +98,7 @@ private struct BumpFeeSheetContent: View {
             case .loadingWithSpinner:
                 FeeBumpLoadingView()
             case let .unavailable(unavailable):
-                FeeBumpUnavailableView(message: unavailable.userMessage(), close: close)
+                FeeBumpUnavailableView(message: unavailable.localizedMessage, close: close)
             case let .ready(options):
                 BumpFeeSheetReady(
                     manager: manager,
@@ -143,15 +143,21 @@ private struct BumpFeeSheetReady: View {
 
                 if let selected = manager.selected, let total = selected.totalFee() {
                     BumpFeeCostSummary(newFee: total, originalFee: options.originalFee, fiat: fiat)
+
+                    if let child = manager.childQuote(selected) {
+                        Text("Combined size: up to \(child.ancestorVbytes + child.childVbytes) vB · \(selected.feeRate().satsPerVbyteString())")
+                            .font(.footnote)
+                            .accessibilityIdentifier("speedUp.package")
+                    }
                 }
 
-                Text("Replaces your pending transaction with the same one at a higher fee (RBF). \(options.recipientNote(at: manager.selected))")
+                Text(options.payment.isChild() ? String(localized: "A separate transaction moves funds back to your wallet. You pay only the fee. The sender can still replace the payment.") : "Replaces your pending transaction with the same one at a higher fee (RBF). \(options.recipientNote(at: manager.selected))")
                     .accessibilityIdentifier("speedUp.note")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                BumpFeeContinueButton(manager: manager)
+                BumpFeeContinueButton(manager: manager, previousFee: options.originalFee)
                     .padding(.top, 4)
             }
             .padding(.horizontal, 20)
@@ -174,13 +180,13 @@ private struct BumpFeeSheetHeader: View {
                 .font(.title2)
                 .fontWeight(.bold)
 
-            Text("Current fee")
+            Text(options.payment.isChild() ? String(localized: "Current combined rate") : String(localized: "Current fee"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
 
             HStack(spacing: 10) {
-                Text("\(options.originalFee.satsString()) sats · \(options.originalFeeRate.satsPerVbyteString())")
+                Text(options.payment.isChild() ? options.originalFeeRate.satsPerVbyteString() : "\(options.originalFee.satsString()) sats · \(options.originalFeeRate.satsPerVbyteString())")
                     .font(.subheadline)
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("speedUp.currentFee")
@@ -286,8 +292,10 @@ private struct BumpFeeCostSummary: View {
         let cost = fiat.cost(originalFee: originalFee, newFee: newFee)
 
         VStack(spacing: 8) {
-            partRow("Current fee", sats: "\(originalFee.satsString()) sats", fiat: cost?.currentFee)
-                .accessibilityIdentifier("speedUp.cost.currentFee")
+            if originalFee.asSats() > 0 {
+                partRow("Current fee", sats: "\(originalFee.satsString()) sats", fiat: cost?.currentFee)
+                    .accessibilityIdentifier("speedUp.cost.currentFee")
+            }
 
             partRow("Additional cost", sats: "+\(additional.satsString()) sats", fiat: cost?.additionalCost)
                 .accessibilityIdentifier("speedUp.additionalCost")
@@ -339,10 +347,12 @@ private struct BumpFeeCostSummary: View {
 
 private struct BumpFeeContinueButton: View {
     let manager: FeeBumpManager
+    let previousFee: Amount
 
     private var title: String {
-        guard let total = manager.selected?.totalFee() else { return "Speed Up" }
-        return "Speed Up for \(total.satsString()) sats"
+        guard let total = manager.selected?.totalFee() else { return String(localized: "Speed Up") }
+        let cost = Amount.fromSat(sats: total.asSats() - min(total.asSats(), previousFee.asSats()))
+        return String(localized: "Speed Up for \(cost.satsString()) sats")
     }
 
     var body: some View {
@@ -426,6 +436,8 @@ struct FeeBumpUnavailableView: View {
 extension FeeBumpOptions {
     /// What a bump at `option` changes for the recipient, as the fee bump screens say it
     func recipientNote(at option: FeeRateOptionWithTotalFee?) -> String {
+        if case .walletReturn = payment { return String(localized: "The funds stay in your wallet, minus the fee.") }
+
         guard case .fromAmount = payment else { return "The amount and recipient stay the same." }
         guard let option, let less = payment.amountTaken(option: option) else {
             return "The recipient receives less, by the extra fee."
@@ -454,8 +466,8 @@ extension FeeBumpAlert: TaggedAlertPresentable {
 
         case let .feeWarning(warning):
             AlertBuilder(
-                title: "\(warning.title)",
-                message: { Text(warning.message) },
+                title: "\(warning.localizedTitle)",
+                message: { Text(warning.localizedMessage) },
                 actions: {
                     Button("Speed Up Anyway") {
                         manager.alert = nil
