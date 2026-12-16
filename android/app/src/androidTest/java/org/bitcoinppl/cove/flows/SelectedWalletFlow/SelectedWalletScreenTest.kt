@@ -77,9 +77,7 @@ class SelectedWalletScreenTest {
 
         compose.runOnUiThread {
             manager.reconcile(
-                WalletManagerReconcileMessage.NodeConnectionFailed(
-                    "failed to connect to node: https://mutinynet.com/api/blocks/tip/height",
-                ),
+                WalletManagerReconcileMessage.NodeConnectionFailed,
             )
         }
 

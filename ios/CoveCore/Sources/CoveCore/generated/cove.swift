@@ -6917,10 +6917,30 @@ public protocol NodeSelectorProtocol: AnyObject, Sendable {
 
     /**
      * Check the node url and set it as selected node if it is valid
+     *
+     * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+     * describes
+     *
+     * The node keeps the certificate already trusted for its url, so re-saving a pinned node
+     * doesn't ask about its certificate again. A certificate the node can't verify fails with
+     * [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+     * when the url already trusts a different one
      */
     func checkAndSaveNode(node: Node) async throws
 
     func checkSelectedNode(node: Node) async throws
+
+    /**
+     * Whether connections to `node` go through Tor, which a node on the local network never
+     * does, so the node screen can say how Cove reaches it
+     */
+    func connectsThroughTor(node: Node)  -> Bool
+
+    /**
+     * What saving the custom node form does with `url`, which is a plain save unless the url is
+     * a .onion address while Tor is off
+     */
+    func customNodeSave(url: String, apiType: ApiType)  -> CustomNodeSave
 
     /**
      * Parse a custom node url for the given api, naming it after the host unless a name is entered
@@ -6938,6 +6958,15 @@ public protocol NodeSelectorProtocol: AnyObject, Sendable {
     func selectPresetNode(name: String) throws  -> Node
 
     func selectedNode()  -> NodeSelection
+
+    /**
+     * Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+     * [`Self::check_and_save_node`]
+     *
+     * For after the user compared the fingerprint from
+     * [`NodeSelectorError::CertificateNotTrusted`] with their server's
+     */
+    func trustCertificateAndSaveNode(node: Node, fingerprint: CertificateFingerprint) async throws
 
 }
 open class NodeSelector: NodeSelectorProtocol, @unchecked Sendable {
@@ -7003,6 +7032,14 @@ public convenience init() {
 
     /**
      * Check the node url and set it as selected node if it is valid
+     *
+     * A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
+     * describes
+     *
+     * The node keeps the certificate already trusted for its url, so re-saving a pinned node
+     * doesn't ask about its certificate again. A certificate the node can't verify fails with
+     * [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+     * when the url already trusts a different one
      */
 open func checkAndSaveNode(node: Node)async throws   {
     return
@@ -7036,6 +7073,35 @@ open func checkSelectedNode(node: Node)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeNodeSelectorError_lift
         )
+}
+
+    /**
+     * Whether connections to `node` go through Tor, which a node on the local network never
+     * does, so the node screen can say how Cove reaches it
+     */
+open func connectsThroughTor(node: Node) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_nodeselector_connects_through_tor(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeNode_lower(node),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * What saving the custom node form does with `url`, which is a plain save unless the url is
+     * a .onion address while Tor is off
+     */
+open func customNodeSave(url: String, apiType: ApiType) -> CustomNodeSave  {
+    return try!  FfiConverterTypeCustomNodeSave_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_nodeselector_custom_node_save(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(url),
+        FfiConverterTypeApiType_lower(apiType),uniffiCallStatus
+    )
+})
 }
 
     /**
@@ -7085,6 +7151,30 @@ open func selectedNode() -> NodeSelection  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+     * [`Self::check_and_save_node`]
+     *
+     * For after the user compared the fingerprint from
+     * [`NodeSelectorError::CertificateNotTrusted`] with their server's
+     */
+open func trustCertificateAndSaveNode(node: Node, fingerprint: CertificateFingerprint)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_method_nodeselector_trust_certificate_and_save_node(
+                    self.uniffiCloneHandle(),
+                    FfiConverterTypeNode_lower(node),FfiConverterTypeCertificateFingerprint_lower(fingerprint)
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_void,
+            completeFunc: ffi_cove_rust_future_complete_void,
+            freeFunc: ffi_cove_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeNodeSelectorError_lift
+        )
 }
 
 
@@ -7686,11 +7776,9 @@ public protocol RouteFactoryProtocol: AnyObject, Sendable {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
     func routesReplacingOpenSend(routes: [Route], route: Route)  -> [Route]?
 
@@ -7698,11 +7786,17 @@ public protocol RouteFactoryProtocol: AnyObject, Sendable {
 
     func send(send: SendRoute)  -> Route
 
-    func sendConfirm(id: WalletId, details: ConfirmDetails, mode: UnsignedPaymentMode)  -> Route
+    func sendConfirm(id: WalletId, details: ConfirmDetails, mode: UnsignedPaymentMode, feeBump: FeeBumpConfirmContext?)  -> Route
 
-    func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt)  -> Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt, feeBump: FeeBumpConfirmContext?)  -> Route
 
-    func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction)  -> Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction, feeBump: FeeBumpConfirmContext?)  -> Route
 
     func sendHardwareExport(id: WalletId, details: ConfirmDetails)  -> Route
 
@@ -7915,11 +8009,9 @@ open func qrImport() -> Route  {
      * The nested routes once `route` is pushed onto `routes`, when the push replaces an open
      * send, or none when `route` is pushed as usual
      *
-     * Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-     * of the other kind for the same wallet, such as a scanned payment address over a coin
-     * control send, replaces it: the old send's screens, from the coin control list it was opened
-     * from on, leave with its session instead of staying over a closed one. Rust answers whether
-     * that happened, since route values that crossed the bridge can't be compared reliably
+     * Both platforms keep one send session per wallet. A payment with a recipient starts a
+     * fresh session even for the same kind of send, so it cannot inherit a draft amount.
+     * The caller must end the old session before installing these routes
      */
 open func routesReplacingOpenSend(routes: [Route], route: Route) -> [Route]?  {
     return try!  FfiConverterOptionSequenceTypeRoute.lift(try! rustCall() {
@@ -7952,38 +8044,47 @@ open func send(send: SendRoute) -> Route  {
 })
 }
 
-open func sendConfirm(id: WalletId, details: ConfirmDetails, mode: UnsignedPaymentMode) -> Route  {
+open func sendConfirm(id: WalletId, details: ConfirmDetails, mode: UnsignedPaymentMode, feeBump: FeeBumpConfirmContext?) -> Route  {
     return try!  FfiConverterTypeRoute_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_routefactory_send_confirm(
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletId_lower(id),
         FfiConverterTypeConfirmDetails_lower(details),
-        FfiConverterTypeUnsignedPaymentMode_lower(mode),uniffiCallStatus
+        FfiConverterTypeUnsignedPaymentMode_lower(mode),
+        FfiConverterOptionTypeFeeBumpConfirmContext.lower(feeBump),uniffiCallStatus
     )
 })
 }
 
-open func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt) -> Route  {
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+open func sendConfirmSignedPsbt(id: WalletId, details: ConfirmDetails, psbt: Psbt, feeBump: FeeBumpConfirmContext?) -> Route  {
     return try!  FfiConverterTypeRoute_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_routefactory_send_confirm_signed_psbt(
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletId_lower(id),
         FfiConverterTypeConfirmDetails_lower(details),
-        FfiConverterTypePsbt_lower(psbt),uniffiCallStatus
+        FfiConverterTypePsbt_lower(psbt),
+        FfiConverterOptionTypeFeeBumpConfirmContext.lower(feeBump),uniffiCallStatus
     )
 })
 }
 
-open func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction) -> Route  {
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+open func sendConfirmSignedTransaction(id: WalletId, details: ConfirmDetails, transaction: BitcoinTransaction, feeBump: FeeBumpConfirmContext?) -> Route  {
     return try!  FfiConverterTypeRoute_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_routefactory_send_confirm_signed_transaction(
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletId_lower(id),
         FfiConverterTypeConfirmDetails_lower(details),
-        FfiConverterTypeBitcoinTransaction_lower(transaction),uniffiCallStatus
+        FfiConverterTypeBitcoinTransaction_lower(transaction),
+        FfiConverterOptionTypeFeeBumpConfirmContext.lower(feeBump),uniffiCallStatus
     )
 })
 }
@@ -8776,7 +8877,7 @@ public protocol RustCloudBackupManagerProtocol: AnyObject, Sendable {
     /**
      * Background startup health check for cloud backup integrity
      */
-    func verifyBackupIntegrity() async  -> String?
+    func verifyBackupIntegrity() async  -> [CloudBackupIntegrityIssue]
 
     func dispatch(action: CloudBackupManagerAction)
 
@@ -9007,7 +9108,7 @@ open func syncPersistedState()  {try! rustCall() {
     /**
      * Background startup health check for cloud backup integrity
      */
-open func verifyBackupIntegrity()async  -> String?  {
+open func verifyBackupIntegrity()async  -> [CloudBackupIntegrityIssue]  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -9019,7 +9120,7 @@ open func verifyBackupIntegrity()async  -> String?  {
             pollFunc: ffi_cove_rust_future_poll_rust_buffer,
             completeFunc: ffi_cove_rust_future_complete_rust_buffer,
             freeFunc: ffi_cove_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionString.lift,
+            liftFunc: FfiConverterSequenceTypeCloudBackupIntegrityIssue.lift,
             errorHandler: nil
 
         )
@@ -9500,6 +9601,191 @@ public func FfiConverterTypeRustConnectivityManager_lift(_ handle: UInt64) throw
 #endif
 public func FfiConverterTypeRustConnectivityManager_lower(_ value: RustConnectivityManager) -> UInt64 {
     return FfiConverterTypeRustConnectivityManager.lower(value)
+}
+
+
+
+
+
+
+public protocol RustFeeBumpManagerProtocol: AnyObject, Sendable {
+
+    /**
+     * A custom rate with the replacement's total fee at it
+     *
+     * Fails below the rate a node would accept, and above the rate the wallet can pay
+     */
+    func customFeeOption(feeRate: FeeRate) async throws  -> FeeRateOptionWithTotalFee
+
+    func dispatch(action: FeeBumpManagerAction)
+
+    func listenForUpdates(reconciler: FeeBumpManagerReconciler)
+
+    func selectedFeeRate()  -> FeeRateOptionWithTotalFee?
+
+    /**
+     * The status when the frontend first renders, later changes arrive as reconcile messages
+     */
+    func status()  -> FeeBumpStatus
+
+}
+open class RustFeeBumpManager: RustFeeBumpManagerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cove_fn_clone_rustfeebumpmanager(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cove_fn_free_rustfeebumpmanager(handle, $0) }
+    }
+
+
+
+
+    /**
+     * A custom rate with the replacement's total fee at it
+     *
+     * Fails below the rate a node would accept, and above the rate the wallet can pay
+     */
+open func customFeeOption(feeRate: FeeRate)async throws  -> FeeRateOptionWithTotalFee  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_method_rustfeebumpmanager_custom_fee_option(
+                    self.uniffiCloneHandle(),
+                    FfiConverterTypeFeeRate_lower(feeRate)
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_u64,
+            completeFunc: ffi_cove_rust_future_complete_u64,
+            freeFunc: ffi_cove_rust_future_free_u64,
+            liftFunc: FfiConverterTypeFeeRateOptionWithTotalFee_lift,
+            errorHandler: FfiConverterTypeFeeBumpRateError_lift
+        )
+}
+
+open func dispatch(action: FeeBumpManagerAction)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustfeebumpmanager_dispatch(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeFeeBumpManagerAction_lower(action),uniffiCallStatus
+    )
+}
+}
+
+open func listenForUpdates(reconciler: FeeBumpManagerReconciler)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustfeebumpmanager_listen_for_updates(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceFeeBumpManagerReconciler_lower(reconciler),uniffiCallStatus
+    )
+}
+}
+
+open func selectedFeeRate() -> FeeRateOptionWithTotalFee?  {
+    return try!  FfiConverterOptionTypeFeeRateOptionWithTotalFee.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustfeebumpmanager_selected_fee_rate(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * The status when the frontend first renders, later changes arrive as reconcile messages
+     */
+open func status() -> FeeBumpStatus  {
+    return try!  FfiConverterTypeFeeBumpStatus_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustfeebumpmanager_status(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRustFeeBumpManager: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = RustFeeBumpManager
+
+    public static func lift(_ handle: UInt64) throws -> RustFeeBumpManager {
+        return RustFeeBumpManager(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: RustFeeBumpManager) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RustFeeBumpManager {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: RustFeeBumpManager, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRustFeeBumpManager_lift(_ handle: UInt64) throws -> RustFeeBumpManager {
+    return try FfiConverterTypeRustFeeBumpManager.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRustFeeBumpManager_lower(_ value: RustFeeBumpManager) -> UInt64 {
+    return FfiConverterTypeRustFeeBumpManager.lower(value)
 }
 
 
@@ -10872,7 +11158,261 @@ public func FfiConverterTypeRustSendFlowManager_lower(_ value: RustSendFlowManag
 
 
 
+public protocol RustTorManagerProtocol: AnyObject, Sendable {
+
+    /**
+     * Asks the Tor Project's check service, over Tor, whether traffic leaves through Tor
+     *
+     * Useful for a proxy, which Cove can't otherwise tell apart from a SOCKS proxy that isn't
+     * Tor. The request only ever goes over the Tor route
+     */
+    func checkConnection() async throws  -> TorConnectionCheck
+
+    /**
+     * The proxy address the form starts with
+     */
+    func defaultProxyAddress()  -> String
+
+    func dispatch(action: TorManagerAction)
+
+    func listenForUpdates(reconciler: TorManagerReconciler)
+
+    /**
+     * Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+     *
+     * Call when the app returns to the foreground, before refreshing anything over Tor
+     */
+    func reopenIfClosed() async
+
+    /**
+     * The initial snapshot; later changes arrive as reconcile messages
+     */
+    func state()  -> TorManagerState
+
+    /**
+     * Checks a typed proxy address, returning it in the form the app saves
+     */
+    func validateProxyAddress(input: String) throws  -> String
+
+}
+open class RustTorManager: RustTorManagerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cove_fn_clone_rusttormanager(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_constructor_rusttormanager_new(uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cove_fn_free_rusttormanager(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Asks the Tor Project's check service, over Tor, whether traffic leaves through Tor
+     *
+     * Useful for a proxy, which Cove can't otherwise tell apart from a SOCKS proxy that isn't
+     * Tor. The request only ever goes over the Tor route
+     */
+open func checkConnection()async throws  -> TorConnectionCheck  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_method_rusttormanager_check_connection(
+                    self.uniffiCloneHandle()
+
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cove_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cove_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeTorConnectionCheck_lift,
+            errorHandler: FfiConverterTypeTorManagerError_lift
+        )
+}
+
+    /**
+     * The proxy address the form starts with
+     */
+open func defaultProxyAddress() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rusttormanager_default_proxy_address(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func dispatch(action: TorManagerAction)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rusttormanager_dispatch(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeTorManagerAction_lower(action),uniffiCallStatus
+    )
+}
+}
+
+open func listenForUpdates(reconciler: TorManagerReconciler)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rusttormanager_listen_for_updates(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceTorManagerReconciler_lower(reconciler),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Restarts built-in Tor if iOS closed its local proxy while the app was suspended
+     *
+     * Call when the app returns to the foreground, before refreshing anything over Tor
+     */
+open func reopenIfClosed()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_method_rusttormanager_reopen_if_closed(
+                    self.uniffiCloneHandle()
+
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_void,
+            completeFunc: ffi_cove_rust_future_complete_void,
+            freeFunc: ffi_cove_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+
+        )
+}
+
+    /**
+     * The initial snapshot; later changes arrive as reconcile messages
+     */
+open func state() -> TorManagerState  {
+    return try!  FfiConverterTypeTorManagerState_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rusttormanager_state(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Checks a typed proxy address, returning it in the form the app saves
+     */
+open func validateProxyAddress(input: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeTorManagerError_lift) {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rusttormanager_validate_proxy_address(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(input),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRustTorManager: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = RustTorManager
+
+    public static func lift(_ handle: UInt64) throws -> RustTorManager {
+        return RustTorManager(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: RustTorManager) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RustTorManager {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: RustTorManager, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRustTorManager_lift(_ handle: UInt64) throws -> RustTorManager {
+    return try FfiConverterTypeRustTorManager.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRustTorManager_lower(_ value: RustTorManager) -> UInt64 {
+    return FfiConverterTypeRustTorManager.lower(value)
+}
+
+
+
+
+
+
 public protocol RustWalletManagerProtocol: AnyObject, Sendable {
+
+    /**
+     * A manager that speeds up the pending transaction `tx_id`, loading its options right away
+     */
+    func newFeeBumpManager(txId: TxId)  -> RustFeeBumpManager
 
     /**
      * Get address at the given index
@@ -10894,9 +11434,9 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
     func deleteWallet() async throws
 
     /**
-     * Returns the warning message for the first delete confirmation dialog
+     * Returns the backup precaution for the first delete confirmation dialog
      */
-    func deletionWarningMessage() throws  -> String
+    func deletionWarning() throws  -> WalletDeletionWarning
 
     /**
      * Action from the frontend to change the state of the view model
@@ -11069,6 +11609,15 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
      */
     func displaySentAndReceivedAmount(sentAndReceived: SentAndReceived)  -> String
 
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */
+    func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse)  -> FeeBumpFiatCost
+
     func selectedFiatCurrency()  -> FiatCurrency
 
     /**
@@ -11204,6 +11753,19 @@ public static func tryNewFromXpub(xpub: String)throws  -> RustWalletManager  {
 
 
     /**
+     * A manager that speeds up the pending transaction `tx_id`, loading its options right away
+     */
+open func newFeeBumpManager(txId: TxId) -> RustFeeBumpManager  {
+    return try!  FfiConverterTypeRustFeeBumpManager_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustwalletmanager_new_fee_bump_manager(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeTxId_lower(txId),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Get address at the given index
      */
 open func addressAt(index: UInt32)async throws  -> AddressInfo  {
@@ -11315,12 +11877,12 @@ open func deleteWallet()async throws   {
 }
 
     /**
-     * Returns the warning message for the first delete confirmation dialog
+     * Returns the backup precaution for the first delete confirmation dialog
      */
-open func deletionWarningMessage()throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeWalletManagerError_lift) {
+open func deletionWarning()throws  -> WalletDeletionWarning  {
+    return try  FfiConverterTypeWalletDeletionWarning_lift(try rustCallWithError(FfiConverterTypeWalletManagerError_lift) {
         uniffiCallStatus in
-    uniffi_cove_fn_method_rustwalletmanager_deletion_warning_message(
+    uniffi_cove_fn_method_rustwalletmanager_deletion_warning(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -11995,6 +12557,25 @@ open func displaySentAndReceivedAmount(sentAndReceived: SentAndReceived) -> Stri
     uniffi_cove_fn_method_rustwalletmanager_display_sent_and_received_amount(
             self.uniffiCloneHandle(),
         FfiConverterTypeSentAndReceived_lower(sentAndReceived),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */
+open func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse) -> FeeBumpFiatCost  {
+    return try!  FfiConverterTypeFeeBumpFiatCost_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustwalletmanager_fee_bump_fiat_cost(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeAmount_lower(originalFee),
+        FfiConverterTypeAmount_lower(newFee),
+        FfiConverterTypePriceResponse_lower(prices),uniffiCallStatus
     )
 })
 }
@@ -13205,13 +13786,37 @@ public protocol TransactionDetailsProtocol: AnyObject, Sendable {
 
     func confirmationDateTime()  -> String?
 
+    /**
+     * When the pending transaction should confirm at its rate, as "Estimated to confirm
+     * within 30 minutes", from the cached network rates
+     *
+     * `None` once it confirms, or with no rate or cached network rates
+     */
+    func confirmationEstimate()  -> String?
+
     func displayAmount(metadata: WalletMetadata, showUnit: Bool)  -> String
+
+    /**
+     * The fee it pays, `None` when the wallet can't work it out
+     */
+    func fee()  -> Amount?
 
     func feeFiatFmt() async throws  -> String
 
     func feeFiatFmtCached()  -> String?
 
     func feeFmt(unit: BitcoinUnit)  -> String?
+
+    /**
+     * Every fee this payment paid before fee bumps replaced it, oldest first, kept once it
+     * confirms
+     */
+    func feeHistory()  -> [PreviousFee]
+
+    /**
+     * The rate it pays, `None` when the wallet can't work it out
+     */
+    func feeRate()  -> FeeRate?
 
     /**
      * Historical fiat value at time of transaction - async version (fetches from API if not cached)
@@ -13236,6 +13841,11 @@ public protocol TransactionDetailsProtocol: AnyObject, Sendable {
     func isReceived()  -> Bool
 
     func isSent()  -> Bool
+
+    /**
+     * The fee it paid just before the current one, `None` when it was never fee bumped
+     */
+    func previousFee()  -> PreviousFee?
 
     func sentSansFeeFiatFmt() async throws  -> String
 
@@ -13459,6 +14069,21 @@ open func confirmationDateTime() -> String?  {
 })
 }
 
+    /**
+     * When the pending transaction should confirm at its rate, as "Estimated to confirm
+     * within 30 minutes", from the cached network rates
+     *
+     * `None` once it confirms, or with no rate or cached network rates
+     */
+open func confirmationEstimate() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_transactiondetails_confirmation_estimate(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
 open func displayAmount(metadata: WalletMetadata, showUnit: Bool = true) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
@@ -13466,6 +14091,18 @@ open func displayAmount(metadata: WalletMetadata, showUnit: Bool = true) -> Stri
             self.uniffiCloneHandle(),
         FfiConverterTypeWalletMetadata_lower(metadata),
         FfiConverterBool.lower(showUnit),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * The fee it pays, `None` when the wallet can't work it out
+     */
+open func fee() -> Amount?  {
+    return try!  FfiConverterOptionTypeAmount.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_transactiondetails_fee(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -13502,6 +14139,31 @@ open func feeFmt(unit: BitcoinUnit) -> String?  {
     uniffi_cove_fn_method_transactiondetails_fee_fmt(
             self.uniffiCloneHandle(),
         FfiConverterTypeBitcoinUnit_lower(unit),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Every fee this payment paid before fee bumps replaced it, oldest first, kept once it
+     * confirms
+     */
+open func feeHistory() -> [PreviousFee]  {
+    return try!  FfiConverterSequenceTypePreviousFee.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_transactiondetails_fee_history(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * The rate it pays, `None` when the wallet can't work it out
+     */
+open func feeRate() -> FeeRate?  {
+    return try!  FfiConverterOptionTypeFeeRate.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_transactiondetails_fee_rate(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -13575,6 +14237,18 @@ open func isSent() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_transactiondetails_is_sent(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * The fee it paid just before the current one, `None` when it was never fee bumped
+     */
+open func previousFee() -> PreviousFee?  {
+    return try!  FfiConverterOptionTypePreviousFee.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_transactiondetails_previous_fee(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -13709,6 +14383,11 @@ public protocol TransactionDetailsPresentationProtocol: AnyObject, Sendable {
     func details()  -> TransactionDetails
 
     /**
+     * How the transaction is doing when it is a pending payment this wallet sent
+     */
+    func pendingSend()  -> PendingSendStatus?
+
+    /**
      * Returns the transaction identifier
      */
     func txId()  -> TxId
@@ -13839,6 +14518,18 @@ open func details() -> TransactionDetails  {
 }
 
     /**
+     * How the transaction is doing when it is a pending payment this wallet sent
+     */
+open func pendingSend() -> PendingSendStatus?  {
+    return try!  FfiConverterOptionTypePendingSendStatus.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_transactiondetailspresentation_pending_send(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Returns the transaction identifier
      */
 open func txId() -> TxId  {
@@ -13904,11 +14595,21 @@ public protocol UnconfirmedTransactionProtocol: AnyObject, Sendable {
 
     func fiatAmount()  -> FiatAmount?
 
+    /**
+     * When the wallet first saw it, in unix seconds
+     */
+    func firstSeen()  -> UInt64
+
     func id()  -> TxId
 
     func label()  -> String
 
     func lastSeen()  -> UInt64
+
+    /**
+     * How it is doing when this wallet sent it, `None` for a payment it received
+     */
+    func pendingSend()  -> PendingSendStatus?
 
     func sentAndReceived()  -> SentAndReceived
 
@@ -13975,6 +14676,18 @@ open func fiatAmount() -> FiatAmount?  {
 })
 }
 
+    /**
+     * When the wallet first saw it, in unix seconds
+     */
+open func firstSeen() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_unconfirmedtransaction_first_seen(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
 open func id() -> TxId  {
     return try!  FfiConverterTypeTxId_lift(try! rustCall() {
         uniffiCallStatus in
@@ -13997,6 +14710,18 @@ open func lastSeen() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_unconfirmedtransaction_last_seen(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * How it is doing when this wallet sent it, `None` for a payment it received
+     */
+open func pendingSend() -> PendingSendStatus?  {
+    return try!  FfiConverterOptionTypePendingSendStatus.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_unconfirmedtransaction_pending_send(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -14236,6 +14961,12 @@ public protocol UnsignedTransactionRecordProtocol: AnyObject, Sendable {
 
     func createdAt()  -> UInt64
 
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */
+    func feeBump()  -> FeeBumpConfirmContext?
+
     func txId()  -> TxId
 
     func walletId()  -> WalletId
@@ -14307,6 +15038,19 @@ open func createdAt() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_unsignedtransactionrecord_created_at(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */
+open func feeBump() -> FeeBumpConfirmContext?  {
+    return try!  FfiConverterOptionTypeFeeBumpConfirmContext.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_unsignedtransactionrecord_fee_bump(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -20005,6 +20749,435 @@ public func FfiConverterTypeDiscoveredNode_lower(_ value: DiscoveredNode) -> Rus
 }
 
 
+/**
+ * A fee bump's replacement once it was broadcast, which the Sped Up screen shows
+ *
+ * The confirm screen shows it in place rather than pushing another route: a push made as the
+ * broadcast's wallet updates redraw the screens below can be dropped by the navigation stack,
+ * leaving the user on a confirm screen that already sent
+ */
+public struct FeeBumpBroadcast {
+    public var txId: TxId
+    public var fee: Amount
+    public var feeRate: FeeRate
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(txId: TxId, fee: Amount, feeRate: FeeRate) {
+        self.txId = txId
+        self.fee = fee
+        self.feeRate = feeRate
+    }
+
+
+    /**
+     * When the replacement should confirm, as "Estimated to confirm within 30 minutes", from
+     * the current network rates, `None` while none are cached
+     */
+public func confirmationEstimate() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumpbroadcast_confirmation_estimate(
+            FfiConverterTypeFeeBumpBroadcast_lower(self),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Estimated speed for the replacement, absent until network rates are available
+     */
+public func confirmationSpeed() -> FeeSpeed?  {
+    return try!  FfiConverterOptionTypeFeeSpeed.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumpbroadcast_confirmation_speed(
+            FfiConverterTypeFeeBumpBroadcast_lower(self),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpBroadcast: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpBroadcast: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpBroadcast {
+        return
+            try FeeBumpBroadcast(
+                txId: FfiConverterTypeTxId.read(from: &buf),
+                fee: FfiConverterTypeAmount.read(from: &buf),
+                feeRate: FfiConverterTypeFeeRate.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeeBumpBroadcast, into buf: inout [UInt8]) {
+        FfiConverterTypeTxId.write(value.txId, into: &buf)
+        FfiConverterTypeAmount.write(value.fee, into: &buf)
+        FfiConverterTypeFeeRate.write(value.feeRate, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpBroadcast_lift(_ buf: RustBuffer) throws -> FeeBumpBroadcast {
+    return try FfiConverterTypeFeeBumpBroadcast.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpBroadcast_lower(_ value: FeeBumpBroadcast) -> RustBuffer {
+    return FfiConverterTypeFeeBumpBroadcast.lower(value)
+}
+
+
+/**
+ * Shown on the confirm screen when the transaction being signed replaces a pending one
+ *
+ * Saved with a hardware wallet's draft of the replacement, so the confirm screen it returns to
+ * after signing knows from its first frame that it confirms a fee bump
+ */
+public struct FeeBumpConfirmContext {
+    /**
+     * The pending transaction the signed one takes the place of
+     */
+    public var replaces: TxId
+    public var previousFee: Amount
+    public var previousFeeRate: FeeRate
+    /**
+     * How much less the recipient receives than the pending transaction paid them, when the
+     * higher fee comes out of the amount sent
+     */
+    public var recipientReceivesLess: Amount?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The pending transaction the signed one takes the place of
+         */replaces: TxId, previousFee: Amount, previousFeeRate: FeeRate,
+        /**
+         * How much less the recipient receives than the pending transaction paid them, when the
+         * higher fee comes out of the amount sent
+         */recipientReceivesLess: Amount?) {
+        self.replaces = replaces
+        self.previousFee = previousFee
+        self.previousFeeRate = previousFeeRate
+        self.recipientReceivesLess = recipientReceivesLess
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpConfirmContext: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpConfirmContext: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpConfirmContext {
+        return
+            try FeeBumpConfirmContext(
+                replaces: FfiConverterTypeTxId.read(from: &buf),
+                previousFee: FfiConverterTypeAmount.read(from: &buf),
+                previousFeeRate: FfiConverterTypeFeeRate.read(from: &buf),
+                recipientReceivesLess: FfiConverterOptionTypeAmount.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeeBumpConfirmContext, into buf: inout [UInt8]) {
+        FfiConverterTypeTxId.write(value.replaces, into: &buf)
+        FfiConverterTypeAmount.write(value.previousFee, into: &buf)
+        FfiConverterTypeFeeRate.write(value.previousFeeRate, into: &buf)
+        FfiConverterOptionTypeAmount.write(value.recipientReceivesLess, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpConfirmContext_lift(_ buf: RustBuffer) throws -> FeeBumpConfirmContext {
+    return try FfiConverterTypeFeeBumpConfirmContext.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpConfirmContext_lower(_ value: FeeBumpConfirmContext) -> RustBuffer {
+    return FfiConverterTypeFeeBumpConfirmContext.lower(value)
+}
+
+
+/**
+ * A replacement fee the user should confirm before signing, as a new send warns
+ */
+public struct FeeBumpFeeWarning {
+    /**
+     * The rate of the replacement it warns about, so accepting it can't approve another rate
+     */
+    public var feeRate: FeeRate
+    public var level: FeeWarningLevel
+    public var title: String
+    public var message: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The rate of the replacement it warns about, so accepting it can't approve another rate
+         */feeRate: FeeRate, level: FeeWarningLevel, title: String, message: String) {
+        self.feeRate = feeRate
+        self.level = level
+        self.title = title
+        self.message = message
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpFeeWarning: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpFeeWarning: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpFeeWarning {
+        return
+            try FeeBumpFeeWarning(
+                feeRate: FfiConverterTypeFeeRate.read(from: &buf),
+                level: FfiConverterTypeFeeWarningLevel.read(from: &buf),
+                title: FfiConverterString.read(from: &buf),
+                message: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeeBumpFeeWarning, into buf: inout [UInt8]) {
+        FfiConverterTypeFeeRate.write(value.feeRate, into: &buf)
+        FfiConverterTypeFeeWarningLevel.write(value.level, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpFeeWarning_lift(_ buf: RustBuffer) throws -> FeeBumpFeeWarning {
+    return try FfiConverterTypeFeeBumpFeeWarning.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpFeeWarning_lower(_ value: FeeBumpFeeWarning) -> RustBuffer {
+    return FfiConverterTypeFeeBumpFeeWarning.lower(value)
+}
+
+
+/**
+ * A fee bump's cost rows in fiat, formatted for display
+ */
+public struct FeeBumpFiatCost: Equatable, Hashable {
+    /**
+     * What the transaction being replaced pays
+     */
+    public var currentFee: String
+    /**
+     * How much more the replacement pays
+     */
+    public var additionalCost: String
+    /**
+     * What the replacement pays
+     */
+    public var newFee: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What the transaction being replaced pays
+         */currentFee: String,
+        /**
+         * How much more the replacement pays
+         */additionalCost: String,
+        /**
+         * What the replacement pays
+         */newFee: String) {
+        self.currentFee = currentFee
+        self.additionalCost = additionalCost
+        self.newFee = newFee
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpFiatCost: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpFiatCost: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpFiatCost {
+        return
+            try FeeBumpFiatCost(
+                currentFee: FfiConverterString.read(from: &buf),
+                additionalCost: FfiConverterString.read(from: &buf),
+                newFee: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeeBumpFiatCost, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.currentFee, into: &buf)
+        FfiConverterString.write(value.additionalCost, into: &buf)
+        FfiConverterString.write(value.newFee, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpFiatCost_lift(_ buf: RustBuffer) throws -> FeeBumpFiatCost {
+    return try FfiConverterTypeFeeBumpFiatCost.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpFiatCost_lower(_ value: FeeBumpFiatCost) -> RustBuffer {
+    return FfiConverterTypeFeeBumpFiatCost.lower(value)
+}
+
+
+/**
+ * The rates a replacement can pay
+ */
+public struct FeeBumpOptions {
+    /**
+     * What the transaction being replaced pays
+     */
+    public var originalFee: Amount
+    public var originalFeeRate: FeeRate
+    /**
+     * The lowest rate a node accepts the replacement at, a custom rate can't go below it
+     */
+    public var minimumFeeRate: FeeRate
+    /**
+     * Network rates raised to at least [`Self::minimum_fee_rate`], with the replacement's total
+     * fee at each the wallet can pay. When it can pay none of them, the custom row holds the
+     * minimum rate instead
+     */
+    public var feeOptions: FeeRateOptionsWithTotalFee
+    /**
+     * Unadjusted network rates for estimating confirmation times, not for selection
+     */
+    public var networkRates: FeeRateOptionsWithTotalFee
+    /**
+     * Where the higher fee comes from, which the screens explain
+     */
+    public var payment: FeeBumpPayment
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What the transaction being replaced pays
+         */originalFee: Amount, originalFeeRate: FeeRate,
+        /**
+         * The lowest rate a node accepts the replacement at, a custom rate can't go below it
+         */minimumFeeRate: FeeRate,
+        /**
+         * Network rates raised to at least [`Self::minimum_fee_rate`], with the replacement's total
+         * fee at each the wallet can pay. When it can pay none of them, the custom row holds the
+         * minimum rate instead
+         */feeOptions: FeeRateOptionsWithTotalFee,
+        /**
+         * Unadjusted network rates for estimating confirmation times, not for selection
+         */networkRates: FeeRateOptionsWithTotalFee,
+        /**
+         * Where the higher fee comes from, which the screens explain
+         */payment: FeeBumpPayment) {
+        self.originalFee = originalFee
+        self.originalFeeRate = originalFeeRate
+        self.minimumFeeRate = minimumFeeRate
+        self.feeOptions = feeOptions
+        self.networkRates = networkRates
+        self.payment = payment
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpOptions {
+        return
+            try FeeBumpOptions(
+                originalFee: FfiConverterTypeAmount.read(from: &buf),
+                originalFeeRate: FfiConverterTypeFeeRate.read(from: &buf),
+                minimumFeeRate: FfiConverterTypeFeeRate.read(from: &buf),
+                feeOptions: FfiConverterTypeFeeRateOptionsWithTotalFee.read(from: &buf),
+                networkRates: FfiConverterTypeFeeRateOptionsWithTotalFee.read(from: &buf),
+                payment: FfiConverterTypeFeeBumpPayment.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FeeBumpOptions, into buf: inout [UInt8]) {
+        FfiConverterTypeAmount.write(value.originalFee, into: &buf)
+        FfiConverterTypeFeeRate.write(value.originalFeeRate, into: &buf)
+        FfiConverterTypeFeeRate.write(value.minimumFeeRate, into: &buf)
+        FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.feeOptions, into: &buf)
+        FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.networkRates, into: &buf)
+        FfiConverterTypeFeeBumpPayment.write(value.payment, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpOptions_lift(_ buf: RustBuffer) throws -> FeeBumpOptions {
+    return try FfiConverterTypeFeeBumpOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpOptions_lower(_ value: FeeBumpOptions) -> RustBuffer {
+    return FfiConverterTypeFeeBumpOptions.lower(value)
+}
+
+
 public struct FeeResponse: Equatable, Hashable {
     public var fastestFee: Float
     public var halfHourFee: Float
@@ -21298,14 +22471,26 @@ public struct Node: Equatable, Hashable {
     public var network: Network
     public var apiType: ApiType
     public var url: String
+    /**
+     * How the node's certificate is verified, `None` for the bundled webpki roots
+     *
+     * Left out of the saved JSON when unset, so nodes saved before it existed read back the same
+     */
+    public var tls: TlsTrust?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(name: String, network: Network, apiType: ApiType, url: String) {
+    public init(name: String, network: Network, apiType: ApiType, url: String,
+        /**
+         * How the node's certificate is verified, `None` for the bundled webpki roots
+         *
+         * Left out of the saved JSON when unset, so nodes saved before it existed read back the same
+         */tls: TlsTrust? = nil) {
         self.name = name
         self.network = network
         self.apiType = apiType
         self.url = url
+        self.tls = tls
     }
 
 
@@ -21327,7 +22512,8 @@ public struct FfiConverterTypeNode: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf),
                 network: FfiConverterTypeNetwork.read(from: &buf),
                 apiType: FfiConverterTypeApiType.read(from: &buf),
-                url: FfiConverterString.read(from: &buf)
+                url: FfiConverterString.read(from: &buf),
+                tls: FfiConverterOptionTypeTlsTrust.read(from: &buf)
         )
     }
 
@@ -21336,6 +22522,7 @@ public struct FfiConverterTypeNode: FfiConverterRustBuffer {
         FfiConverterTypeNetwork.write(value.network, into: &buf)
         FfiConverterTypeApiType.write(value.apiType, into: &buf)
         FfiConverterString.write(value.url, into: &buf)
+        FfiConverterOptionTypeTlsTrust.write(value.tls, into: &buf)
     }
 }
 
@@ -21362,28 +22549,28 @@ public struct OnboardingState: Equatable, Hashable {
     public var cloudBackupEnabled: Bool
     public var secretWordsSaved: Bool
     public var cloudRestoreState: OnboardingCloudRestoreState
-    public var cloudRestoreMessage: String?
+    public var cloudRestoreIssue: CloudCheckIssue?
     public var cloudRestoreProviderHint: CloudRestoreProviderHint?
     public var shouldOfferCloudRestore: Bool
     public var cloudRestoreAlertVisible: Bool
     public var restoreState: OnboardingRestoreState
-    public var errorMessage: String?
+    public var error: OnboardingError?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(step: OnboardingStep, branch: OnboardingBranch?, createdWords: [String], cloudBackupEnabled: Bool, secretWordsSaved: Bool, cloudRestoreState: OnboardingCloudRestoreState, cloudRestoreMessage: String?, cloudRestoreProviderHint: CloudRestoreProviderHint?, shouldOfferCloudRestore: Bool, cloudRestoreAlertVisible: Bool, restoreState: OnboardingRestoreState, errorMessage: String?) {
+    public init(step: OnboardingStep, branch: OnboardingBranch?, createdWords: [String], cloudBackupEnabled: Bool, secretWordsSaved: Bool, cloudRestoreState: OnboardingCloudRestoreState, cloudRestoreIssue: CloudCheckIssue?, cloudRestoreProviderHint: CloudRestoreProviderHint?, shouldOfferCloudRestore: Bool, cloudRestoreAlertVisible: Bool, restoreState: OnboardingRestoreState, error: OnboardingError?) {
         self.step = step
         self.branch = branch
         self.createdWords = createdWords
         self.cloudBackupEnabled = cloudBackupEnabled
         self.secretWordsSaved = secretWordsSaved
         self.cloudRestoreState = cloudRestoreState
-        self.cloudRestoreMessage = cloudRestoreMessage
+        self.cloudRestoreIssue = cloudRestoreIssue
         self.cloudRestoreProviderHint = cloudRestoreProviderHint
         self.shouldOfferCloudRestore = shouldOfferCloudRestore
         self.cloudRestoreAlertVisible = cloudRestoreAlertVisible
         self.restoreState = restoreState
-        self.errorMessage = errorMessage
+        self.error = error
     }
 
 
@@ -21408,12 +22595,12 @@ public struct FfiConverterTypeOnboardingState: FfiConverterRustBuffer {
                 cloudBackupEnabled: FfiConverterBool.read(from: &buf),
                 secretWordsSaved: FfiConverterBool.read(from: &buf),
                 cloudRestoreState: FfiConverterTypeOnboardingCloudRestoreState.read(from: &buf),
-                cloudRestoreMessage: FfiConverterOptionString.read(from: &buf),
+                cloudRestoreIssue: FfiConverterOptionTypeCloudCheckIssue.read(from: &buf),
                 cloudRestoreProviderHint: FfiConverterOptionTypeCloudRestoreProviderHint.read(from: &buf),
                 shouldOfferCloudRestore: FfiConverterBool.read(from: &buf),
                 cloudRestoreAlertVisible: FfiConverterBool.read(from: &buf),
                 restoreState: FfiConverterTypeOnboardingRestoreState.read(from: &buf),
-                errorMessage: FfiConverterOptionString.read(from: &buf)
+                error: FfiConverterOptionTypeOnboardingError.read(from: &buf)
         )
     }
 
@@ -21424,12 +22611,12 @@ public struct FfiConverterTypeOnboardingState: FfiConverterRustBuffer {
         FfiConverterBool.write(value.cloudBackupEnabled, into: &buf)
         FfiConverterBool.write(value.secretWordsSaved, into: &buf)
         FfiConverterTypeOnboardingCloudRestoreState.write(value.cloudRestoreState, into: &buf)
-        FfiConverterOptionString.write(value.cloudRestoreMessage, into: &buf)
+        FfiConverterOptionTypeCloudCheckIssue.write(value.cloudRestoreIssue, into: &buf)
         FfiConverterOptionTypeCloudRestoreProviderHint.write(value.cloudRestoreProviderHint, into: &buf)
         FfiConverterBool.write(value.shouldOfferCloudRestore, into: &buf)
         FfiConverterBool.write(value.cloudRestoreAlertVisible, into: &buf)
         FfiConverterTypeOnboardingRestoreState.write(value.restoreState, into: &buf)
-        FfiConverterOptionString.write(value.errorMessage, into: &buf)
+        FfiConverterOptionTypeOnboardingError.write(value.error, into: &buf)
     }
 }
 
@@ -21742,6 +22929,67 @@ public func FfiConverterTypePendingWalletSaveResult_lift(_ buf: RustBuffer) thro
 #endif
 public func FfiConverterTypePendingWalletSaveResult_lower(_ value: PendingWalletSaveResult) -> RustBuffer {
     return FfiConverterTypePendingWalletSaveResult.lower(value)
+}
+
+
+/**
+ * A fee an earlier version of a payment paid before a fee bump replaced it
+ */
+public struct PreviousFee {
+    public var txId: TxId
+    public var fee: Amount
+    public var feeRate: FeeRate
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(txId: TxId, fee: Amount, feeRate: FeeRate) {
+        self.txId = txId
+        self.fee = fee
+        self.feeRate = feeRate
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PreviousFee: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePreviousFee: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PreviousFee {
+        return
+            try PreviousFee(
+                txId: FfiConverterTypeTxId.read(from: &buf),
+                fee: FfiConverterTypeAmount.read(from: &buf),
+                feeRate: FfiConverterTypeFeeRate.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PreviousFee, into buf: inout [UInt8]) {
+        FfiConverterTypeTxId.write(value.txId, into: &buf)
+        FfiConverterTypeAmount.write(value.fee, into: &buf)
+        FfiConverterTypeFeeRate.write(value.feeRate, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePreviousFee_lift(_ buf: RustBuffer) throws -> PreviousFee {
+    return try FfiConverterTypePreviousFee.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePreviousFee_lower(_ value: PreviousFee) -> RustBuffer {
+    return FfiConverterTypePreviousFee.lower(value)
 }
 
 
@@ -22212,13 +23460,23 @@ public struct SendRouteConfirmArgs {
     public var id: WalletId
     public var details: ConfirmDetails
     public var input: SendConfirmationInput
+    /**
+     * The pending send the transaction replaces when it is a fee bump, known before the
+     * screen opens so it shows as Speed Up from its first frame
+     */
+    public var feeBump: FeeBumpConfirmContext?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: WalletId, details: ConfirmDetails, input: SendConfirmationInput) {
+    public init(id: WalletId, details: ConfirmDetails, input: SendConfirmationInput,
+        /**
+         * The pending send the transaction replaces when it is a fee bump, known before the
+         * screen opens so it shows as Speed Up from its first frame
+         */feeBump: FeeBumpConfirmContext?) {
         self.id = id
         self.details = details
         self.input = input
+        self.feeBump = feeBump
     }
 
 
@@ -22239,7 +23497,8 @@ public struct FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer {
             try SendRouteConfirmArgs(
                 id: FfiConverterTypeWalletId.read(from: &buf),
                 details: FfiConverterTypeConfirmDetails.read(from: &buf),
-                input: FfiConverterTypeSendConfirmationInput.read(from: &buf)
+                input: FfiConverterTypeSendConfirmationInput.read(from: &buf),
+                feeBump: FfiConverterOptionTypeFeeBumpConfirmContext.read(from: &buf)
         )
     }
 
@@ -22247,6 +23506,7 @@ public struct FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer {
         FfiConverterTypeWalletId.write(value.id, into: &buf)
         FfiConverterTypeConfirmDetails.write(value.details, into: &buf)
         FfiConverterTypeSendConfirmationInput.write(value.input, into: &buf)
+        FfiConverterOptionTypeFeeBumpConfirmContext.write(value.feeBump, into: &buf)
     }
 }
 
@@ -22621,6 +23881,135 @@ public func FfiConverterTypeTapSignerSetupComplete_lower(_ value: TapSignerSetup
 }
 
 
+/**
+ * The answer from the Tor Project's check service
+ */
+public struct TorConnectionCheck: Equatable, Hashable {
+    /**
+     * Whether the request left the network from a Tor exit relay
+     */
+    public var isTor: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Whether the request left the network from a Tor exit relay
+         */isTor: Bool) {
+        self.isTor = isTor
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorConnectionCheck: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorConnectionCheck: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorConnectionCheck {
+        return
+            try TorConnectionCheck(
+                isTor: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TorConnectionCheck, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.isTor, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorConnectionCheck_lift(_ buf: RustBuffer) throws -> TorConnectionCheck {
+    return try FfiConverterTypeTorConnectionCheck.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorConnectionCheck_lower(_ value: TorConnectionCheck) -> RustBuffer {
+    return FfiConverterTypeTorConnectionCheck.lower(value)
+}
+
+
+public struct TorManagerState: Equatable, Hashable {
+    /**
+     * The saved mode, `None` when the saved setting can't be read
+     */
+    public var mode: TorMode?
+    public var status: TorStatus
+    /**
+     * Whether Settings lists Tor, which it does from the first time Tor is on
+     */
+    public var showsInSettings: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The saved mode, `None` when the saved setting can't be read
+         */mode: TorMode?, status: TorStatus,
+        /**
+         * Whether Settings lists Tor, which it does from the first time Tor is on
+         */showsInSettings: Bool) {
+        self.mode = mode
+        self.status = status
+        self.showsInSettings = showsInSettings
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorManagerState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorManagerState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorManagerState {
+        return
+            try TorManagerState(
+                mode: FfiConverterOptionTypeTorMode.read(from: &buf),
+                status: FfiConverterTypeTorStatus.read(from: &buf),
+                showsInSettings: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TorManagerState, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeTorMode.write(value.mode, into: &buf)
+        FfiConverterTypeTorStatus.write(value.status, into: &buf)
+        FfiConverterBool.write(value.showsInSettings, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerState_lift(_ buf: RustBuffer) throws -> TorManagerState {
+    return try FfiConverterTypeTorManagerState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerState_lower(_ value: TorManagerState) -> RustBuffer {
+    return FfiConverterTypeTorManagerState.lower(value)
+}
+
+
 public struct TransactionExportResult: Equatable, Hashable {
     public var content: String
     public var filename: String
@@ -22740,16 +24129,14 @@ public struct TransferRecipient {
     public var name: String
     public var color: WalletColor
     public var address: Address
-    public var addressCheck: RecipientAddressCheck
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(walletId: WalletId, name: String, color: WalletColor, address: Address, addressCheck: RecipientAddressCheck) {
+    public init(walletId: WalletId, name: String, color: WalletColor, address: Address) {
         self.walletId = walletId
         self.name = name
         self.color = color
         self.address = address
-        self.addressCheck = addressCheck
     }
 
 
@@ -22771,8 +24158,7 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
                 walletId: FfiConverterTypeWalletId.read(from: &buf),
                 name: FfiConverterString.read(from: &buf),
                 color: FfiConverterTypeWalletColor.read(from: &buf),
-                address: FfiConverterTypeAddress.read(from: &buf),
-                addressCheck: FfiConverterTypeRecipientAddressCheck.read(from: &buf)
+                address: FfiConverterTypeAddress.read(from: &buf)
         )
     }
 
@@ -22781,7 +24167,6 @@ public struct FfiConverterTypeTransferRecipient: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeWalletColor.write(value.color, into: &buf)
         FfiConverterTypeAddress.write(value.address, into: &buf)
-        FfiConverterTypeRecipientAddressCheck.write(value.addressCheck, into: &buf)
     }
 }
 
@@ -23998,15 +25383,6 @@ public enum AfterPinAction {
 
 
 
-public func userMessage() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_afterpinaction_usermessage(
-            FfiConverterTypeAfterPinAction_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -24447,39 +25823,34 @@ public enum AppAlertState {
     case hotWalletKeyMissing(walletId: WalletId
     )
     case invalidWordGroup
-    case errorImportingHotWallet(message: String
-    )
+    case errorImportingHotWallet
     case addressWrongNetwork(address: Address, network: Network, currentNetwork: Network
     )
     case foundAddress(address: Address, amount: Amount?, owner: FoundAddressOwner?
     )
     case unableToSelectWallet
-    case errorImportingHardwareWallet(message: String
-    )
-    case invalidFileFormat(message: String
-    )
+    case errorImportingHardwareWallet
+    case invalidFileFormat
     case noWalletSelected(address: Address
     )
-    case invalidFormat(message: String
-    )
+    case invalidFormat
+    case invalidPaymentRequest
+    case invalidKeyTeleportPacket
+    case unsupportedKeyTeleportPsbt
     case noUnsignedTransactionFound(txId: TxId
     )
-    case unableToGetAddress(error: String
-    )
+    case unableToGetAddress
     case noCameraPermission
-    case failedToScanQr(error: String
-    )
+    case failedToScanQr
     case cantSendOnWatchOnlyWallet
-    case tapSignerSetupFailed(message: String
-    )
-    case tapSignerDeriveFailed(message: String
-    )
+    case tapSignerSetupFailed
+    case tapSignerDeriveFailed
     case tapSignerInvalidAuth
     case tapSignerNoBackup(tapSigner: TapSigner
     )
     case tapSignerWrongPin(tapSigner: TapSigner, action: AfterPinAction
     )
-    case walletDatabaseCorrupted(walletId: WalletId, error: String
+    case walletDatabaseCorrupted(walletId: WalletId
     )
     case general(title: String, message: String
     )
@@ -24496,6 +25867,18 @@ public enum AppAlertState {
 
 
 
+    /**
+     * Whether the missing-key recovery instructions may offer Cloud Backup
+     */
+public func canOfferCloudRecovery() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_appalertstate_can_offer_cloud_recovery(
+            FfiConverterTypeAppAlertState_lower(self),uniffiCallStatus
+    )
+})
+}
+
 public func displayType() -> AlertDisplayType  {
     return try!  FfiConverterTypeAlertDisplayType_lift(try! rustCall() {
         uniffiCallStatus in
@@ -24511,24 +25894,6 @@ public func isEqual(rhs: AppAlertState) -> Bool  {
     uniffi_cove_fn_method_appalertstate_is_equal(
             FfiConverterTypeAppAlertState_lower(self),
         FfiConverterTypeAppAlertState_lower(rhs),uniffiCallStatus
-    )
-})
-}
-
-public func message() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_appalertstate_message(
-            FfiConverterTypeAppAlertState_lower(self),uniffiCallStatus
-    )
-})
-}
-
-public func title() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_appalertstate_title(
-            FfiConverterTypeAppAlertState_lower(self),uniffiCallStatus
     )
 })
 }
@@ -24563,8 +25928,7 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
 
         case 5: return .invalidWordGroup
 
-        case 6: return .errorImportingHotWallet(message: try FfiConverterString.read(from: &buf)
-        )
+        case 6: return .errorImportingHotWallet
 
         case 7: return .addressWrongNetwork(address: try FfiConverterTypeAddress.read(from: &buf), network: try FfiConverterTypeNetwork.read(from: &buf), currentNetwork: try FfiConverterTypeNetwork.read(from: &buf)
         )
@@ -24574,66 +25938,65 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
 
         case 9: return .unableToSelectWallet
 
-        case 10: return .errorImportingHardwareWallet(message: try FfiConverterString.read(from: &buf)
-        )
+        case 10: return .errorImportingHardwareWallet
 
-        case 11: return .invalidFileFormat(message: try FfiConverterString.read(from: &buf)
-        )
+        case 11: return .invalidFileFormat
 
         case 12: return .noWalletSelected(address: try FfiConverterTypeAddress.read(from: &buf)
         )
 
-        case 13: return .invalidFormat(message: try FfiConverterString.read(from: &buf)
+        case 13: return .invalidFormat
+
+        case 14: return .invalidPaymentRequest
+
+        case 15: return .invalidKeyTeleportPacket
+
+        case 16: return .unsupportedKeyTeleportPsbt
+
+        case 17: return .noUnsignedTransactionFound(txId: try FfiConverterTypeTxId.read(from: &buf)
         )
 
-        case 14: return .noUnsignedTransactionFound(txId: try FfiConverterTypeTxId.read(from: &buf)
+        case 18: return .unableToGetAddress
+
+        case 19: return .noCameraPermission
+
+        case 20: return .failedToScanQr
+
+        case 21: return .cantSendOnWatchOnlyWallet
+
+        case 22: return .tapSignerSetupFailed
+
+        case 23: return .tapSignerDeriveFailed
+
+        case 24: return .tapSignerInvalidAuth
+
+        case 25: return .tapSignerNoBackup(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
         )
 
-        case 15: return .unableToGetAddress(error: try FfiConverterString.read(from: &buf)
+        case 26: return .tapSignerWrongPin(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf), action: try FfiConverterTypeAfterPinAction.read(from: &buf)
         )
 
-        case 16: return .noCameraPermission
-
-        case 17: return .failedToScanQr(error: try FfiConverterString.read(from: &buf)
+        case 27: return .walletDatabaseCorrupted(walletId: try FfiConverterTypeWalletId.read(from: &buf)
         )
 
-        case 18: return .cantSendOnWatchOnlyWallet
-
-        case 19: return .tapSignerSetupFailed(message: try FfiConverterString.read(from: &buf)
+        case 28: return .general(title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
         )
 
-        case 20: return .tapSignerDeriveFailed(message: try FfiConverterString.read(from: &buf)
+        case 29: return .loading
+
+        case 30: return .confirmWatchOnly
+
+        case 31: return .watchOnlyImportHardware
+
+        case 32: return .watchOnlyImportWords
+
+        case 33: return .uninitializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
         )
 
-        case 21: return .tapSignerInvalidAuth
-
-        case 22: return .tapSignerNoBackup(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
+        case 34: return .tapSignerWalletFound(walletId: try FfiConverterTypeWalletId.read(from: &buf)
         )
 
-        case 23: return .tapSignerWrongPin(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf), action: try FfiConverterTypeAfterPinAction.read(from: &buf)
-        )
-
-        case 24: return .walletDatabaseCorrupted(walletId: try FfiConverterTypeWalletId.read(from: &buf), error: try FfiConverterString.read(from: &buf)
-        )
-
-        case 25: return .general(title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
-        )
-
-        case 26: return .loading
-
-        case 27: return .confirmWatchOnly
-
-        case 28: return .watchOnlyImportHardware
-
-        case 29: return .watchOnlyImportWords
-
-        case 30: return .uninitializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
-        )
-
-        case 31: return .tapSignerWalletFound(walletId: try FfiConverterTypeWalletId.read(from: &buf)
-        )
-
-        case 32: return .initializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
+        case 35: return .initializedTapSigner(tapSigner: try FfiConverterTypeTapSigner.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -24666,9 +26029,8 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(5))
 
 
-        case let .errorImportingHotWallet(message):
+        case .errorImportingHotWallet:
             writeInt(&buf, Int32(6))
-            FfiConverterString.write(message, into: &buf)
 
 
         case let .addressWrongNetwork(address,network,currentNetwork):
@@ -24689,14 +26051,12 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(9))
 
 
-        case let .errorImportingHardwareWallet(message):
+        case .errorImportingHardwareWallet:
             writeInt(&buf, Int32(10))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .invalidFileFormat(message):
+        case .invalidFileFormat:
             writeInt(&buf, Int32(11))
-            FfiConverterString.write(message, into: &buf)
 
 
         case let .noWalletSelected(address):
@@ -24704,99 +26064,105 @@ public struct FfiConverterTypeAppAlertState: FfiConverterRustBuffer {
             FfiConverterTypeAddress.write(address, into: &buf)
 
 
-        case let .invalidFormat(message):
+        case .invalidFormat:
             writeInt(&buf, Int32(13))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .noUnsignedTransactionFound(txId):
+        case .invalidPaymentRequest:
             writeInt(&buf, Int32(14))
-            FfiConverterTypeTxId.write(txId, into: &buf)
 
 
-        case let .unableToGetAddress(error):
+        case .invalidKeyTeleportPacket:
             writeInt(&buf, Int32(15))
-            FfiConverterString.write(error, into: &buf)
 
 
-        case .noCameraPermission:
+        case .unsupportedKeyTeleportPsbt:
             writeInt(&buf, Int32(16))
 
 
-        case let .failedToScanQr(error):
+        case let .noUnsignedTransactionFound(txId):
             writeInt(&buf, Int32(17))
-            FfiConverterString.write(error, into: &buf)
+            FfiConverterTypeTxId.write(txId, into: &buf)
 
 
-        case .cantSendOnWatchOnlyWallet:
+        case .unableToGetAddress:
             writeInt(&buf, Int32(18))
 
 
-        case let .tapSignerSetupFailed(message):
+        case .noCameraPermission:
             writeInt(&buf, Int32(19))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .tapSignerDeriveFailed(message):
+        case .failedToScanQr:
             writeInt(&buf, Int32(20))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case .tapSignerInvalidAuth:
+        case .cantSendOnWatchOnlyWallet:
             writeInt(&buf, Int32(21))
 
 
-        case let .tapSignerNoBackup(tapSigner):
+        case .tapSignerSetupFailed:
             writeInt(&buf, Int32(22))
+
+
+        case .tapSignerDeriveFailed:
+            writeInt(&buf, Int32(23))
+
+
+        case .tapSignerInvalidAuth:
+            writeInt(&buf, Int32(24))
+
+
+        case let .tapSignerNoBackup(tapSigner):
+            writeInt(&buf, Int32(25))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
 
 
         case let .tapSignerWrongPin(tapSigner,action):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(26))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
             FfiConverterTypeAfterPinAction.write(action, into: &buf)
 
 
-        case let .walletDatabaseCorrupted(walletId,error):
-            writeInt(&buf, Int32(24))
+        case let .walletDatabaseCorrupted(walletId):
+            writeInt(&buf, Int32(27))
             FfiConverterTypeWalletId.write(walletId, into: &buf)
-            FfiConverterString.write(error, into: &buf)
 
 
         case let .general(title,message):
-            writeInt(&buf, Int32(25))
+            writeInt(&buf, Int32(28))
             FfiConverterString.write(title, into: &buf)
             FfiConverterString.write(message, into: &buf)
 
 
         case .loading:
-            writeInt(&buf, Int32(26))
-
-
-        case .confirmWatchOnly:
-            writeInt(&buf, Int32(27))
-
-
-        case .watchOnlyImportHardware:
-            writeInt(&buf, Int32(28))
-
-
-        case .watchOnlyImportWords:
             writeInt(&buf, Int32(29))
 
 
-        case let .uninitializedTapSigner(tapSigner):
+        case .confirmWatchOnly:
             writeInt(&buf, Int32(30))
+
+
+        case .watchOnlyImportHardware:
+            writeInt(&buf, Int32(31))
+
+
+        case .watchOnlyImportWords:
+            writeInt(&buf, Int32(32))
+
+
+        case let .uninitializedTapSigner(tapSigner):
+            writeInt(&buf, Int32(33))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
 
 
         case let .tapSignerWalletFound(walletId):
-            writeInt(&buf, Int32(31))
+            writeInt(&buf, Int32(34))
             FfiConverterTypeWalletId.write(walletId, into: &buf)
 
 
         case let .initializedTapSigner(tapSigner):
-            writeInt(&buf, Int32(32))
+            writeInt(&buf, Int32(35))
             FfiConverterTypeTapSigner.write(tapSigner, into: &buf)
 
         }
@@ -26817,6 +28183,100 @@ public func FfiConverterTypeByteReaderError_lower(_ value: ByteReaderError) -> R
 
 
 
+public enum CatastrophicCloudRestoreInconclusiveReason: Equatable, Hashable {
+
+    case authorizationRequired
+    case quotaExceeded
+    case providerUnavailable
+    case accountUnavailable
+    case syncPending
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CatastrophicCloudRestoreInconclusiveReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason: FfiConverterRustBuffer {
+    typealias SwiftType = CatastrophicCloudRestoreInconclusiveReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CatastrophicCloudRestoreInconclusiveReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .authorizationRequired
+
+        case 2: return .quotaExceeded
+
+        case 3: return .providerUnavailable
+
+        case 4: return .accountUnavailable
+
+        case 5: return .syncPending
+
+        case 6: return .unknown
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CatastrophicCloudRestoreInconclusiveReason, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .authorizationRequired:
+            writeInt(&buf, Int32(1))
+
+
+        case .quotaExceeded:
+            writeInt(&buf, Int32(2))
+
+
+        case .providerUnavailable:
+            writeInt(&buf, Int32(3))
+
+
+        case .accountUnavailable:
+            writeInt(&buf, Int32(4))
+
+
+        case .syncPending:
+            writeInt(&buf, Int32(5))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(6))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason_lift(_ buf: RustBuffer) throws -> CatastrophicCloudRestoreInconclusiveReason {
+    return try FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason_lower(_ value: CatastrophicCloudRestoreInconclusiveReason) -> RustBuffer {
+    return FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.lower(value)
+}
+
+
+
+
 public enum CatastrophicCloudRestoreProvider: Equatable, Hashable {
 
     case iCloudDrive
@@ -26886,13 +28346,12 @@ public func FfiConverterTypeCatastrophicCloudRestoreProvider_lower(_ value: Cata
 public enum CatastrophicCloudRestoreResult: Equatable, Hashable {
 
     case backupFound
-    case noBackupFound(message: String
+    case noBackupFound(provider: CatastrophicCloudRestoreProvider
     )
-    case offline(message: String
+    case offline(provider: CatastrophicCloudRestoreProvider
     )
-    case unreadable(message: String
-    )
-    case inconclusive(message: String
+    case unreadable
+    case inconclusive(provider: CatastrophicCloudRestoreProvider, reason: CatastrophicCloudRestoreInconclusiveReason
     )
 
 
@@ -26917,16 +28376,15 @@ public struct FfiConverterTypeCatastrophicCloudRestoreResult: FfiConverterRustBu
 
         case 1: return .backupFound
 
-        case 2: return .noBackupFound(message: try FfiConverterString.read(from: &buf)
+        case 2: return .noBackupFound(provider: try FfiConverterTypeCatastrophicCloudRestoreProvider.read(from: &buf)
         )
 
-        case 3: return .offline(message: try FfiConverterString.read(from: &buf)
+        case 3: return .offline(provider: try FfiConverterTypeCatastrophicCloudRestoreProvider.read(from: &buf)
         )
 
-        case 4: return .unreadable(message: try FfiConverterString.read(from: &buf)
-        )
+        case 4: return .unreadable
 
-        case 5: return .inconclusive(message: try FfiConverterString.read(from: &buf)
+        case 5: return .inconclusive(provider: try FfiConverterTypeCatastrophicCloudRestoreProvider.read(from: &buf), reason: try FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -26941,24 +28399,24 @@ public struct FfiConverterTypeCatastrophicCloudRestoreResult: FfiConverterRustBu
             writeInt(&buf, Int32(1))
 
 
-        case let .noBackupFound(message):
+        case let .noBackupFound(provider):
             writeInt(&buf, Int32(2))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreProvider.write(provider, into: &buf)
 
 
-        case let .offline(message):
+        case let .offline(provider):
             writeInt(&buf, Int32(3))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreProvider.write(provider, into: &buf)
 
 
-        case let .unreadable(message):
+        case .unreadable:
             writeInt(&buf, Int32(4))
-            FfiConverterString.write(message, into: &buf)
 
 
-        case let .inconclusive(message):
+        case let .inconclusive(provider,reason):
             writeInt(&buf, Int32(5))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreProvider.write(provider, into: &buf)
+            FfiConverterTypeCatastrophicCloudRestoreInconclusiveReason.write(reason, into: &buf)
 
         }
     }
@@ -28379,6 +29837,257 @@ public func FfiConverterTypeCloudBackupExistingBackup_lower(_ value: CloudBackup
 
 
 /**
+ * A recovery instruction the native screens can localize without exposing provider diagnostics
+ */
+
+public enum CloudBackupFailureReason: Equatable, Hashable {
+
+    case passkeyAccess
+    case passkeyNotFound
+    case passkeyFailed
+    case unsupportedProvider
+    case requestFailed
+    case authorizationRequired
+    case accountUnavailable
+    case offline
+    case syncPending
+    case unavailable
+    case notFound
+    case quotaExceeded
+    case cannotUnlock
+    case unsupportedVersion
+    case unsupportedWallet
+    case passkeyIncomplete
+    case needsPasskey
+    case passkeyBusy
+    case keychainUnavailable
+    case passkeySetup
+    case passkeyMismatch
+    case noBackupFound
+    case filesUnavailable
+    case cancelled
+    case restoreBusy
+    case confirmationExpired
+    case uploadNotConfirmed
+    case missingLocalKey
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudBackupFailureReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudBackupFailureReason: FfiConverterRustBuffer {
+    typealias SwiftType = CloudBackupFailureReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudBackupFailureReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .passkeyAccess
+
+        case 2: return .passkeyNotFound
+
+        case 3: return .passkeyFailed
+
+        case 4: return .unsupportedProvider
+
+        case 5: return .requestFailed
+
+        case 6: return .authorizationRequired
+
+        case 7: return .accountUnavailable
+
+        case 8: return .offline
+
+        case 9: return .syncPending
+
+        case 10: return .unavailable
+
+        case 11: return .notFound
+
+        case 12: return .quotaExceeded
+
+        case 13: return .cannotUnlock
+
+        case 14: return .unsupportedVersion
+
+        case 15: return .unsupportedWallet
+
+        case 16: return .passkeyIncomplete
+
+        case 17: return .needsPasskey
+
+        case 18: return .passkeyBusy
+
+        case 19: return .keychainUnavailable
+
+        case 20: return .passkeySetup
+
+        case 21: return .passkeyMismatch
+
+        case 22: return .noBackupFound
+
+        case 23: return .filesUnavailable
+
+        case 24: return .cancelled
+
+        case 25: return .restoreBusy
+
+        case 26: return .confirmationExpired
+
+        case 27: return .uploadNotConfirmed
+
+        case 28: return .missingLocalKey
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudBackupFailureReason, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .passkeyAccess:
+            writeInt(&buf, Int32(1))
+
+
+        case .passkeyNotFound:
+            writeInt(&buf, Int32(2))
+
+
+        case .passkeyFailed:
+            writeInt(&buf, Int32(3))
+
+
+        case .unsupportedProvider:
+            writeInt(&buf, Int32(4))
+
+
+        case .requestFailed:
+            writeInt(&buf, Int32(5))
+
+
+        case .authorizationRequired:
+            writeInt(&buf, Int32(6))
+
+
+        case .accountUnavailable:
+            writeInt(&buf, Int32(7))
+
+
+        case .offline:
+            writeInt(&buf, Int32(8))
+
+
+        case .syncPending:
+            writeInt(&buf, Int32(9))
+
+
+        case .unavailable:
+            writeInt(&buf, Int32(10))
+
+
+        case .notFound:
+            writeInt(&buf, Int32(11))
+
+
+        case .quotaExceeded:
+            writeInt(&buf, Int32(12))
+
+
+        case .cannotUnlock:
+            writeInt(&buf, Int32(13))
+
+
+        case .unsupportedVersion:
+            writeInt(&buf, Int32(14))
+
+
+        case .unsupportedWallet:
+            writeInt(&buf, Int32(15))
+
+
+        case .passkeyIncomplete:
+            writeInt(&buf, Int32(16))
+
+
+        case .needsPasskey:
+            writeInt(&buf, Int32(17))
+
+
+        case .passkeyBusy:
+            writeInt(&buf, Int32(18))
+
+
+        case .keychainUnavailable:
+            writeInt(&buf, Int32(19))
+
+
+        case .passkeySetup:
+            writeInt(&buf, Int32(20))
+
+
+        case .passkeyMismatch:
+            writeInt(&buf, Int32(21))
+
+
+        case .noBackupFound:
+            writeInt(&buf, Int32(22))
+
+
+        case .filesUnavailable:
+            writeInt(&buf, Int32(23))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(24))
+
+
+        case .restoreBusy:
+            writeInt(&buf, Int32(25))
+
+
+        case .confirmationExpired:
+            writeInt(&buf, Int32(26))
+
+
+        case .uploadNotConfirmed:
+            writeInt(&buf, Int32(27))
+
+
+        case .missingLocalKey:
+            writeInt(&buf, Int32(28))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupFailureReason_lift(_ buf: RustBuffer) throws -> CloudBackupFailureReason {
+    return try FfiConverterTypeCloudBackupFailureReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupFailureReason_lower(_ value: CloudBackupFailureReason) -> RustBuffer {
+    return FfiConverterTypeCloudBackupFailureReason.lower(value)
+}
+
+
+
+/**
  * Where a committed Turn Off stands
  */
 
@@ -28521,6 +30230,117 @@ public func FfiConverterTypeCloudBackupHealNotice_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeCloudBackupHealNotice_lower(_ value: CloudBackupHealNotice) -> RustBuffer {
     return FfiConverterTypeCloudBackupHealNotice.lower(value)
+}
+
+
+
+/**
+ * Background cloud backup health issues returned as typed diagnostics
+ */
+
+public enum CloudBackupIntegrityIssue: Equatable, Hashable {
+
+    case masterKeyMissing
+    case passkeyCredentialMissing
+    case passkeySaltMissing
+    case namespaceMissing
+    case remoteWalletListUnreadable
+    case remoteBackupFreshnessUnknown
+    case localWalletInventoryUnreadable
+    case walletsNotBackedUp
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudBackupIntegrityIssue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudBackupIntegrityIssue: FfiConverterRustBuffer {
+    typealias SwiftType = CloudBackupIntegrityIssue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudBackupIntegrityIssue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .masterKeyMissing
+
+        case 2: return .passkeyCredentialMissing
+
+        case 3: return .passkeySaltMissing
+
+        case 4: return .namespaceMissing
+
+        case 5: return .remoteWalletListUnreadable
+
+        case 6: return .remoteBackupFreshnessUnknown
+
+        case 7: return .localWalletInventoryUnreadable
+
+        case 8: return .walletsNotBackedUp
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudBackupIntegrityIssue, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .masterKeyMissing:
+            writeInt(&buf, Int32(1))
+
+
+        case .passkeyCredentialMissing:
+            writeInt(&buf, Int32(2))
+
+
+        case .passkeySaltMissing:
+            writeInt(&buf, Int32(3))
+
+
+        case .namespaceMissing:
+            writeInt(&buf, Int32(4))
+
+
+        case .remoteWalletListUnreadable:
+            writeInt(&buf, Int32(5))
+
+
+        case .remoteBackupFreshnessUnknown:
+            writeInt(&buf, Int32(6))
+
+
+        case .localWalletInventoryUnreadable:
+            writeInt(&buf, Int32(7))
+
+
+        case .walletsNotBackedUp:
+            writeInt(&buf, Int32(8))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupIntegrityIssue_lift(_ buf: RustBuffer) throws -> CloudBackupIntegrityIssue {
+    return try FfiConverterTypeCloudBackupIntegrityIssue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudBackupIntegrityIssue_lower(_ value: CloudBackupIntegrityIssue) -> RustBuffer {
+    return FfiConverterTypeCloudBackupIntegrityIssue.lower(value)
 }
 
 
@@ -33768,7 +35588,7 @@ public enum CloudBackupVerificationPresentation: Equatable, Hashable {
     /**
      * Failure is a result, not another request to show the decision sheet
      */
-    case failed(source: CloudBackupVerificationSource, message: String
+    case failed(source: CloudBackupVerificationSource, failure: DeepVerificationFailure
     )
 
 
@@ -33809,7 +35629,7 @@ public struct FfiConverterTypeCloudBackupVerificationPresentation: FfiConverterR
         case 6: return .completed(source: try FfiConverterTypeCloudBackupVerificationSource.read(from: &buf)
         )
 
-        case 7: return .failed(source: try FfiConverterTypeCloudBackupVerificationSource.read(from: &buf), message: try FfiConverterString.read(from: &buf)
+        case 7: return .failed(source: try FfiConverterTypeCloudBackupVerificationSource.read(from: &buf), failure: try FfiConverterTypeDeepVerificationFailure.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -33851,10 +35671,10 @@ public struct FfiConverterTypeCloudBackupVerificationPresentation: FfiConverterR
             FfiConverterTypeCloudBackupVerificationSource.write(source, into: &buf)
 
 
-        case let .failed(source,message):
+        case let .failed(source,failure):
             writeInt(&buf, Int32(7))
             FfiConverterTypeCloudBackupVerificationSource.write(source, into: &buf)
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeDeepVerificationFailure.write(failure, into: &buf)
 
         }
     }
@@ -34421,6 +36241,86 @@ public func FfiConverterTypeCloudBackupWalletsControl_lift(_ buf: RustBuffer) th
 #endif
 public func FfiConverterTypeCloudBackupWalletsControl_lower(_ value: CloudBackupWalletsControl) -> RustBuffer {
     return FfiConverterTypeCloudBackupWalletsControl.lower(value)
+}
+
+
+
+
+public enum CloudCheckIssue: Equatable, Hashable {
+
+    case offline
+    case cloudUnavailable
+    case backupMetadataPending
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CloudCheckIssue: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudCheckIssue: FfiConverterRustBuffer {
+    typealias SwiftType = CloudCheckIssue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudCheckIssue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .offline
+
+        case 2: return .cloudUnavailable
+
+        case 3: return .backupMetadataPending
+
+        case 4: return .unknown
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudCheckIssue, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .offline:
+            writeInt(&buf, Int32(1))
+
+
+        case .cloudUnavailable:
+            writeInt(&buf, Int32(2))
+
+
+        case .backupMetadataPending:
+            writeInt(&buf, Int32(3))
+
+
+        case .unknown:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudCheckIssue_lift(_ buf: RustBuffer) throws -> CloudCheckIssue {
+    return try FfiConverterTypeCloudCheckIssue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudCheckIssue_lower(_ value: CloudCheckIssue) -> RustBuffer {
+    return FfiConverterTypeCloudCheckIssue.lower(value)
 }
 
 
@@ -35273,6 +37173,82 @@ public func FfiConverterTypeConverterError_lower(_ value: ConverterError) -> Rus
 }
 
 
+/**
+ * What saving a custom node does, so the node screen can say so before the save
+ */
+
+public enum CustomNodeSave: Equatable, Hashable {
+
+    /**
+     * Checks the node and saves it
+     */
+    case save
+    /**
+     * The node is a .onion address and Tor is off, so saving turns on built-in Tor first, and
+     * turns it back off if the node isn't saved
+     */
+    case turnOnTor
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CustomNodeSave: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCustomNodeSave: FfiConverterRustBuffer {
+    typealias SwiftType = CustomNodeSave
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CustomNodeSave {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .save
+
+        case 2: return .turnOnTor
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CustomNodeSave, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .save:
+            writeInt(&buf, Int32(1))
+
+
+        case .turnOnTor:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomNodeSave_lift(_ buf: RustBuffer) throws -> CustomNodeSave {
+    return try FfiConverterTypeCustomNodeSave.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCustomNodeSave_lower(_ value: CustomNodeSave) -> RustBuffer {
+    return FfiConverterTypeCustomNodeSave.lower(value)
+}
+
+
+
 public
 enum DatabaseError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -35552,7 +37528,7 @@ public enum DeepVerificationFailure: Equatable, Hashable {
     /**
      * Transient iCloud/network/passkey error — safe to retry
      */
-    case retry(message: String, detail: CloudBackupDetail?, retryAction: CloudBackupRetryAction?
+    case retry(reason: CloudBackupFailureReason, detail: CloudBackupDetail?, retryAction: CloudBackupRetryAction?
     )
     /**
      * Manifest missing, master key verified intact — recreate from local wallets
@@ -35572,15 +37548,6 @@ public enum DeepVerificationFailure: Equatable, Hashable {
 
 
 
-public func message() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_deepverificationfailure_message(
-            FfiConverterTypeDeepVerificationFailure_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -35599,7 +37566,7 @@ public struct FfiConverterTypeDeepVerificationFailure: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .retry(message: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf), retryAction: try FfiConverterOptionTypeCloudBackupRetryAction.read(from: &buf)
+        case 1: return .retry(reason: try FfiConverterTypeCloudBackupFailureReason.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf), retryAction: try FfiConverterOptionTypeCloudBackupRetryAction.read(from: &buf)
         )
 
         case 2: return .recreateManifest(message: try FfiConverterString.read(from: &buf), warning: try FfiConverterString.read(from: &buf), detail: try FfiConverterOptionTypeCloudBackupDetail.read(from: &buf)
@@ -35619,9 +37586,9 @@ public struct FfiConverterTypeDeepVerificationFailure: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .retry(message,detail,retryAction):
+        case let .retry(reason,detail,retryAction):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeCloudBackupFailureReason.write(reason, into: &buf)
             FfiConverterOptionTypeCloudBackupDetail.write(detail, into: &buf)
             FfiConverterOptionTypeCloudBackupRetryAction.write(retryAction, into: &buf)
 
@@ -36709,6 +38676,982 @@ public func FfiConverterTypeDuplicateTrickPin_lower(_ value: DuplicateTrickPin) 
 
 
 
+/**
+ * Why a transaction can't be fee bumped
+ */
+
+public enum FeeBumpBlocker: Equatable, Hashable {
+
+    case confirmed
+    /**
+     * Another transaction spending the same coins took its place
+     */
+    case replaced
+    /**
+     * None of its inputs belong to this wallet, such as a payment it received
+     */
+    case notSentByWallet
+    /**
+     * The wallet holds no keys, so it could not sign a replacement
+     */
+    case watchOnly
+    /**
+     * Some inputs belong to another wallet, as in a payjoin, so this wallet can't sign them
+     */
+    case foreignInputs
+    /**
+     * No input signals BIP 125, so the wallet won't replace it
+     */
+    case notReplaceable
+    /**
+     * It pays more than one address outside the wallet, which the send screens can't show
+     */
+    case multipleRecipients
+    /**
+     * A later pending transaction spends one of its outputs and would be dropped with it
+     */
+    case pendingDescendant
+    /**
+     * A previous output it spends is missing from the wallet, so its fee is unknown
+     */
+    case unknownFee
+
+
+
+public func userMessage() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumpblocker_usermessage(
+            FfiConverterTypeFeeBumpBlocker_lower(self),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpBlocker: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpBlocker: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpBlocker
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpBlocker {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .confirmed
+
+        case 2: return .replaced
+
+        case 3: return .notSentByWallet
+
+        case 4: return .watchOnly
+
+        case 5: return .foreignInputs
+
+        case 6: return .notReplaceable
+
+        case 7: return .multipleRecipients
+
+        case 8: return .pendingDescendant
+
+        case 9: return .unknownFee
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpBlocker, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .confirmed:
+            writeInt(&buf, Int32(1))
+
+
+        case .replaced:
+            writeInt(&buf, Int32(2))
+
+
+        case .notSentByWallet:
+            writeInt(&buf, Int32(3))
+
+
+        case .watchOnly:
+            writeInt(&buf, Int32(4))
+
+
+        case .foreignInputs:
+            writeInt(&buf, Int32(5))
+
+
+        case .notReplaceable:
+            writeInt(&buf, Int32(6))
+
+
+        case .multipleRecipients:
+            writeInt(&buf, Int32(7))
+
+
+        case .pendingDescendant:
+            writeInt(&buf, Int32(8))
+
+
+        case .unknownFee:
+            writeInt(&buf, Int32(9))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpBlocker_lift(_ buf: RustBuffer) throws -> FeeBumpBlocker {
+    return try FfiConverterTypeFeeBumpBlocker.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpBlocker_lower(_ value: FeeBumpBlocker) -> RustBuffer {
+    return FfiConverterTypeFeeBumpBlocker.lower(value)
+}
+
+
+
+/**
+ * Why a replacement could not be built
+ *
+ * Crosses the FFI as a flat error: the frontend gets the variant and its message
+ */
+public
+enum FeeBumpError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+
+
+    case NotFound(message: String)
+
+    case InitialScanIncomplete(message: String)
+
+    case Blocked(message: String)
+
+    /**
+     * The requested rate is under the floor a node needs to accept the replacement
+     */
+    case FeeRateTooLow(message: String)
+
+    /**
+     * The wallet has no confirmed coin left to pay the higher fee
+     */
+    case InsufficientFunds(message: String)
+
+    /**
+     * Carries the underlying error for logs through `Debug`, while `Display`, which crosses
+     * the FFI, stays generic
+     */
+    case Build(message: String)
+
+
+
+
+
+
+
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+
+}
+
+#if compiler(>=6)
+extension FeeBumpError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpError: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+
+
+
+        case 1: return .NotFound(
+            message: try FfiConverterString.read(from: &buf)
+        )
+
+        case 2: return .InitialScanIncomplete(
+            message: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .Blocked(
+            message: try FfiConverterString.read(from: &buf)
+        )
+
+        case 4: return .FeeRateTooLow(
+            message: try FfiConverterString.read(from: &buf)
+        )
+
+        case 5: return .InsufficientFunds(
+            message: try FfiConverterString.read(from: &buf)
+        )
+
+        case 6: return .Build(
+            message: try FfiConverterString.read(from: &buf)
+        )
+
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpError, into buf: inout [UInt8]) {
+        switch value {
+
+
+
+
+        case .NotFound(_ /* message is ignored*/):
+            writeInt(&buf, Int32(1))
+        case .InitialScanIncomplete(_ /* message is ignored*/):
+            writeInt(&buf, Int32(2))
+        case .Blocked(_ /* message is ignored*/):
+            writeInt(&buf, Int32(3))
+        case .FeeRateTooLow(_ /* message is ignored*/):
+            writeInt(&buf, Int32(4))
+        case .InsufficientFunds(_ /* message is ignored*/):
+            writeInt(&buf, Int32(5))
+        case .Build(_ /* message is ignored*/):
+            writeInt(&buf, Int32(6))
+
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpError_lift(_ buf: RustBuffer) throws -> FeeBumpError {
+    return try FfiConverterTypeFeeBumpError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpError_lower(_ value: FeeBumpError) -> RustBuffer {
+    return FfiConverterTypeFeeBumpError.lower(value)
+}
+
+
+
+public enum FeeBumpManagerAction {
+
+    /**
+     * Select a preset, or a custom option from [`RustFeeBumpManager::custom_fee_option`],
+     * which then joins the options as their custom row
+     */
+    case selectFeeRate(FeeRateOptionWithTotalFee
+    )
+    case `continue`
+    /**
+     * The screen is showing again, such as after the user came back from the confirm screen,
+     * so continue can build a new replacement
+     */
+    case screenAppeared
+    /**
+     * The user accepted a [`FeeBumpManagerReconcileMessage::FeeWarning`], so continue again
+     *
+     * Ignored when the warning was for a rate other than the one now selected
+     */
+    case acknowledgeFeeWarning(FeeBumpFeeWarning
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpManagerAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpManagerAction: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpManagerAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpManagerAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .selectFeeRate(try FfiConverterTypeFeeRateOptionWithTotalFee.read(from: &buf)
+        )
+
+        case 2: return .`continue`
+
+        case 3: return .screenAppeared
+
+        case 4: return .acknowledgeFeeWarning(try FfiConverterTypeFeeBumpFeeWarning.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpManagerAction, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .selectFeeRate(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeFeeRateOptionWithTotalFee.write(v1, into: &buf)
+
+
+        case .`continue`:
+            writeInt(&buf, Int32(2))
+
+
+        case .screenAppeared:
+            writeInt(&buf, Int32(3))
+
+
+        case let .acknowledgeFeeWarning(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeFeeBumpFeeWarning.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpManagerAction_lift(_ buf: RustBuffer) throws -> FeeBumpManagerAction {
+    return try FfiConverterTypeFeeBumpManagerAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpManagerAction_lower(_ value: FeeBumpManagerAction) -> RustBuffer {
+    return FfiConverterTypeFeeBumpManagerAction.lower(value)
+}
+
+
+
+
+public enum FeeBumpManagerReconcileMessage {
+
+    case updateStatus(FeeBumpStatus
+    )
+    case updateSelectedFeeRate(FeeRateOptionWithTotalFee
+    )
+    /**
+     * Building the replacement failed after the user picked a rate, the message is for an alert
+     */
+    case continueFailed(String
+    )
+    /**
+     * The replacement's fee is high for the amount it sends, continuing needs
+     * [`FeeBumpManagerAction::AcknowledgeFeeWarning`] with this warning
+     */
+    case feeWarning(FeeBumpFeeWarning
+    )
+    /**
+     * The replacement is built, and the route confirms or exports it
+     *
+     * The screen pushes it itself once it has closed: a sheet still sliding away while a push
+     * animates can leave the navigation stack out of step with the router, after which it shows
+     * no later push
+     */
+    case readyToConfirm(Route
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpManagerReconcileMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpManagerReconcileMessage: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpManagerReconcileMessage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpManagerReconcileMessage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .updateStatus(try FfiConverterTypeFeeBumpStatus.read(from: &buf)
+        )
+
+        case 2: return .updateSelectedFeeRate(try FfiConverterTypeFeeRateOptionWithTotalFee.read(from: &buf)
+        )
+
+        case 3: return .continueFailed(try FfiConverterString.read(from: &buf)
+        )
+
+        case 4: return .feeWarning(try FfiConverterTypeFeeBumpFeeWarning.read(from: &buf)
+        )
+
+        case 5: return .readyToConfirm(try FfiConverterTypeRoute.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpManagerReconcileMessage, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .updateStatus(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeFeeBumpStatus.write(v1, into: &buf)
+
+
+        case let .updateSelectedFeeRate(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeFeeRateOptionWithTotalFee.write(v1, into: &buf)
+
+
+        case let .continueFailed(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .feeWarning(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeFeeBumpFeeWarning.write(v1, into: &buf)
+
+
+        case let .readyToConfirm(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterTypeRoute.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpManagerReconcileMessage_lift(_ buf: RustBuffer) throws -> FeeBumpManagerReconcileMessage {
+    return try FfiConverterTypeFeeBumpManagerReconcileMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpManagerReconcileMessage_lower(_ value: FeeBumpManagerReconcileMessage) -> RustBuffer {
+    return FfiConverterTypeFeeBumpManagerReconcileMessage.lower(value)
+}
+
+
+
+/**
+ * Where a replacement's higher fee comes from
+ */
+
+public enum FeeBumpPayment {
+
+    /**
+     * The change pays it, so the recipient receives the same amount
+     */
+    case fromChange
+    /**
+     * The amount sent pays it, as a send with no change, such as a Max send, has nothing else
+     * to take it from, so the recipient receives less by the extra fee
+     */
+    case fromAmount(
+        /**
+         * What the pending transaction pays the recipient
+         */originalAmount: Amount,
+        /**
+         * What the pending transaction pays in fees, which the replacement's total exceeds
+         */originalFee: Amount
+    )
+
+
+
+public func amountTaken(option: FeeRateOptionWithTotalFee) -> Amount?  {
+    return try!  FfiConverterOptionTypeAmount.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumppayment_amounttaken(
+            FfiConverterTypeFeeBumpPayment_lower(self),
+        FfiConverterTypeFeeRateOptionWithTotalFee_lower(option),uniffiCallStatus
+    )
+})
+}
+
+public func recipientAmount(option: FeeRateOptionWithTotalFee) -> Amount?  {
+    return try!  FfiConverterOptionTypeAmount.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumppayment_recipientamount(
+            FfiConverterTypeFeeBumpPayment_lower(self),
+        FfiConverterTypeFeeRateOptionWithTotalFee_lower(option),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpPayment: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpPayment: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpPayment
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpPayment {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .fromChange
+
+        case 2: return .fromAmount(originalAmount: try FfiConverterTypeAmount.read(from: &buf), originalFee: try FfiConverterTypeAmount.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpPayment, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .fromChange:
+            writeInt(&buf, Int32(1))
+
+
+        case let .fromAmount(originalAmount,originalFee):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeAmount.write(originalAmount, into: &buf)
+            FfiConverterTypeAmount.write(originalFee, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpPayment_lift(_ buf: RustBuffer) throws -> FeeBumpPayment {
+    return try FfiConverterTypeFeeBumpPayment.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpPayment_lower(_ value: FeeBumpPayment) -> RustBuffer {
+    return FfiConverterTypeFeeBumpPayment.lower(value)
+}
+
+
+
+/**
+ * Why a custom rate can't pay for the replacement
+ */
+public
+enum FeeBumpRateError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+
+
+    /**
+     * With a message safe to show the user, which `Display` gives too
+     */
+    case Unavailable(String
+    )
+
+
+
+
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumprateerror_uniffi_trait_display(
+            FfiConverterTypeFeeBumpRateError_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+
+
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+
+}
+
+#if compiler(>=6)
+extension FeeBumpRateError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpRateError: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpRateError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpRateError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+
+
+
+        case 1: return .Unavailable(
+            try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpRateError, into buf: inout [UInt8]) {
+        switch value {
+
+
+
+
+
+        case let .Unavailable(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpRateError_lift(_ buf: RustBuffer) throws -> FeeBumpRateError {
+    return try FfiConverterTypeFeeBumpRateError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpRateError_lower(_ value: FeeBumpRateError) -> RustBuffer {
+    return FfiConverterTypeFeeBumpRateError.lower(value)
+}
+
+
+/**
+ * Whether the transaction can be sped up, and at which rates
+ */
+
+public enum FeeBumpStatus {
+
+    /**
+     * Loading, too briefly for a spinner, so a fast load never flashes one
+     */
+    case loading
+    /**
+     * Still loading after [`LOADING_SPINNER_TIMING`]'s delay, so screens show a spinner
+     */
+    case loadingWithSpinner
+    case ready(FeeBumpOptions
+    )
+    case unavailable(FeeBumpUnavailable
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpStatus: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpStatus
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpStatus {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .loading
+
+        case 2: return .loadingWithSpinner
+
+        case 3: return .ready(try FfiConverterTypeFeeBumpOptions.read(from: &buf)
+        )
+
+        case 4: return .unavailable(try FfiConverterTypeFeeBumpUnavailable.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpStatus, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .loading:
+            writeInt(&buf, Int32(1))
+
+
+        case .loadingWithSpinner:
+            writeInt(&buf, Int32(2))
+
+
+        case let .ready(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeFeeBumpOptions.write(v1, into: &buf)
+
+
+        case let .unavailable(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeFeeBumpUnavailable.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpStatus_lift(_ buf: RustBuffer) throws -> FeeBumpStatus {
+    return try FfiConverterTypeFeeBumpStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpStatus_lower(_ value: FeeBumpStatus) -> RustBuffer {
+    return FfiConverterTypeFeeBumpStatus.lower(value)
+}
+
+
+
+/**
+ * Why the transaction can't be sped up
+ */
+
+public enum FeeBumpUnavailable {
+
+    case blocked(FeeBumpBlocker
+    )
+    /**
+     * No confirmed coin is left to pay even the lowest replacement rate
+     */
+    case insufficientFunds(needed: Amount, available: Amount
+    )
+    /**
+     * The fee server can't be reached, and the confirm screens need its rates as a new send
+     * does
+     */
+    case feeRatesUnavailable
+    /**
+     * Anything else, with a message safe to show the user
+     */
+    case failed(message: String
+    )
+
+
+
+public func userMessage() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_feebumpunavailable_usermessage(
+            FfiConverterTypeFeeBumpUnavailable_lower(self),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeBumpUnavailable: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeBumpUnavailable: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpUnavailable
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeBumpUnavailable {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .blocked(try FfiConverterTypeFeeBumpBlocker.read(from: &buf)
+        )
+
+        case 2: return .insufficientFunds(needed: try FfiConverterTypeAmount.read(from: &buf), available: try FfiConverterTypeAmount.read(from: &buf)
+        )
+
+        case 3: return .feeRatesUnavailable
+
+        case 4: return .failed(message: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeBumpUnavailable, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .blocked(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeFeeBumpBlocker.write(v1, into: &buf)
+
+
+        case let .insufficientFunds(needed,available):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeAmount.write(needed, into: &buf)
+            FfiConverterTypeAmount.write(available, into: &buf)
+
+
+        case .feeRatesUnavailable:
+            writeInt(&buf, Int32(3))
+
+
+        case let .failed(message):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(message, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpUnavailable_lift(_ buf: RustBuffer) throws -> FeeBumpUnavailable {
+    return try FfiConverterTypeFeeBumpUnavailable.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeBumpUnavailable_lower(_ value: FeeBumpUnavailable) -> RustBuffer {
+    return FfiConverterTypeFeeBumpUnavailable.lower(value)
+}
+
+
+
+/**
+ * How far a network fee is above normal for the amount it sends
+ */
+
+public enum FeeWarningLevel: Equatable, Hashable {
+
+    /**
+     * At least 5% of the amount sent
+     */
+    case high
+    /**
+     * At least 20% of the amount sent
+     */
+    case veryHigh
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FeeWarningLevel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFeeWarningLevel: FfiConverterRustBuffer {
+    typealias SwiftType = FeeWarningLevel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeeWarningLevel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .high
+
+        case 2: return .veryHigh
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FeeWarningLevel, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .high:
+            writeInt(&buf, Int32(1))
+
+
+        case .veryHigh:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeWarningLevel_lift(_ buf: RustBuffer) throws -> FeeWarningLevel {
+    return try FfiConverterTypeFeeWarningLevel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFeeWarningLevel_lower(_ value: FeeWarningLevel) -> RustBuffer {
+    return FfiConverterTypeFeeWarningLevel.lower(value)
+}
+
+
+
 public
 enum FiatAmountError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -37295,6 +40238,7 @@ public enum GlobalConfigKey: Equatable, Hashable {
     case customBlockExplorer(Network
     )
     case trickPinNotice
+    case torSettings
 
 
 
@@ -37347,6 +40291,8 @@ public struct FfiConverterTypeGlobalConfigKey: FfiConverterRustBuffer {
         )
 
         case 15: return .trickPinNotice
+
+        case 16: return .torSettings
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -37416,6 +40362,10 @@ public struct FfiConverterTypeGlobalConfigKey: FfiConverterRustBuffer {
 
         case .trickPinNotice:
             writeInt(&buf, Int32(15))
+
+
+        case .torSettings:
+            writeInt(&buf, Int32(16))
 
         }
     }
@@ -37556,6 +40506,10 @@ public enum GlobalFlagKey: Equatable, Hashable {
     case completedOnboarding
     case betaFeaturesEnabled
     case betaImportExportEnabled
+    /**
+     * Tor has been turned on at least once, so Settings lists it from then on
+     */
+    case torHasBeenOn
 
 
 
@@ -37583,6 +40537,8 @@ public struct FfiConverterTypeGlobalFlagKey: FfiConverterRustBuffer {
 
         case 3: return .betaImportExportEnabled
 
+        case 4: return .torHasBeenOn
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -37601,6 +40557,10 @@ public struct FfiConverterTypeGlobalFlagKey: FfiConverterRustBuffer {
 
         case .betaImportExportEnabled:
             writeInt(&buf, Int32(3))
+
+
+        case .torHasBeenOn:
+            writeInt(&buf, Int32(4))
 
         }
     }
@@ -40145,6 +43105,10 @@ public enum LocalDataResetStage: Equatable, Hashable {
      */
     case diagnostics
     /**
+     * Built-in Tor's network directory and guard state
+     */
+    case tor
+    /**
      * Main database reset and reinitialization
      */
     case database
@@ -40183,7 +43147,9 @@ public struct FfiConverterTypeLocalDataResetStage: FfiConverterRustBuffer {
 
         case 7: return .diagnostics
 
-        case 8: return .database
+        case 8: return .tor
+
+        case 9: return .database
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -40221,8 +43187,12 @@ public struct FfiConverterTypeLocalDataResetStage: FfiConverterRustBuffer {
             writeInt(&buf, Int32(7))
 
 
-        case .database:
+        case .tor:
             writeInt(&buf, Int32(8))
+
+
+        case .database:
+            writeInt(&buf, Int32(9))
 
         }
     }
@@ -41472,6 +44442,22 @@ enum NodeSelectorError: Swift.Error, Equatable, Hashable, Foundation.LocalizedEr
     )
     case ParseNodeUrlError(String
     )
+    case TorUnavailable(String
+    )
+    /**
+     * The node answered with a certificate Cove can't verify and nothing is trusted for its url
+     * yet, so the user can compare `fingerprint` with their server's and trust it
+     */
+    case CertificateNotTrusted(fingerprint: CertificateFingerprint
+    )
+    /**
+     * The node's url already trusts a different certificate. Offering the new one would undo the
+     * user's earlier decision, so it's reported instead of asked about
+     */
+    case CertificateChanged
+    case ReadCertificateError(String
+    )
+    case SelectionSuperseded
 
 
 
@@ -41524,6 +44510,17 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
         case 4: return .ParseNodeUrlError(
             try FfiConverterString.read(from: &buf)
             )
+        case 5: return .TorUnavailable(
+            try FfiConverterString.read(from: &buf)
+            )
+        case 6: return .CertificateNotTrusted(
+            fingerprint: try FfiConverterTypeCertificateFingerprint.read(from: &buf)
+            )
+        case 7: return .CertificateChanged
+        case 8: return .ReadCertificateError(
+            try FfiConverterString.read(from: &buf)
+            )
+        case 9: return .SelectionSuperseded
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -41554,6 +44551,29 @@ public struct FfiConverterTypeNodeSelectorError: FfiConverterRustBuffer {
         case let .ParseNodeUrlError(v1):
             writeInt(&buf, Int32(4))
             FfiConverterString.write(v1, into: &buf)
+
+
+        case let .TorUnavailable(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .CertificateNotTrusted(fingerprint):
+            writeInt(&buf, Int32(6))
+            FfiConverterTypeCertificateFingerprint.write(fingerprint, into: &buf)
+
+
+        case .CertificateChanged:
+            writeInt(&buf, Int32(7))
+
+
+        case let .ReadCertificateError(v1):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case .SelectionSuperseded:
+            writeInt(&buf, Int32(9))
 
         }
     }
@@ -42062,6 +45082,72 @@ public func FfiConverterTypeOnboardingCloudRestoreState_lower(_ value: Onboardin
 
 
 
+public enum OnboardingError: Equatable, Hashable {
+
+    case walletCreationFailed
+    case completionFailed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OnboardingError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOnboardingError: FfiConverterRustBuffer {
+    typealias SwiftType = OnboardingError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OnboardingError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .walletCreationFailed
+
+        case 2: return .completionFailed
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OnboardingError, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .walletCreationFailed:
+            writeInt(&buf, Int32(1))
+
+
+        case .completionFailed:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingError_lift(_ buf: RustBuffer) throws -> OnboardingError {
+    return try FfiConverterTypeOnboardingError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingError_lower(_ value: OnboardingError) -> RustBuffer {
+    return FfiConverterTypeOnboardingError.lower(value)
+}
+
+
+
+
 public enum OnboardingReconcileMessage: Equatable, Hashable {
 
     case step(OnboardingStep
@@ -42076,7 +45162,7 @@ public enum OnboardingReconcileMessage: Equatable, Hashable {
     )
     case cloudRestoreState(OnboardingCloudRestoreState
     )
-    case cloudRestoreMessageChanged(String?
+    case cloudRestoreIssueChanged(CloudCheckIssue?
     )
     case cloudRestoreProviderHintChanged(CloudRestoreProviderHint?
     )
@@ -42086,7 +45172,7 @@ public enum OnboardingReconcileMessage: Equatable, Hashable {
     )
     case restoreStateChanged(OnboardingRestoreState
     )
-    case errorMessageChanged(String?
+    case errorChanged(OnboardingError?
     )
     case complete
 
@@ -42128,7 +45214,7 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
         case 6: return .cloudRestoreState(try FfiConverterTypeOnboardingCloudRestoreState.read(from: &buf)
         )
 
-        case 7: return .cloudRestoreMessageChanged(try FfiConverterOptionString.read(from: &buf)
+        case 7: return .cloudRestoreIssueChanged(try FfiConverterOptionTypeCloudCheckIssue.read(from: &buf)
         )
 
         case 8: return .cloudRestoreProviderHintChanged(try FfiConverterOptionTypeCloudRestoreProviderHint.read(from: &buf)
@@ -42143,7 +45229,7 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
         case 11: return .restoreStateChanged(try FfiConverterTypeOnboardingRestoreState.read(from: &buf)
         )
 
-        case 12: return .errorMessageChanged(try FfiConverterOptionString.read(from: &buf)
+        case 12: return .errorChanged(try FfiConverterOptionTypeOnboardingError.read(from: &buf)
         )
 
         case 13: return .complete
@@ -42186,9 +45272,9 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
             FfiConverterTypeOnboardingCloudRestoreState.write(v1, into: &buf)
 
 
-        case let .cloudRestoreMessageChanged(v1):
+        case let .cloudRestoreIssueChanged(v1):
             writeInt(&buf, Int32(7))
-            FfiConverterOptionString.write(v1, into: &buf)
+            FfiConverterOptionTypeCloudCheckIssue.write(v1, into: &buf)
 
 
         case let .cloudRestoreProviderHintChanged(v1):
@@ -42211,9 +45297,9 @@ public struct FfiConverterTypeOnboardingReconcileMessage: FfiConverterRustBuffer
             FfiConverterTypeOnboardingRestoreState.write(v1, into: &buf)
 
 
-        case let .errorMessageChanged(v1):
+        case let .errorChanged(v1):
             writeInt(&buf, Int32(12))
-            FfiConverterOptionString.write(v1, into: &buf)
+            FfiConverterOptionTypeOnboardingError.write(v1, into: &buf)
 
 
         case .complete:
@@ -42241,6 +45327,75 @@ public func FfiConverterTypeOnboardingReconcileMessage_lower(_ value: Onboarding
 
 
 
+public enum OnboardingRestoreFailure: Equatable, Hashable {
+
+    case interrupted
+    case failed(CloudBackupFailureReason
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OnboardingRestoreFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOnboardingRestoreFailure: FfiConverterRustBuffer {
+    typealias SwiftType = OnboardingRestoreFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OnboardingRestoreFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .interrupted
+
+        case 2: return .failed(try FfiConverterTypeCloudBackupFailureReason.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OnboardingRestoreFailure, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .interrupted:
+            writeInt(&buf, Int32(1))
+
+
+        case let .failed(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeCloudBackupFailureReason.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingRestoreFailure_lift(_ buf: RustBuffer) throws -> OnboardingRestoreFailure {
+    return try FfiConverterTypeOnboardingRestoreFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOnboardingRestoreFailure_lower(_ value: OnboardingRestoreFailure) -> RustBuffer {
+    return FfiConverterTypeOnboardingRestoreFailure.lower(value)
+}
+
+
+
+
 public enum OnboardingRestoreState: Equatable, Hashable {
 
     case idle
@@ -42248,7 +45403,7 @@ public enum OnboardingRestoreState: Equatable, Hashable {
     )
     case complete(CloudBackupRestoreReport
     )
-    case failed(message: String
+    case failed(failure: OnboardingRestoreFailure
     )
 
 
@@ -42279,7 +45434,7 @@ public struct FfiConverterTypeOnboardingRestoreState: FfiConverterRustBuffer {
         case 3: return .complete(try FfiConverterTypeCloudBackupRestoreReport.read(from: &buf)
         )
 
-        case 4: return .failed(message: try FfiConverterString.read(from: &buf)
+        case 4: return .failed(failure: try FfiConverterTypeOnboardingRestoreFailure.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -42304,9 +45459,9 @@ public struct FfiConverterTypeOnboardingRestoreState: FfiConverterRustBuffer {
             FfiConverterTypeCloudBackupRestoreReport.write(v1, into: &buf)
 
 
-        case let .failed(message):
+        case let .failed(failure):
             writeInt(&buf, Int32(4))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypeOnboardingRestoreFailure.write(failure, into: &buf)
 
         }
     }
@@ -42979,6 +46134,147 @@ public func FfiConverterTypePendingOrConfirmed_lower(_ value: PendingOrConfirmed
 
 
 
+/**
+ * How a pending payment this wallet sent is doing
+ *
+ * A received or confirmed transaction has none. A send the wallet can't bump, such as one
+ * paying several recipients, is never delayed, since nothing could be done about it
+ */
+
+public enum PendingSendStatus {
+
+    /**
+     * Pending for under 30 minutes, which needs no mention
+     */
+    case recent(bumpable: Bool
+    )
+    /**
+     * Pending for over 30 minutes without being delayed, shown as "Unconfirmed · 32m"
+     */
+    case waiting(
+        /**
+         * When the wallet first saw it, in unix seconds
+         */since: UInt64, bumpable: Bool
+    )
+    /**
+     * Pending for over an hour, at a rate below the network's current Medium rate, and the
+     * wallet can bump its fee, so it shows as taking longer than usual
+     */
+    case delayed(
+        /**
+         * When the wallet first saw it, in unix seconds
+         */since: UInt64,
+        /**
+         * The rate it pays
+         */feeRate: FeeRate
+    )
+
+
+
+    /**
+     * How long it has been pending, as "1h 32m" or "45m", or `None` while it is recent
+     *
+     * Counts to the current time, so a screen calls it again every minute to keep it current
+     */
+public func elapsedFmt() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_pendingsendstatus_elapsedfmt(
+            FfiConverterTypePendingSendStatus_lower(self),uniffiCallStatus
+    )
+})
+}
+
+public func isBumpable() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_pendingsendstatus_isbumpable(
+            FfiConverterTypePendingSendStatus_lower(self),uniffiCallStatus
+    )
+})
+}
+
+public func isDelayed() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_pendingsendstatus_isdelayed(
+            FfiConverterTypePendingSendStatus_lower(self),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension PendingSendStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePendingSendStatus: FfiConverterRustBuffer {
+    typealias SwiftType = PendingSendStatus
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PendingSendStatus {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .recent(bumpable: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 2: return .waiting(since: try FfiConverterUInt64.read(from: &buf), bumpable: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 3: return .delayed(since: try FfiConverterUInt64.read(from: &buf), feeRate: try FfiConverterTypeFeeRate.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PendingSendStatus, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .recent(bumpable):
+            writeInt(&buf, Int32(1))
+            FfiConverterBool.write(bumpable, into: &buf)
+
+
+        case let .waiting(since,bumpable):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(since, into: &buf)
+            FfiConverterBool.write(bumpable, into: &buf)
+
+
+        case let .delayed(since,feeRate):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(since, into: &buf)
+            FfiConverterTypeFeeRate.write(feeRate, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePendingSendStatus_lift(_ buf: RustBuffer) throws -> PendingSendStatus {
+    return try FfiConverterTypePendingSendStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePendingSendStatus_lower(_ value: PendingSendStatus) -> RustBuffer {
+    return FfiConverterTypePendingSendStatus.lower(value)
+}
+
+
+
 
 public enum PendingWalletManagerAction: Equatable, Hashable {
 
@@ -43195,6 +46491,138 @@ public func FfiConverterTypePendingWalletManagerReconcileMessage_lift(_ buf: Rus
 #endif
 public func FfiConverterTypePendingWalletManagerReconcileMessage_lower(_ value: PendingWalletManagerReconcileMessage) -> RustBuffer {
     return FfiConverterTypePendingWalletManagerReconcileMessage.lower(value)
+}
+
+
+
+/**
+ * Why updating a PIN could not proceed
+ */
+
+public enum PinUpdateFailure: Equatable, Hashable {
+
+    case updateFailed
+    case sameAsWipeDataPin
+    case sameAsDecoyPin
+    case wipeDataPinNotEnabled
+    case wipeDataSameAsCurrentPin
+    case wipeDataSameAsAnotherPin
+    case wipeDataBiometricsEnabled
+    case decoyPinNotEnabled
+    case decoySameAsCurrentPin
+    case decoySameAsAnotherPin
+    case decoyBiometricsEnabled
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PinUpdateFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePinUpdateFailure: FfiConverterRustBuffer {
+    typealias SwiftType = PinUpdateFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PinUpdateFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .updateFailed
+
+        case 2: return .sameAsWipeDataPin
+
+        case 3: return .sameAsDecoyPin
+
+        case 4: return .wipeDataPinNotEnabled
+
+        case 5: return .wipeDataSameAsCurrentPin
+
+        case 6: return .wipeDataSameAsAnotherPin
+
+        case 7: return .wipeDataBiometricsEnabled
+
+        case 8: return .decoyPinNotEnabled
+
+        case 9: return .decoySameAsCurrentPin
+
+        case 10: return .decoySameAsAnotherPin
+
+        case 11: return .decoyBiometricsEnabled
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PinUpdateFailure, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .updateFailed:
+            writeInt(&buf, Int32(1))
+
+
+        case .sameAsWipeDataPin:
+            writeInt(&buf, Int32(2))
+
+
+        case .sameAsDecoyPin:
+            writeInt(&buf, Int32(3))
+
+
+        case .wipeDataPinNotEnabled:
+            writeInt(&buf, Int32(4))
+
+
+        case .wipeDataSameAsCurrentPin:
+            writeInt(&buf, Int32(5))
+
+
+        case .wipeDataSameAsAnotherPin:
+            writeInt(&buf, Int32(6))
+
+
+        case .wipeDataBiometricsEnabled:
+            writeInt(&buf, Int32(7))
+
+
+        case .decoyPinNotEnabled:
+            writeInt(&buf, Int32(8))
+
+
+        case .decoySameAsCurrentPin:
+            writeInt(&buf, Int32(9))
+
+
+        case .decoySameAsAnotherPin:
+            writeInt(&buf, Int32(10))
+
+
+        case .decoyBiometricsEnabled:
+            writeInt(&buf, Int32(11))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePinUpdateFailure_lift(_ buf: RustBuffer) throws -> PinUpdateFailure {
+    return try FfiConverterTypePinUpdateFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePinUpdateFailure_lower(_ value: PinUpdateFailure) -> RustBuffer {
+    return FfiConverterTypePinUpdateFailure.lower(value)
 }
 
 
@@ -43523,82 +46951,6 @@ public func FfiConverterTypeReceiveAddressStatus_lower(_ value: ReceiveAddressSt
 
 
 
-/**
- * Whether the user should check the recipient's address on its device before sending
- */
-
-public enum RecipientAddressCheck: Equatable, Hashable {
-
-    /**
-     * Cove holds the wallet's keys, or its device has no screen, as with TAPSIGNER
-     */
-    case notNeeded
-    /**
-     * Cove derived the address from a hardware wallet's public key, and that device can show
-     * the address to compare
-     */
-    case onDevice
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension RecipientAddressCheck: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeRecipientAddressCheck: FfiConverterRustBuffer {
-    typealias SwiftType = RecipientAddressCheck
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RecipientAddressCheck {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-
-        case 1: return .notNeeded
-
-        case 2: return .onDevice
-
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: RecipientAddressCheck, into buf: inout [UInt8]) {
-        switch value {
-
-
-        case .notNeeded:
-            writeInt(&buf, Int32(1))
-
-
-        case .onDevice:
-            writeInt(&buf, Int32(2))
-
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lift(_ buf: RustBuffer) throws -> RecipientAddressCheck {
-    return try FfiConverterTypeRecipientAddressCheck.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeRecipientAddressCheck_lower(_ value: RecipientAddressCheck) -> RustBuffer {
-    return FfiConverterTypeRecipientAddressCheck.lower(value)
-}
-
-
-
 
 public enum Route {
 
@@ -43859,30 +47211,6 @@ public enum ScanProgress: Equatable, Hashable {
     )
 
 
-
-    /**
-     * Detail text for the progress (e.g., "7 parts left"), or None for UR
-     */
-public func detailText() -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_scanprogress_detail_text(
-            FfiConverterTypeScanProgress_lower(self),uniffiCallStatus
-    )
-})
-}
-
-    /**
-     * Display text for the progress (e.g., "Scanned 3 of 10" or "Scanned 45%")
-     */
-public func displayText() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_scanprogress_display_text(
-            FfiConverterTypeScanProgress_lower(self),uniffiCallStatus
-    )
-})
-}
 
 
 
@@ -44304,7 +47632,7 @@ public enum SecurityAlertState: Equatable, Hashable {
      * Disabling biometric, then show confirm for decoy PIN
      */
     case noteFaceIdDisablingForDecoyPin
-    case extraSetPinError(message: String
+    case extraSetPinError(failure: PinUpdateFailure
     )
 
 
@@ -44354,7 +47682,7 @@ public struct FfiConverterTypeSecurityAlertState: FfiConverterRustBuffer {
 
         case 13: return .noteFaceIdDisablingForDecoyPin
 
-        case 14: return .extraSetPinError(message: try FfiConverterString.read(from: &buf)
+        case 14: return .extraSetPinError(failure: try FfiConverterTypePinUpdateFailure.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -44418,9 +47746,9 @@ public struct FfiConverterTypeSecurityAlertState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(13))
 
 
-        case let .extraSetPinError(message):
+        case let .extraSetPinError(failure):
             writeInt(&buf, Int32(14))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterTypePinUpdateFailure.write(failure, into: &buf)
 
         }
     }
@@ -44999,7 +48327,12 @@ public enum SendFlowAlertState: Equatable, Hashable {
     )
     case general(title: String, message: String
     )
-    case warning(kind: SendFlowWarningKind, title: String, message: String
+    case unableToLoadFees
+    case feeTooHigh
+    case feeEstimateStillLoading
+    case unableToReadLockedCoins
+    case balanceStillLoading
+    case warning(SendFlowWarning
     )
 
 
@@ -45028,7 +48361,17 @@ public struct FfiConverterTypeSendFlowAlertState: FfiConverterRustBuffer {
         case 2: return .general(title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
         )
 
-        case 3: return .warning(kind: try FfiConverterTypeSendFlowWarningKind.read(from: &buf), title: try FfiConverterString.read(from: &buf), message: try FfiConverterString.read(from: &buf)
+        case 3: return .unableToLoadFees
+
+        case 4: return .feeTooHigh
+
+        case 5: return .feeEstimateStillLoading
+
+        case 6: return .unableToReadLockedCoins
+
+        case 7: return .balanceStillLoading
+
+        case 8: return .warning(try FfiConverterTypeSendFlowWarning.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -45050,11 +48393,29 @@ public struct FfiConverterTypeSendFlowAlertState: FfiConverterRustBuffer {
             FfiConverterString.write(message, into: &buf)
 
 
-        case let .warning(kind,title,message):
+        case .unableToLoadFees:
             writeInt(&buf, Int32(3))
-            FfiConverterTypeSendFlowWarningKind.write(kind, into: &buf)
-            FfiConverterString.write(title, into: &buf)
-            FfiConverterString.write(message, into: &buf)
+
+
+        case .feeTooHigh:
+            writeInt(&buf, Int32(4))
+
+
+        case .feeEstimateStillLoading:
+            writeInt(&buf, Int32(5))
+
+
+        case .unableToReadLockedCoins:
+            writeInt(&buf, Int32(6))
+
+
+        case .balanceStillLoading:
+            writeInt(&buf, Int32(7))
+
+
+        case let .warning(v1):
+            writeInt(&buf, Int32(8))
+            FfiConverterTypeSendFlowWarning.write(v1, into: &buf)
 
         }
     }
@@ -45163,8 +48524,7 @@ enum SendFlowError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError 
     )
     case NoBalance
     case ZeroAmount
-    case UnableToGetMaxSend(String
-    )
+    case UnableToGetMaxSend
     case InsufficientFunds
     /**
      * The amount plus the selected network fee is more than the wallet can spend
@@ -45182,14 +48542,11 @@ enum SendFlowError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError 
      * A custom rate under the relay floor, including zero, negative, and NaN input
      */
     case FeeRateBelowMinimum
-    case UnableToBuildTxn(String
-    )
-    case UnableToSaveUnsignedTransaction(String
-    )
-    case WalletManager(WalletManagerError
-    )
-    case UnableToGetFeeDetails(String
-    )
+    case UnableToBuildTxn
+    case UnableToSaveUnsignedTransaction
+    case LockedOutputsSelected
+    case WalletManager
+    case UnableToGetFeeDetails
 
 
 
@@ -45242,9 +48599,7 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
             )
         case 5: return .NoBalance
         case 6: return .ZeroAmount
-        case 7: return .UnableToGetMaxSend(
-            try FfiConverterString.read(from: &buf)
-            )
+        case 7: return .UnableToGetMaxSend
         case 8: return .InsufficientFunds
         case 9: return .SpendExceedsBalance(
             shortfallSats: try FfiConverterUInt64.read(from: &buf)
@@ -45255,18 +48610,11 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
         case 11: return .SendBelowDustLimit
         case 12: return .UnableToGetFeeRate
         case 13: return .FeeRateBelowMinimum
-        case 14: return .UnableToBuildTxn(
-            try FfiConverterString.read(from: &buf)
-            )
-        case 15: return .UnableToSaveUnsignedTransaction(
-            try FfiConverterString.read(from: &buf)
-            )
-        case 16: return .WalletManager(
-            try FfiConverterTypeWalletManagerError.read(from: &buf)
-            )
-        case 17: return .UnableToGetFeeDetails(
-            try FfiConverterString.read(from: &buf)
-            )
+        case 14: return .UnableToBuildTxn
+        case 15: return .UnableToSaveUnsignedTransaction
+        case 16: return .LockedOutputsSelected
+        case 17: return .WalletManager
+        case 18: return .UnableToGetFeeDetails
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -45307,9 +48655,8 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(6))
 
 
-        case let .UnableToGetMaxSend(v1):
+        case .UnableToGetMaxSend:
             writeInt(&buf, Int32(7))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case .InsufficientFunds:
@@ -45338,24 +48685,24 @@ public struct FfiConverterTypeSendFlowError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(13))
 
 
-        case let .UnableToBuildTxn(v1):
+        case .UnableToBuildTxn:
             writeInt(&buf, Int32(14))
-            FfiConverterString.write(v1, into: &buf)
 
 
-        case let .UnableToSaveUnsignedTransaction(v1):
+        case .UnableToSaveUnsignedTransaction:
             writeInt(&buf, Int32(15))
-            FfiConverterString.write(v1, into: &buf)
 
 
-        case let .WalletManager(v1):
+        case .LockedOutputsSelected:
             writeInt(&buf, Int32(16))
-            FfiConverterTypeWalletManagerError.write(v1, into: &buf)
 
 
-        case let .UnableToGetFeeDetails(v1):
+        case .WalletManager:
             writeInt(&buf, Int32(17))
-            FfiConverterString.write(v1, into: &buf)
+
+
+        case .UnableToGetFeeDetails:
+            writeInt(&buf, Int32(18))
 
         }
     }
@@ -45380,10 +48727,11 @@ public func FfiConverterTypeSendFlowError_lower(_ value: SendFlowError) -> RustB
 
 public enum SendFlowErrorAlert: Equatable, Hashable {
 
-    case signAndBroadcast(String
-    )
-    case confirmDetails(String
-    )
+    case signAndBroadcast
+    case recoveryStateNotSaved
+    case broadcastNeedsRestart
+    case confirmDetails
+    case payjoinCancellationNotSaved
 
 
 
@@ -45405,11 +48753,15 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .signAndBroadcast(try FfiConverterString.read(from: &buf)
-        )
+        case 1: return .signAndBroadcast
 
-        case 2: return .confirmDetails(try FfiConverterString.read(from: &buf)
-        )
+        case 2: return .recoveryStateNotSaved
+
+        case 3: return .broadcastNeedsRestart
+
+        case 4: return .confirmDetails
+
+        case 5: return .payjoinCancellationNotSaved
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -45419,14 +48771,24 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .signAndBroadcast(v1):
+        case .signAndBroadcast:
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(v1, into: &buf)
 
 
-        case let .confirmDetails(v1):
+        case .recoveryStateNotSaved:
             writeInt(&buf, Int32(2))
-            FfiConverterString.write(v1, into: &buf)
+
+
+        case .broadcastNeedsRestart:
+            writeInt(&buf, Int32(3))
+
+
+        case .confirmDetails:
+            writeInt(&buf, Int32(4))
+
+
+        case .payjoinCancellationNotSaved:
+            writeInt(&buf, Int32(5))
 
         }
     }
@@ -46040,6 +49402,100 @@ public func FfiConverterTypeSendFlowManagerReconcileMessage_lower(_ value: SendF
 
 
 
+/**
+ * A warning with only the values needed for its localized explanation
+ */
+
+public enum SendFlowWarning: Equatable, Hashable {
+
+    case smallAmount
+    case highFee(percentage: String
+    )
+    case veryHighFee(percentage: String
+    )
+
+
+
+    /**
+     * The acknowledgement applies to the warning category, not the displayed percentage
+     */
+public func kind() -> SendFlowWarningKind  {
+    return try!  FfiConverterTypeSendFlowWarningKind_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_sendflowwarning_kind(
+            FfiConverterTypeSendFlowWarning_lower(self),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+#if compiler(>=6)
+extension SendFlowWarning: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSendFlowWarning: FfiConverterRustBuffer {
+    typealias SwiftType = SendFlowWarning
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SendFlowWarning {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .smallAmount
+
+        case 2: return .highFee(percentage: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .veryHighFee(percentage: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SendFlowWarning, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .smallAmount:
+            writeInt(&buf, Int32(1))
+
+
+        case let .highFee(percentage):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(percentage, into: &buf)
+
+
+        case let .veryHighFee(percentage):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(percentage, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSendFlowWarning_lift(_ buf: RustBuffer) throws -> SendFlowWarning {
+    return try FfiConverterTypeSendFlowWarning.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSendFlowWarning_lower(_ value: SendFlowWarning) -> RustBuffer {
+    return FfiConverterTypeSendFlowWarning.lower(value)
+}
+
+
+
 
 public enum SendFlowWarningKind: Equatable, Hashable {
 
@@ -46463,6 +49919,12 @@ public enum SettingsRoute: Equatable, Hashable {
     case network
     case appearance
     case node
+    case tor
+    /**
+     * The Tor screen with its advanced options open, for a link offering a proxy instead of
+     * built-in Tor
+     */
+    case torProxy
     case blockExplorer
     case fiatCurrency
     case wallet(id: WalletId, route: WalletSettingsRoute
@@ -46499,18 +49961,22 @@ public struct FfiConverterTypeSettingsRoute: FfiConverterRustBuffer {
 
         case 4: return .node
 
-        case 5: return .blockExplorer
+        case 5: return .tor
 
-        case 6: return .fiatCurrency
+        case 6: return .torProxy
 
-        case 7: return .wallet(id: try FfiConverterTypeWalletId.read(from: &buf), route: try FfiConverterTypeWalletSettingsRoute.read(from: &buf)
+        case 7: return .blockExplorer
+
+        case 8: return .fiatCurrency
+
+        case 9: return .wallet(id: try FfiConverterTypeWalletId.read(from: &buf), route: try FfiConverterTypeWalletSettingsRoute.read(from: &buf)
         )
 
-        case 8: return .allWallets
+        case 10: return .allWallets
 
-        case 9: return .about
+        case 11: return .about
 
-        case 10: return .cloudBackup
+        case 12: return .cloudBackup
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -46536,30 +50002,38 @@ public struct FfiConverterTypeSettingsRoute: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
 
 
-        case .blockExplorer:
+        case .tor:
             writeInt(&buf, Int32(5))
 
 
-        case .fiatCurrency:
+        case .torProxy:
             writeInt(&buf, Int32(6))
 
 
-        case let .wallet(id,route):
+        case .blockExplorer:
             writeInt(&buf, Int32(7))
+
+
+        case .fiatCurrency:
+            writeInt(&buf, Int32(8))
+
+
+        case let .wallet(id,route):
+            writeInt(&buf, Int32(9))
             FfiConverterTypeWalletId.write(id, into: &buf)
             FfiConverterTypeWalletSettingsRoute.write(route, into: &buf)
 
 
         case .allWallets:
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(10))
 
 
         case .about:
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(11))
 
 
         case .cloudBackup:
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(12))
 
         }
     }
@@ -48056,6 +51530,560 @@ public func FfiConverterTypeTapSignerRoute_lift(_ buf: RustBuffer) throws -> Tap
 #endif
 public func FfiConverterTypeTapSignerRoute_lower(_ value: TapSignerRoute) -> RustBuffer {
     return FfiConverterTypeTapSignerRoute.lower(value)
+}
+
+
+
+/**
+ * How a node's TLS certificate is verified when the node doesn't use the bundled webpki roots
+ *
+ * A node without one is verified against the webpki roots, as every node was before
+ */
+
+public enum TlsTrust: Equatable, Hashable {
+
+    /**
+     * Accept exactly one leaf certificate, the one the user confirmed
+     *
+     * The host name and expiry aren't checked: the certificate is trusted because the user chose
+     * it, not because an authority vouched for it, and self-hosted servers reached by IP address
+     * often have no matching name. The handshake signature is still verified, so the server
+     * must hold the pinned certificate's private key
+     */
+    case pinnedCertificate(fingerprint: CertificateFingerprint
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TlsTrust: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTlsTrust: FfiConverterRustBuffer {
+    typealias SwiftType = TlsTrust
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TlsTrust {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .pinnedCertificate(fingerprint: try FfiConverterTypeCertificateFingerprint.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TlsTrust, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .pinnedCertificate(fingerprint):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeCertificateFingerprint.write(fingerprint, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTlsTrust_lift(_ buf: RustBuffer) throws -> TlsTrust {
+    return try FfiConverterTypeTlsTrust.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTlsTrust_lower(_ value: TlsTrust) -> RustBuffer {
+    return FfiConverterTypeTlsTrust.lower(value)
+}
+
+
+
+
+public enum TorManagerAction: Equatable, Hashable {
+
+    /**
+     * Save and apply a mode
+     */
+    case selectMode(TorMode
+    )
+    /**
+     * Start Tor again with the saved mode, such as after the built-in client failed
+     */
+    case restart
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorManagerAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorManagerAction: FfiConverterRustBuffer {
+    typealias SwiftType = TorManagerAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorManagerAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .selectMode(try FfiConverterTypeTorMode.read(from: &buf)
+        )
+
+        case 2: return .restart
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TorManagerAction, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .selectMode(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeTorMode.write(v1, into: &buf)
+
+
+        case .restart:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerAction_lift(_ buf: RustBuffer) throws -> TorManagerAction {
+    return try FfiConverterTypeTorManagerAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerAction_lower(_ value: TorManagerAction) -> RustBuffer {
+    return FfiConverterTypeTorManagerAction.lower(value)
+}
+
+
+
+public
+enum TorManagerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+
+
+    case InvalidProxy(String
+    )
+    case OnionNodeSelected(nodeName: String
+    )
+    case Save(String
+    )
+    case TorOff
+    case CheckFailed(String
+    )
+
+
+
+
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_tormanagererror_uniffi_trait_display(
+            FfiConverterTypeTorManagerError_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+
+
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+
+}
+
+#if compiler(>=6)
+extension TorManagerError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorManagerError: FfiConverterRustBuffer {
+    typealias SwiftType = TorManagerError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorManagerError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+
+
+
+        case 1: return .InvalidProxy(
+            try FfiConverterString.read(from: &buf)
+            )
+        case 2: return .OnionNodeSelected(
+            nodeName: try FfiConverterString.read(from: &buf)
+            )
+        case 3: return .Save(
+            try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .TorOff
+        case 5: return .CheckFailed(
+            try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TorManagerError, into buf: inout [UInt8]) {
+        switch value {
+
+
+
+
+
+        case let .InvalidProxy(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .OnionNodeSelected(nodeName):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(nodeName, into: &buf)
+
+
+        case let .Save(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case .TorOff:
+            writeInt(&buf, Int32(4))
+
+
+        case let .CheckFailed(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerError_lift(_ buf: RustBuffer) throws -> TorManagerError {
+    return try FfiConverterTypeTorManagerError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerError_lower(_ value: TorManagerError) -> RustBuffer {
+    return FfiConverterTypeTorManagerError.lower(value)
+}
+
+
+
+public enum TorManagerReconcileMessage: Equatable, Hashable {
+
+    case mode(TorMode?
+    )
+    case status(TorStatus
+    )
+    case showsInSettings(Bool
+    )
+    /**
+     * A mode change was refused, and the saved mode is unchanged
+     */
+    case modeRejected(TorManagerError
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorManagerReconcileMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorManagerReconcileMessage: FfiConverterRustBuffer {
+    typealias SwiftType = TorManagerReconcileMessage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorManagerReconcileMessage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .mode(try FfiConverterOptionTypeTorMode.read(from: &buf)
+        )
+
+        case 2: return .status(try FfiConverterTypeTorStatus.read(from: &buf)
+        )
+
+        case 3: return .showsInSettings(try FfiConverterBool.read(from: &buf)
+        )
+
+        case 4: return .modeRejected(try FfiConverterTypeTorManagerError.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TorManagerReconcileMessage, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .mode(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterOptionTypeTorMode.write(v1, into: &buf)
+
+
+        case let .status(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeTorStatus.write(v1, into: &buf)
+
+
+        case let .showsInSettings(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterBool.write(v1, into: &buf)
+
+
+        case let .modeRejected(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterTypeTorManagerError.write(v1, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerReconcileMessage_lift(_ buf: RustBuffer) throws -> TorManagerReconcileMessage {
+    return try FfiConverterTypeTorManagerReconcileMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorManagerReconcileMessage_lower(_ value: TorManagerReconcileMessage) -> RustBuffer {
+    return FfiConverterTypeTorManagerReconcileMessage.lower(value)
+}
+
+
+
+/**
+ * [`TorSettings`] as the apps see it, with the proxy as text they can show and edit
+ */
+
+public enum TorMode: Equatable, Hashable {
+
+    case off
+    case builtIn
+    case proxy(address: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorMode: FfiConverterRustBuffer {
+    typealias SwiftType = TorMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .off
+
+        case 2: return .builtIn
+
+        case 3: return .proxy(address: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TorMode, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .off:
+            writeInt(&buf, Int32(1))
+
+
+        case .builtIn:
+            writeInt(&buf, Int32(2))
+
+
+        case let .proxy(address):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(address, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorMode_lift(_ buf: RustBuffer) throws -> TorMode {
+    return try FfiConverterTypeTorMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorMode_lower(_ value: TorMode) -> RustBuffer {
+    return FfiConverterTypeTorMode.lower(value)
+}
+
+
+
+/**
+ * What Tor is doing, for the settings screen
+ */
+
+public enum TorStatus: Equatable, Hashable {
+
+    case off
+    /**
+     * The built-in client is joining the Tor network, and connections wait for it
+     */
+    case starting(percent: UInt8
+    )
+    /**
+     * The built-in client is carrying traffic
+     */
+    case ready
+    /**
+     * Tor is on but can't carry traffic, so nothing connects until this clears
+     */
+    case failed(message: String
+    )
+    /**
+     * Traffic goes to the user's SOCKS proxy, whose health only shows when a connection runs
+     */
+    case usingProxy
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TorStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTorStatus: FfiConverterRustBuffer {
+    typealias SwiftType = TorStatus
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TorStatus {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .off
+
+        case 2: return .starting(percent: try FfiConverterUInt8.read(from: &buf)
+        )
+
+        case 3: return .ready
+
+        case 4: return .failed(message: try FfiConverterString.read(from: &buf)
+        )
+
+        case 5: return .usingProxy
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TorStatus, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .off:
+            writeInt(&buf, Int32(1))
+
+
+        case let .starting(percent):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt8.write(percent, into: &buf)
+
+
+        case .ready:
+            writeInt(&buf, Int32(3))
+
+
+        case let .failed(message):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(message, into: &buf)
+
+
+        case .usingProxy:
+            writeInt(&buf, Int32(5))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorStatus_lift(_ buf: RustBuffer) throws -> TorStatus {
+    return try FfiConverterTypeTorStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTorStatus_lower(_ value: TorStatus) -> RustBuffer {
+    return FfiConverterTypeTorStatus.lower(value)
 }
 
 
@@ -50144,6 +54172,82 @@ public func FfiConverterTypeWalletDeletionStage_lower(_ value: WalletDeletionSta
 
 
 
+/**
+ * The backup precaution to show before deleting this wallet
+ */
+
+public enum WalletDeletionWarning: Equatable, Hashable {
+
+    case irreversible
+    case saveRecoveryWords
+    case saveExtendedPrivateKey
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WalletDeletionWarning: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWalletDeletionWarning: FfiConverterRustBuffer {
+    typealias SwiftType = WalletDeletionWarning
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WalletDeletionWarning {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .irreversible
+
+        case 2: return .saveRecoveryWords
+
+        case 3: return .saveExtendedPrivateKey
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WalletDeletionWarning, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .irreversible:
+            writeInt(&buf, Int32(1))
+
+
+        case .saveRecoveryWords:
+            writeInt(&buf, Int32(2))
+
+
+        case .saveExtendedPrivateKey:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWalletDeletionWarning_lift(_ buf: RustBuffer) throws -> WalletDeletionWarning {
+    return try FfiConverterTypeWalletDeletionWarning.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWalletDeletionWarning_lower(_ value: WalletDeletionWarning) -> RustBuffer {
+    return FfiConverterTypeWalletDeletionWarning.lower(value)
+}
+
+
+
 public
 enum WalletError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -50338,8 +54442,7 @@ public func FfiConverterTypeWalletError_lower(_ value: WalletError) -> RustBuffe
 
 public enum WalletErrorAlert: Equatable, Hashable {
 
-    case nodeConnectionFailed(String
-    )
+    case nodeConnectionFailed
     case noBalance
 
 
@@ -50362,8 +54465,7 @@ public struct FfiConverterTypeWalletErrorAlert: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        case 1: return .nodeConnectionFailed(try FfiConverterString.read(from: &buf)
-        )
+        case 1: return .nodeConnectionFailed
 
         case 2: return .noBalance
 
@@ -50375,9 +54477,8 @@ public struct FfiConverterTypeWalletErrorAlert: FfiConverterRustBuffer {
         switch value {
 
 
-        case let .nodeConnectionFailed(v1):
+        case .nodeConnectionFailed:
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case .noBalance:
@@ -50981,7 +55082,7 @@ enum WalletManagerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     )
     case OutputLabelsError(String
     )
-    case DatabaseCorruption(id: WalletId, error: String
+    case DatabaseCorruption(id: WalletId
     )
     case PendingUnsignedTransactionsLoadError(String
     )
@@ -51128,8 +55229,7 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             try FfiConverterString.read(from: &buf)
             )
         case 37: return .DatabaseCorruption(
-            id: try FfiConverterTypeWalletId.read(from: &buf),
-            error: try FfiConverterString.read(from: &buf)
+            id: try FfiConverterTypeWalletId.read(from: &buf)
             )
         case 38: return .PendingUnsignedTransactionsLoadError(
             try FfiConverterString.read(from: &buf)
@@ -51331,10 +55431,9 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .DatabaseCorruption(id,error):
+        case let .DatabaseCorruption(id):
             writeInt(&buf, Int32(37))
             FfiConverterTypeWalletId.write(id, into: &buf)
-            FfiConverterString.write(error, into: &buf)
 
 
         case let .PendingUnsignedTransactionsLoadError(v1):
@@ -51398,16 +55497,14 @@ public enum WalletManagerReconcileMessage {
     )
     case transactionDetailsUpdated(TransactionDetailsPresentation
     )
-    case nodeConnectionFailed(String
-    )
+    case nodeConnectionFailed
     case walletMetadataChanged(WalletMetadata
     )
     case walletBalanceChanged(Balance
     )
     case walletError(WalletManagerError
     )
-    case unknownError(String
-    )
+    case unknownError
     case walletScannerResponse(ScannerResponse
     )
     case unsignedTransactionsChanged
@@ -51421,8 +55518,7 @@ public enum WalletManagerReconcileMessage {
     )
     case receiveAddressLoadingChanged(Bool
     )
-    case receiveAddressError(String
-    )
+    case receiveAddressError
     case receiveAddressClosed(UInt64
     )
     case payjoinStatusChanged(PayjoinStatus
@@ -51469,8 +55565,7 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
         case 7: return .transactionDetailsUpdated(try FfiConverterTypeTransactionDetailsPresentation.read(from: &buf)
         )
 
-        case 8: return .nodeConnectionFailed(try FfiConverterString.read(from: &buf)
-        )
+        case 8: return .nodeConnectionFailed
 
         case 9: return .walletMetadataChanged(try FfiConverterTypeWalletMetadata.read(from: &buf)
         )
@@ -51481,8 +55576,7 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
         case 11: return .walletError(try FfiConverterTypeWalletManagerError.read(from: &buf)
         )
 
-        case 12: return .unknownError(try FfiConverterString.read(from: &buf)
-        )
+        case 12: return .unknownError
 
         case 13: return .walletScannerResponse(try FfiConverterTypeScannerResponse.read(from: &buf)
         )
@@ -51504,8 +55598,7 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
         case 19: return .receiveAddressLoadingChanged(try FfiConverterBool.read(from: &buf)
         )
 
-        case 20: return .receiveAddressError(try FfiConverterString.read(from: &buf)
-        )
+        case 20: return .receiveAddressError
 
         case 21: return .receiveAddressClosed(try FfiConverterUInt64.read(from: &buf)
         )
@@ -51556,9 +55649,8 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
             FfiConverterTypeTransactionDetailsPresentation.write(v1, into: &buf)
 
 
-        case let .nodeConnectionFailed(v1):
+        case .nodeConnectionFailed:
             writeInt(&buf, Int32(8))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case let .walletMetadataChanged(v1):
@@ -51576,9 +55668,8 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
             FfiConverterTypeWalletManagerError.write(v1, into: &buf)
 
 
-        case let .unknownError(v1):
+        case .unknownError:
             writeInt(&buf, Int32(12))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case let .walletScannerResponse(v1):
@@ -51615,9 +55706,8 @@ public struct FfiConverterTypeWalletManagerReconcileMessage: FfiConverterRustBuf
             FfiConverterBool.write(v1, into: &buf)
 
 
-        case let .receiveAddressError(v1):
+        case .receiveAddressError:
             writeInt(&buf, Int32(20))
-            FfiConverterString.write(v1, into: &buf)
 
 
         case let .receiveAddressClosed(v1):
@@ -51984,15 +56074,6 @@ public enum WalletSecretType: Equatable, Hashable {
 
 
 
-public func displayName() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_walletsecrettype_display_name(
-            FfiConverterTypeWalletSecretType_lower(self),uniffiCallStatus
-    )
-})
-}
-
 
 
 }
@@ -52252,15 +56333,6 @@ public enum WalletType: Equatable, Hashable, CustomStringConvertible {
     case watchOnly
 
 
-
-public func displayName() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_wallettype_display_name(
-            FfiConverterTypeWalletType_lower(self),uniffiCallStatus
-    )
-})
-}
 
 
 
@@ -53004,6 +57076,166 @@ public func FfiConverterCallbackInterfaceCoinControlManagerReconciler_lift(_ han
 #endif
 public func FfiConverterCallbackInterfaceCoinControlManagerReconciler_lower(_ v: CoinControlManagerReconciler) -> UInt64 {
     return FfiConverterCallbackInterfaceCoinControlManagerReconciler.lower(v)
+}
+
+
+
+
+public protocol FeeBumpManagerReconciler: AnyObject, Sendable {
+
+    /**
+     * Tells the frontend to reconcile the manager changes
+     */
+    func reconcile(message: FeeBumpManagerReconcileMessage)
+
+    func reconcileMany(messages: [FeeBumpManagerReconcileMessage])
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceFeeBumpManagerReconciler {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceFeeBumpManagerReconciler = UniffiVTableCallbackInterfaceFeeBumpManagerReconciler(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceFeeBumpManagerReconciler.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface FeeBumpManagerReconciler: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceFeeBumpManagerReconciler.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface FeeBumpManagerReconciler: handle missing in uniffiClone")
+            }
+        },
+        reconcile: { (
+            uniffiHandle: UInt64,
+            message: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceFeeBumpManagerReconciler.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.reconcile(
+                     message: try FfiConverterTypeFeeBumpManagerReconcileMessage_lift(message)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        reconcileMany: { (
+            uniffiHandle: UInt64,
+            messages: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceFeeBumpManagerReconciler.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.reconcileMany(
+                     messages: try FfiConverterSequenceTypeFeeBumpManagerReconcileMessage.lift(messages)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceFeeBumpManagerReconciler> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceFeeBumpManagerReconciler>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitFeeBumpManagerReconciler() {
+    uniffi_cove_fn_init_callback_vtable_feebumpmanagerreconciler(UniffiCallbackInterfaceFeeBumpManagerReconciler.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceFeeBumpManagerReconciler {
+    fileprivate static let handleMap = UniffiHandleMap<FeeBumpManagerReconciler>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceFeeBumpManagerReconciler : FfiConverter {
+    typealias SwiftType = FeeBumpManagerReconciler
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceFeeBumpManagerReconciler_lift(_ handle: UInt64) throws -> FeeBumpManagerReconciler {
+    return try FfiConverterCallbackInterfaceFeeBumpManagerReconciler.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceFeeBumpManagerReconciler_lower(_ v: FeeBumpManagerReconciler) -> UInt64 {
+    return FfiConverterCallbackInterfaceFeeBumpManagerReconciler.lower(v)
 }
 
 
@@ -54096,6 +58328,137 @@ public func FfiConverterCallbackInterfaceTapcardTransportProtocol_lower(_ v: Tap
 
 
 
+public protocol TorManagerReconciler: AnyObject, Sendable {
+
+    func reconcile(message: TorManagerReconcileMessage)
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceTorManagerReconciler {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceTorManagerReconciler = UniffiVTableCallbackInterfaceTorManagerReconciler(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceTorManagerReconciler.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface TorManagerReconciler: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceTorManagerReconciler.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface TorManagerReconciler: handle missing in uniffiClone")
+            }
+        },
+        reconcile: { (
+            uniffiHandle: UInt64,
+            message: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceTorManagerReconciler.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.reconcile(
+                     message: try FfiConverterTypeTorManagerReconcileMessage_lift(message)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceTorManagerReconciler> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceTorManagerReconciler>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitTorManagerReconciler() {
+    uniffi_cove_fn_init_callback_vtable_tormanagerreconciler(UniffiCallbackInterfaceTorManagerReconciler.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceTorManagerReconciler {
+    fileprivate static let handleMap = UniffiHandleMap<TorManagerReconciler>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceTorManagerReconciler : FfiConverter {
+    typealias SwiftType = TorManagerReconciler
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceTorManagerReconciler_lift(_ handle: UInt64) throws -> TorManagerReconciler {
+    return try FfiConverterCallbackInterfaceTorManagerReconciler.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceTorManagerReconciler_lower(_ v: TorManagerReconciler) -> UInt64 {
+    return FfiConverterCallbackInterfaceTorManagerReconciler.lower(v)
+}
+
+
+
+
 public protocol WalletManagerReconciler: AnyObject, Sendable {
 
     func reconcile(message: WalletManagerReconcileMessage)
@@ -54637,6 +59000,54 @@ fileprivate struct FfiConverterOptionTypeAmount: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFeeRate: FfiConverterRustBuffer {
+    typealias SwiftType = FeeRate?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFeeRate.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFeeRate.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFeeRateOptionWithTotalFee: FfiConverterRustBuffer {
+    typealias SwiftType = FeeRateOptionWithTotalFee?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFeeRateOptionWithTotalFee.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFeeRateOptionWithTotalFee.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypePsbt: FfiConverterRustBuffer {
     typealias SwiftType = Psbt?
 
@@ -54973,6 +59384,30 @@ fileprivate struct FfiConverterOptionTypeDeriveInfo: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFeeBumpConfirmContext: FfiConverterRustBuffer {
+    typealias SwiftType = FeeBumpConfirmContext?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFeeBumpConfirmContext.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFeeBumpConfirmContext.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeFeeResponse: FfiConverterRustBuffer {
     typealias SwiftType = FeeResponse?
 
@@ -55037,6 +59472,30 @@ fileprivate struct FfiConverterOptionTypeFoundAddressOwner: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeFoundAddressOwner.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePreviousFee: FfiConverterRustBuffer {
+    typealias SwiftType = PreviousFee?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePreviousFee.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePreviousFee.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -55381,6 +59840,30 @@ fileprivate struct FfiConverterOptionTypeCloudBackupVerificationSource: FfiConve
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCloudCheckIssue: FfiConverterRustBuffer {
+    typealias SwiftType = CloudCheckIssue?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCloudCheckIssue.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCloudCheckIssue.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeDuplicateTrickPin: FfiConverterRustBuffer {
     typealias SwiftType = DuplicateTrickPin?
 
@@ -55469,6 +59952,54 @@ fileprivate struct FfiConverterOptionTypeOnboardingBranch: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeOnboardingBranch.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeOnboardingError: FfiConverterRustBuffer {
+    typealias SwiftType = OnboardingError?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOnboardingError.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOnboardingError.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePendingSendStatus: FfiConverterRustBuffer {
+    typealias SwiftType = PendingSendStatus?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePendingSendStatus.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePendingSendStatus.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -55573,6 +60104,54 @@ fileprivate struct FfiConverterOptionTypeTapSignerCmd: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTlsTrust: FfiConverterRustBuffer {
+    typealias SwiftType = TlsTrust?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTlsTrust.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTlsTrust.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTorMode: FfiConverterRustBuffer {
+    typealias SwiftType = TorMode?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTorMode.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTorMode.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeWalletBirthday: FfiConverterRustBuffer {
     typealias SwiftType = WalletBirthday?
 
@@ -55637,6 +60216,30 @@ fileprivate struct FfiConverterOptionTypeWalletType: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeWalletType.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFeeSpeed: FfiConverterRustBuffer {
+    typealias SwiftType = FeeSpeed?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFeeSpeed.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFeeSpeed.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -56291,6 +60894,31 @@ fileprivate struct FfiConverterSequenceTypeOwnedAddress: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePreviousFee: FfiConverterRustBuffer {
+    typealias SwiftType = [PreviousFee]
+
+    public static func write(_ value: [PreviousFee], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePreviousFee.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PreviousFee] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PreviousFee]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePreviousFee.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTransferDestination: FfiConverterRustBuffer {
     typealias SwiftType = [TransferDestination]
 
@@ -56433,6 +61061,31 @@ fileprivate struct FfiConverterSequenceTypeBlockExplorerOption: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeBlockExplorerOption.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCloudBackupIntegrityIssue: FfiConverterRustBuffer {
+    typealias SwiftType = [CloudBackupIntegrityIssue]
+
+    public static func write(_ value: [CloudBackupIntegrityIssue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCloudBackupIntegrityIssue.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CloudBackupIntegrityIssue] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CloudBackupIntegrityIssue]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCloudBackupIntegrityIssue.read(from: &buf))
         }
         return seq
     }
@@ -56658,6 +61311,31 @@ fileprivate struct FfiConverterSequenceTypeCoinControlManagerReconcileMessage: F
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeCoinControlManagerReconcileMessage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFeeBumpManagerReconcileMessage: FfiConverterRustBuffer {
+    typealias SwiftType = [FeeBumpManagerReconcileMessage]
+
+    public static func write(_ value: [FeeBumpManagerReconcileMessage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFeeBumpManagerReconcileMessage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FeeBumpManagerReconcileMessage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FeeBumpManagerReconcileMessage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFeeBumpManagerReconcileMessage.read(from: &buf))
         }
         return seq
     }
@@ -57012,6 +61690,46 @@ fileprivate struct FfiConverterSequenceTypeWalletId: FfiConverterRustBuffer {
         return seq
     }
 }
+
+
+public typealias CertificateFingerprint = String
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCertificateFingerprint: FfiConverter {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CertificateFingerprint {
+        return try FfiConverterString.read(from: &buf)
+    }
+
+    public static func write(_ value: CertificateFingerprint, into buf: inout [UInt8]) {
+        return FfiConverterString.write(value, into: &buf)
+    }
+
+    public static func lift(_ value: RustBuffer) throws -> CertificateFingerprint {
+        return try FfiConverterString.lift(value)
+    }
+
+    public static func lower(_ value: CertificateFingerprint) -> RustBuffer {
+        return FfiConverterString.lower(value)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCertificateFingerprint_lift(_ value: RustBuffer) throws -> CertificateFingerprint {
+    return try FfiConverterTypeCertificateFingerprint.lift(value)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCertificateFingerprint_lower(_ value: CertificateFingerprint) -> RustBuffer {
+    return FfiConverterTypeCertificateFingerprint.lower(value)
+}
+
 
 
 public typealias PayjoinSessionId = String
@@ -57522,6 +62240,17 @@ public func pricesAreEqual(lhs: PriceResponse, rhs: PriceResponse) -> Bool  {
     )
 })
 }
+/**
+ * Preserves the failed PIN operation and its reason without sending diagnostic text to the UI
+ */
+public func pinUpdateAlert(error: AuthManagerError) -> SecurityAlertState  {
+    return try!  FfiConverterTypeSecurityAlertState_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_func_pin_update_alert(
+        FfiConverterTypeAuthManagerError_lower(error),uniffiCallStatus
+    )
+})
+}
 public func checkCatastrophicCloudRestoreBackup(provider: CatastrophicCloudRestoreProvider)async  -> CatastrophicCloudRestoreResult  {
     return
         try!  await uniffiRustCallAsync(
@@ -57618,6 +62347,18 @@ public func passkeyRequestMayPresent() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_func_passkey_request_may_present(uniffiCallStatus
+    )
+})
+}
+/**
+ * The replacement `tx_id` the wallet broadcast, built from the confirm screen's `details`
+ */
+public func feeBumpBroadcast(txId: TxId, details: ConfirmDetails) -> FeeBumpBroadcast  {
+    return try!  FfiConverterTypeFeeBumpBroadcast_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_func_fee_bump_broadcast(
+        FfiConverterTypeTxId_lower(txId),
+        FfiConverterTypeConfirmDetails_lower(details),uniffiCallStatus
     )
 })
 }
@@ -58080,6 +62821,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_func_prices_are_equal() != 29733) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_func_pin_update_alert() != 26184) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -58108,6 +62852,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_passkey_request_may_present() != 31752) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_func_fee_bump_broadcast() != 30057) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_send_flow_alert_state_from_address_error() != 5267) {
@@ -58542,6 +63289,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_unsignedtransactionrecord_created_at() != 64486) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_unsignedtransactionrecord_fee_bump() != 29716) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_unsignedtransactionrecord_tx_id() != 11601) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -58764,7 +63514,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustcloudbackupmanager_sync_persisted_state() != 19758) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustcloudbackupmanager_verify_backup_integrity() != 35162) {
+    if (uniffi_cove_checksum_method_rustcloudbackupmanager_verify_backup_integrity() != 2262) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustcloudbackupmanager_dispatch() != 7867) {
@@ -58813,6 +63563,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustconnectivitymanager_state() != 43225) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustfeebumpmanager_custom_fee_option() != 13724) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustfeebumpmanager_dispatch() != 42929) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustfeebumpmanager_listen_for_updates() != 54547) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustfeebumpmanager_selected_fee_rate() != 60418) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustfeebumpmanager_status() != 12224) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustimportwalletmanager_import_wallet() != 59354) {
@@ -58965,6 +63730,30 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustsendflowmanager_wallet_id() != 54313) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_rusttormanager_check_connection() != 22520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_default_proxy_address() != 17161) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_dispatch() != 29962) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_listen_for_updates() != 4082) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_reopen_if_closed() != 47095) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_state() != 2370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rusttormanager_validate_proxy_address() != 16199) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustwalletmanager_new_fee_bump_manager() != 49383) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_rustwalletmanager_address_at() != 47845) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -58989,7 +63778,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_delete_wallet() != 46643) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_deletion_warning_message() != 56716) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_deletion_warning() != 18312) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_dispatch() != 12354) {
@@ -59133,6 +63922,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_display_sent_and_received_amount() != 9013) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_rustwalletmanager_fee_bump_fiat_cost() != 15081) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency() != 25350) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -59169,10 +63961,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_mnemonic_words() != 8009) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 42980) {
+    if (uniffi_cove_checksum_method_nodeselector_check_and_save_node() != 52692) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_check_selected_node() != 34244) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_nodeselector_connects_through_tor() != 47616) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_nodeselector_custom_node_save() != 65469) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_parse_custom_node() != 28549) {
@@ -59185,6 +63983,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_nodeselector_selected_node() != 20791) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_nodeselector_trust_certificate_and_save_node() != 46768) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_qrscanner_reset() != 17017) {
@@ -59238,7 +64039,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_routefactory_qr_import() != 52134) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 33032) {
+    if (uniffi_cove_checksum_method_routefactory_routes_replacing_open_send() != 55401) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_routefactory_secret_words() != 29505) {
@@ -59247,13 +64048,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_routefactory_send() != 19857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_send_confirm() != 4948) {
+    if (uniffi_cove_checksum_method_routefactory_send_confirm() != 24512) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 63483) {
+    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 52399) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 47823) {
+    if (uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 21365) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_routefactory_send_hardware_export() != 13876) {
@@ -59334,6 +64135,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_unconfirmedtransaction_fiat_amount() != 6476) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_unconfirmedtransaction_first_seen() != 49184) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_unconfirmedtransaction_id() != 59603) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -59341,6 +64145,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_unconfirmedtransaction_last_seen() != 42072) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_unconfirmedtransaction_pending_send() != 24968) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_unconfirmedtransaction_sent_and_received() != 7072) {
@@ -59385,7 +64192,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_transactiondetails_confirmation_date_time() != 59432) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_transactiondetails_confirmation_estimate() != 31677) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_transactiondetails_display_amount() != 46360) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_transactiondetails_fee() != 1840) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetails_fee_fiat_fmt() != 57101) {
@@ -59395,6 +64208,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetails_fee_fmt() != 45494) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_transactiondetails_fee_history() != 27019) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_transactiondetails_fee_rate() != 35108) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetails_historical_fiat_fmt() != 9571) {
@@ -59413,6 +64232,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetails_is_sent() != 49296) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_transactiondetails_previous_fee() != 10288) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetails_sent_sans_fee_fiat_fmt() != 61624) {
@@ -59437,6 +64259,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetailspresentation_details() != 37876) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_transactiondetailspresentation_pending_send() != 26670) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_transactiondetailspresentation_tx_id() != 2428) {
@@ -59583,6 +64408,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_constructor_rustpendingwalletmanager_new() != 33880) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_constructor_rusttormanager_new() != 5084) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_constructor_rustwalletmanager_preview_new_wallet() != 39975) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -59706,6 +64534,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_coincontrolmanagerreconciler_reconcile_many() != 55187) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_feebumpmanagerreconciler_reconcile() != 19610) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_feebumpmanagerreconciler_reconcile_many() != 64460) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_keyteleportmanagerreconciler_reconcile() != 42843) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -59730,6 +64564,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_sendflowmanagerreconciler_reconcile_many() != 45190) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_tormanagerreconciler_reconcile() != 31315) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_walletmanagerreconciler_reconcile() != 44576) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -59750,6 +64587,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitAuthManagerReconciler()
     uniffiCallbackInitCloudBackupManagerReconciler()
     uniffiCallbackInitCoinControlManagerReconciler()
+    uniffiCallbackInitFeeBumpManagerReconciler()
     uniffiCallbackInitFfiReconcile()
     uniffiCallbackInitKeyTeleportManagerReconciler()
     uniffiCallbackInitNodeDiscoveryManagerReconciler()
@@ -59757,6 +64595,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitPendingWalletManagerReconciler()
     uniffiCallbackInitSendFlowManagerReconciler()
     uniffiCallbackInitTapcardTransportProtocol()
+    uniffiCallbackInitTorManagerReconciler()
     uniffiCallbackInitWalletManagerReconciler()
     uniffiEnsureCoveDeviceInitialized()
     uniffiEnsureCoveNfcInitialized()

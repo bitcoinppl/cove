@@ -124,6 +124,15 @@ fn route(chain: &FakeChain, method: &str, path: &str, body: &[u8]) -> Response {
         ("GET", ["address", address]) => address_stats(chain, address),
         ("GET", ["fee-estimates"]) => Response::json(&json!({ "1": 2.0, "3": 2.0, "6": 1.0 })),
 
+        // a Slow payment can be delayed even though its next relay step exceeds Fast
+        ("GET", ["api", "v1", "fees", "close-tiers"]) => Response::json(&json!({
+            "fastestFee": 2.75,
+            "halfHourFee": 2.5,
+            "hourFee": 2.25,
+            "economyFee": 2.25,
+            "minimumFee": 1.0,
+        })),
+
         // mempool.space's recommended fees shape, so the app's fee client can point here
         // through COVE_FEE_URL instead of reaching the internet
         ("GET", ["api", "v1", "fees", "recommended"]) => Response::json(&json!({

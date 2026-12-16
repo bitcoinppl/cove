@@ -184,7 +184,7 @@ enum WalletManagerPreview {
         refreshState: .idle
     )
     var receiveAddressIsLoading = false
-    var receiveAddressError: TaggedString?
+    var receiveAddressError: TaggedItem<Void>?
 
     /// scroll position for transaction list (persists across navigation)
     var scrolledTransactionId: String?
@@ -402,6 +402,12 @@ enum WalletManagerPreview {
         try await withRustAsync { try await $0.newCoinControlManager() }
     }
 
+    /// A manager that speeds up the pending send `txId`, for the screen that opens it to own
+    func newFeeBumpManager(txId: TxId) throws -> FeeBumpManager {
+        let rust = try withRust { $0.newFeeBumpManager(txId: txId) }
+        return FeeBumpManager(rust, txId: txId)
+    }
+
     func newSendFlowManager() throws -> RustSendFlowManager {
         try withRust { try $0.newSendFlowManager(balance: balance) }
     }
@@ -443,7 +449,9 @@ enum WalletManagerPreview {
     }
 
     func deletionWarningMessage() -> String {
-        withRustOr("This action cannot be undone.") { try $0.deletionWarningMessage() }
+        withRustOr(String(localized: "Make sure you have a backup before deleting this wallet.")) {
+            try $0.deletionWarning().localizedMessage
+        }
     }
 
     func masterFingerprint() -> String? {
@@ -464,6 +472,10 @@ enum WalletManagerPreview {
 
     func convertAndDisplayFiat(amount: Amount, prices: PriceResponse) -> String {
         withRustOr("") { $0.convertAndDisplayFiat(amount: amount, prices: prices) }
+    }
+
+    func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse) -> FeeBumpFiatCost? {
+        withRustOr(nil) { $0.feeBumpFiatCost(originalFee: originalFee, newFee: newFee, prices: prices) }
     }
 
     func broadcastTransaction(_ transaction: BitcoinTransaction) async throws {
@@ -910,17 +922,14 @@ extension WalletManager {
                 logger.debug("walletScannerResponse: noneFound")
             }
 
-        case let .nodeConnectionFailed(error):
-            errorAlert = TaggedItem(WalletErrorAlert.nodeConnectionFailed(error))
-            logger.error(error)
-            logger.error("set errorAlert")
+        case .nodeConnectionFailed:
+            errorAlert = TaggedItem(WalletErrorAlert.nodeConnectionFailed)
 
         case let .walletError(error):
             logger.error("WalletError \(error)")
 
-        case let .unknownError(error):
-            // TODO: show to user
-            logger.error("Unknown error \(error)")
+        case .unknownError:
+            logger.error("Unknown wallet actor error")
 
         case let .sendFlowError(error):
             sendFlowErrorAlert = TaggedItem(error)
@@ -947,8 +956,8 @@ extension WalletManager {
         case let .receiveAddressLoadingChanged(isLoading):
             receiveAddressIsLoading = isLoading
 
-        case let .receiveAddressError(error):
-            receiveAddressError = TaggedString(error)
+        case .receiveAddressError:
+            receiveAddressError = TaggedItem(())
 
         case let .receiveAddressClosed(requestId):
             if receiveAddressState?.requestId == requestId {

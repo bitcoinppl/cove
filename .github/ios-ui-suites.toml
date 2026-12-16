@@ -31,6 +31,10 @@ paths = ["ios/CoveUITests/BiometricLockFullLaunchUITests.swift"]
 suites = ["CoveUITests/BiometricLockFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/FeeBumpFullLaunchUITests.swift"]
+suites = ["CoveUITests/FeeBumpFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/HardwareSigningFullLaunchUITests.swift"]
 suites = ["CoveUITests/HardwareSigningFullLaunchUITests"]
 
@@ -53,6 +57,10 @@ suites = ["CoveUITests/LargeTextWordBreakFullLaunchUITests"]
 [[rule]]
 paths = ["ios/CoveUITests/NfcScanPrivacyCoverFullLaunchUITests.swift"]
 suites = ["CoveUITests/NfcScanPrivacyCoverFullLaunchUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/NodeCertificateFullLaunchUITests.swift"]
+suites = ["CoveUITests/NodeCertificateFullLaunchUITests"]
 
 [[rule]]
 paths = ["ios/CoveUITests/NodeLanDiscoveryFullLaunchUITests.swift"]
@@ -149,6 +157,14 @@ paths = ["ios/CoveUITests/AddressOwnershipScanFullLaunchUITests.swift"]
 suites = ["CoveUITests/AddressOwnershipScanFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/TorSettingsFullLaunchUITests.swift"]
+suites = ["CoveUITests/TorSettingsFullLaunchUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/NodeOnionTorFullLaunchUITests.swift"]
+suites = ["CoveUITests/NodeOnionTorFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/WatchOnlyUpgradeFullLaunchUITests.swift"]
 suites = ["CoveUITests/WatchOnlyUpgradeFullLaunchUITests"]
 
@@ -211,6 +227,14 @@ suites = ["CoveCloudBackupUITests/CloudBackupTurnOffFullAppUITests"]
 paths = ["ios/CoveUITests/PrivateKeyExportFullAppUITests.swift"]
 suites = ["CoveCloudBackupUITests/PrivateKeyExportFullAppUITests"]
 
+[[rule]]
+paths = ["ios/CoveUITests/CloudBackupExistingBackupPromptFullAppUITests.swift"]
+suites = ["CoveCloudBackupUITests/CloudBackupExistingBackupPromptFullAppUITests"]
+
+[[rule]]
+paths = ["ios/CoveUITests/SecuritySettingsFullAppUITests.swift"]
+suites = ["CoveCloudBackupUITests/SecuritySettingsFullAppUITests"]
+
 # compiled into CoveCloudBackupUITests but left out of IOS_UI_SUITES, so a full run only builds
 # it; the shortest suite in that target does the same
 [[rule]]
@@ -233,6 +257,7 @@ suites = ["CoveUITests/BiometricLockFullLaunchUITests"]
 [[rule]]
 paths = ["ios/CoveUITests/HardwareWalletScreens.swift"]
 suites = [
+    "CoveUITests/FeeBumpFullLaunchUITests",
     "CoveUITests/ReceiveTextSizeFullLaunchUITests",
     "CoveUITests/WatchOnlyUpgradeFullLaunchUITests",
     "CoveUITests/NfcScanPrivacyCoverFullLaunchUITests",
@@ -264,6 +289,7 @@ suites = [
 [[rule]]
 paths = ["ios/CoveUITests/HardwareSignerControl.swift"]
 suites = [
+    "CoveUITests/FeeBumpFullLaunchUITests",
     "CoveUITests/ReceiveTextSizeFullLaunchUITests",
     "CoveUITests/WatchOnlyUpgradeFullLaunchUITests",
     "CoveUITests/NfcScanPrivacyCoverFullLaunchUITests",
@@ -342,8 +368,15 @@ suites = [
 
 # node settings, which only Settings' Node row opens, and the local network search it starts
 [[rule]]
+paths = ["ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift"]
+suites = [
+    "CoveUITests/NodeCertificateFullLaunchUITests",
+    "CoveUITests/NodeLanDiscoveryFullLaunchUITests",
+    "CoveUITests/NodeOnionTorFullLaunchUITests",
+]
+
+[[rule]]
 paths = [
-    "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/LanNodeDiscovery.swift",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeDiscoveryManager.swift",
 ]

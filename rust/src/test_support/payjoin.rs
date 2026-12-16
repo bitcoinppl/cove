@@ -43,6 +43,7 @@ use tokio::task::AbortHandle;
 use url::Url;
 
 use crate::manager::wallet_manager::payjoin::{OhttpRelays, PayjoinConfig};
+use crate::test_support::loaded_host_wait;
 
 /// How long the directory holds a long poll open before answering that nothing arrived yet
 const DIRECTORY_LONG_POLL: Duration = Duration::from_secs(2);
@@ -111,7 +112,7 @@ impl PayjoinServices {
 
         reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
-            .timeout(Duration::from_secs(10))
+            .timeout(loaded_host_wait(Duration::from_secs(10)))
             .build()
             .expect("the test HTTP client builds")
     }

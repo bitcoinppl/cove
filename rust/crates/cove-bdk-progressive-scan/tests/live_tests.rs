@@ -1,4 +1,5 @@
-// integration tests run on their own runtimes, which `#[tokio::test]` builds
+// integration tests run on their own runtimes, which `#[tokio::test]` builds, and live tests
+// talk to public servers directly where the app's clients go through the Tor route
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;

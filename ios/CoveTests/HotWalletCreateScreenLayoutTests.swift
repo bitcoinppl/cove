@@ -555,6 +555,13 @@ private extension HotWalletCreateScreenLayoutTests {
         do {
             _ = try await bootstrap()
         } catch AppInitError.AlreadyCalled(_) {}
+
+        // the test host app bootstraps on its own, so AlreadyCalled can return before it finishes
+        let deadline = Date().addingTimeInterval(30)
+        while bootstrapProgress() != .complete {
+            try XCTUnwrap(Date() < deadline ? true : nil, "bootstrap did not complete")
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private func firstScrollView(in view: UIView) -> UIScrollView? {
@@ -1008,7 +1015,8 @@ private extension HotWalletCreateScreenLayoutTests {
                     id: WalletId(),
                     manager: manager,
                     details: confirmDetailsPreviewNew(),
-                    input: .unsigned(mode: .standard)
+                    input: .unsigned(mode: .standard),
+                    feeBump: nil
                 )
                 .environment(AppManager.shared)
                 .environment(AuthManager.shared)
@@ -1113,7 +1121,7 @@ private extension HotWalletCreateScreenLayoutTests {
         )
     }
 
-    /// The lowest pixel row with a matching pixel inside `xRange`, scanning up from the bottom
+    /// The lowest row where the track fills the entire sample, excluding isolated label pixels
     private func lowestRow(
         in image: CGImage,
         xRange: Range<Int>,
@@ -1123,16 +1131,18 @@ private extension HotWalletCreateScreenLayoutTests {
         let bytesPerRow = image.width * 4
 
         return (0 ..< image.height).reversed().first { row in
-            xRange.contains { column in
+            xRange.allSatisfy { column in
                 let offset = row * bytesPerRow + column * 4
                 return matches(pixels[offset], pixels[offset + 1], pixels[offset + 2])
             }
         }
     }
 
-    /// The light gray of the swipe track, darker than the white screen behind it
+    /// The track uses systemGray5, near (229, 229, 234) in light mode and (44, 44, 46) in dark mode
     private func isTrackPixel(red: UInt8, green: UInt8, blue: UInt8) -> Bool {
-        [red, green, blue].allSatisfy { (215 ... 242).contains($0) }
+        let channels = [red, green, blue]
+        return channels.allSatisfy { (215 ... 242).contains($0) }
+            || channels.allSatisfy { (38 ... 52).contains($0) }
     }
 
     private func rgbaPixels(in image: CGImage) throws -> [UInt8] {

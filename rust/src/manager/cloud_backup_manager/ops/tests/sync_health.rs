@@ -1,3 +1,4 @@
+use crate::manager::cloud_backup_manager::CloudBackupIntegrityIssue;
 use cove_cspp::backup_data::MASTER_KEY_RECORD_ID;
 
 use crate::database::cloud_backup::CloudBlobConfirmedState;
@@ -473,9 +474,10 @@ async fn sync_and_integrity_skip_pending_upload_candidates() {
     assert_eq!(globals.cloud.uploaded_wallet_backup_count(), 0);
     assert_eq!(Database::global().cloud_backup_state.get().unwrap().wallet_count(), Some(1));
 
-    let warning = manager.verify_backup_integrity_impl().await.expect("expected passkey warning");
+    let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(!warning.contains("some wallets are not backed up"));
+    assert!(warning.contains(&CloudBackupIntegrityIssue::PasskeyCredentialMissing));
+    assert!(!warning.contains(&CloudBackupIntegrityIssue::WalletsNotBackedUp));
     assert_eq!(globals.cloud.uploaded_wallet_backup_count(), 0);
     assert_eq!(Database::global().cloud_backup_state.get().unwrap().wallet_count(), Some(1));
 }
@@ -500,9 +502,9 @@ async fn integrity_does_not_retry_sync_after_auto_backup_failure() {
         .unwrap();
     globals.cloud.fail_wallet_backup_upload("offline");
 
-    let warning = manager.verify_backup_integrity_impl().await.expect("expected integrity warning");
+    let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.contains("some wallets are not backed up"));
+    assert!(warning.contains(&CloudBackupIntegrityIssue::WalletsNotBackedUp));
     assert_eq!(globals.cloud.wallet_backup_upload_attempt_count(), 1);
 }
 
@@ -519,9 +521,9 @@ async fn integrity_warns_when_background_wallet_list_fails() {
         .unwrap();
     globals.cloud.fail_list_wallet_files_non_interactive("offline");
 
-    let warning = manager.verify_backup_integrity_impl().await.expect("expected integrity warning");
+    let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.contains("wallet backups could not be listed"));
+    assert!(warning.contains(&CloudBackupIntegrityIssue::RemoteWalletListUnreadable));
     globals.cloud.clear_list_wallet_files_non_interactive_failure();
 }
 
@@ -541,7 +543,7 @@ async fn integrity_skips_without_downgrade_when_a_local_key_is_unreadable() {
         let warning = manager.verify_backup_integrity_impl().await;
         globals.keychain.clear_read_failures();
 
-        assert_eq!(warning, None, "unreadable {key} was reported as missing");
+        assert!(warning.is_empty(), "unreadable {key} was reported as missing");
         assert_eq!(manager.state.read().status(), CloudBackupStatus::Enabled, "{key}");
     }
 }
@@ -882,7 +884,7 @@ async fn integrity_preserves_unsupported_remote_wallet_backups() {
 
     let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.is_none());
+    assert!(warning.is_empty());
     assert_eq!(globals.cloud.uploaded_wallet_backup_count(), 0);
 
     let detail = manager.model_snapshot().detail.expect("expected cloud backup detail");
@@ -980,7 +982,7 @@ async fn integrity_refreshes_detail_after_auto_backup_success() {
 
     let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.is_none());
+    assert!(warning.is_empty());
     let detail = manager.model_snapshot().detail.expect("expected cloud backup detail");
     assert_eq!(detail.up_to_date.len(), 1);
     assert!(detail.needs_sync.is_empty());
@@ -1008,7 +1010,7 @@ async fn integrity_auto_backup_does_not_query_other_backup_namespaces() {
 
     let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.is_none());
+    assert!(warning.is_empty());
     assert_eq!(globals.cloud.wallet_backup_upload_attempt_count(), 1);
     manager.model_snapshot().detail.expect("expected cloud backup detail");
     assert_eq!(globals.cloud.list_namespaces_attempt_count(), namespace_list_attempts);
@@ -1032,7 +1034,7 @@ async fn integrity_does_not_retry_sync_after_auto_backup_success_when_listing_st
 
     let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.is_none());
+    assert!(warning.is_empty());
     assert_eq!(globals.cloud.wallet_backup_upload_attempt_count(), 1);
 }
 
@@ -1053,9 +1055,9 @@ async fn integrity_refreshes_detail_after_auto_backup_failure() {
         .unwrap();
     globals.cloud.fail_wallet_backup_upload("offline");
 
-    let warning = manager.verify_backup_integrity_impl().await.expect("expected integrity warning");
+    let warning = manager.verify_backup_integrity_impl().await;
 
-    assert!(warning.contains("some wallets are not backed up"));
+    assert!(warning.contains(&CloudBackupIntegrityIssue::WalletsNotBackedUp));
     let detail = manager.model_snapshot().detail.expect("expected cloud backup detail");
     assert_eq!(detail.needs_sync.len(), 1);
     assert_eq!(detail.needs_sync[0].record_id, record_id);

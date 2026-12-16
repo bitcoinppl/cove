@@ -541,6 +541,18 @@ impl WalletLifecycleCoordinator {
         })
     }
 
+    /// Wait outside the wallet actor until a failed destructive preparation releases its writes
+    pub(crate) async fn wait_for_wallet_writes(&self, id: &WalletId) {
+        loop {
+            let changed = self.changed.notified();
+            if !Self::phase_owns_destructive_shutdown(&self.data.lock().phase, id) {
+                return;
+            }
+
+            changed.await;
+        }
+    }
+
     /// Reserve one persistent operation before it can open or write wallet storage
     pub(crate) fn begin_persistence_operation(
         &'static self,

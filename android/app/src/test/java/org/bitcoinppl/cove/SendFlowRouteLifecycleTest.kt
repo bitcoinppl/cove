@@ -176,6 +176,7 @@ class SendFlowRouteLifecycleTest {
                     id = "wallet-a",
                     details = ConfirmDetails(NoHandle),
                     input = SendConfirmationInput.Unsigned(UnsignedPaymentMode.Standard),
+                    feeBump = null,
                 ),
             )
 

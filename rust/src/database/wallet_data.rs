@@ -163,7 +163,7 @@ pub struct PayjoinSenderSession {
     /// sending through it
     ///
     /// Saved in the same write as the event that records the POST as accepted, so it is `None`
-    /// only before that
+    /// only before that or when reading a session from an older build
     pub ohttp_relay: Option<url::Url>,
 }
 
@@ -1053,7 +1053,7 @@ mod tests {
     #[test]
     fn payjoin_sender_session_without_a_relay_still_reads() {
         // the shape records had before sessions saved their adopted OHTTP relay
-        let json = r#"{"PayjoinSenderSession":{"events":[],"fallback_tx":[2,0,0,0],"created_at_secs":7,"pending_action":"BroadcastFallback"}}"#;
+        let json = r#"{"PayjoinSenderSession":{"session_id":"123456789012345678901","events":[],"fallback_tx":[2,0,0,0],"created_at_secs":7,"pending_action":"BroadcastFallback"}}"#;
 
         let WalletData::PayjoinSenderSession(session) =
             serde_json::from_str::<WalletData>(json).unwrap()
@@ -1064,7 +1064,7 @@ mod tests {
         assert_eq!(
             session,
             PayjoinSenderSession {
-                session_id: PayjoinSessionId::for_legacy_session(&[0x02, 0x00, 0x00, 0x00]),
+                session_id: serde_json::from_str(r#""123456789012345678901""#).unwrap(),
                 events: vec![],
                 fallback_tx: vec![0x02, 0x00, 0x00, 0x00].into(),
                 created_at_secs: Some(7),

@@ -1,6 +1,9 @@
 package org.bitcoinppl.cove.views
 
+import org.bitcoinppl.cove.R
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -12,9 +15,12 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 
@@ -29,12 +35,14 @@ fun MaterialSettingsItem(
     switchCheckedState: Boolean = false,
     onCheckChanged: ((Boolean) -> Unit)? = null,
     iconTint: Color? = null,
+    titleBadge: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     MaterialSettingsItem(
         title = title,
         onClick = onClick,
         subtitle = subtitle,
+        titleBadge = titleBadge,
         leadingContent = {
             Icon(
                 imageVector = icon,
@@ -55,7 +63,7 @@ fun MaterialSettingsItem(
                 {
                     Icon(
                         imageVector = Icons.AutoMirrored.Default.ArrowForward,
-                        contentDescription = "Navigate",
+                        contentDescription = stringResource(R.string.common_remaining_navigate_content_description),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -75,15 +83,22 @@ fun MaterialSettingsItem(
     leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     titleColor: Color? = null,
+    titleBadge: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     ListItem(
         headlineContent = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = titleColor ?: Color.Unspecified,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = titleColor ?: Color.Unspecified,
+                )
+                titleBadge?.invoke()
+            }
         },
         supportingContent =
             subtitle?.let {

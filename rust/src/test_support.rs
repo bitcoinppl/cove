@@ -13,7 +13,9 @@ pub(crate) mod hardware_signing;
 pub(crate) mod log_capture;
 pub(crate) mod malformed_psbt;
 pub(crate) mod payjoin;
+pub(crate) mod socks_proxy;
 pub(crate) mod tap_signer_emulator;
+pub(crate) mod tls_electrum_server;
 pub(crate) mod utxo_locks;
 pub(crate) mod wallet_target;
 
@@ -346,6 +348,10 @@ pub(crate) fn ensure_tokio_runtime() {
 
     INIT.get_or_init(|| {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let runtime_state = TEST_RUNTIME.get_or_init(|| TestRuntime {
+            stop_requested: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+        });
 
         std::thread::Builder::new()
             .name("cove-test-tokio".into())
@@ -358,11 +364,60 @@ pub(crate) fn ensure_tokio_runtime() {
                 runtime.block_on(async move {
                     cove_tokio::init();
                     sender.send(()).expect("signal cove test tokio runtime");
-                    std::future::pending::<()>().await;
+
+                    while !runtime_state.stop_requested.load(Ordering::Acquire) {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
                 });
+
+                // drops every task still on the runtime, such as a wallet actor that owns a
+                // database, so their connections close before SQLCipher shuts down
+                runtime.shutdown_timeout(Duration::from_secs(2));
+                runtime_state.stopped.store(true, Ordering::Release);
             })
             .expect("spawn cove test tokio runtime thread");
 
         receiver.recv().expect("wait for cove test tokio runtime");
+        stop_test_runtime_at_exit();
     });
+}
+
+/// The shared test runtime's stop signal, and word that it stopped
+struct TestRuntime {
+    stop_requested: AtomicBool,
+    stopped: AtomicBool,
+}
+
+static TEST_RUNTIME: OnceLock<TestRuntime> = OnceLock::new();
+
+/// Stops the shared test runtime when the process exits, before SQLCipher shuts down
+///
+/// SQLCipher 4.7 and later free their memory from an `atexit` handler, so a wallet actor that
+/// was still closing its database on this runtime crashed the exiting test process. Handlers
+/// run in reverse order of registration, so this one is registered after SQLCipher's
+fn stop_test_runtime_at_exit() {
+    extern "C" fn stop_test_runtime() {
+        let Some(runtime) = TEST_RUNTIME.get() else { return };
+
+        // macOS can destroy main-thread locals before atexit. even Notify can lock a
+        // parking_lot mutex whose deadlock tracking reads the current thread ID
+        runtime.stop_requested.store(true, Ordering::Release);
+
+        // bound the wait so a task that won't stop can't hang the exit
+        for _ in 0..500 {
+            if runtime.stopped.load(Ordering::Acquire) {
+                return;
+            }
+
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // SAFETY: initializing SQLite has no preconditions, and SQLCipher registers its own exit
+    // handler during it, so the one registered next runs first
+    #[cfg(unix)]
+    unsafe {
+        rusqlite::ffi::sqlite3_initialize();
+        libc::atexit(stop_test_runtime);
+    }
 }

@@ -1,13 +1,19 @@
 //! Runs the `cove-fake-node` binary and drives it over real sockets, the way
 //! the iOS and Android UI tests do
 
+// these tests are the clients the fake node serves, so they dial it directly
+#![allow(clippy::disallowed_methods)]
+
 use std::{
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _},
     net::TcpStream,
     process::{Child, Command, ExitStatus, Stdio},
     str::FromStr as _,
+    sync::Arc,
+    time::Duration,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bitcoin::{
     Address, Amount, CompressedPublicKey, EcdsaSighashType, Network, OutPoint, ScriptBuf, Sequence,
     Transaction, TxIn, TxOut, Txid, Witness,
@@ -21,6 +27,10 @@ use bitcoin::{
     transaction::Version,
 };
 use cove_fake_node::RESET_BLOCKS;
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, StreamOwned, crypto::ring,
+    pki_types::CertificateDer,
+};
 use serde_json::{Value, json};
 
 const MNEMONIC: &str =
@@ -39,8 +49,13 @@ struct RunningNode {
 
 impl RunningNode {
     fn start() -> Self {
+        Self::with_args(&[])
+    }
+
+    fn with_args(args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_cove-fake-node"))
             .args(["--control-port", "0", "--esplora-port", "0", "--electrum-port", "0"])
+            .args(args)
             .stdout(Stdio::piped())
             .spawn()
             .expect("the fake node starts");
@@ -115,6 +130,60 @@ impl RunningNode {
 
         self.child.wait().expect("the fake node exits")
     }
+}
+
+#[test]
+fn tls_rotates_on_the_same_loopback_port_and_reset_stops_it() {
+    let path = "/electrum-tls";
+    let other = RunningNode::start();
+    assert_eq!(other.control("POST", path, &Value::Null).0, 404);
+
+    let node = RunningNode::with_args(&["--electrum-tls-port", "0"]);
+    let rotate = || {
+        let reply = node.ok("POST", path, Value::Null);
+        let port = u16::try_from(reply["port"].as_u64().unwrap()).unwrap();
+        let leaf =
+            CertificateDer::from(STANDARD.decode(reply["certificate"].as_str().unwrap()).unwrap());
+
+        // authenticate the actual Electrum response against only the leaf given to the UI test
+        let mut roots = RootCertStore::empty();
+        roots.add(leaf.clone()).unwrap();
+        let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut client =
+            ClientConnection::new(Arc::new(config), "127.0.0.1".try_into().unwrap()).unwrap();
+        node.ok("POST", "/electrum-tls/hold", Value::Null);
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        client.write_tls(&mut socket).unwrap();
+        let error = socket.peek(&mut [0]).unwrap_err();
+        assert!(matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut));
+
+        node.ok("POST", "/electrum-tls/resume", Value::Null);
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut stream = StreamOwned::new(client, socket);
+        let request = json!({"id": 1, "method": "server.version", "params": []});
+        writeln!(stream, "{request}").unwrap();
+        stream.flush().unwrap();
+
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        let response = serde_json::from_str::<Value>(&line).unwrap();
+        assert_eq!(response["result"], json!(["fake-electrum 0.1", "1.4"]));
+        (port, leaf)
+    };
+
+    let (port, original) = rotate();
+    let (same_port, replacement) = rotate();
+    assert_eq!(port, same_port);
+    assert_ne!(original, replacement);
+
+    node.ok("POST", "/reset", Value::Null);
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert!(TcpStream::connect(node.electrum.strip_prefix("tcp://").unwrap()).is_ok());
 }
 
 impl Drop for RunningNode {

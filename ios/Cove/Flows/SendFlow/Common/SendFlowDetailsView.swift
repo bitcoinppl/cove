@@ -19,6 +19,9 @@ struct SendFlowDetailsView: View {
     /// The picked wallet the send pays, shown in place of the bare address
     var recipient: TransferRecipient? = nil
 
+    /// The pending send this one replaces when it bumps a fee, whose fee shows struck through
+    var feeBump: FeeBumpConfirmContext? = nil
+
     // private
     @State private var presentingInputOutputDetails = false
     @State private var presentationSize: PresentationDetent = .medium
@@ -59,6 +62,8 @@ struct SendFlowDetailsView: View {
             .onTapGesture { presentingInputOutputDetails = true }
 
             SendFlowDetailsAmountRows(
+                previousFeeAmount: feeBump.map { displayFiatOrBtcAmount($0.previousFee) },
+                recipientReceivesLess: feeBump?.recipientReceivesLess.map { "\($0.satsString()) sats" },
                 feeAmount: displayFiatOrBtcAmount(details.feeTotal()),
                 feePercentage: details.feePercentage(),
                 receiveAmount: displayFiatOrBtcAmount(details.sendingAmount()),
@@ -113,20 +118,11 @@ private struct SendFlowDetailsRecipientCard: View {
 
             Divider()
 
-            // no line limit: the card asks the user to check this address, so it shows all of it
+            // no line limit: the user compares this address, so the card shows all of it
             Text(address: recipient.address)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            // Cove derived a hardware wallet's address from its public key, so the device itself
-            // is the one place that can confirm it
-            if recipient.addressCheck == .onDevice {
-                Text("Check this address on your hardware wallet before you send.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("sendFlowConfirm.transferRecipient.checkOnDevice")
-            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,14 +158,38 @@ private struct SendFlowDetailsAddressRow: View {
 }
 
 private struct SendFlowDetailsAmountRows: View {
+    let previousFeeAmount: String?
+
+    /// How much less the recipient gets when a bump takes its fee from the amount sent
+    let recipientReceivesLess: String?
+
     let feeAmount: String
     let feePercentage: UInt64
     let receiveAmount: String
     let spendingAmount: String
 
     var body: some View {
+        if let previousFeeAmount {
+            HStack {
+                Text("Previous Fee")
+                    .font(.footnote)
+                    .fontWeight(.medium)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Text(previousFeeAmount)
+                    .font(.footnote)
+                    .fontWeight(.medium)
+                    .foregroundStyle(.secondary)
+                    .strikethrough()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("sendFlowConfirm.previousFee")
+        }
+
         HStack {
-            Text("Network Fee")
+            Text(previousFeeAmount == nil ? "Network Fee" : "New Network Fee")
                 .font(.footnote)
                 .fontWeight(.medium)
                 .foregroundStyle(.secondary)
@@ -192,6 +212,14 @@ private struct SendFlowDetailsAmountRows: View {
         }
         .font(.footnote)
         .fontWeight(.semibold)
+
+        if let recipientReceivesLess {
+            Text("The recipient receives \(recipientReceivesLess) less.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityIdentifier("sendFlowConfirm.recipientReceivesLess")
+        }
 
         HStack {
             Text("You'll pay")

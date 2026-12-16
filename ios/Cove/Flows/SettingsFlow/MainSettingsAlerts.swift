@@ -92,7 +92,7 @@ private func cloudBackupKeyAlert(
 ) -> AnyAlertBuilder {
     AlertBuilder(
         title: "Can't Enable Wipe Data PIN",
-        message: message,
+        message: { Text(message) },
         actions: { Button("OK") { context.dismissAlert() } }
     ).eraseToAny()
 }
@@ -261,12 +261,12 @@ private func confirmBetaImportExportAlert(
 }
 
 private func extraSetPinErrorAlert(
-    error: String,
+    error: PinUpdateFailure,
     context: MainSettingsPresentationContext
 ) -> AnyAlertBuilder {
     AlertBuilder(
         title: "Something went wrong!",
-        message: error,
+        message: error.localizedMessage,
         actions: { Button("OK") { context.dismissAlert() } }
     )
     .eraseToAny()

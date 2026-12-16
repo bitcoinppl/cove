@@ -92,6 +92,7 @@ pub enum PayjoinStatus {
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) struct PayjoinDeadline {
     expires_at_secs: u64,
+    instant: Instant,
 }
 
 impl PayjoinDeadline {
@@ -99,8 +100,12 @@ impl PayjoinDeadline {
     ///
     /// A record from before creation times were stored starts its wait over from now
     pub(crate) fn for_session(created_at_secs: Option<u64>, session_timeout: Duration) -> Self {
-        let created_at_secs = created_at_secs.unwrap_or_else(unix_now_secs);
-        Self { expires_at_secs: created_at_secs.saturating_add(session_timeout.as_secs()) }
+        // a clock rollback must not extend a restored session beyond its full timeout
+        let now = unix_now_secs();
+        let start = created_at_secs.unwrap_or(now).min(now);
+        let expires_at_secs = start.saturating_add(session_timeout.as_secs());
+        let remaining = Duration::from_secs(expires_at_secs.saturating_sub(now));
+        Self { expires_at_secs, instant: Instant::now() + remaining }
     }
 
     pub(crate) const fn expires_at_secs(self) -> u64 {
@@ -108,16 +113,43 @@ impl PayjoinDeadline {
     }
 
     pub(crate) fn has_passed(self) -> bool {
-        unix_now_secs() >= self.expires_at_secs
+        Instant::now() >= self.instant
     }
 
     /// The deadline on the monotonic clock, so a later wall clock change cannot move it
-    pub(crate) fn instant(self) -> Instant {
-        let remaining = self.expires_at_secs.saturating_sub(unix_now_secs());
-        Instant::now() + Duration::from_secs(remaining)
+    pub(crate) const fn instant(self) -> Instant {
+        self.instant
     }
 }
 
 pub(crate) fn unix_now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payjoin_deadline_bounds_a_future_creation_time() {
+        let now = unix_now_secs();
+        let timeout = Duration::from_secs(600);
+        let before = Instant::now();
+        let deadline = PayjoinDeadline::for_session(Some(now + 3600), timeout);
+
+        assert!(deadline.expires_at_secs() <= unix_now_secs() + 600);
+        assert!(deadline.expires_at_secs() >= now + 600);
+        assert!(deadline.instant() >= before + timeout);
+        assert!(deadline.instant() <= Instant::now() + timeout);
+    }
+
+    #[test]
+    fn payjoin_deadline_keeps_an_expired_record_expired() {
+        let now = unix_now_secs();
+        let deadline = PayjoinDeadline::for_session(Some(now - 700), Duration::from_secs(600));
+
+        assert_eq!(deadline.expires_at_secs(), now - 100);
+        assert!(deadline.has_passed());
+        assert!(deadline.instant() <= Instant::now());
+    }
 }

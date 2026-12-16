@@ -62,12 +62,12 @@ fun WalletSettingsChangeNameScreen(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "Failed to load wallet settings",
+                    text = stringResource(R.string.settings_wallet_failed_load),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.error,
                 )
                 TextButton(onClick = { app.popRoute() }) {
-                    Text("Go Back")
+                    Text(stringResource(R.string.settings_action_go_back))
                 }
             }
         }
@@ -126,7 +126,7 @@ fun WalletSettingsChangeNameScreen(
                             IconButton(onClick = { name = TextFieldValue("") }) {
                                 Icon(
                                     imageVector = Icons.Filled.Clear,
-                                    contentDescription = "Clear",
+                                    contentDescription = stringResource(R.string.settings_content_description_clear),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -135,7 +135,7 @@ fun WalletSettingsChangeNameScreen(
                     isError = isError,
                     supportingText =
                         if (isError) {
-                            { Text("Name cannot be empty") }
+                            { Text(stringResource(R.string.settings_wallet_name_empty)) }
                         } else {
                             null
                         },

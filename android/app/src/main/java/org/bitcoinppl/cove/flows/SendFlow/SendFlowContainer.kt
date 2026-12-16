@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.flows.SendFlow
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -20,13 +21,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Auth
 import org.bitcoinppl.cove.QrCodeScanView
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.shouldShowNoBalanceAlertOnEntry
+import org.bitcoinppl.cove.flows.FeeBumpFlow.SpedUpScreen
 import org.bitcoinppl.cove.flows.SendFlow.ConfirmScreen.SendFlowConfirmScreen
 import org.bitcoinppl.cove.flows.SendFlow.HardwareScreen.SendFlowHardwareScreen
 import org.bitcoinppl.cove.flows.SendFlow.SetAmountScreen.CoinControlSetAmountScreen
@@ -39,7 +43,16 @@ import org.bitcoinppl.cove_core.*
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.types.*
 import org.bitcoinppl.cove.Log
-import org.bitcoinppl.cove.displayMessage
+
+@StringRes
+internal fun SendFlowErrorAlert.messageResource(): Int =
+    when (this) {
+        SendFlowErrorAlert.SIGN_AND_BROADCAST -> R.string.wallet_send_sign_and_broadcast_failed_message
+        SendFlowErrorAlert.RECOVERY_STATE_NOT_SAVED -> R.string.send_recovery_not_saved
+        SendFlowErrorAlert.PAYJOIN_CANCELLATION_NOT_SAVED -> R.string.send_payjoin_cancellation_not_saved
+        SendFlowErrorAlert.BROADCAST_NEEDS_RESTART -> R.string.send_broadcast_needs_restart
+        SendFlowErrorAlert.CONFIRM_DETAILS -> R.string.wallet_send_confirm_details_failed_message
+    }
 
 /** UI state for tracking send transaction progress */
 sealed interface SendState {
@@ -74,7 +87,12 @@ fun SendFlowContainer(
     var sendFlowManager by remember(walletId) { mutableStateOf<SendFlowManager?>(null) }
     var initCompleted by remember(walletId) { mutableStateOf(false) }
     val tag = "SendFlowContainer"
-
+    val initialScanIncompleteTitle = stringResource(R.string.common_remaining_initial_scan_incomplete_title)
+    val initialScanIncompleteMessage = stringResource(R.string.common_remaining_initial_scan_incomplete_message)
+    val walletNotFoundTitle = stringResource(R.string.common_remaining_wallet_not_found_title)
+    val walletNoLongerAvailableMessage = stringResource(R.string.common_remaining_wallet_no_longer_available_message)
+    val unableToOpenWalletTitle = stringResource(R.string.common_remaining_unable_to_open_wallet_title)
+    val unableToOpenSendMessage = stringResource(R.string.wallet_send_unable_to_open_wallet_for_sending)
     // initialize managers on appear
     LaunchedEffect(sendRoute) {
         try {
@@ -109,13 +127,13 @@ fun SendFlowContainer(
             }
         } catch (e: WalletManagerException.InitialScanIncomplete) {
             Log.e(tag, "initial scan incomplete", e)
-            app.showInitialScanIncompleteAlert()
+            app.showInitialScanIncompleteAlert(initialScanIncompleteTitle, initialScanIncompleteMessage)
             app.popRoute()
         } catch (e: WalletManagerException.DatabaseCorruption) {
-            Log.e(tag, "wallet database corrupted for ${e.`id`}: ${e.`error`}", e)
+            Log.e(tag, "wallet database corrupted for ${e.`id`}", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.WalletDatabaseCorrupted(walletId = e.`id`, error = e.`error`),
+                    AppAlertState.WalletDatabaseCorrupted(walletId = e.`id`),
                 )
             app.popRoute()
         } catch (e: WalletManagerException.WalletDoesNotExist) {
@@ -123,8 +141,8 @@ fun SendFlowContainer(
             app.alertState =
                 TaggedItem(
                     AppAlertState.General(
-                        title = "Wallet Not Found",
-                        message = "This wallet is no longer available.",
+                        title = walletNotFoundTitle,
+                        message = walletNoLongerAvailableMessage,
                     ),
                 )
             app.trySelectLatestOrNewWallet()
@@ -133,8 +151,8 @@ fun SendFlowContainer(
             app.alertState =
                 TaggedItem(
                     AppAlertState.General(
-                        title = "Unable to Open Wallet",
-                        message = "The wallet could not be opened for sending. Please try again from the wallet screen.",
+                        title = unableToOpenWalletTitle,
+                        message = unableToOpenSendMessage,
                     ),
                 )
             app.popRoute()
@@ -147,8 +165,8 @@ fun SendFlowContainer(
             app.alertState =
                 TaggedItem(
                     AppAlertState.General(
-                        title = "Unable to Open Wallet",
-                        message = "The wallet could not be opened for sending. Please try again from the wallet screen.",
+                        title = unableToOpenWalletTitle,
+                        message = unableToOpenSendMessage,
                     ),
                 )
             app.popRoute()
@@ -242,6 +260,19 @@ private fun SendFlowRouteToScreen(
     presenter: SendFlowPresenter,
     modifier: Modifier = Modifier,
 ) {
+    val unknownError = stringResource(R.string.wallet_send_unknown_error)
+    val okText = stringResource(R.string.wallet_send_ok)
+    val exceedsBalanceMessage = stringResource(R.string.wallet_send_exceeds_available_balance)
+    val invalidAddressMessage = stringResource(R.string.wallet_send_address_not_valid)
+    val invalidQrCodeTitle = stringResource(R.string.wallet_send_invalid_qr_code_title)
+    val invalidQrCodeMessage = stringResource(R.string.wallet_send_invalid_bitcoin_address_qr)
+    val unableToFinalizeTitle = stringResource(R.string.wallet_send_unable_to_finalize_transaction)
+    val unableToFinalizeMessage = stringResource(R.string.wallet_send_unable_to_finalize_transaction_message)
+    val successTitle = stringResource(R.string.wallet_send_success)
+    val sentSuccessfullyMessage = stringResource(R.string.wallet_send_transaction_sent_successfully)
+    val errorTitle = stringResource(R.string.wallet_send_error)
+    val failedToSendMessage = stringResource(R.string.wallet_send_failed_to_send_transaction)
+
     val showTransferDestinations = {
         presenter.sheetState = TaggedItem(SendFlowPresenter.SheetState.TransferDestination)
     }
@@ -259,7 +290,7 @@ private fun SendFlowRouteToScreen(
             LaunchedEffect(exceedsBalance) {
                 if (exceedsBalance && !previouslyExceeded) {
                     snackbarHostState.showSnackbar(
-                        message = "Exceeds available balance",
+                        message = exceedsBalanceMessage,
                         duration = SnackbarDuration.Short,
                     )
                 }
@@ -285,7 +316,7 @@ private fun SendFlowRouteToScreen(
                             if (hasAddress) {
                                 validationScope.launch {
                                     snackbarHostState.showSnackbar(
-                                        message = "Address not valid. Please try again.",
+                                        message = invalidAddressMessage,
                                         duration = SnackbarDuration.Short,
                                     )
                                 }
@@ -344,8 +375,8 @@ private fun SendFlowRouteToScreen(
                                             app.alertState =
                                                 TaggedItem(
                                                     AppAlertState.General(
-                                                        title = "Invalid QR Code",
-                                                        message = "Please scan a valid Bitcoin address QR code",
+                                                        title = invalidQrCodeTitle,
+                                                        message = invalidQrCodeMessage,
                                                     ),
                                                 )
                                         }
@@ -458,11 +489,18 @@ private fun SendFlowRouteToScreen(
                     ?.intent
                     ?.sessionId
 
+            // the pending send this transaction replaces when it is a fee bump, which the route
+            // carries so the screen shows Speed Up from its first frame
+            val feeBump = sendRoute.v1.feeBump
+
             var sendState by remember { mutableStateOf<SendState>(SendState.Idle) }
             var finalizedTransaction by remember { mutableStateOf<BitcoinTransaction?>(null) }
             var showSuccessAlert by remember { mutableStateOf(false) }
             var showErrorAlert by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
+
+            // a fee bump's replacement once broadcast, which this screen then shows as Sped Up
+            var spedUp by remember { mutableStateOf<FeeBumpBroadcast?>(null) }
 
             var sendConfirmationLock by remember { mutableStateOf<SendConfirmationLock?>(null) }
 
@@ -488,14 +526,12 @@ private fun SendFlowRouteToScreen(
 
             // payjoin broadcast failure arrives via sendFlowErrorAlert reconcile (not the
             // catch block), so unblock the UI from Sending and show the error alert
-            LaunchedEffect(walletManager.sendFlowErrorAlert) {
-                if (walletManager.sendFlowErrorAlert != null && sendState == SendState.Sending) {
-                    val message =
-                        when (val alert = walletManager.sendFlowErrorAlert!!.item) {
-                            is SendFlowErrorAlert.SignAndBroadcast -> alert.v1
-                            is SendFlowErrorAlert.ConfirmDetails -> alert.v1
-                        }
-                    sendState = SendState.Error(message)
+            val alert = walletManager.sendFlowErrorAlert
+            val alertMessage = alert?.let { stringResource(it.item.messageResource()) }
+
+            LaunchedEffect(alert) {
+                if (alertMessage != null && sendState == SendState.Sending) {
+                    sendState = SendState.Error(alertMessage)
                     showErrorAlert = true
                 }
             }
@@ -514,25 +550,45 @@ private fun SendFlowRouteToScreen(
                     try {
                         finalizedTransaction = walletManager.finalizePsbt(signedPsbt)
                     } catch (e: WalletManagerException) {
+                        Log.e("SendFlowContainer", "Unable to finalize signed transaction", e)
                         app.alertState =
                             TaggedItem(
                                 AppAlertState.General(
-                                    title = "Unable to finalize transaction",
-                                    message = e.displayMessage("Unknown error"),
+                                    title = unableToFinalizeTitle,
+                                    message = unableToFinalizeMessage,
                                 ),
                             )
                         app.popRoute()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        Log.e("SendFlowContainer", "Failed to finalize signed transaction", e)
                         app.alertState =
                             TaggedItem(
                                 AppAlertState.General(
-                                    title = "Unknown error",
-                                    message = e.displayMessage("Unknown error"),
+                                    title = unknownError,
+                                    message = unableToFinalizeMessage,
                                 ),
                             )
                         app.popRoute()
                     }
                 }
+            }
+
+            // a fee bump goes on to Sped Up in place, any other send shows the sent alert
+            fun sent(txId: TxId) {
+                sendState = SendState.Sent
+                if (feeBump == null) {
+                    showSuccessAlert = true
+                    return
+                }
+
+                spedUp = feeBumpBroadcast(txId, details)
+            }
+
+            spedUp?.let {
+                SpedUpScreen(app = app, walletManager = walletManager, broadcast = it)
+                return@SendFlowRouteToScreen
             }
 
             // show loading while PSBT is being finalized (matches iOS pattern)
@@ -554,6 +610,7 @@ private fun SendFlowRouteToScreen(
                 walletManager = walletManager,
                 sendFlowManager = sendFlowManager,
                 details = details,
+                feeBump = feeBump,
                 sendState = sendState,
                 onBack = { app.popRoute() },
                 onSwipeToSend = {
@@ -563,26 +620,23 @@ private fun SendFlowRouteToScreen(
                             when (input) {
                                 is SendConfirmationInput.SignedTransaction -> {
                                     walletManager.broadcastTransaction(input.v1)
+                                    sent(input.v1.txId())
                                 }
                                 is SendConfirmationInput.SignedPsbt -> {
-                                    val txnToBroadcast =
-                                        finalizedTransaction
-                                            ?: error("Unable to finalize transaction")
+                                    val txnToBroadcast = finalizedTransaction ?: error(unableToFinalizeMessage)
                                     walletManager.broadcastTransaction(txnToBroadcast)
+                                    sent(txnToBroadcast.txId())
                                 }
                                 is SendConfirmationInput.Unsigned -> {
                                     walletManager.initiatePayment(details.psbt(), input.mode)
                                     // for payjoin, stay in Sending until its session completes
                                     if (input.mode is UnsignedPaymentMode.Payjoin) return@launch
+                                    sent(details.id())
                                 }
                             }
-                            sendState = SendState.Sent
-                            showSuccessAlert = true
-                        } catch (e: WalletManagerException) {
-                            sendState = SendState.Error(e.displayMessage("Unknown error"))
-                            showErrorAlert = true
                         } catch (e: Exception) {
-                            sendState = SendState.Error(e.displayMessage("Unknown error"))
+                            Log.e("SendFlowContainer", "Unable to send transaction", e)
+                            sendState = SendState.Error(failedToSendMessage)
                             showErrorAlert = true
                         }
                     }
@@ -597,8 +651,8 @@ private fun SendFlowRouteToScreen(
                         showSuccessAlert = false
                         app.loadAndReset(Route.SelectedWallet(walletManager.id))
                     },
-                    title = { Text("Success") },
-                    text = { Text("Transaction sent successfully!") },
+                    title = { Text(successTitle) },
+                    text = { Text(sentSuccessfullyMessage) },
                     confirmButton = {
                         TextButton(
                             onClick = {
@@ -606,7 +660,7 @@ private fun SendFlowRouteToScreen(
                                 app.loadAndReset(Route.SelectedWallet(walletManager.id))
                             },
                         ) {
-                            Text("OK")
+                            Text(okText)
                         }
                     },
                 )
@@ -618,12 +672,12 @@ private fun SendFlowRouteToScreen(
                         showErrorAlert = false
                         sendState = SendState.Idle
                     },
-                    title = { Text("Error") },
+                    title = { Text(errorTitle) },
                     text = {
                         val errorMessage =
                             when (val state = sendState) {
                                 is SendState.Error -> state.message
-                                else -> "Failed to send transaction"
+                                else -> failedToSendMessage
                             }
                         Text(errorMessage)
                     },
@@ -634,7 +688,7 @@ private fun SendFlowRouteToScreen(
                                 sendState = SendState.Idle
                             },
                         ) {
-                            Text("OK")
+                            Text(okText)
                         }
                     },
                 )
@@ -659,8 +713,8 @@ private fun SendFlowRouteToScreen(
                 presenter.setDisappearing()
                 presenter.alertState = null
             },
-            title = { Text(presenter.alertTitle()) },
-            text = { Text(presenter.alertMessage()) },
+            title = { Text(presenter.alertTitle().asString()) },
+            text = { Text(presenter.alertMessage().asString()) },
             confirmButton = {
                 when (alert) {
                     is SendFlowAlertState.Warning -> {
@@ -669,11 +723,11 @@ private fun SendFlowRouteToScreen(
                                 presenter.setDisappearing()
                                 presenter.alertState = null
                                 sendFlowManager.dispatch(
-                                    SendFlowManagerAction.AcknowledgeWarningAndFinalize(alert.kind),
+                                    SendFlowManagerAction.AcknowledgeWarningAndFinalize(alert.v1.kind()),
                                 )
                             },
                         ) {
-                            Text("Send Anyway")
+                            Text(stringResource(R.string.send_anyway))
                         }
                     }
                     else -> {
@@ -683,7 +737,7 @@ private fun SendFlowRouteToScreen(
                                 presenter.alertButtonAction()?.invoke()
                             },
                         ) {
-                            Text("OK")
+                            Text(okText)
                         }
                     }
                 }
@@ -696,7 +750,7 @@ private fun SendFlowRouteToScreen(
                             presenter.alertState = null
                         },
                     ) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             },

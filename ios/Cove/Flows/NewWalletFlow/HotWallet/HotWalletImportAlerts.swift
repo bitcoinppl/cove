@@ -59,7 +59,7 @@ extension HotWalletImportAlertState: TaggedAlertPresentable {
         case let .importError(message):
             return AlertBuilder(
                 title: "Import Failed",
-                message: message,
+                message: { Text(message) },
                 actions: singleOkCancel
             ).eraseToAny()
         }
@@ -100,8 +100,8 @@ extension HotWalletImportScanAlert {
             // the same words as the app's own camera alert, which Rust writes
             let appAlert = AppAlertState.noCameraPermission
             return AlertBuilder(
-                title: appAlert.title(),
-                message: appAlert.message(),
+                title: "\(appAlert.localizedTitle)",
+                message: { Text(appAlert.localizedMessage) },
                 actions: {
                     Button("Settings") {
                         context.dismissAlert()

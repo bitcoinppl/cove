@@ -14,6 +14,7 @@ use super::{
     RustWalletManager,
     fake_node_tests::{Fixture, fresh_mnemonic, receive_script},
     payjoin::{PayjoinConfig, PayjoinIntent, unix_now_secs},
+    payjoin_e2e_tests::reopen_with_config,
 };
 use crate::{
     manager::import_wallet_manager::import_mnemonic_with_target,
@@ -36,9 +37,12 @@ async fn a_session_skips_a_down_relay_and_keeps_the_next_one() {
     let services = PayjoinServices::start(1).await;
     let down = TestRelay::start(TestRelayBehavior::Down, services.http_client()).await;
     let working = TestRelay::forwarding_to(&services, 0).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
-    payment.start(TestRelay::sender_config(&[&down, &working], SESSION_TIMEOUT)).await;
+    let mut payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&down, &working], SESSION_TIMEOUT),
+    )
+    .await;
     let original = payment.wait_for_original().await;
 
     // the POST and at least two polls
@@ -60,9 +64,12 @@ async fn a_relay_whose_answer_fails_processing_is_not_adopted() {
     let services = PayjoinServices::start(1).await;
     let garbled = TestRelay::start(TestRelayBehavior::Garbled, services.http_client()).await;
     let working = TestRelay::forwarding_to(&services, 0).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
-    payment.start(TestRelay::sender_config(&[&garbled, &working], SESSION_TIMEOUT)).await;
+    let mut payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&garbled, &working], SESSION_TIMEOUT),
+    )
+    .await;
     let original = payment.wait_for_original().await;
 
     wait_until("two polls through the working relay", || working.requests() >= 3).await;
@@ -84,9 +91,12 @@ async fn a_resumed_session_keeps_its_saved_relay() {
     let down = TestRelay::start(TestRelayBehavior::Down, services.http_client()).await;
     let first = TestRelay::forwarding_to(&services, 0).await;
     let adopted = TestRelay::forwarding_to(&services, 1).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
-    payment.start(TestRelay::sender_config(&[&down, &adopted], SESSION_TIMEOUT)).await;
+    let mut payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&down, &adopted], SESSION_TIMEOUT),
+    )
+    .await;
     let original = payment.wait_for_original().await;
     wait_until("a poll through the adopted relay", || adopted.requests() >= 2).await;
     assert_eq!(payment.saved_relay().await.as_ref(), Some(adopted.url()));
@@ -94,12 +104,7 @@ async fn a_resumed_session_keeps_its_saved_relay() {
     // the relaunched app lists a working relay first, which a session without a saved relay
     // would adopt
     let before_restart = adopted.requests();
-    call!(payment.manager.actor.restart_payjoin_session_for_test(TestRelay::sender_config(
-        &[&first, &adopted],
-        SESSION_TIMEOUT
-    )))
-    .await
-    .expect("the wallet actor answers");
+    payment = payment.restart(TestRelay::sender_config(&[&first, &adopted], SESSION_TIMEOUT)).await;
 
     wait_until("two polls through the adopted relay after the restart", || {
         adopted.requests() >= before_restart + 2
@@ -121,20 +126,13 @@ async fn a_resumed_session_whose_relay_was_removed_falls_back() {
     let services = PayjoinServices::start(2).await;
     let adopted = TestRelay::forwarding_to(&services, 0).await;
     let other = TestRelay::forwarding_to(&services, 1).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
-    payment.start(TestRelay::sender_config(&[&adopted], SESSION_TIMEOUT)).await;
+    let mut payment =
+        Payment::start(&mut fx, &services, TestRelay::sender_config(&[&adopted], SESSION_TIMEOUT))
+            .await;
     payment.wait_for_original().await;
     wait_until("a poll through the adopted relay", || adopted.requests() >= 2).await;
 
-    call!(
-        payment
-            .manager
-            .actor
-            .restart_payjoin_session_for_test(TestRelay::sender_config(&[&other], SESSION_TIMEOUT))
-    )
-    .await
-    .expect("the wallet actor answers");
+    payment = payment.restart(TestRelay::sender_config(&[&other], SESSION_TIMEOUT)).await;
 
     payment.wait_for_fallback(&fx).await;
     assert_eq!(other.requests(), 0, "the resumed session never tried the other relay");
@@ -149,9 +147,12 @@ async fn a_failing_adopted_relay_is_retried_until_the_session_falls_back() {
     let services = PayjoinServices::start(2).await;
     let adopted = TestRelay::forwarding_to(&services, 0).await;
     let other = TestRelay::forwarding_to(&services, 1).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
-    payment.start(TestRelay::sender_config(&[&adopted, &other], Duration::from_secs(10))).await;
+    let mut payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&adopted, &other], Duration::from_secs(10)),
+    )
+    .await;
     payment.wait_for_original().await;
     wait_until("a poll through the adopted relay", || adopted.requests() >= 2).await;
     assert_eq!(payment.saved_relay().await.as_ref(), Some(adopted.url()));
@@ -177,9 +178,12 @@ async fn a_redirect_from_the_adopted_relay_is_not_followed() {
     let services = PayjoinServices::start(2).await;
     let adopted = TestRelay::forwarding_to(&services, 0).await;
     let other = TestRelay::forwarding_to(&services, 1).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
-    payment.start(TestRelay::sender_config(&[&adopted, &other], Duration::from_secs(10))).await;
+    let mut payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&adopted, &other], Duration::from_secs(10)),
+    )
+    .await;
     payment.wait_for_original().await;
     wait_until("a poll through the adopted relay", || adopted.requests() >= 2).await;
 
@@ -204,11 +208,14 @@ async fn a_hanging_adopted_relay_still_falls_back_at_the_deadline() {
     let services = PayjoinServices::start(2).await;
     let adopted = TestRelay::forwarding_to(&services, 0).await;
     let other = TestRelay::forwarding_to(&services, 1).await;
-    let mut payment = Payment::prepare(&mut fx, &services).await;
-
     // far shorter than the 35 seconds the sender lets a poll run
     let session_timeout = Duration::from_secs(10);
-    payment.start(TestRelay::sender_config(&[&adopted, &other], session_timeout)).await;
+    let mut payment = Payment::start(
+        &mut fx,
+        &services,
+        TestRelay::sender_config(&[&adopted, &other], session_timeout),
+    )
+    .await;
     payment.wait_for_original().await;
     wait_until("a poll through the adopted relay", || adopted.requests() >= 2).await;
     assert_eq!(payment.saved_relay().await.as_ref(), Some(adopted.url()));
@@ -238,14 +245,13 @@ struct Payment {
     manager: RustWalletManager,
     receiver: PayjoinReceiver,
     psbt: Psbt,
-    intent: PayjoinIntent,
 }
 
 impl Payment {
-    async fn prepare(fx: &mut Fixture, services: &PayjoinServices) -> Self {
+    async fn start(fx: &mut Fixture, services: &PayjoinServices, config: PayjoinConfig) -> Self {
         let wallet =
             import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
-        let (manager, mut screen) = fx.open(wallet.id.clone());
+        let (manager, mut screen) = fx.open_with_payjoin_config(wallet.id.clone(), config);
         let funding =
             fx.node.chain().pay(&receive_script(&manager, 0).await, Amount::from_sat(100_000));
         fx.node.chain().confirm(funding);
@@ -281,21 +287,18 @@ impl Payment {
                 .expect("the wallet actor answers")
                 .expect("the Max payment builds");
 
-        Self { manager, receiver, psbt, intent }
+        call!(manager.actor.start_payjoin_payment_for_test(psbt.clone(), intent))
+            .await
+            .expect("the wallet actor answers")
+            .expect("the Payjoin session starts");
+
+        Self { manager, receiver, psbt }
     }
 
-    async fn start(&self, config: PayjoinConfig) {
-        call!(self.manager.actor.set_payjoin_config_for_test(config))
-            .await
-            .expect("the wallet actor answers");
-        call!(
-            self.manager
-                .actor
-                .start_payjoin_payment_for_test(self.psbt.clone(), self.intent.clone())
-        )
-        .await
-        .expect("the wallet actor answers")
-        .expect("the Payjoin session starts");
+    async fn restart(mut self, config: PayjoinConfig) -> Self {
+        assert!(call!(self.manager.actor.interrupt_polling_for_test()).await.unwrap());
+        self.manager = reopen_with_config(self.manager, config).await;
+        self
     }
 
     async fn wait_for_original(&mut self) -> Receiver<UncheckedOriginalPayload> {

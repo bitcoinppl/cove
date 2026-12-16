@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove_core.CloudBackupExtraCopiesSection
 import org.bitcoinppl.cove_core.CloudBackupListedRecord
 import org.bitcoinppl.cove_core.CloudBackupListedRow
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove_core.CloudBackupManagerAction
 import org.bitcoinppl.cove_core.CloudBackupNotOnDeviceSection
 import org.bitcoinppl.cove_core.CloudBackupOutcomeTarget
@@ -44,7 +46,7 @@ internal fun NotOnDeviceSection(
     rowDialogs: CloudBackupRowDialogs,
 ) {
     CloudBackupTitledContentSection(
-        title = "Not on This Device",
+        title = stringResource(R.string.cloud_backup_cloud_only_title),
         icon = Icons.Default.PhoneAndroid,
         tint = cloudBackupVisualColors().primaryText,
     ) {

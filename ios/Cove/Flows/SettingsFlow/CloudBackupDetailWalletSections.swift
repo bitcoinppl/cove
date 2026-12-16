@@ -133,10 +133,10 @@ private struct WalletIdentityMetadata: View {
     var body: some View {
         WalletMetadataLayout {
             if let network = item.network {
-                IconLabel("globe", network.displayName())
+                IconLabel("globe", network.localizedDisplayName)
             }
             if let walletType = item.walletType {
-                IconLabel("wallet.bifold", walletType.displayName())
+                IconLabel("wallet.bifold", walletType.localizedDisplayName)
             }
             if let fingerprint = item.fingerprint {
                 IconLabel("touchid", fingerprint)
@@ -168,7 +168,7 @@ func cloudBackupWalletAccessibilityLabel(
     var components = [item.name]
 
     if let network = item.network {
-        components.append(network.displayName())
+        components.append(network.localizedDisplayName)
     }
 
     components.append(item.syncStatus.accessibilityLabel)
@@ -261,12 +261,12 @@ private struct GroupKey: Hashable, Comparable {
 
     var title: String {
         guard let network, let walletMode else {
-            return "Unsupported"
+            return String(localized: "Unsupported")
         }
 
         return switch walletMode {
-        case .decoy: "\(network.displayName()) · Decoy"
-        default: network.displayName()
+        case .decoy: String(localized: "\(network.localizedDisplayName) · Decoy")
+        default: network.localizedDisplayName
         }
     }
 
@@ -281,7 +281,7 @@ private struct GroupKey: Hashable, Comparable {
         let lhsNetwork = lhs.network!
         let rhsNetwork = rhs.network!
         if lhsNetwork != rhsNetwork {
-            return lhsNetwork.displayName() < rhsNetwork.displayName()
+            return lhsNetwork.displayName < rhsNetwork.displayName
         }
         return lhs.walletMode == .main && rhs.walletMode != .main
     }
