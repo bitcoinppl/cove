@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use bdk_electrum::{
     BdkElectrumClient,
-    electrum_client::{self, Client, ElectrumApi as _, Param},
+    electrum_client::{self, Client, Config, ConfigBuilder, ElectrumApi as _, Param, Socks5Config},
 };
 use bdk_wallet::chain::{
     BlockId, ConfirmationBlockTime, TxGraph,
@@ -22,10 +22,52 @@ use tap::TapFallible as _;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
 
-use super::{ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
-use crate::node::Node;
+use cove_http::NetworkRoute;
 
-type ElectrumClientInner = BdkElectrumClient<Client>;
+use super::{ClientPurpose, ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
+use crate::node::Node;
+use transport::Transport;
+
+pub mod transport;
+
+type ElectrumClientInner = BdkElectrumClient<Transport>;
+
+/// The client config for `route`
+///
+/// On Tor the client opens its socket through the proxy and sends the node's host name for the
+/// proxy to resolve, so `.onion` nodes work and the system resolver never sees the name. TLS
+/// runs over the proxied stream, so the proxy only sees encrypted bytes
+fn electrum_config(route: &NetworkRoute, purpose: ClientPurpose) -> Config {
+    let builder = match purpose {
+        ClientPurpose::Standard => ConfigBuilder::new(),
+        ClientPurpose::PayjoinBroadcast => {
+            ConfigBuilder::new().timeout(Some(route.timeouts().request)).retry(0)
+        }
+    };
+
+    match route {
+        NetworkRoute::Direct => builder.build(),
+        NetworkRoute::Tor(proxy) => {
+            let address = proxy.address.to_string();
+            let socks = match &proxy.credentials {
+                None => Socks5Config::new(address),
+                Some(credentials) => Socks5Config::with_credentials(
+                    address,
+                    credentials.username.clone(),
+                    credentials.password.clone(),
+                ),
+            };
+
+            // without a timeout a stalled circuit would hold the connection forever
+            builder.socks5(Some(socks)).timeout(Some(route.timeouts().request)).build()
+        }
+    }
+}
+
+#[allow(clippy::disallowed_methods, reason = "the one place that opens Electrum connections")]
+fn connect(url: &str, config: Config) -> Result<Client, electrum_client::Error> {
+    Client::from_config(url, config)
+}
 
 #[derive(Debug, Deserialize)]
 struct ElectrumTransactionResponse {
@@ -80,20 +122,27 @@ impl ElectrumClient {
         Self { client, options }
     }
 
-    pub async fn new_from_node(node: &Node) -> Result<Self, Error> {
-        Self::new_from_node_and_options(node, Self::default_options()).await
-    }
-
-    pub async fn new_from_node_and_options(
+    /// Connects to `node` on `route`, through the SOCKS proxy when the route is Tor
+    pub async fn new_from_node(
         node: &Node,
         options: NodeClientOptions,
+        route: &NetworkRoute,
+        purpose: ClientPurpose,
     ) -> Result<Self, Error> {
         let url = node.url.strip_suffix('/').unwrap_or(&node.url).to_string();
+        let trust = node.tls;
+        let route = route.clone();
 
         // use spawn_blocking for the synchronous TCP connection to avoid blocking the async runtime
-        let inner_client = cove_tokio::unblock::run_blocking(move || Client::new(&url))
-            .await
-            .map_err(Error::CreateElectrumClient)?;
+        let inner_client = cove_tokio::unblock::run_blocking(move || match trust {
+            None => connect(&url, electrum_config(&route, purpose))
+                .map(|client| Transport::Default(Box::new(client)))
+                .map_err(Error::CreateElectrumClient),
+
+            Some(trust) => Transport::connect_pinned(&url, trust, route, purpose)
+                .map_err(Error::CreatePinnedElectrumClient),
+        })
+        .await?;
 
         let bdk_client = BdkElectrumClient::new(inner_client);
         let client = Arc::new(bdk_client);
@@ -343,7 +392,7 @@ impl ElectrumClient {
         Ok(tx_id)
     }
 
-    const fn default_options() -> NodeClientOptions {
+    pub(crate) const fn default_options() -> NodeClientOptions {
         NodeClientOptions { batch_size: ELECTRUM_BATCH_SIZE }
     }
 }
@@ -358,6 +407,15 @@ impl std::fmt::Debug for ElectrumClient {
 mod tests {
     use super::*;
     use std::str::FromStr;
+
+    #[test]
+    fn payjoin_direct_electrum_bounds_socket_io_without_retrying() {
+        let route = NetworkRoute::Direct;
+        let config = electrum_config(&route, ClientPurpose::PayjoinBroadcast);
+        assert_eq!(config.timeout(), Some(route.timeouts().request));
+        assert_eq!(config.retry(), 0);
+        assert_eq!(electrum_config(&route, ClientPurpose::Standard).timeout(), None);
+    }
 
     // the server's reply reaches the transaction watcher's log through this error
     #[test]
@@ -381,12 +439,20 @@ mod tests {
         crate::test_support::ensure_tokio_runtime();
 
         // blockstream.info does not support verbose transactions
-        let client = ElectrumClient::new_from_node(&crate::node::Node {
+        let node = crate::node::Node {
             url: "ssl://electrum.blockstream.info:50002".to_string(),
             name: "blockstream".to_string(),
             api_type: crate::node::ApiType::Electrum,
             network: cove_types::network::Network::Bitcoin,
-        })
+            tls: None,
+        };
+
+        let client = ElectrumClient::new_from_node(
+            &node,
+            ElectrumClient::default_options(),
+            &cove_http::NetworkRoute::Direct,
+            super::ClientPurpose::Standard,
+        )
         .await
         .unwrap();
 

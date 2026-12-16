@@ -23,6 +23,10 @@ struct SendFlowConfirmScreen: View {
     /// The user's own wallet this send pays, when they picked it from Your Wallets
     var recipient: TransferRecipient? = nil
 
+    /// The pending send this transaction replaces when it is a fee bump, which the route
+    /// carries so the screen shows Speed Up from its first frame
+    let feeBump: FeeBumpConfirmContext?
+
     let prices: PriceResponse? = nil
 
     // private
@@ -37,6 +41,9 @@ struct SendFlowConfirmScreen: View {
 
     /// Lock this screen took to ask for authentication before sending
     @State private var sendConfirmationLock: SendConfirmationLock? = nil
+
+    /// The fee bump's replacement once broadcast, which this screen then shows as Sped Up
+    @State private var spedUp: FeeBumpBroadcast?
 
     var fiatAmount: String {
         guard let prices = prices ?? app.prices else {
@@ -71,7 +78,9 @@ struct SendFlowConfirmScreen: View {
     }
 
     var body: some View {
-        if case let .signedPsbt(psbt) = input, finalizedTransaction == nil {
+        if let spedUp, let feeBump {
+            FeeBumpedScreen(broadcast: spedUp, previousFee: feeBump.previousFee, manager: manager)
+        } else if case let .signedPsbt(psbt) = input, finalizedTransaction == nil {
             SendFlowFinalizePsbtView(
                 manager: manager,
                 psbt: psbt,
@@ -82,6 +91,7 @@ struct SendFlowConfirmScreen: View {
                 manager: manager,
                 details: details,
                 recipient: recipient,
+                feeBump: feeBump,
                 prices: prices,
                 fiatAmount: fiatAmount,
                 showingMenu: $showingMenu,
@@ -105,6 +115,18 @@ struct SendFlowConfirmScreen: View {
                 defaultTitle: "Error Broadcasting!"
             )
         }
+    }
+
+    /// A fee bump goes on to the Sped Up screen, any other send shows the sent alert
+    private func sent(txId: TxId) {
+        sendState = .sent
+
+        guard feeBump != nil else {
+            presenter.confirmationAlertState = .init(.sent(id))
+            return
+        }
+
+        withAnimation { spedUp = feeBumpBroadcast(txId: txId, details: details) }
     }
 
     private func confirmSend() {
@@ -144,11 +166,7 @@ struct SendFlowConfirmScreen: View {
         // payjoin broadcast failure arrives via reconcile, so unblock the sending UI here
         guard let alert, case .sending = sendState else { return }
 
-        let errorMessage =
-            switch alert.item {
-            case let .signAndBroadcast(error): error
-            case let .confirmDetails(error): error
-            }
+        let errorMessage = alert.item.localizedMessage
 
         sendState = .error(errorMessage)
         manager.sendFlowErrorAlert = nil
@@ -161,30 +179,25 @@ struct SendFlowConfirmScreen: View {
             switch input {
             case let .signedTransaction(txn):
                 try await manager.broadcastTransaction(txn)
+                sent(txId: txn.txId())
             case .signedPsbt:
                 guard let finalizedTransaction else {
                     throw SendConfirmationError.unfinalizedSignedPsbt
                 }
                 try await manager.broadcastTransaction(finalizedTransaction)
+                sent(txId: finalizedTransaction.txId())
             case let .unsigned(mode: mode):
                 try await manager.initiatePayment(psbt: details.psbt(), mode: mode)
                 // for payjoin, stay in .sending until its session completes
                 if case .standard = mode {
-                    sendState = .sent
-                    presenter.confirmationAlertState = .init(.sent(id))
+                    sent(txId: details.id())
                 }
-                return
             }
-            sendState = .sent
-            presenter.confirmationAlertState = .init(.sent(id))
-        } catch let error as WalletManagerError {
-            sendState = .error(error.description)
-            presenter.confirmationAlertState = .init(.broadcastError(error.description))
         } catch {
-            sendState = .error(error.localizedDescription)
-            presenter.confirmationAlertState = .init(
-                .broadcastError(error.localizedDescription)
-            )
+            Log.error("Failed to send transaction: \(error)")
+            let message = SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            sendState = .error(message)
+            presenter.confirmationAlertState = .init(.broadcastError(message))
         }
     }
 }
@@ -223,6 +236,7 @@ private struct SendFlowConfirmationContent: View {
 
     let details: ConfirmDetails
     let recipient: TransferRecipient?
+    let feeBump: FeeBumpConfirmContext?
     let prices: PriceResponse?
     let fiatAmount: String
     @Binding var showingMenu: Bool
@@ -241,6 +255,7 @@ private struct SendFlowConfirmationContent: View {
                     manager: manager,
                     details: details,
                     recipient: recipient,
+                    feeBump: feeBump,
                     prices: prices,
                     fiatAmount: fiatAmount,
                     showingMenu: $showingMenu,
@@ -261,6 +276,7 @@ private struct SendFlowConfirmationBody: View {
 
     let details: ConfirmDetails
     let recipient: TransferRecipient?
+    let feeBump: FeeBumpConfirmContext?
     let prices: PriceResponse?
     let fiatAmount: String
     @Binding var showingMenu: Bool
@@ -289,6 +305,7 @@ private struct SendFlowConfirmationBody: View {
                 SendFlowConfirmationSummary(
                     manager: manager,
                     details: details,
+                    isFeeBump: feeBump != nil,
                     fiatAmount: fiatAmount,
                     showingMenu: $showingMenu
                 )
@@ -302,7 +319,8 @@ private struct SendFlowConfirmationBody: View {
                     manager: manager,
                     details: details,
                     prices: prices,
-                    recipient: recipient
+                    recipient: recipient,
+                    feeBump: feeBump
                 )
             }
 
@@ -311,6 +329,7 @@ private struct SendFlowConfirmationBody: View {
             SendFlowConfirmationFooter(
                 sendState: $sendState,
                 lockingTask: $lockingTask,
+                swipePrompt: feeBump == nil ? "Swipe to Send" : "Swipe to confirm new fee",
                 walletType: walletType,
                 confirmSend: confirmSend,
                 lockWallet: lockWallet
@@ -324,12 +343,13 @@ private struct SendFlowConfirmationSummary: View {
     @Bindable var manager: WalletManager
 
     let details: ConfirmDetails
+    let isFeeBump: Bool
     let fiatAmount: String
     @Binding var showingMenu: Bool
 
     var body: some View {
         VStack(spacing: 24) {
-            SendFlowConfirmationTitle()
+            SendFlowConfirmationTitle(isFeeBump: isFeeBump)
                 .padding(.top, 10)
 
             SendFlowConfirmationAmount(
@@ -355,12 +375,15 @@ private struct SendFlowConfirmationSummary: View {
 }
 
 private struct SendFlowConfirmationTitle: View {
+    let isFeeBump: Bool
+
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text("You're sending")
+                Text(isFeeBump ? "Speed Up" : "You're sending")
                     .font(.headline)
                     .fontWeight(.bold)
+                    .accessibilityIdentifier("sendFlowConfirm.title")
 
                 Spacer()
             }
@@ -479,6 +502,8 @@ private struct SendFlowConfirmationFooter: View {
     @Binding var sendState: SendState
     @Binding var lockingTask: Task<Void, Never>?
 
+    let swipePrompt: String
+
     let walletType: WalletType
     let confirmSend: () -> Void
     let lockWallet: () -> Void
@@ -486,6 +511,7 @@ private struct SendFlowConfirmationFooter: View {
     var body: some View {
         SwipeToSendView(
             sendState: $sendState,
+            prompt: swipePrompt,
             onConfirm: confirmSend
         )
         .padding(.top, sendConfirmationActionTopPadding)
@@ -534,7 +560,8 @@ private enum SendConfirmationError: LocalizedError {
                                     id: WalletId(),
                                     manager: manager,
                                     details: confirmDetailsPreviewNew(),
-                                    input: .unsigned(mode: .standard)
+                                    input: .unsigned(mode: .standard),
+                                    feeBump: nil
                                 )
                                 .environment(AppManager.shared)
                                 .environment(AuthManager.shared)
@@ -562,7 +589,8 @@ private enum SendConfirmationError: LocalizedError {
             id: WalletId(),
             manager: WalletManager(preview: .only),
             details: confirmDetailsPreviewNew(),
-            input: .unsigned(mode: .standard)
+            input: .unsigned(mode: .standard),
+            feeBump: nil
         )
         .environment(AppManager.shared)
         .environment(AuthManager.shared)

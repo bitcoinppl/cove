@@ -21,19 +21,22 @@ extension SignedTransactionOrPsbt {
         try signedTransactionOrPsbtTryFromBytes(data: data)
     }
 
-    func sendConfirmRoute(id: WalletId, details: ConfirmDetails) -> Route {
+    /// The confirm route for this signed version of the draft in `record`
+    func sendConfirmRoute(record: UnsignedTransactionRecord) -> Route {
         switch self {
         case let .transaction(transaction):
             RouteFactory().sendConfirmSignedTransaction(
-                id: id,
-                details: details,
-                transaction: transaction
+                id: record.walletId(),
+                details: record.confirmDetails(),
+                transaction: transaction,
+                feeBump: record.feeBump()
             )
         case let .signedPsbt(psbt):
             RouteFactory().sendConfirmSignedPsbt(
-                id: id,
-                details: details,
-                psbt: psbt
+                id: record.walletId(),
+                details: record.confirmDetails(),
+                psbt: psbt,
+                feeBump: record.feeBump()
             )
         }
     }

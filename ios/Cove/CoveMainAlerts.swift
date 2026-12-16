@@ -3,9 +3,9 @@ import SwiftUI
 extension AppAlertState: TaggedAlertPresentable {
     func alert(context: CoveMainPresentationContext) -> AnyAlertBuilder {
         AlertBuilder(
-            title: title(),
+            title: "\(localizedTitle)",
             message: {
-                AppAlertMessage(alert: self)
+                AppAlertMessage(alert: self, app: context.app)
             },
             actions: {
                 AppAlertActions(alert: self, context: context)
@@ -16,11 +16,14 @@ extension AppAlertState: TaggedAlertPresentable {
 
 private struct AppAlertMessage: View {
     let alert: AppAlertState
+    let app: AppManager
 
     var body: some View {
-        let text = alert.message()
+        let text = alert.localizedMessage
 
-        if case let .foundAddress(_, _, owner?) = alert {
+        if case let .walletDatabaseCorrupted(walletId) = alert, app.corruptedWalletDeletionRetry?.walletId == walletId {
+            Text("Cove could not stop all wallet work. Retry or cancel the deletion.")
+        } else if case let .foundAddress(_, _, owner?) = alert {
             // a system alert shows only the first Text of its message, so the owner line has to join
             // the address in one Text, where a two-line limit would cut the owner line off
             let address = Text(text).font(.system(.caption2, design: .monospaced))
@@ -102,7 +105,7 @@ private extension AppAlertState {
              .tapSignerInvalidAuth,
              .tapSignerDeriveFailed,
              .general,
-             .invalidFormat,
+             .invalidFormat, .invalidPaymentRequest, .unsupportedKeyTeleportPsbt, .invalidKeyTeleportPacket,
              .loading:
             .dismiss
         }
@@ -124,8 +127,8 @@ private struct WalletAlertActions: View {
         case .confirmWatchOnly:
             ConfirmWatchOnlyActions(app: app)
 
-        case let .walletDatabaseCorrupted(walletId, error):
-            CorruptedWalletActions(walletId: walletId, databaseError: error, app: app)
+        case let .walletDatabaseCorrupted(walletId):
+            CorruptedWalletActions(walletId: walletId, app: app)
 
         default:
             EmptyView()
@@ -186,10 +189,7 @@ private struct HotWalletKeyMissingActions: View {
             } catch {
                 Log.error("Failed to set wallet type to cold: \(error)")
                 app.alertState = .init(
-                    .general(
-                        title: "Error",
-                        message: error.localizedDescription
-                    )
+                    .errorImportingHardwareWallet
                 )
             }
         }
@@ -208,7 +208,6 @@ private struct ConfirmWatchOnlyActions: View {
 
 private struct CorruptedWalletActions: View {
     let walletId: WalletId
-    let databaseError: String
     let app: AppManager
 
     private var retry: CorruptedWalletDeletionRetry? {
@@ -223,7 +222,7 @@ private struct CorruptedWalletActions: View {
             if let retry {
                 app.retryCorruptedWalletDeletion(retry)
             } else {
-                app.deleteCorruptedWallet(id: walletId, databaseError: databaseError)
+                app.deleteCorruptedWallet(id: walletId)
             }
         }
 
@@ -406,7 +405,7 @@ private struct WatchOnlyHardwareActions: View {
         } catch {
             DispatchQueue.main.async {
                 app.alertState = .init(
-                    .errorImportingHardwareWallet(message: error.localizedDescription)
+                    .errorImportingHardwareWallet
                 )
             }
         }

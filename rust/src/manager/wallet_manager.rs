@@ -14,6 +14,7 @@ pub mod receive_address;
 mod send_transactions;
 mod transaction_locks;
 mod unsigned_transactions;
+pub(crate) use unsigned_transactions::DraftSave;
 mod wallet_admin;
 
 use std::sync::Arc;
@@ -85,12 +86,12 @@ pub enum WalletManagerReconcileMessage {
     TransactionUpdated(Transaction),
     TransactionDetailsUpdated(Arc<TransactionDetailsPresentation>),
 
-    NodeConnectionFailed(String),
+    NodeConnectionFailed,
     WalletMetadataChanged(Box<WalletMetadata>),
     WalletBalanceChanged(Arc<Balance>),
 
     WalletError(WalletManagerError),
-    UnknownError(String),
+    UnknownError,
 
     WalletScannerResponse(ScannerResponse),
     UnsignedTransactionsChanged,
@@ -100,7 +101,7 @@ pub enum WalletManagerReconcileMessage {
     ReceiveAddressUpdated(ReceiveAddressState),
     ReceiveAddressPresentationUpdated(ReceiveAddressPresentation),
     ReceiveAddressLoadingChanged(bool),
-    ReceiveAddressError(String),
+    ReceiveAddressError,
     ReceiveAddressClosed(u64),
 
     PayjoinStatusChanged(PayjoinStatus),
@@ -156,17 +157,27 @@ pub enum WalletScanStatus {
     ScanningPendingProgress(WalletScanPhase),
 }
 
+/// The backup precaution to show before deleting this wallet
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WalletDeletionWarning {
+    Irreversible,
+    SaveRecoveryWords,
+    SaveExtendedPrivateKey,
+}
+
 /// Alert shapes the platforms present for wallet-level failures; Rust defines the type and iOS raises it
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum WalletErrorAlert {
-    NodeConnectionFailed(String),
+    NodeConnectionFailed,
     NoBalance,
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum SendFlowErrorAlert {
-    SignAndBroadcast(String),
-    ConfirmDetails(String),
+    SignAndBroadcast,
+    RecoveryStateNotSaved,
+    BroadcastNeedsRestart,
+    ConfirmDetails,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -407,8 +418,8 @@ pub enum WalletManagerError {
     #[error("Unable to get output labels: {0}")]
     OutputLabelsError(String),
 
-    #[error("Wallet database corrupted for {id}: {error}")]
-    DatabaseCorruption { id: WalletId, error: String },
+    #[error("Wallet database corrupted for {id}")]
+    DatabaseCorruption { id: WalletId },
 
     #[error("unable to load pending unsigned transactions: {0}")]
     PendingUnsignedTransactionsLoadError(String),
@@ -548,7 +559,8 @@ impl WalletManagerDatabaseCorruptionError {
 
 impl From<WalletManagerDatabaseCorruptionError> for WalletManagerError {
     fn from(error: WalletManagerDatabaseCorruptionError) -> Self {
-        Self::DatabaseCorruption { id: error.id, error: error.source.to_string() }
+        error!("Database corruption for {}: {error}", error.id);
+        Self::DatabaseCorruption { id: error.id }
     }
 }
 
@@ -728,8 +740,7 @@ impl RustWalletManager {
 
     #[uniffi::method]
     pub fn save_unsigned_transaction(&self, details: Arc<ConfirmDetails>) -> Result<(), Error> {
-        self.ensure_active()?;
-        self.save_unsigned_transaction_internal(details)
+        self.save_draft(details).map(|_| ())
     }
 
     #[uniffi::method]
@@ -973,28 +984,24 @@ impl RustWalletManager {
         if verified { 2 } else { 3 }
     }
 
-    /// Returns the warning message for the first delete confirmation dialog
+    /// Returns the backup precaution for the first delete confirmation dialog
     #[uniffi::method]
-    pub fn deletion_warning_message(&self) -> Result<String, Error> {
+    pub fn deletion_warning(&self) -> Result<WalletDeletionWarning, Error> {
         self.ensure_active()?;
         let (wallet_type, verified) = {
             let metadata = self.metadata.read();
             (metadata.wallet_type, metadata.verified)
         };
 
-        if wallet_type == WalletType::Hot && !verified {
-            let message = if self.has_recovery_words()? {
-                "This wallet is not backed up. Make sure you have your secret words saved before deleting."
-                    .to_string()
-            } else {
-                "This wallet is not backed up. Make sure you have your extended private key saved before deleting."
-                    .to_string()
-            };
-
-            return Ok(message);
+        if wallet_type != WalletType::Hot || verified {
+            return Ok(WalletDeletionWarning::Irreversible);
         }
 
-        Ok("This action cannot be undone.".to_string())
+        if self.has_recovery_words()? {
+            Ok(WalletDeletionWarning::SaveRecoveryWords)
+        } else {
+            Ok(WalletDeletionWarning::SaveExtendedPrivateKey)
+        }
     }
 
     #[uniffi::method]
@@ -1210,11 +1217,11 @@ impl RustWalletManager {
         self.scan_status.read().clone()
     }
 
-    fn current_metadata(&self) -> WalletMetadata {
+    pub(crate) fn current_metadata(&self) -> WalletMetadata {
         self.metadata.read().clone()
     }
 
-    fn ensure_ledger_ready_for_spend(&self) -> Result<(), Error> {
+    pub(crate) fn ensure_ledger_ready_for_spend(&self) -> Result<(), Error> {
         self.ensure_active()?;
         if self.current_metadata().internal.performed_full_scan_at.is_some() {
             return Ok(());
@@ -1477,8 +1484,10 @@ mod tests {
             txid: TxId::preview_new(),
             sent_and_received: SentAndReceived::preview_new(),
             last_seen: 0,
+            first_seen: 0,
             fiat: None,
             labels: Default::default(),
+            pending_send: None,
         }))
     }
 

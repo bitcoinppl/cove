@@ -101,7 +101,7 @@ impl RustCloudBackupManager {
         });
 
         DeepVerificationResult::Failed(DeepVerificationFailure::retry(
-            error.reader_message(),
+            error.failure_reason(),
             None,
             retry_action,
         ))

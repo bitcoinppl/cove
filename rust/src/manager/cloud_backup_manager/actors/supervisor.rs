@@ -28,6 +28,7 @@ use crate::database::cloud_backup::{
     PersistedCloudBlobSyncState, PersistedDriveAccountSwitch, PersistedDriveAccountSwitchPhase,
 };
 use crate::database::error::DatabaseError;
+use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 use crate::manager::cloud_backup_manager::admission::{
     Admission, AdmissionBody, ContinuationOwner, EnableIntent, PauseReason, Rejection, UserIntent,
 };
@@ -1506,7 +1507,7 @@ impl CloudBackupSupervisor {
         let Some(claim) = claim else {
             warn!("restore_from_cloud_backup was not admitted, ignoring");
             if let Err(error) = sender
-                .send_async(CloudBackupRestoreEvent::Failed("restore already in progress".into()))
+                .send_async(CloudBackupRestoreEvent::Failed(CloudBackupFailureReason::RestoreBusy))
                 .await
             {
                 warn!(
@@ -1560,7 +1561,7 @@ impl CloudBackupSupervisor {
                     error!("restore_from_cloud_backup failed: {error}");
                     operation
                         .send_event_if_current(CloudBackupRestoreEvent::Failed(
-                            error.reader_message(),
+                            error.failure_reason(),
                         ))
                         .await;
                     send!(addr.fail_exclusive_operation(claim, error));

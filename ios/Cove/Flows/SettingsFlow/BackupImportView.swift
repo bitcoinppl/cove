@@ -522,9 +522,9 @@ private struct BackupImportConflictSummarySection: View {
     }
 }
 
-private func safeBackupImportErrorMessage(_ error: Error) -> String {
-    (error as? BackupError)?.userMessage()
-        ?? "Cove could not import this backup. Check the file and password, then try again."
+func safeBackupImportErrorMessage(_ error: Error) -> String {
+    (error as? BackupError)?.localizedMessage
+        ?? String(localized: "Cove could not import this backup. Check the file and password, then try again.")
 }
 
 class PasswordRetrievalDelegate: NSObject, ASAuthorizationControllerDelegate {

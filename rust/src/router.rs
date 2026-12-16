@@ -12,7 +12,7 @@ use crate::{
     mnemonic::NumberOfBip39Words,
     psbt::Psbt,
     tap_card::tap_signer_reader::{DeriveInfo, SetupCmdResponse, TapSignerSetupComplete},
-    transaction::{Amount, TxId, ffi::BitcoinTransaction},
+    transaction::{Amount, TxId, fee_bump::FeeBumpConfirmContext, ffi::BitcoinTransaction},
     wallet::Address,
 };
 
@@ -72,6 +72,12 @@ pub enum SettingsRoute {
     Network,
     Appearance,
     Node,
+    Tor,
+
+    /// The Tor screen with its advanced options open, for a link offering a proxy instead of
+    /// built-in Tor
+    TorProxy,
+
     BlockExplorer,
     FiatCurrency,
 
@@ -162,6 +168,10 @@ pub struct SendRouteConfirmArgs {
     pub id: WalletId,
     pub details: Arc<ConfirmDetails>,
     pub input: SendConfirmationInput,
+
+    /// The pending send the transaction replaces when it is a fee bump, known before the
+    /// screen opens so it shows as Speed Up from its first frame
+    pub fee_bump: Option<FeeBumpConfirmContext>,
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
@@ -283,6 +293,22 @@ fn startup_route(database: &Database) -> Route {
 
 impl_default_for!(Router);
 impl Router {
+    /// A second Next can arrive after the first export opened but before the UI updated
+    pub(crate) fn push(&mut self, route: Route) -> Option<Vec<Route>> {
+        if let (
+            Some(Route::Send(SendRoute::HardwareExport { id, details })),
+            Route::Send(SendRoute::HardwareExport { id: next_id, details: next }),
+        ) = (self.routes.last(), &route)
+            && id == next_id
+            && details.psbt.tx_id() == next.psbt.tx_id()
+        {
+            return None;
+        }
+
+        self.routes.push(route);
+        Some(self.routes.clone())
+    }
+
     pub fn new() -> Self {
         Self { app: FfiApp::global(), default: startup_route(&Database::global()), routes: vec![] }
     }
@@ -357,21 +383,22 @@ pub(crate) fn load_and_reset_nested_to_after(
     Route::LoadAndReset { reset_to: routes, after_millis }
 }
 
-/// Where the send that pushing `route` replaces starts in `routes`, if one does: a send of the
-/// other kind for the same wallet
+/// Where the previous send starts when a new recipient or send kind replaces it
 fn replaced_send_start(routes: &[Route], route: &Route) -> Option<usize> {
     let Route::Send(send) = route else { return None };
     let kind = send.session_kind()?;
     let wallet_id = send.wallet_id();
 
-    let other_kind_open = routes.iter().any(|open| match open {
+    let new_payment = matches!(send, SendRoute::SetAmount { address: Some(_), .. });
+    let replaces_send = routes.iter().any(|open| match open {
         Route::Send(open) => {
-            open.wallet_id() == wallet_id && open.session_kind().is_some_and(|open| open != kind)
+            open.wallet_id() == wallet_id
+                && (new_payment || open.session_kind().is_some_and(|open| open != kind))
         }
         _ => false,
     });
 
-    if !other_kind_open {
+    if !replaces_send {
         return None;
     }
 
@@ -393,11 +420,9 @@ impl RouteFactory {
     /// The nested routes once `route` is pushed onto `routes`, when the push replaces an open
     /// send, or none when `route` is pushed as usual
     ///
-    /// Each platform keeps one send session per wallet, so a send of one kind pushed over a send
-    /// of the other kind for the same wallet, such as a scanned payment address over a coin
-    /// control send, replaces it: the old send's screens, from the coin control list it was opened
-    /// from on, leave with its session instead of staying over a closed one. Rust answers whether
-    /// that happened, since route values that crossed the bridge can't be compared reliably
+    /// Both platforms keep one send session per wallet. A payment with a recipient starts a
+    /// fresh session even for the same kind of send, so it cannot inherit a draft amount.
+    /// The caller must end the old session before installing these routes
     pub fn routes_replacing_open_send(
         &self,
         routes: Vec<Route>,
@@ -484,38 +509,52 @@ impl RouteFactory {
         id: WalletId,
         details: Arc<ConfirmDetails>,
         mode: UnsignedPaymentMode,
-    ) -> Route {
-        let args =
-            SendRouteConfirmArgs { id, details, input: SendConfirmationInput::Unsigned { mode } };
-
-        let send = SendRoute::Confirm(args);
-        Route::Send(send)
-    }
-
-    pub const fn send_confirm_signed_transaction(
-        &self,
-        id: WalletId,
-        details: Arc<ConfirmDetails>,
-        transaction: Arc<BitcoinTransaction>,
+        fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Route {
         let args = SendRouteConfirmArgs {
             id,
             details,
-            input: SendConfirmationInput::SignedTransaction(transaction),
+            input: SendConfirmationInput::Unsigned { mode },
+            fee_bump,
         };
 
         let send = SendRoute::Confirm(args);
         Route::Send(send)
     }
 
+    /// `fee_bump` comes from the signed draft's saved record
+    pub const fn send_confirm_signed_transaction(
+        &self,
+        id: WalletId,
+        details: Arc<ConfirmDetails>,
+        transaction: Arc<BitcoinTransaction>,
+        fee_bump: Option<FeeBumpConfirmContext>,
+    ) -> Route {
+        let args = SendRouteConfirmArgs {
+            id,
+            details,
+            input: SendConfirmationInput::SignedTransaction(transaction),
+            fee_bump,
+        };
+
+        let send = SendRoute::Confirm(args);
+        Route::Send(send)
+    }
+
+    /// `fee_bump` comes from the signed draft's saved record
     pub const fn send_confirm_signed_psbt(
         &self,
         id: WalletId,
         details: Arc<ConfirmDetails>,
         psbt: Arc<Psbt>,
+        fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Route {
-        let args =
-            SendRouteConfirmArgs { id, details, input: SendConfirmationInput::SignedPsbt(psbt) };
+        let args = SendRouteConfirmArgs {
+            id,
+            details,
+            input: SendConfirmationInput::SignedPsbt(psbt),
+            fee_bump,
+        };
 
         let send = SendRoute::Confirm(args);
         Route::Send(send)
@@ -598,6 +637,21 @@ impl From<SettingsRoute> for Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_payment_without_an_amount_replaces_the_previous_payment() {
+        let factory = RouteFactory::new();
+        let id = WalletId::preview_new_random();
+        let draft =
+            factory.send_set_amount(id.clone(), None, Some(Arc::new(Amount::from_sat(500_000))));
+        let payment = factory.send_set_amount(id, Some(Arc::new(Address::preview_new())), None);
+        let settings = Route::Settings(SettingsRoute::Main);
+
+        assert_eq!(
+            factory.routes_replacing_open_send(vec![settings.clone(), draft], payment.clone()),
+            Some(vec![settings, payment])
+        );
+    }
 
     #[test]
     fn a_send_of_another_kind_replaces_the_open_send_for_its_wallet() {
@@ -745,25 +799,6 @@ mod tests {
 impl TapSignerRoute {
     fn is_equal(&self, other: TapSignerRoute) -> bool {
         self == &other
-    }
-}
-
-impl AfterPinAction {
-    pub fn user_message(&self) -> String {
-        match self {
-            Self::Derive => "For security purposes, you need to enter your TAPSIGNER PIN before you can import your wallet".to_string(),
-            Self::Change => "Please enter your current PIN".to_string(),
-            Self::Backup => "For security purposes, you need to enter your TAPSIGNER PIN before you can backup your wallet".to_string(),
-            Self::Sign(_) => "For security purposes, you must enter your TAPSIGNER PIN before you can sign a transaction".to_string(),
-        }
-    }
-}
-
-#[uniffi::export]
-impl AfterPinAction {
-    #[uniffi::method(name = "userMessage")]
-    fn ffi_user_message(&self) -> String {
-        self.user_message()
     }
 }
 

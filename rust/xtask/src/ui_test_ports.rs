@@ -1,8 +1,8 @@
 //! Host ports for the UI test services, and the locks that keep two runs off one port block,
 //! device or build
 //!
-//! Each run takes a block of five ports on this machine: the fake node's control API, Esplora and
-//! Electrum at the block's base and the two ports after it, and the hardware signer's control API
+//! Each run takes a block of six ports on this machine: the fake node's control API, Esplora,
+//! Electrum and TLS Electrum at the base and the next three ports, and the hardware signer's control API
 //! and TAPSIGNER bridge at base + 10 and base + 11. A run reserves the first free block from
 //! 39100 in steps of 100 with a lock it holds until its services stop, so iOS and Android runs on
 //! one machine each get their own node and signer. Runs from revisions before port blocks use
@@ -69,6 +69,10 @@ impl UiTestPorts {
         self.0 + 2
     }
 
+    pub const fn electrum_tls(self) -> u16 {
+        self.0 + 3
+    }
+
     pub const fn signer_control(self) -> u16 {
         self.0 + 10
     }
@@ -77,9 +81,9 @@ impl UiTestPorts {
         self.0 + 11
     }
 
-    /// The fake node's ports: control, Esplora, Electrum
-    pub const fn node(self) -> [u16; 3] {
-        [self.control(), self.esplora(), self.electrum()]
+    /// The fake node's ports: control, Esplora, Electrum and TLS Electrum
+    pub const fn node(self) -> [u16; 4] {
+        [self.control(), self.esplora(), self.electrum(), self.electrum_tls()]
     }
 
     /// The hardware signer's ports: control, TAPSIGNER bridge
@@ -87,10 +91,10 @@ impl UiTestPorts {
         [self.signer_control(), self.tapsigner_bridge()]
     }
 
-    const fn all(self) -> [u16; 5] {
-        let [control, esplora, electrum] = self.node();
+    const fn all(self) -> [u16; 6] {
+        let [control, esplora, electrum, tls] = self.node();
         let [signer_control, bridge] = self.signer();
-        [control, esplora, electrum, signer_control, bridge]
+        [control, esplora, electrum, tls, signer_control, bridge]
     }
 
     fn lock_path(self) -> PathBuf {

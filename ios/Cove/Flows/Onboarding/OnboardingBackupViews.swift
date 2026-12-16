@@ -71,11 +71,15 @@ struct OnboardingBackupWalletView: View {
         secretWordsSaved || cloudBackupEnabled
     }
 
-    private var title: String {
-        branch == .exchange ? "Back up your wallet before funding it" : "Back up your wallet"
+    private var title: LocalizedStringKey {
+        if branch == .exchange {
+            return "Back up your wallet before funding it"
+        }
+
+        return "Back up your wallet"
     }
 
-    private var subtitle: String {
+    private var subtitle: LocalizedStringKey {
         if branch == .exchange {
             return
                 "You’ll fund this wallet next. Save your recovery words or enable Cloud Backup first."
@@ -401,7 +405,7 @@ private struct OnboardingCloudBackupDetailsStepView: View {
 
     private var onboardingMessage: String? {
         if case .unsupportedProvider = screen.configured?.passkeyCard {
-            return "This passkey provider did not confirm PRF support for Cloud Backup. Try Apple Passwords (iCloud Keychain) or another supported provider such as 1Password"
+            return String(localized: "This passkey provider did not confirm PRF support for Cloud Backup. Try Apple Passwords (iCloud Keychain) or another supported provider such as 1Password.")
         }
 
         if let outcome = screen.enableSheetOutcome {
@@ -409,7 +413,7 @@ private struct OnboardingCloudBackupDetailsStepView: View {
         }
 
         guard case let .failed(failure) = verificationState else { return nil }
-        return failure.message()
+        return failure.localizedMessage
     }
 
     /// the overlay shows while Cove works on Enable or on the verification that finishes it
@@ -665,9 +669,9 @@ struct OnboardingExchangeFundingView: View {
     var body: some View {
         if let walletId {
             WalletManagerHost(walletId: walletId, loading: {
-                if let walletLoadingError {
+                if walletLoadingError != nil {
                     OnboardingExchangeFundingContent(
-                        initialErrorMessage: "The new wallet could not be loaded. \(walletLoadingError.localizedDescription)",
+                        initialErrorMessage: String(localized: "The new wallet could not be loaded. Please try again."),
                         onContinue: onContinue
                     )
                 } else {
@@ -681,7 +685,7 @@ struct OnboardingExchangeFundingView: View {
             }
         } else {
             OnboardingExchangeFundingContent(
-                initialErrorMessage: "The new wallet could not be loaded.",
+                initialErrorMessage: String(localized: "The new wallet could not be loaded. Please try again."),
                 onContinue: onContinue
             )
         }
@@ -741,7 +745,8 @@ private struct OnboardingExchangeFundingContent: View {
             }
         } catch {
             await MainActor.run {
-                errorMessage = error.localizedDescription
+                Log.error("Unable to load onboarding funding address: \(error)")
+                errorMessage = String(localized: "Unable to load the deposit address. Please try again.")
             }
         }
     }
@@ -754,7 +759,7 @@ private struct OnboardingExchangeFundingContent: View {
         }
 
         Task { @MainActor in
-            await FloaterPopup(text: "Address Copied")
+            await FloaterPopup(text: String(localized: "Address Copied"))
                 .dismissAfter(2)
                 .present()
         }
@@ -884,12 +889,12 @@ struct OnboardingWordCard: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("\(index)")
+            Text(verbatim: "\(index)")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.btnGradientLight)
                 .frame(width: 24)
 
-            Text(word)
+            Text(verbatim: word)
                 .font(.system(.callout, design: .monospaced).weight(.medium))
                 .foregroundStyle(.white)
 

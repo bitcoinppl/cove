@@ -124,32 +124,32 @@ private struct SendFlowLoadedView: View {
         case WalletManagerError.InitialScanIncomplete:
             app.showInitialScanIncompleteAlert()
             app.popRoute()
-        case let WalletManagerError.DatabaseCorruption(walletId, errorMessage):
-            Log.error("Wallet database corrupted for \(walletId): \(errorMessage)")
+        case let WalletManagerError.DatabaseCorruption(walletId):
+            Log.error("Wallet database corrupted for \(walletId)")
             app.alertState = TaggedItem(
-                .walletDatabaseCorrupted(walletId: walletId, error: errorMessage)
+                .walletDatabaseCorrupted(walletId: walletId)
             )
             app.popRoute()
         case WalletManagerError.WalletDoesNotExist:
             // the wallet id, not the route: send routes carry UTXO labels and transaction details
             Log.error("Wallet does not exist for send route, wallet id=\(sendRoute.id())")
             app.alertState = .init(.general(
-                title: "Wallet Not Found",
-                message: "This wallet is no longer available."
+                title: String(localized: "Wallet Not Found"),
+                message: String(localized: "This wallet is no longer available.")
             ))
             app.trySelectLatestOrNewWallet()
         case let walletError as WalletManagerError:
             Log.error("Unable to open wallet for send flow: \(walletError)")
             app.alertState = .init(.general(
-                title: "Unable to Open Wallet",
-                message: "The wallet could not be opened for sending. Please try again from the wallet screen."
+                title: String(localized: "Unable to Open Wallet"),
+                message: String(localized: "The wallet could not be opened for sending. Please try again from the wallet screen.")
             ))
             app.popRoute()
         default:
             Log.error("Unable to open wallet for send flow: \(error)")
             app.alertState = .init(.general(
-                title: "Unable to Open Wallet",
-                message: "The wallet could not be opened for sending. Please try again from the wallet screen."
+                title: String(localized: "Unable to Open Wallet"),
+                message: String(localized: "The wallet could not be opened for sending. Please try again from the wallet screen.")
             ))
             app.popRoute()
         }
@@ -220,7 +220,8 @@ private struct SendFlowRouteView: View {
                 input: confirm.input,
                 // every send route shares this manager, which keeps the pick out of the persisted
                 // confirm details and the route
-                recipient: sendFlowManager.transferRecipientPaying(confirm.details.sendingTo())
+                recipient: sendFlowManager.transferRecipientPaying(confirm.details.sendingTo()),
+                feeBump: confirm.feeBump
             )
         case let .hardwareExport(id: id, details: details):
             SendFlowHardwareScreen(id: id, manager: manager, details: details)

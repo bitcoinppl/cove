@@ -2,16 +2,15 @@ import XCTest
 
 /// Sends from the funded test wallet to another of the user's wallets through "Send between
 /// wallets", and checks the Your Wallets sheet, the picked wallet's card and its Change link,
-/// editing the address after a pick, the TO WALLET card on Confirm with its hardware wallet note,
-/// and the address the broadcast pays
+/// editing the address after a pick, the TO WALLET card on Confirm, and the address the broadcast
+/// pays
 ///
 /// There are two other wallets. One is a hardware wallet imported from a second mnemonic's
 /// watch-only descriptors through the debug NFC seam. The descriptors carry the key's fingerprint,
 /// so it imports as a hardware wallet rather than an xpub-only one, and the signer host derives
 /// the account's first receive address, which is the one a wallet with no history hands out next.
-/// The other is an emulated TAPSIGNER, which has no screen to check an address on. Needs the fake
-/// node, the hardware signer host and its TAPSIGNER emulator, which `xtask ios-ui`
-/// (`just ios-ui-background`) starts for every run
+/// The other is an emulated TAPSIGNER. Needs the fake node, the hardware signer host and its
+/// TAPSIGNER emulator, which `xtask ios-ui` (`just ios-ui-background`) starts for every run
 final class SendToMyWalletFullLaunchUITests: XCTestCase {
     private static let esploraUrl = UITestHostPorts.esploraUrl
     private static let feeUrl = "\(esploraUrl)/api/v1/fees/recommended"
@@ -20,8 +19,6 @@ final class SendToMyWalletFullLaunchUITests: XCTestCase {
     /// A BIP39 test vector, so the destination has a fingerprint of its own; a key from the test
     /// mnemonic would be refused as a duplicate of the sending wallet
     private static let destinationMnemonic = (Array(repeating: "zoo", count: 11) + ["wrong"]).joined(separator: " ")
-
-    private static let checkOnDeviceNote = "Check this address on your hardware wallet before you send."
 
     private var app: XCUIApplication!
     private var node: FakeNodeControl!
@@ -105,15 +102,13 @@ final class SendToMyWalletFullLaunchUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "an edited address should stay in the field")
         XCTAssertFalse(recipientName.waitForExistence(timeout: 3), "an edited address should drop the picked wallet")
 
-        // 8: Confirm names the picked TAPSIGNER, with no note, since it has no screen
+        // 8: Confirm names the picked TAPSIGNER
         openYourWallets(from: "sendFlow.sendBetweenWallets")
         pick(tapSignerRow)
         waitForLabel(recipientName, tapSignerName, "picking the TAPSIGNER again should show its card")
         app.tapMax()
         app.tapNext()
         assertConfirmRecipient(named: tapSignerName)
-        XCTAssertFalse(app.element("sendFlowConfirm.transferRecipient.checkOnDevice").exists, "a TAPSIGNER has no screen to check the address on")
-        XCTAssertFalse(app.staticTexts[Self.checkOnDeviceNote].exists)
 
         // 9: back on Set Amount the pick stays, and Change swaps it for the hardware wallet, whose next
         // address it fills in
@@ -125,11 +120,9 @@ final class SendToMyWalletFullLaunchUITests: XCTestCase {
         let coldName = recipientName.label
         waitForAddressText(destination.firstAddress, "the hardware wallet's card should show")
 
-        // 10: Confirm names the hardware wallet with the check-on-device note, and the broadcast
-        // pays its address
+        // 10: Confirm names the hardware wallet, and the broadcast pays its address
         app.tapNext()
         assertConfirmRecipient(named: coldName)
-        XCTAssertTrue(app.staticTexts[Self.checkOnDeviceNote].exists, "a hardware wallet with a screen should come with the check-on-device note")
         waitForAddressText(destination.firstAddress, "Confirm should show the picked address")
         app.swipeToSend()
         try assertBroadcast(spending: funded[0].outpoint, paying: destination.firstAddress)

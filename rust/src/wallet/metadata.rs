@@ -192,9 +192,8 @@ pub enum WalletType {
     WatchOnly,
 }
 
-#[uniffi::export]
 impl WalletType {
-    pub fn display_name(&self) -> String {
+    pub(crate) fn display_name(&self) -> String {
         match self {
             Self::Hot => "Hot",
             Self::Cold => "Cold",

@@ -48,6 +48,25 @@ pub(crate) struct PayjoinSessionPersister {
     lock: Arc<Mutex<()>>,
 }
 
+/// A saved payment takes precedence over a new payment
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CreateSessionError {
+    #[error("a payjoin session already exists")]
+    Occupied,
+
+    #[error(transparent)]
+    Read(#[from] WalletDataError),
+
+    #[error(transparent)]
+    Write(WalletDataError),
+}
+
+pub(crate) struct TerminalTransaction {
+    pub(crate) session_id: PayjoinSessionId,
+    pub(crate) kind: PayjoinTransactionKind,
+    pub(crate) tx: BdkTransaction,
+}
+
 impl PayjoinSessionPersister {
     pub(crate) fn new(db: WalletDataDb) -> Self {
         Self { db, lock: Arc::new(Mutex::new(())) }
@@ -68,7 +87,7 @@ impl PayjoinSessionPersister {
     pub(crate) fn terminal_transaction_for_shutdown(
         &self,
         authority: &crate::wallet_lifecycle::TerminalPayjoinPersistenceAuthority,
-    ) -> Result<Option<BdkTransaction>, WalletDataError> {
+    ) -> Result<Option<TerminalTransaction>, WalletDataError> {
         let _guard = self
             .lock
             .lock()
@@ -78,20 +97,28 @@ impl PayjoinSessionPersister {
             return Ok(None);
         };
 
-        let transaction = match &session.pending_action {
+        let (kind, transaction) = match &session.pending_action {
             None => {
                 session.pending_action = Some(PendingAction::BroadcastFallback);
                 self.db.set_terminal_payjoin_fallback(session.clone(), authority)?;
 
-                session.fallback_tx.as_ref()
+                (PayjoinTransactionKind::Fallback, session.fallback_tx.as_ref())
             }
-            Some(PendingAction::BroadcastFallback) => session.fallback_tx.as_ref(),
-            Some(PendingAction::BroadcastProposal { transaction }) => transaction.as_ref(),
+            Some(PendingAction::BroadcastFallback) => {
+                (PayjoinTransactionKind::Fallback, session.fallback_tx.as_ref())
+            }
+            Some(PendingAction::BroadcastProposal { transaction }) => {
+                (PayjoinTransactionKind::Proposal, transaction.as_ref())
+            }
         };
 
-        consensus::deserialize(transaction).map(Some).map_err(|error| {
-            WalletDataError::Read(format!("committed payjoin transaction is unreadable: {error}"))
-        })
+        consensus::deserialize(transaction)
+            .map(|tx| Some(TerminalTransaction { session_id: session.session_id, kind, tx }))
+            .map_err(|error| {
+                WalletDataError::Read(format!(
+                    "committed payjoin transaction is unreadable: {error}"
+                ))
+            })
     }
 
     fn set_pending_fallback_with(
@@ -169,11 +196,9 @@ impl PayjoinSessionPersister {
         session_id: PayjoinSessionId,
         fallback_tx: &BdkTransaction,
         created_at_secs: u64,
-    ) -> Result<(), WalletDataError> {
+    ) -> Result<(), CreateSessionError> {
         if self.db.get_payjoin_sender_session()?.is_some() {
-            return Err(WalletDataError::Save(
-                "payjoin session already exists; clear it before creating a new one".to_string(),
-            ));
+            return Err(CreateSessionError::Occupied);
         }
 
         let session = PayjoinSenderSession {
@@ -183,7 +208,7 @@ impl PayjoinSessionPersister {
             created_at_secs: Some(created_at_secs),
             pending_action: None,
         };
-        self.db.set_payjoin_sender_session(session)
+        self.db.set_payjoin_sender_session(session).map_err(CreateSessionError::Write)
     }
 
     /// Returns the txid committed in the session's terminal marker, if any.
@@ -415,6 +440,12 @@ fn v2_pj_param(endpoint: &str) -> Result<V2PjParam> {
     }
 }
 
+/// An HTTP client on the current route, so the relay and directory see a Tor exit while Tor is on
+fn routed_client() -> Result<reqwest::Client, String> {
+    let route = crate::tor::current_route().map_err(|error| error.to_string())?;
+    cove_http::new_client(&route).map_err(|error| format!("{error:?}"))
+}
+
 // polls the payjoin directory for a receiver proposal; called from begin_poll via send_fut_with
 async fn do_poll(
     addr: WeakAddr<PayjoinActor>,
@@ -422,10 +453,10 @@ async fn do_poll(
     persister: PayjoinSessionPersister,
     relays: OhttpRelays,
 ) {
-    let client = match cove_http::new_client() {
+    let client = match routed_client() {
         Ok(c) => c,
         Err(e) => {
-            warn!("payjoin poll: failed to create HTTP client: {e:?}");
+            warn!("payjoin poll: failed to create HTTP client: {e}");
             send!(addr.complete_with_fallback_msg());
             return;
         }
@@ -447,7 +478,6 @@ async fn do_poll(
                 return;
             }
             Err(RelayRoundError::AllRelaysFailed(e)) => {
-                tokio::time::sleep(Duration::from_secs(2)).await;
                 send!(addr.retry_poll_after_failure(PollFailure::RelaysUnreachable, e.to_string()));
                 return;
             }
@@ -474,7 +504,7 @@ async fn do_poll(
                     warn!("payjoin poll: receiver rejected session with code {code}");
                 }
                 Some(ResponseError::Validation(_)) => {
-                    warn!("payjoin poll: receiver proposal failed validation");
+                    warn!("payjoin poll: response failed validation");
                 }
                 Some(ResponseError::Unrecognized { .. }) => {
                     warn!("payjoin poll: receiver rejected session with an unrecognized error");
@@ -538,7 +568,7 @@ pub(crate) struct PayjoinActor {
     /// `deadline` on the monotonic clock: a timer falls back when it passes, and no poll
     /// starts after it
     poll_deadline: Instant,
-    /// Kept so a failure that repeats on every poll logs once until it changes or clears
+    /// Controls retry timing and suppresses repeated warnings until the failure changes or clears
     last_poll_failure: Option<PollFailure>,
 }
 
@@ -634,6 +664,7 @@ impl PayjoinActor {
             PayjoinSession::PrePost { sender } => sender,
             PayjoinSession::Closed => {
                 self.session = PayjoinSession::Closed;
+                self.last_poll_failure = None;
                 return Produces::ok(());
             }
             unexpected => {
@@ -647,10 +678,10 @@ impl PayjoinActor {
         let relays = self.config.relays().clone();
 
         self.addr.send_fut_with(|addr| async move {
-            let client = match cove_http::new_client() {
+            let client = match routed_client() {
                 Ok(c) => c,
                 Err(e) => {
-                    warn!("payjoin POST: failed to create HTTP client: {e:?}");
+                    warn!("payjoin POST: failed to create HTTP client: {e}");
                     send!(addr.complete_with_fallback_msg());
                     return;
                 }
@@ -784,9 +815,21 @@ impl PayjoinActor {
         Produces::ok(())
     }
 
+    fn poll_retry_at(&self, now: Instant) -> Option<Instant> {
+        self.last_poll_failure?;
+        let deadline = self.poll_deadline;
+        Some(deadline.min(now + Duration::from_secs(2)))
+    }
+
     fn begin_next_poll(&mut self) {
-        let addr = self.addr.clone();
-        self.addr.send_fut(async move {
+        let retry_at = self.poll_retry_at(Instant::now());
+
+        // keep cancellation responsive while waiting and recheck the session in begin_poll
+        self.addr.send_fut_with(move |addr| async move {
+            if let Some(at) = retry_at.filter(|at| *at > Instant::now()) {
+                tokio::time::sleep_until(at.into()).await;
+            }
+
             send!(addr.begin_poll());
         });
     }
@@ -854,7 +897,7 @@ impl PayjoinActor {
         };
 
         self.close_session();
-        Produces::ok(Some(terminal_transaction))
+        Produces::ok(Some(terminal_transaction.tx))
     }
 
     async fn complete_with_success(&mut self, proposal_psbt: Psbt) -> ActorResult<()> {
@@ -912,6 +955,7 @@ impl PayjoinActor {
         }
 
         self.session = PayjoinSession::Closed;
+        self.last_poll_failure = None;
         true
     }
 }
@@ -1100,6 +1144,11 @@ fn proposal_from_record(_db: &WalletDataDb, record: PayjoinSenderSession) -> Ses
 pub(crate) mod test_support {
     use super::*;
 
+    /// Whether a restart will poll for a proposal instead of falling back before the post
+    pub(crate) fn session_is_polling(persister: &PayjoinSessionPersister) -> bool {
+        matches!(replay_event_log(persister), Ok((SendSession::PollingForProposal(_), _)))
+    }
+
     pub(crate) fn terminal_actor(
         persister: PayjoinSessionPersister,
         fallback_tx: BdkTransaction,
@@ -1118,13 +1167,6 @@ pub(crate) mod test_support {
             poll_deadline: deadline.instant(),
             last_poll_failure: None,
         }
-    }
-
-    /// Whether the stored session has saved the directory's answer to its POST, the point
-    /// from which a relaunch resumes polling instead of falling back
-    pub(crate) fn session_is_polling(db: &WalletDataDb) -> bool {
-        let persister = PayjoinSessionPersister::new(db.clone());
-        matches!(replay_event_log(&persister), Ok((SendSession::PollingForProposal(_), _)))
     }
 }
 
@@ -1259,7 +1301,8 @@ mod tests {
             .expect("stored proposal remains readable")
             .expect("terminal transaction is present");
 
-        assert_eq!(terminal, proposal);
+        assert_eq!(terminal.kind, PayjoinTransactionKind::Proposal);
+        assert_eq!(terminal.tx, proposal);
         assert!(matches!(
             db.get_payjoin_sender_session().unwrap().unwrap().pending_action,
             Some(PendingAction::BroadcastProposal { transaction })
@@ -1294,6 +1337,36 @@ mod tests {
 
         let session = db.get_payjoin_sender_session().unwrap().unwrap();
         assert_eq!(session.pending_action, Some(PendingAction::BroadcastFallback));
+    }
+
+    #[tokio::test]
+    async fn failed_polls_back_off_once_without_passing_the_session_deadline() {
+        let (persister, _db) = new_test_persister();
+        let mut actor = terminal_test_actor(persister);
+        let now = Instant::now();
+        actor.poll_deadline = now + Duration::from_secs(10);
+
+        assert_eq!(actor.poll_retry_at(now), None);
+
+        for failure in [
+            PollFailure::RelaysUnreachable,
+            PollFailure::InvalidResponse,
+            PollFailure::Storage,
+            PollFailure::Storage,
+            PollFailure::Other,
+        ] {
+            actor.retry_poll_after_failure(failure, String::new()).await.unwrap();
+            assert_eq!(actor.poll_retry_at(now), Some(now + Duration::from_secs(2)));
+        }
+
+        actor.poll_deadline = now + Duration::from_millis(250);
+        assert_eq!(actor.poll_retry_at(now), Some(actor.poll_deadline));
+
+        actor.poll_deadline = now;
+        assert_eq!(actor.poll_retry_at(now), Some(now));
+
+        actor.close_session();
+        assert_eq!(actor.poll_retry_at(now), None);
     }
 
     #[test]
@@ -1396,7 +1469,7 @@ mod tests {
             unix_now_secs(),
         );
 
-        assert!(result.is_err(), "expected error when session already exists");
+        assert!(matches!(result, Err(super::CreateSessionError::Occupied)));
         assert_eq!(persister.load().unwrap().count(), 1, "existing session must be unchanged");
     }
 

@@ -11,7 +11,8 @@ use cove_types::address::AddressWithNetwork;
 use payjoin::receive::v2::{Receiver, UncheckedOriginalPayload};
 
 use super::{
-    PayjoinStatus, RustWalletManager, WalletManagerAction, WalletManagerReconcileMessage as Msg,
+    PayjoinStatus, RustWalletManager, WalletManagerAction, WalletManagerError,
+    WalletManagerReconcileMessage as Msg,
     fake_node_tests::{Fixture, ScreenUpdates, fresh_mnemonic, receive_script},
     payjoin::{
         PayjoinConfig, PayjoinIntent, PayjoinSessionId, PayjoinTransactionKind, unix_now_secs,
@@ -21,10 +22,13 @@ use crate::{
     manager::import_wallet_manager::import_mnemonic_with_target,
     mnemonic::MnemonicExt as _,
     test_support::{
+        LoadedHostDeadline,
         fake_node::wait_until,
+        loaded_host_wait,
         payjoin::{PayjoinReceiver, PayjoinServices, SilentRelay},
     },
     wallet::{Address, WalletAddressType, metadata::WalletMode},
+    wallet_lifecycle::WalletLifecycleFailure,
 };
 
 /// How long these sessions wait for the receiver, long enough that no test reaches it
@@ -36,12 +40,54 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// completed with the proposal
 #[tokio::test(flavor = "current_thread")]
 async fn hot_wallet_pays_a_bip77_receiver_with_a_payjoin() {
+    pay_receiver(Launch::Uninterrupted).await;
+}
+
+/// The reopened wallet must poll through the local relays before the receiver replies
+#[tokio::test(flavor = "current_thread")]
+async fn reopened_wallet_completes_a_saved_payjoin_through_local_relays() {
+    pay_receiver(Launch::ReopenWhilePolling).await;
+}
+
+enum Launch {
+    Uninterrupted,
+    ReopenWhilePolling,
+}
+
+async fn pay_receiver(launch: Launch) {
     let _guard = crate::test_support::global_state_test_lock().lock().await;
     let mut fx = Fixture::signet();
     let services = PayjoinServices::start(2).await;
     let mut payment = PayjoinPayment::start(&mut fx, &services).await;
 
     let original = payment.receiver_gets_the_original().await;
+    if matches!(launch, Launch::ReopenWhilePolling) {
+        payment.interrupt_polling().await;
+
+        let id = payment.manager.id.clone();
+        drop(payment.manager);
+
+        // the coordinator releases the registration after the wallet actor stops
+        let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
+        payment.manager = loop {
+            match RustWalletManager::try_new_with_payjoin_config(
+                id.clone(),
+                services.sender_config(SESSION_TIMEOUT),
+            ) {
+                Err(WalletManagerError::WalletLifecycle(
+                    WalletLifecycleFailure::ManagerClosing { .. },
+                )) => {
+                    assert!(!deadline.has_passed(), "the original manager finishes closing");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+
+                result => break result.expect("the wallet reopens"),
+            }
+        };
+        payment.screen = ScreenUpdates::listen(&payment.manager);
+        assert_eq!(payment.status().await, payment.negotiating());
+    }
+
     payment.receiver.respond(original).await;
 
     let completed = payment.until_completed().await;
@@ -137,12 +183,7 @@ async fn a_resumed_session_reports_its_status_and_completes() {
     let mut payment = PayjoinPayment::start(&mut fx, &services).await;
 
     let original = payment.receiver_gets_the_original().await;
-    payment.until_sender_is_polling().await;
-
-    // the app exits with the session polling, then relaunches and runs startup's resume
-    call!(payment.manager.actor.abandon_payjoin_negotiation_for_test())
-        .await
-        .expect("the wallet actor answers");
+    payment.interrupt_polling().await;
     payment.screen.clear();
     call!(payment.manager.actor.resume_payjoin_session()).await.expect("the wallet actor answers");
 
@@ -281,7 +322,8 @@ impl PayjoinPayment {
     ) -> Self {
         let wallet =
             import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
-        let (manager, mut screen) = fx.open(wallet.id.clone());
+        let timeout = config.session_timeout().as_secs();
+        let (manager, mut screen) = fx.open_with_payjoin_config(wallet.id.clone(), config);
         let funding =
             fx.node.chain().pay(&receive_script(&manager, 0).await, Amount::from_sat(100_000));
         fx.node.chain().confirm(funding);
@@ -326,11 +368,6 @@ impl PayjoinPayment {
             .expect("the payment has a change output");
         assert_eq!(psbt.unsigned_tx.output.len(), 2, "the payment has a recipient and change");
 
-        let timeout = config.session_timeout().as_secs();
-        call!(manager.actor.set_payjoin_config_for_test(config))
-            .await
-            .expect("the wallet actor answers");
-
         let intent = PayjoinIntent::new(endpoint);
         let session_id = intent.session_id.clone();
         let started_secs = unix_now_secs();
@@ -366,27 +403,30 @@ impl PayjoinPayment {
     }
 
     async fn receiver_gets_the_original(&mut self) -> Receiver<UncheckedOriginalPayload> {
-        tokio::time::timeout(Duration::from_secs(30), self.receiver.wait_for_original())
-            .await
-            .expect("the sender posts its Original PSBT")
+        tokio::time::timeout(
+            loaded_host_wait(Duration::from_secs(30)),
+            self.receiver.wait_for_original(),
+        )
+        .await
+        .expect("the sender posts its Original PSBT")
     }
 
-    /// Waits until the sender has saved the directory's answer to its POST
+    /// Stops the sender once it has saved the directory's answer to its POST
     ///
     /// The directory hands the receiver the Original as soon as it stores the POST, a moment
     /// before the sender saves that answer, and a relaunch inside that gap falls back by design
     /// because re-posting is not retry-safe
-    async fn until_sender_is_polling(&self) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    async fn interrupt_polling(&self) {
+        let deadline = LoadedHostDeadline::after(Duration::from_secs(30));
         loop {
-            let polling = call!(self.manager.actor.payjoin_session_is_polling_for_test())
+            let polling = call!(self.manager.actor.interrupt_polling_for_test())
                 .await
                 .expect("the wallet actor answers");
             if polling {
                 return;
             }
 
-            assert!(tokio::time::Instant::now() < deadline, "the sender saves the POST's answer");
+            assert!(!deadline.has_passed(), "the sender saves the POST's answer");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
