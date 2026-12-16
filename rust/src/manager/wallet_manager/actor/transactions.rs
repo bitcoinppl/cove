@@ -1534,22 +1534,32 @@ async fn broadcast_to_node_with_connection(
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use act_zero::{ActorResult, Produces};
+    use act_zero::{ActorResult, AddrLike as _, Produces};
     use bdk_wallet::chain::bitcoin::Psbt;
 
     use crate::{
         database::wallet_data::PayjoinSenderSession,
-        manager::wallet_manager::{Error, actor::WalletActor, payjoin::PayjoinConfig},
+        manager::wallet_manager::{
+            Error,
+            actor::WalletActor,
+            payjoin::{self, PayjoinSessionPersister},
+        },
     };
 
     impl WalletActor {
-        /// Points this wallet's Payjoin sessions at a test's own relays and timeout
-        pub(crate) async fn set_payjoin_config_for_test(
-            &mut self,
-            config: PayjoinConfig,
-        ) -> ActorResult<()> {
-            self.payjoin_config = config;
-            Produces::ok(())
+        /// Simulates an exit after the post is durable, without triggering shutdown's fallback
+        pub(crate) async fn interrupt_polling_for_test(&mut self) -> ActorResult<bool> {
+            let persister = PayjoinSessionPersister::new(self.db.clone());
+            if !payjoin::test_support::session_is_polling(&persister) {
+                return Produces::ok(false);
+            }
+
+            let actor = self.payjoin_actor.take().expect("the sender is active");
+            let stopped = actor.termination();
+            drop(actor);
+            stopped.await;
+
+            Produces::ok(true)
         }
 
         /// Starts a Payjoin payment through the sender path that `initiate_payment` skips while

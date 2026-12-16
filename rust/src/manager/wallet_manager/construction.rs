@@ -25,7 +25,7 @@ use crate::{
 use super::{
     Error, LiveWalletMetadata, Message, ReconcileChannel, RustWalletManager, WalletActor,
     WalletBootstrapUnsignedTransactions, WalletLedgerState, WalletManagerDatabaseCorruptionError,
-    WalletScanStatus, WalletSnapshot, downgrade_and_notify_if_needed,
+    WalletScanStatus, WalletSnapshot, downgrade_and_notify_if_needed, payjoin::PayjoinConfig,
 };
 
 fn start_discovery_scanner(
@@ -63,6 +63,16 @@ fn start_discovery_scanner(
 impl RustWalletManager {
     #[uniffi::constructor(name = "new")]
     pub fn try_new(id: WalletId) -> Result<Self, Error> {
+        Self::try_new_with_payjoin_config(id, PayjoinConfig::default())
+    }
+}
+
+impl RustWalletManager {
+    /// Opens a wallet with the same relay policy for startup recovery and new payments
+    pub(crate) fn try_new_with_payjoin_config(
+        id: WalletId,
+        config: PayjoinConfig,
+    ) -> Result<Self, Error> {
         let construction = WalletLifecycleCoordinator::global().begin_construction(id.clone())?;
         let channel = ReconcileChannel::new(10);
 
@@ -126,7 +136,7 @@ impl RustWalletManager {
         .map_err(|source| WalletManagerDatabaseCorruptionError::new(id.clone(), source))?;
         let label_manager = LabelManager::try_new(id.clone())
             .map_err(|source| WalletManagerDatabaseCorruptionError::new(id.clone(), source))?;
-        let actor = task::spawn_actor(wallet_actor);
+        let actor = task::spawn_actor(wallet_actor.with_payjoin_config(config));
 
         let discovery_scanner =
             start_discovery_scanner(metadata, actor.clone(), channel.sender().clone());
@@ -152,7 +162,10 @@ impl RustWalletManager {
             _actor_registration: Some(actor_registration),
         })
     }
+}
 
+#[uniffi::export]
+impl RustWalletManager {
     #[uniffi::constructor]
     pub fn try_new_from_xpub(xpub: String) -> Result<Self, Error> {
         let construction = WalletLifecycleCoordinator::global().begin_unscoped_construction()?;

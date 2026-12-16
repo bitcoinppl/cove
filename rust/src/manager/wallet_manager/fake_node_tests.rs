@@ -23,7 +23,7 @@ use rand::RngExt as _;
 
 use super::{
     RustWalletManager, TransactionLockState, WalletLedgerState,
-    WalletManagerReconcileMessage as Msg,
+    WalletManagerReconcileMessage as Msg, payjoin::PayjoinConfig,
 };
 use crate::{
     app::{App, AppAction},
@@ -97,8 +97,18 @@ impl Fixture {
 
     /// Opens the wallet's manager as the wallet screen does, and owns the wallet's cleanup
     pub(crate) fn open(&mut self, id: WalletId) -> (RustWalletManager, ScreenUpdates) {
+        self.open_with_payjoin_config(id, PayjoinConfig::default())
+    }
+
+    /// Opens a wallet with its local relays in place before session recovery
+    pub(crate) fn open_with_payjoin_config(
+        &mut self,
+        id: WalletId,
+        config: PayjoinConfig,
+    ) -> (RustWalletManager, ScreenUpdates) {
         self.own(&id);
-        let manager = RustWalletManager::try_new(id).expect("the wallet manager opens");
+        let manager = RustWalletManager::try_new_with_payjoin_config(id, config)
+            .expect("the wallet manager opens");
         let screen = ScreenUpdates::listen(&manager);
 
         (manager, screen)

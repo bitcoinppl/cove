@@ -218,7 +218,9 @@ A flaky or hanging test can absorb hours. Debug it under these rules:
 
 The test passes when the node received exactly one broadcast, that broadcast is the receiver's proposal spending the receiver's coin, every sender input is signed, the fake node's script verification accepts it, and the wallet's Payjoin session record is gone.
 
-Relays and the session timeout come from `PayjoinConfig`, which the wallet actor owns. The app uses the built-in `https` relays and a ten-minute timeout. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
+The recovery test stops the sender after it saves the polling state. It reopens the wallet before the receiver replies. Both tests require the same signed proposal and session cleanup.
+
+Relays and the session timeout come from `PayjoinConfig`, which the wallet actor receives before startup recovery. The app uses the built-in `https` relays and a ten-minute timeout. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
 
 ```sh
 cd rust && cargo nextest run -p cove -E 'test(payjoin_e2e)'

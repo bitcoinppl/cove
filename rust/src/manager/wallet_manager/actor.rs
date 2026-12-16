@@ -455,6 +455,12 @@ impl WalletActor {
         }
     }
 
+    /// Sets the relay policy before startup can resume a saved session
+    pub(crate) fn with_payjoin_config(mut self, config: PayjoinConfig) -> Self {
+        self.payjoin_config = config;
+        self
+    }
+
     pub async fn balance(&mut self) -> ActorResult<Balance> {
         let balance = self.wallet.balance();
         Produces::ok(balance)

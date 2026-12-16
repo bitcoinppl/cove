@@ -1051,6 +1051,11 @@ fn proposal_from_record(_db: &WalletDataDb, record: PayjoinSenderSession) -> Ses
 pub(crate) mod test_support {
     use super::*;
 
+    /// Whether a restart will poll for a proposal instead of falling back before the post
+    pub(crate) fn session_is_polling(persister: &PayjoinSessionPersister) -> bool {
+        matches!(replay_event_log(persister), Ok((SendSession::PollingForProposal(_), _)))
+    }
+
     pub(crate) fn terminal_actor(
         persister: PayjoinSessionPersister,
         fallback_tx: BdkTransaction,
