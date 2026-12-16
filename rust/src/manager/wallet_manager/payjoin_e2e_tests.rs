@@ -378,32 +378,14 @@ impl PayjoinPayment {
         Self { manager, screen, receiver, psbt, change_script, session_id, expires_at_secs }
     }
 
-    /// The txid of the payment as built, which signing does not change for segwit inputs
     async fn reopen(mut self, services: &PayjoinServices) -> Self {
-        let id = self.manager.id.clone();
-        drop(self.manager);
-
-        // the coordinator releases the registration after the wallet actor stops
-        let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
-        self.manager = loop {
-            match RustWalletManager::try_new_with_payjoin_config(
-                id.clone(),
-                services.sender_config(SESSION_TIMEOUT),
-            ) {
-                Err(WalletManagerError::WalletLifecycle(
-                    WalletLifecycleFailure::ManagerClosing { .. },
-                )) => {
-                    assert!(!deadline.has_passed(), "the original manager finishes closing");
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-
-                result => break result.expect("the wallet reopens"),
-            }
-        };
+        self.manager =
+            reopen_with_config(self.manager, services.sender_config(SESSION_TIMEOUT)).await;
         self.screen = ScreenUpdates::listen(&self.manager);
         self
     }
 
+    /// The txid of the payment as built, which signing does not change for segwit inputs
     fn original_txid(&self) -> Txid {
         self.psbt.unsigned_tx.compute_txid()
     }
@@ -648,4 +630,28 @@ async fn retry_failed_cancel(launch: Launch) {
     assert_eq!(completed, payment.completed(txid, PayjoinTransactionKind::Fallback));
     assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
     payment.assert_session_cleared().await;
+}
+
+/// Reopens a stopped wallet with the local relays installed before recovery starts
+pub(crate) async fn reopen_with_config(
+    manager: RustWalletManager,
+    config: PayjoinConfig,
+) -> RustWalletManager {
+    let id = manager.id.clone();
+    drop(manager);
+
+    // the coordinator releases the registration after the wallet actor stops
+    let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
+    loop {
+        match RustWalletManager::try_new_with_payjoin_config(id.clone(), config.clone()) {
+            Err(WalletManagerError::WalletLifecycle(WalletLifecycleFailure::ManagerClosing {
+                ..
+            })) => {
+                assert!(!deadline.has_passed(), "the original manager finishes closing");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            result => break result.expect("the wallet reopens"),
+        }
+    }
 }

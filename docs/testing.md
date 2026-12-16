@@ -236,8 +236,10 @@ Payjoin uses a dedicated node connection. It checks that the node is still selec
 
 Relays and the session timeout come from `PayjoinConfig`, which the wallet actor receives before startup recovery. The app uses the built-in `https` relays and a ten-minute timeout. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
 
+Before the sender receives an accepted POST response, it can try another relay after a transport failure or a wrong-size reply. An authenticated directory error ends the POST attempts. The sender saves the relay with the accepted POST. All polls use that relay, including after a restart. If the saved relay is missing or no longer configured, the sender broadcasts the original transaction. The local relay tests count requests and check failed and invalid responses, redirects, timeouts and wallet recovery.
+
 ```sh
-cd rust && cargo nextest run -p cove -E 'test(payjoin_e2e)'
+cd rust && cargo nextest run -p cove -E 'test(payjoin_e2e) | test(payjoin_relay)'
 ```
 
 ## Planning a release pass

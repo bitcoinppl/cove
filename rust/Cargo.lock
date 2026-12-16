@@ -1712,6 +1712,7 @@ dependencies = [
  "arc-swap",
  "argon2",
  "async-trait",
+ "axum",
  "axum-server",
  "backon",
  "base64 0.22.1",
@@ -1720,9 +1721,11 @@ dependencies = [
  "bdk_esplora",
  "bdk_file_store",
  "bdk_wallet",
+ "bhttp",
  "bip329",
  "bip39",
  "bitcoin",
+ "bitcoin-ohttp",
  "bitflags 2.11.1",
  "bytes",
  "cfg-if",
@@ -9259,6 +9262,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

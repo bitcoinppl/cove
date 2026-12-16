@@ -255,8 +255,8 @@ num-bigint = { workspace = true }
 # fmt
 numfmt = { workspace = true }
 
-# url parsing
-url = { workspace = true }
+# url parsing, with serde for the OHTTP relay a payjoin session record keeps
+url = { workspace = true, features = ["serde"] }
 
 # encryption
 chacha20poly1305 = { workspace = true }
@@ -330,6 +330,11 @@ serde_bytes = "0.11.17"
 # in-process BIP 77 directory and OHTTP relays for the Payjoin end-to-end tests
 payjoin-mailroom = { version = "0.1.3", default-features = false, features = ["_manual-tls"] }
 axum-server = { version = "0.8.0", features = ["tls-rustls-no-provider"] }
+# test relays that count requests or fail on purpose, in front of the mailroom relays
+axum = "0.8.9"
+# encrypted directory errors for the relay tests
+bhttp = "0.6.1"
+bitcoin-ohttp = "0.7.0"
 
 tokio = { workspace = true, features = ["rt", "test-util", "macros"] }
 uniffi = { workspace = true, features = ["bindgen-tests"] }
