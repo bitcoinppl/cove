@@ -19,8 +19,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppLogStore
 import org.bitcoinppl.cove.BuildConfig
-import org.bitcoinppl.cove_core.DiagnosticsPlatformInfo
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.displayMessage
+import org.bitcoinppl.cove_core.DiagnosticsPlatformInfo
 
 private const val DIAGNOSTICS_FILENAME = "cove-diagnostics.txt"
 private const val MAX_LOGCAT_CHARS = 256 * 1024
@@ -135,7 +136,7 @@ internal suspend fun shareDiagnosticsFile(
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-    context.startActivity(Intent.createChooser(intent, "Share Diagnostics"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.common_remaining_share_diagnostics)))
 }
 
 internal fun copyReportId(

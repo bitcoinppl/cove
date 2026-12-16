@@ -9,7 +9,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.CloudBackupActionAvailability
 import org.bitcoinppl.cove_core.CloudBackupManagerAction
@@ -47,11 +49,9 @@ private fun RecreateBackupDialog(
     onDismiss: () -> Unit,
 ) {
     CloudBackupConfirmationDialog(
-        title = "Recreate Backup Index",
-        message =
-            "This will rebuild the backup index from wallets on this device. " +
-                "Wallets that only exist in the cloud backup will no longer be referenced.",
-        confirmTitle = "Recreate",
+        title = stringResource(R.string.cloud_backup_recreate_confirm_title),
+        message = stringResource(R.string.cloud_backup_recreate_confirm_message),
+        confirmTitle = stringResource(R.string.settings_action_recreate),
         availability = manager.screen.actions.lookup(CloudBackupScreenAction.RECREATE_MANIFEST),
         confirmTag = CloudBackupTags.confirm(CloudBackupScreenAction.RECREATE_MANIFEST),
         onConfirm = {
@@ -68,11 +68,9 @@ private fun ReinitializeCloudBackupDialog(
     onDismiss: () -> Unit,
 ) {
     CloudBackupConfirmationDialog(
-        title = "Reinitialize Cloud Backup",
-        message =
-            "This will replace your entire cloud backup. " +
-                "Wallets that only exist in the current cloud backup will be lost.",
-        confirmTitle = "Reinitialize",
+        title = stringResource(R.string.cloud_backup_reinitialize_confirm_title),
+        message = stringResource(R.string.cloud_backup_reinitialize_confirm_message),
+        confirmTitle = stringResource(R.string.settings_action_reinitialize),
         availability = manager.screen.actions.lookup(CloudBackupScreenAction.REINITIALIZE_BACKUP),
         confirmTag = CloudBackupTags.confirm(CloudBackupScreenAction.REINITIALIZE_BACKUP),
         onConfirm = {

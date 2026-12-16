@@ -9,6 +9,7 @@ import SwiftUI
 struct SendFlowDurationCapsule: View {
     let speed: FeeSpeed
     let fontColor: Color
+    var estimate: FeeSpeed? = nil
     var font: Font = .subheadline
     var fontWeight: Font.Weight = .regular
 
@@ -17,7 +18,7 @@ struct SendFlowDurationCapsule: View {
             Circle()
                 .fill(speed.circleColor)
                 .frame(width: 8, height: 8)
-            Text(speed.duration)
+            Text((estimate ?? speed).duration)
         }
         .font(font)
         .fontWeight(fontWeight)

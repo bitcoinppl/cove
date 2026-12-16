@@ -1796,7 +1796,7 @@ pub(crate) async fn restore_like_onboarding(
             CloudBackupRestoreEvent::Progress(_) => {}
             CloudBackupRestoreEvent::Complete(report) => return report,
             CloudBackupRestoreEvent::NoBackupFound => panic!("restore found no backup"),
-            CloudBackupRestoreEvent::Failed(message) => panic!("restore failed: {message}"),
+            CloudBackupRestoreEvent::Failed(message) => panic!("restore failed: {message:?}"),
         }
     }
 }

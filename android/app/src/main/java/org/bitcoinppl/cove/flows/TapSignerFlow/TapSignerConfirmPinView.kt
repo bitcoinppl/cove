@@ -29,14 +29,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
+
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.runCatchingCancellable
 import org.bitcoinppl.cove_core.AfterPinAction
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.SetupCmdResponse
 import org.bitcoinppl.cove_core.TapSignerConfirmPinArgs
@@ -103,16 +107,19 @@ fun TapSignerConfirmPinView(
             TextButton(onClick = { manager.popRoute() }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = stringResource(R.string.scoped_common_back),
                 )
-                Text("Back", fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.scoped_common_back), fontWeight = FontWeight.SemiBold)
             }
         }
 
         Icon(
             imageVector = Icons.Default.Lock,
-            contentDescription = "Lock",
-            modifier = Modifier.size(100.dp).align(Alignment.CenterHorizontally),
+            contentDescription = stringResource(R.string.tap_signer_lock),
+            modifier =
+                Modifier
+                    .size(100.dp)
+                    .align(Alignment.CenterHorizontally),
             tint = MaterialTheme.colorScheme.primary,
         )
 
@@ -182,7 +189,7 @@ private suspend fun setupTapSigner(
         }
 
     val nfc = manager.getOrCreateNfc(args.tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to set up")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_setup))
 
     val result =
         runCatchingCancellable("TapSignerConfirmPin", "TapSigner setup failed") {
@@ -203,9 +210,7 @@ private suspend fun setupTapSigner(
             app.sheetState = null
             app.alertState =
                 TaggedItem(
-                    AppAlertState.TapSignerSetupFailed(
-                        "TapSigner setup failed. Please try again.",
-                    ),
+                    AppAlertState.TapSignerSetupFailed,
                 )
         }
         return
@@ -227,7 +232,7 @@ private suspend fun changeTapSignerPin(
     args: TapSignerConfirmPinArgs,
 ) {
     val nfc = manager.getOrCreateNfc(args.tapSigner)
-    manager.beginScan("Hold your phone near the TapSigner to change its CVC")
+    manager.beginScan(UiText.resource(R.string.tap_signer_hold_change_cvc))
 
     val result =
         runCatchingCancellable("TapSignerConfirmPin", "TapSigner CVC change failed") {
@@ -253,7 +258,7 @@ private suspend fun changeTapSignerPin(
 
     when {
         error is TapSignerOperationRetryException -> {
-            manager.errorMessage = "The CVC change needs another scan of the same card. Please try again"
+            manager.errorMessage = UiText.resource(R.string.tap_signer_retry_change_cvc)
         }
         isAuthError(error) -> {
             app.sheetState = null

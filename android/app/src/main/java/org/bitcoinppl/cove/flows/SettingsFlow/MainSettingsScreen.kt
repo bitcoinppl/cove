@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Auth
 import org.bitcoinppl.cove.BiometricPolicy
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.cloudbackup.CloudBackupManager
 import org.bitcoinppl.cove.cloudbackup.CloudBackupPresentationBlocker
 import org.bitcoinppl.cove.cloudbackup.LocalCloudBackupPresentationCoordinator
@@ -76,6 +79,7 @@ import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.MaterialSettingsItem
 import org.bitcoinppl.cove.views.NumberPadPinView
 import org.bitcoinppl.cove.views.SectionHeader
+import org.bitcoinppl.cove.views.TorStatusBadge
 import org.bitcoinppl.cove.views.WalletIcon
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.lockaware.Dialog
@@ -93,33 +97,33 @@ private const val WALLET_SETTINGS_VISIBLE_LIMIT = 5
 
 @Composable
 private fun cloudBackupSettingsSubtitle(manager: CloudBackupManager): String =
-    when (val status = manager.screen.settingsRow) {
-        is CloudBackupSettingsRowStatus.Disabled -> stringResource(R.string.cloud_backup_status_off)
+    when (manager.screen.settingsRow) {
+        CloudBackupSettingsRowStatus.Disabled -> stringResource(R.string.cloud_backup_status_off)
         is CloudBackupSettingsRowStatus.Disabling -> stringResource(R.string.cloud_backup_status_turning_off)
         is CloudBackupSettingsRowStatus.TurnOffIncomplete ->
             stringResource(R.string.cloud_backup_status_turn_off_incomplete)
         is CloudBackupSettingsRowStatus.TurnedOnAgain -> stringResource(R.string.cloud_backup_status_turned_on_again)
-        is CloudBackupSettingsRowStatus.SettingUp -> stringResource(R.string.cloud_backup_status_setting_up)
-        is CloudBackupSettingsRowStatus.Restoring -> stringResource(R.string.cloud_backup_status_restoring)
-        is CloudBackupSettingsRowStatus.Active -> stringResource(R.string.cloud_backup_status_active)
-        is CloudBackupSettingsRowStatus.PasskeyMissing -> stringResource(R.string.cloud_backup_status_passkey_missing)
-        is CloudBackupSettingsRowStatus.PasskeyProviderUnsupported ->
+        CloudBackupSettingsRowStatus.SettingUp -> stringResource(R.string.cloud_backup_status_setting_up)
+        CloudBackupSettingsRowStatus.Restoring -> stringResource(R.string.cloud_backup_status_restoring)
+        CloudBackupSettingsRowStatus.Active -> stringResource(R.string.cloud_backup_status_active)
+        CloudBackupSettingsRowStatus.PasskeyMissing -> stringResource(R.string.cloud_backup_status_passkey_missing)
+        CloudBackupSettingsRowStatus.PasskeyProviderUnsupported ->
             stringResource(R.string.cloud_backup_status_passkey_provider_unsupported)
-        is CloudBackupSettingsRowStatus.Unverified -> stringResource(R.string.cloud_backup_status_unverified)
-        is CloudBackupSettingsRowStatus.Confirming -> stringResource(R.string.cloud_backup_status_confirming)
-        is CloudBackupSettingsRowStatus.VerificationRecommended ->
+        CloudBackupSettingsRowStatus.Unverified -> stringResource(R.string.cloud_backup_status_unverified)
+        CloudBackupSettingsRowStatus.Confirming -> stringResource(R.string.cloud_backup_status_confirming)
+        CloudBackupSettingsRowStatus.VerificationRecommended ->
             stringResource(R.string.cloud_backup_status_verification_recommended)
-        is CloudBackupSettingsRowStatus.CheckingSync -> stringResource(R.string.cloud_backup_status_checking_sync)
-        is CloudBackupSettingsRowStatus.Syncing -> stringResource(R.string.cloud_backup_status_syncing)
-        is CloudBackupSettingsRowStatus.NoFiles -> stringResource(R.string.cloud_backup_status_no_files)
-        is CloudBackupSettingsRowStatus.DriveUnavailable -> stringResource(R.string.cloud_backup_status_drive_unavailable)
+        CloudBackupSettingsRowStatus.CheckingSync -> stringResource(R.string.cloud_backup_status_checking_sync)
+        CloudBackupSettingsRowStatus.Syncing -> stringResource(R.string.cloud_backup_status_syncing)
+        CloudBackupSettingsRowStatus.NoFiles -> stringResource(R.string.cloud_backup_status_no_files)
+        CloudBackupSettingsRowStatus.DriveUnavailable -> stringResource(R.string.cloud_backup_status_drive_unavailable)
         is CloudBackupSettingsRowStatus.RecoveryRequired ->
             stringResource(R.string.cloud_backup_status_recovery_required)
         is CloudBackupSettingsRowStatus.AuthorizationRequired ->
-            stringResource(R.string.cloud_backup_status_drive_authorization_required, status.v1)
+            stringResource(R.string.cloud_backup_status_drive_authorization_required)
         is CloudBackupSettingsRowStatus.AccountUnavailable ->
             stringResource(R.string.cloud_backup_status_drive_account_unavailable)
-        is CloudBackupSettingsRowStatus.Error -> stringResource(R.string.cloud_backup_status_error, status.v1)
+        is CloudBackupSettingsRowStatus.Error -> stringResource(R.string.cloud_backup_status_error)
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +133,7 @@ fun MainSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val cloudBackupManager = remember { app.cloudBackupManager }
+    val torManager = remember { TorManager.getInstance() }
     val cloudBackupPresentationCoordinator = LocalCloudBackupPresentationCoordinator.current
     val showCloudBackupSettings = shouldShowCloudBackupSettings(Auth.isInDecoyMode())
     var isBetaEnabled by remember { mutableStateOf(
@@ -222,6 +227,18 @@ fun MainSettingsScreen(
                                 )
                             },
                         )
+                        // Tor is listed once it has been on; until then the node screen links to it
+                        if (torManager.showsInSettings) {
+                            MaterialDivider()
+                            MaterialSettingsItem(
+                                title = stringResource(R.string.title_settings_tor),
+                                subtitle = torModeRowValue(torManager.mode),
+                                icon = Icons.Default.VpnLock,
+                                titleBadge = { TorStatusBadge(torManager.status) },
+                                onClick = { app.pushRoute(Route.Settings(SettingsRoute.Tor)) },
+                                modifier = Modifier.testTag("settings.tor"),
+                            )
+                        }
                         MaterialDivider()
                         MaterialSettingsItem(
                             title = stringResource(R.string.title_settings_block_explorer),
@@ -294,6 +311,7 @@ fun MainSettingsScreen(
                                 onClick = {
                                     app.pushRoute(Route.Settings(SettingsRoute.CloudBackup))
                                 },
+                                modifier = Modifier.testTag("settings.cloud_backup"),
                             )
                         }
                     }
@@ -321,11 +339,11 @@ fun MainSettingsScreen(
                     )
                 }
 
-                SectionHeader("About")
+                SectionHeader(stringResource(R.string.settings_title_about))
                 MaterialSection {
                     Column {
                         MaterialSettingsItem(
-                            title = "About",
+                            title = stringResource(R.string.settings_title_about),
                             icon = Icons.Default.Info,
                             onClick = {
                                 app.pushRoute(
@@ -373,20 +391,20 @@ fun MainSettingsScreen(
     if (showImportExportWarning) {
         AlertDialog(
             onDismissRequest = { showImportExportWarning = false },
-            title = { Text("Experimental Feature") },
-            text = { Text("This is a very experimental feature. Use with caution. This is mostly used by developers for testing purposes.") },
+            title = { Text(stringResource(R.string.settings_experimental_feature_title)) },
+            text = { Text(stringResource(R.string.settings_experimental_feature_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     Database().globalFlag().set(GlobalFlagKey.BETA_IMPORT_EXPORT_ENABLED, true)
                     isBetaImportExportEnabled = true
                     showImportExportWarning = false
                 }) {
-                    Text("Accept")
+                    Text(stringResource(R.string.settings_action_accept))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showImportExportWarning = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -435,7 +453,7 @@ private fun WalletSettingsSection(app: AppManager) {
     val visibleWallets = wallets.take(WALLET_SETTINGS_VISIBLE_LIMIT)
     val hasMore = wallets.size > WALLET_SETTINGS_VISIBLE_LIMIT
 
-    SectionHeader("Wallet Settings")
+    SectionHeader(stringResource(R.string.settings_title_wallet_settings))
     MaterialSection {
         Column {
             walletSettingsWalletRows(
@@ -524,7 +542,7 @@ private fun walletSettingsWalletItem(
 @Composable
 private fun walletSettingsMoreItem(app: AppManager) {
     MaterialSettingsItem(
-        title = "More",
+        title = stringResource(R.string.settings_title_more),
         icon = Icons.Default.MoreHoriz,
         onClick = {
             app.pushRoute(
@@ -565,8 +583,8 @@ private fun BackupExportAuthDialog(
             )
             biometricPrompt.authenticate(
                 BiometricPolicy.promptInfo(
-                    title = "Unlock Backup Export",
-                    subtitle = "Verify your identity to export",
+                    title = context.getString(R.string.settings_backup_export_auth_title),
+                    subtitle = context.getString(R.string.settings_backup_export_auth_subtitle),
                     negativeButtonText = "Cancel",
                 )
             )
@@ -597,9 +615,9 @@ private fun BackupExportAuthDialog(
             )
             biometricPrompt.authenticate(
                 BiometricPolicy.promptInfo(
-                    title = "Unlock Backup Export",
-                    subtitle = "Verify your identity to export",
-                    negativeButtonText = "Use PIN",
+                    title = context.getString(R.string.settings_backup_export_auth_title),
+                    subtitle = context.getString(R.string.settings_backup_export_auth_subtitle),
+                    negativeButtonText = context.getString(R.string.settings_action_use_pin),
                 )
             )
         }
@@ -617,7 +635,7 @@ private fun BackupExportAuthDialog(
                     .background(Color.Black),
             ) {
                 NumberPadPinView(
-                    title = "Enter PIN",
+                    title = stringResource(R.string.settings_pin_enter_pin),
                     isPinCorrect = { pin -> Auth.checkPin(pin) },
                     backAction = onDismiss,
                     onUnlock = { onUnlock() },
@@ -647,13 +665,13 @@ private fun BackupSection(
                 .padding(start = MaterialSpacing.medium, end = MaterialSpacing.medium, top = 12.dp, bottom = 4.dp),
         ) {
             Text(
-                text = "Backup",
+                text = stringResource(R.string.settings_title_backup),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "BETA",
+                text = stringResource(R.string.settings_beta_badge),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
@@ -666,19 +684,19 @@ private fun BackupSection(
     MaterialSection {
         Column {
             MaterialSettingsItem(
-                title = "Export All",
+                title = stringResource(R.string.settings_import_export_export_all),
                 icon = Icons.Default.FileUpload,
                 onClick = onExport,
             )
             MaterialDivider()
             MaterialSettingsItem(
-                title = "Import All",
+                title = stringResource(R.string.settings_import_export_import_all),
                 icon = Icons.Default.FileDownload,
                 onClick = onImport,
             )
             MaterialDivider()
             MaterialSettingsItem(
-                title = "Verify Backup",
+                title = stringResource(R.string.settings_backup_verify_title),
                 icon = Icons.Default.VerifiedUser,
                 onClick = onVerify,
             )
@@ -693,12 +711,12 @@ private fun BetaToggleSection(
     isBetaImportExportEnabled: Boolean,
     onImportExportToggle: (Boolean) -> Unit,
 ) {
-    SectionHeader("Beta")
+    SectionHeader(stringResource(R.string.settings_title_beta))
     MaterialSection {
         Column {
             MaterialSettingsItem(
-                title = "Beta Features",
-                subtitle = "Disable to hide experimental features",
+                title = stringResource(R.string.settings_beta_features_title),
+                subtitle = stringResource(R.string.settings_beta_features_subtitle),
                 icon = Icons.Default.Science,
                 isSwitch = true,
                 switchCheckedState = isBetaEnabled,
@@ -706,7 +724,7 @@ private fun BetaToggleSection(
             )
             MaterialDivider()
             MaterialSettingsItem(
-                title = "Enable Beta Import Export",
+                title = stringResource(R.string.settings_beta_import_export_title),
                 icon = Icons.Default.ImportExport,
                 isSwitch = true,
                 switchCheckedState = isBetaImportExportEnabled,

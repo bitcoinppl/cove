@@ -29,12 +29,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.Auth
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.BuildConfig
 import org.bitcoinppl.cove.ui.theme.CoveTheme
 import org.bitcoinppl.cove.views.MaterialDivider
@@ -153,8 +156,24 @@ fun AboutSettingsScreen(
         val currentlyEnabled = isBetaEnabled
         AlertDialog(
             onDismissRequest = { showBetaDialog = false },
-            title = { Text(if (currentlyEnabled) "Disable Beta Features?" else "Enable Beta Features?") },
-            text = { Text(if (currentlyEnabled) "This will hide experimental features" else "This will enable experimental features") },
+            title = {
+                Text(
+                    if (currentlyEnabled) {
+                        stringResource(R.string.settings_about_beta_disable_title)
+                    } else {
+                        stringResource(R.string.settings_about_beta_enable_title)
+                    },
+                )
+            },
+            text = {
+                Text(
+                    if (currentlyEnabled) {
+                        stringResource(R.string.settings_about_beta_disable_message)
+                    } else {
+                        stringResource(R.string.settings_about_beta_enable_message)
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val newValue = !currentlyEnabled
@@ -167,12 +186,18 @@ fun AboutSettingsScreen(
                     showBetaDialog = false
                     if (newValue) showBetaEnabledDialog = true
                 }) {
-                    Text(if (currentlyEnabled) "Disable" else "Enable")
+                    Text(
+                        if (currentlyEnabled) {
+                            stringResource(R.string.settings_action_disable)
+                        } else {
+                            stringResource(R.string.settings_action_enable)
+                        },
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showBetaDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -181,11 +206,11 @@ fun AboutSettingsScreen(
     betaError?.let { error ->
         AlertDialog(
             onDismissRequest = { betaError = null },
-            title = { Text("Something went wrong!") },
+            title = { Text(stringResource(R.string.settings_security_generic_error_title)) },
             text = { Text(error) },
             confirmButton = {
                 TextButton(onClick = { betaError = null }) {
-                    Text("OK")
+                    Text(stringResource(R.string.btn_ok))
                 }
             },
         )
@@ -197,14 +222,14 @@ fun AboutSettingsScreen(
                 showBetaEnabledDialog = false
                 app.popRoute()
             },
-            title = { Text("Beta Features Enabled") },
-            text = { Text("Beta features have been enabled") },
+            title = { Text(stringResource(R.string.settings_about_beta_enabled_title)) },
+            text = { Text(stringResource(R.string.settings_about_beta_enabled_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     showBetaEnabledDialog = false
                     app.popRoute()
                 }) {
-                    Text("OK")
+                    Text(stringResource(R.string.btn_ok))
                 }
             },
         )
@@ -282,22 +307,22 @@ internal fun AboutSettingsContent(
                         .verticalScroll(rememberScrollState())
                         .padding(paddingValues),
             ) {
-                SectionHeader("App Info", showDivider = false)
+                SectionHeader(stringResource(R.string.settings_title_app_info), showDivider = false)
                 MaterialSection {
                     Column {
                         AboutRow(
-                            label = "Version",
+                            label = stringResource(R.string.settings_about_version),
                             value = version,
                         )
                         MaterialDivider()
                         AboutRow(
-                            label = "Build Number",
+                            label = stringResource(R.string.settings_about_build_number),
                             value = buildNumber,
                             onClick = onBuildNumberClick,
                         )
                         MaterialDivider()
                         AboutRow(
-                            label = "Git Commit",
+                            label = stringResource(R.string.settings_about_git_commit),
                             value = gitCommit,
                         )
                         if (BuildConfig.DEBUG && gitBranch.isNotBlank()) {
@@ -310,11 +335,11 @@ internal fun AboutSettingsContent(
                     }
                 }
 
-                SectionHeader("Support")
+                SectionHeader(stringResource(R.string.settings_title_support))
                 MaterialSection {
                     Column {
                         AboutRow(
-                            label = "Feedback",
+                            label = stringResource(R.string.settings_about_feedback),
                             value = "feedback@covebitcoinwallet.com",
                             valueStyle = MaterialTheme.typography.bodySmall,
                             onClick = onFeedbackClick,

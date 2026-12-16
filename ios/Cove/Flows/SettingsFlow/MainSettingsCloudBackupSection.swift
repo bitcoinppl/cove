@@ -33,7 +33,7 @@ private struct MainSettingsCloudBackupBodyContent: View {
         content = switch body {
         case .disabled:
             AnyView(SettingsRow(
-                title: "Enable Cloud Backup",
+                title: String(localized: "Enable Cloud Backup"),
                 symbol: "icloud.and.arrow.up",
                 onTapGesture: onEnable
             ))
@@ -88,7 +88,7 @@ private struct MainSettingsCloudBackupRecoveryContent: View {
                 .foregroundStyle(.secondary)
         }
 
-        SettingsRow(title: "Review", symbol: "arrow.right", onTapGesture: onReview)
+        SettingsRow(title: String(localized: "Review"), symbol: "arrow.right", onTapGesture: onReview)
     }
 }
 
@@ -108,7 +108,7 @@ private struct MainSettingsCloudBackupErrorContent: View {
                 .foregroundStyle(.secondary)
         }
 
-        SettingsRow(title: "Review", symbol: "arrow.right", onTapGesture: onReview)
+        SettingsRow(title: String(localized: "Review"), symbol: "arrow.right", onTapGesture: onReview)
     }
 }
 
@@ -225,18 +225,18 @@ private struct MainSettingsCloudBackupStatusPresentation {
             .turnOffIncomplete
         case .turnedOnAgain:
             .turnedOnAgain
-        case let .authorizationRequired(message), let .accountUnavailable(message):
+        case .authorizationRequired, .accountUnavailable:
             .init(
                 symbol: "exclamationmark.icloud",
                 title: "iCloud Access Needed",
-                message: message,
+                message: "Open to reconnect iCloud Drive access",
                 color: Color.statusWarning
             )
-        case let .error(message):
+        case .error:
             .init(
                 symbol: "exclamationmark.icloud",
                 title: "Cloud Backup Error",
-                message: message,
+                message: "Open to review Cloud Backup",
                 color: Color.statusError
             )
         }

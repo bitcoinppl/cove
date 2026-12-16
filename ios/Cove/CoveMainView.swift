@@ -88,8 +88,13 @@ struct CoveMainView: View {
         app.endInitialScanBackgroundTask()
         guard app.asyncRuntimeReady else { return false }
 
-        app.dispatch(action: AppAction.updateFees)
-        app.dispatch(action: AppAction.updateFiatPrices)
+        // iOS can close built-in Tor's local proxy while the app is suspended, so Tor reopens
+        // before the refreshes go through it
+        Task {
+            await TorManager.shared.reopenIfClosed()
+            app.dispatch(action: AppAction.updateFees)
+            app.dispatch(action: AppAction.updateFiatPrices)
+        }
 
         return true
     }
@@ -205,7 +210,6 @@ private struct CoveMainPresentedContent: View {
                 alert: $app.alertState,
                 alertContext: presentationContext
             )
-            .onOpenURL(perform: ScanManager.shared.handleFileOpen)
     }
 }
 

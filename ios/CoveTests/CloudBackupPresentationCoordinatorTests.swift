@@ -257,14 +257,21 @@ final class CloudBackupPresentationCoordinatorTests: XCTestCase {
         )
     }
 
+    func testMissingRestorePasskeySuggestsAnotherPasskey() {
+        XCTAssertEqual(
+            OnboardingRestoreFailure.failed(.passkeyNotFound).localizedMessage,
+            "Cove couldn't find the requested passkey. Please try again or choose another passkey."
+        )
+    }
+
     func testRootPromptFailureShowsAlertFeedback() {
         XCTAssertEqual(
             cloudBackupVerificationFeedback(
-                for: .failed(source: .rootPrompt, message: "verification failed")
+                for: .failed(source: .rootPrompt, failure: .retry(reason: .quotaExceeded, detail: nil, retryAction: nil))
             ),
             .failureAlert(
                 title: "Cloud Backup Verification Failed",
-                message: "verification failed"
+                message: "Your cloud storage is full. Free up space, then try again."
             )
         )
     }
@@ -283,7 +290,7 @@ final class CloudBackupPresentationCoordinatorTests: XCTestCase {
             )
             XCTAssertNil(
                 cloudBackupVerificationFeedback(
-                    for: .failed(source: source, message: "verification failed")
+                    for: .failed(source: source, failure: .retry(reason: .quotaExceeded, detail: nil, retryAction: nil))
                 ),
                 "failed source \(source) should use its local UI"
             )

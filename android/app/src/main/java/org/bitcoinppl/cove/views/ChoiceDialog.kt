@@ -26,9 +26,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.CoveTheme
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 
@@ -49,7 +51,7 @@ internal fun ChoiceAlertDialog(
     choices: List<DialogChoice>,
     onDismiss: () -> Unit,
     onCancel: () -> Unit = onDismiss,
-    cancelText: String = "Cancel",
+    cancelText: String? = null,
     showCancelButton: Boolean = true,
     modifier: Modifier = Modifier,
     footer: (@Composable () -> Unit)? = null,
@@ -79,7 +81,7 @@ internal fun ChoiceAlertDialog(
         confirmButton = {
             if (showCancelButton) {
                 TextButton(onClick = onCancel) {
-                    Text(cancelText)
+                    Text(cancelText ?: stringResource(R.string.action_cancel))
                 }
             }
         },
@@ -167,7 +169,7 @@ internal fun ChoiceAlertDialogPreviewContent() {
                 choices =
                     listOf(
                         DialogChoice(
-                            label = "Scan QR",
+                            label = stringResource(R.string.new_wallet_flow_scan_qr),
                             supportingText = "Use a wallet export code",
                             icon = Icons.Default.QrCodeScanner,
                             onClick = {},

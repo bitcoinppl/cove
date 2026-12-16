@@ -92,7 +92,7 @@ final class TapSignerLayoutFullLaunchUITests: XCTestCase {
 
     /// A new card walks choose, advanced, the three PIN screens, setup retry and setup success
     func testTapSignerSetupScreensFitAtLargestTextSize() throws {
-        try openTapSignerAtLargestTextSize(needsSetup: true, expectingAlert: "Setup TAPSIGNER?")
+        try openTapSignerAtLargestTextSize(needsSetup: true, expectingAlert: "Set Up TAPSIGNER?")
         try setUpCardThroughEveryScreen()
     }
 
@@ -171,7 +171,7 @@ final class TapSignerLayoutFullLaunchUITests: XCTestCase {
         assertCvcScreenFits(
             on: "signing CVC",
             title: "Enter TAPSIGNER CVC",
-            description: "For security purposes, you must enter your TAPSIGNER PIN before you can sign",
+            description: "For security purposes, enter your TAPSIGNER PIN before signing",
             cancel: "Cancel"
         )
 
@@ -271,7 +271,7 @@ final class TapSignerLayoutFullLaunchUITests: XCTestCase {
             HardwareSignerControl.tapSignerCvc,
             on: "import CVC",
             title: "Enter TAPSIGNER CVC",
-            description: "For security purposes, you need to enter your TAPSIGNER PIN",
+            description: "For security purposes, enter your TAPSIGNER PIN before importing",
             cancel: "Cancel"
         )
 

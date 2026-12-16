@@ -12,8 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.WalletSelectionRecoveryResult
 import org.bitcoinppl.cove.components.FullPageLoadingView
@@ -44,6 +46,10 @@ fun TransactionDetailsContainer(
     var retryAttempt by remember(txId) { mutableStateOf(0) }
     var managerRetryAttempt by remember(walletId) { mutableStateOf(0) }
     var recoveringWalletSelection by remember(walletId) { mutableStateOf(false) }
+    val failedToLoadWallet = stringResource(R.string.transaction_details_failed_to_load_wallet)
+    val failedToLoadTransaction = stringResource(R.string.transaction_details_failed_to_load_transaction)
+    val unableToLoadWalletTitle = stringResource(R.string.transaction_details_unable_to_load_wallet_title)
+    val unableToLoadTransactionTitle = stringResource(R.string.transaction_details_unable_to_load_transaction_title)
 
     fun recoverWalletSelection() {
         if (recoveringWalletSelection && !app.isNavigationSettled) return
@@ -97,7 +103,7 @@ fun TransactionDetailsContainer(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load wallet", e)
-            error = e.displayMessage("failed to load wallet")
+            error = e.displayMessage(failedToLoadWallet)
             loading = false
             recoverWalletSelection()
         }
@@ -120,7 +126,7 @@ fun TransactionDetailsContainer(
         } catch (e: KotlinCancellationException) {
             throw e
         } catch (e: Exception) {
-            detailsError = e.displayMessage("failed to load transaction")
+            detailsError = e.displayMessage(failedToLoadTransaction)
             Log.e(TAG, "Failed to load transaction details", e)
         }
     }
@@ -131,7 +137,7 @@ fun TransactionDetailsContainer(
             BackHandler(onBack = { recoverWalletSelection() })
 
             TransactionDetailsLoadError(
-                title = "Unable to load wallet",
+                title = unableToLoadWalletTitle,
                 message = error!!,
                 onRetry = {
                     error = null
@@ -153,7 +159,7 @@ fun TransactionDetailsContainer(
 
         detailsError != null -> {
             TransactionDetailsLoadError(
-                title = "Unable to load transaction",
+                title = unableToLoadTransactionTitle,
                 message = detailsError!!,
                 onRetry = {
                     detailsError = null
@@ -185,11 +191,11 @@ private fun TransactionDetailsLoadError(
             androidx.compose.material3.Text(title)
             androidx.compose.material3.Text(message)
             androidx.compose.material3.Button(onClick = onRetry) {
-                androidx.compose.material3.Text("Try again")
+                androidx.compose.material3.Text(stringResource(R.string.action_try_again))
             }
             if (onRecoverWalletSelection != null) {
                 androidx.compose.material3.TextButton(onClick = onRecoverWalletSelection) {
-                    androidx.compose.material3.Text("Open wallet")
+                    androidx.compose.material3.Text(stringResource(R.string.transaction_details_open_wallet))
                 }
             }
         }

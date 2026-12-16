@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,7 +33,10 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
+
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.SetupCmdResponse
 import org.bitcoinppl.cove_core.TapSignerRoute
@@ -58,7 +62,7 @@ fun TapSignerSetupRetryView(
                 horizontalArrangement = Arrangement.Start,
             ) {
                 TextButton(onClick = { app.sheetState = null }) {
-                    Text("Cancel", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.scoped_common_cancel), fontWeight = FontWeight.SemiBold)
                 }
             }
         },
@@ -93,7 +97,7 @@ fun TapSignerSetupRetryView(
                     scope.launch {
                         try {
                             val nfc = manager.getOrCreateNfc(tapSigner)
-                            manager.beginScan("Hold your phone near the TapSigner to continue setup")
+                            manager.beginScan(UiText.resource(R.string.tap_signer_hold_continue_setup))
 
                             val nextResponse =
                                 nfc.continueSetup(response, manager.operationCallbacks())
@@ -116,9 +120,7 @@ fun TapSignerSetupRetryView(
                             app.sheetState = null
                             app.alertState =
                                 TaggedItem(
-                                    AppAlertState.TapSignerSetupFailed(
-                                        "TapSigner setup failed. Please try again.",
-                                    ),
+                                    AppAlertState.TapSignerSetupFailed,
                                 )
                         } finally {
                             manager.endScan()

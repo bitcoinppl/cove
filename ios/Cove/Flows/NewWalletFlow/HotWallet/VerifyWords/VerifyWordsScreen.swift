@@ -148,7 +148,7 @@ private struct VerifyWordsLoadingErrorView: View {
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
 
-            Text(error.localizedDescription)
+            Text("Please try again.")
                 .font(.footnote)
                 .foregroundStyle(.coveLightGray.opacity(0.75))
                 .multilineTextAlignment(.center)

@@ -462,8 +462,8 @@ private enum SendFlowManagerAccessError: LocalizedError {
         // interpolating the enum itself reflects its payload, so only kinds are logged
         let alertKind = switch alertState {
         case let .error(error): "error: \(error.description)"
-        case .general: "general"
-        case let .warning(kind, _, _): "warning: \(kind)"
+        case .general, .unableToLoadFees, .feeTooHigh, .feeEstimateStillLoading, .unableToReadLockedCoins, .balanceStillLoading: "general"
+        case let .warning(warning): "warning: \(warning.kind())"
         }
 
         Log.warn("setAlert: \(alertKind)")

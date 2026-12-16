@@ -21,7 +21,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove_core.CloudBackupConfiguredScreen
 import org.bitcoinppl.cove_core.CloudBackupHealNotice
 import org.bitcoinppl.cove_core.CloudBackupInventoryControl
@@ -192,16 +194,13 @@ private fun PasskeyCardSection(
         when (passkey) {
             CloudBackupPasskeyState.Available -> return
             CloudBackupPasskeyState.UnsupportedProvider ->
-                "Passkey not supported for Cloud Backup" to
-                    "This passkey provider can't create the secure passkey required for Cloud Backup. " +
-                    "Try again with a supported password manager such as Google Password Manager, " +
-                    "1Password, or Bitwarden."
+                stringResource(R.string.cloud_backup_unsupported_passkey_title) to
+                    stringResource(R.string.cloud_backup_unsupported_passkey_body)
             CloudBackupPasskeyState.Missing,
             is CloudBackupPasskeyState.NeedsRepair,
             ->
-                "Cloud Backup passkey missing" to
-                    "Your cloud backup is not accessible until you use an existing passkey or add a new " +
-                    "one. Without it, your backups can't be restored."
+                stringResource(R.string.cloud_backup_missing_passkey_title) to
+                    stringResource(R.string.cloud_backup_missing_passkey_body)
         }
     val repair = (passkey as? CloudBackupPasskeyState.NeedsRepair)?.state
     val isRepairing = repair is CloudBackupPasskeyRepairState.Running
@@ -224,9 +223,9 @@ private fun PasskeyCardSection(
             action = CloudBackupScreenAction.REPAIR_PASSKEY,
             title =
                 when {
-                    isRepairing -> "Opening Passkey Options"
-                    passkey is CloudBackupPasskeyState.UnsupportedProvider -> "Try Again"
-                    else -> "Add Passkey"
+                    isRepairing -> stringResource(R.string.settings_action_opening_passkey_options)
+                    passkey is CloudBackupPasskeyState.UnsupportedProvider -> stringResource(R.string.action_try_again)
+                    else -> stringResource(R.string.settings_action_add_passkey)
                 },
             onDispatch = manager::dispatch,
             onClick = { manager.dispatch(CloudBackupManagerAction.RepairPasskeyNoDiscovery) },
@@ -234,7 +233,7 @@ private fun PasskeyCardSection(
         )
 
         (repair as? CloudBackupPasskeyRepairState.Failed)?.let {
-            ErrorInlineMessage(it.v1)
+            ErrorInlineMessage(stringResource(R.string.cloud_backup_passkey_repair_failed))
         }
 
         CloudBackupLastOutcomeNote(
@@ -354,7 +353,10 @@ private fun WalletsSection(
         }
 
         if (wallets.needsSync.isNotEmpty()) {
-            WalletSections(title = "Needs Sync", rows = wallets.needsSync)
+            WalletSections(
+                title = stringResource(R.string.cloud_backup_wallet_section_needs_sync),
+                rows = wallets.needsSync,
+            )
         }
 
         when (val sync = wallets.sync) {
@@ -373,7 +375,7 @@ private fun WalletsSection(
                     CloudBackupActionCard(
                         screen = screen,
                         action = CloudBackupScreenAction.SYNC_UNSYNCED,
-                        title = "Sync Now",
+                        title = stringResource(R.string.cloud_backup_verification_sync_now),
                         icon = Icons.Default.Refresh,
                         tint = colors.cloudBlue,
                         onDispatch = manager::dispatch,

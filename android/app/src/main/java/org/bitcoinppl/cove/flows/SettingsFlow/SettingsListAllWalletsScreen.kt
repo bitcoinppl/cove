@@ -40,11 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.performWalletReorderHaptic
-import org.bitcoinppl.cove.utils.toComposeColor
 import org.bitcoinppl.cove.utils.moved
+import org.bitcoinppl.cove.utils.toComposeColor
 import org.bitcoinppl.cove.views.RoundRectImage
 import org.bitcoinppl.cove_core.Route
 import org.bitcoinppl.cove_core.SettingsRoute
@@ -95,7 +97,7 @@ fun SettingsListAllWalletsScreen(
                 .padding(WindowInsets.safeDrawing.asPaddingValues()),
         topBar = {
             SettingsTopAppBar(
-                title = "All Wallets",
+                title = stringResource(R.string.settings_wallet_all_title),
                 onBack = { app.popRoute() },
                 modifier = Modifier.height(56.dp),
             )
@@ -124,7 +126,12 @@ fun SettingsListAllWalletsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (searchText.isEmpty()) "No wallets found" else "No wallets match your search",
+                            text =
+                                if (searchText.isEmpty()) {
+                                    stringResource(R.string.settings_wallet_empty_state)
+                                } else {
+                                    stringResource(R.string.settings_wallet_empty_search)
+                                },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -160,7 +167,8 @@ fun SettingsListAllWalletsScreen(
                                             Icon(
                                                 modifier = Modifier.size(40.dp),
                                                 imageVector = Icons.AutoMirrored.Default.KeyboardArrowRight,
-                                                contentDescription = "Go",
+                                                contentDescription =
+                                                    stringResource(R.string.settings_content_description_go),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         },
@@ -183,7 +191,8 @@ fun SettingsListAllWalletsScreen(
                                         Icon(
                                             modifier = Modifier.size(40.dp),
                                             imageVector = Icons.AutoMirrored.Default.KeyboardArrowRight,
-                                            contentDescription = "Go",
+                                            contentDescription =
+                                                stringResource(R.string.settings_content_description_go),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     },
@@ -232,7 +241,7 @@ private fun SearchBar(
             decorationBox = { innerTextField ->
                 if (query.isEmpty()) {
                     Text(
-                        "Search Wallets",
+                        stringResource(R.string.settings_wallet_search_placeholder),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 17.sp,
                     )

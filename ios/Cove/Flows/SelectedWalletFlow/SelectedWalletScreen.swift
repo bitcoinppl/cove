@@ -251,8 +251,8 @@ struct SelectedWalletScreen: View {
         guard case let .bip329Labels(labels) = scanned.item else {
             app.alertState = .init(
                 .general(
-                    title: "Invalid QR Code",
-                    message: "The scanned QR code does not contain BIP329 labels."
+                    title: String(localized: "Invalid QR Code"),
+                    message: String(localized: "The scanned QR code does not contain BIP329 labels.")
                 )
             )
             return
@@ -262,16 +262,17 @@ struct SelectedWalletScreen: View {
             try manager.importLabels(labels: labels)
             app.alertState = .init(
                 .general(
-                    title: "Success!",
-                    message: "Labels have been imported successfully."
+                    title: String(localized: "Success"),
+                    message: String(localized: "Labels have been imported successfully.")
                 )
             )
 
         } catch {
+            Log.error("Label QR import failed: \(error.localizedDescription)")
             app.alertState = .init(
                 .general(
-                    title: "Oops something went wrong!",
-                    message: "Unable to import labels: \(error.localizedDescription)"
+                    title: String(localized: "Label Import Failed"),
+                    message: String(localized: "Unable to import labels. Please try again.")
                 )
             )
         }

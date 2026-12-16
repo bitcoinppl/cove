@@ -37,7 +37,8 @@ use bitcoin::{Network, ScriptBuf};
 use tokio::{net::TcpListener, sync::watch};
 
 pub use chain::{
-    Balance, BroadcastError, ChainTx, FakeChain, HistoryEntry, MerkleProof, TxLocation,
+    Balance, BroadcastError, ChainTx, FakeChain, HistoryEntry, MerkleProof, ReplacementError,
+    TxLocation,
 };
 pub use control::{Gate, LoggedRequest, Protocol, RuleBuilder, RuleHandle};
 pub use control_api::{ControlServer, RESET_BLOCKS};
@@ -150,7 +151,10 @@ impl FakeNode {
         let shared =
             Arc::new(Shared { chain: FakeChain::new(network), control: Control::default() });
         let esplora = Server::start(esplora_address, shared.clone(), esplora::serve)?;
-        let electrum = Server::start(electrum_address, shared.clone(), electrum::serve)?;
+        let electrum =
+            Server::start(electrum_address, shared.clone(), |listener, shared, stop| {
+                electrum::serve(listener, shared, stop, None)
+            })?;
 
         Ok(Self { shared, esplora, electrum })
     }
@@ -158,9 +162,20 @@ impl FakeNode {
     /// Serves the JSON control API for this node on `address`
     ///
     /// The API keeps working after the node goes offline, and stops when the
-    /// returned server drops
-    pub fn serve_control(&self, address: SocketAddr) -> io::Result<ControlServer> {
-        ControlServer::start(address, self.shared.clone(), self.esplora_url(), self.electrum_url())
+    /// returned server drops. Only a loopback control server can start a TLS
+    /// fixture, on the port the test runner reserved for it
+    pub fn serve_control(
+        &self,
+        address: SocketAddr,
+        tls_port: Option<u16>,
+    ) -> io::Result<ControlServer> {
+        ControlServer::start(
+            address,
+            self.shared.clone(),
+            self.esplora_url(),
+            self.electrum_url(),
+            tls_port,
+        )
     }
 
     /// The chain both servers answer from

@@ -8,9 +8,40 @@
 import MijickPopups
 import SwiftUI
 
+/// A node whose certificate Cove couldn't verify, waiting for the user to compare its fingerprint
+private struct UntrustedCertificate {
+    let node: Node
+    let fingerprint: CertificateFingerprint
+}
+
+/// The selection remains locked until the check and any trust decision are complete
+private enum NodeCheck {
+    case idle
+    case declined(Node)
+    case checking(message: String?)
+    case checkingInBackground
+    case awaitingTrust(UntrustedCertificate)
+
+    var certificate: UntrustedCertificate? {
+        guard case let .awaitingTrust(certificate) = self else { return nil }
+        return certificate
+    }
+}
+
+/// How saving a custom node treats its certificate
+private enum CustomNodeSaveAction {
+    /// Keeps the certificate already trusted for the url, or asks when the node can't be verified
+    case check
+    /// Pins the certificate the user compared with their server's
+    case trust(CertificateFingerprint)
+}
+
 struct NodeSelectionView: View {
+    @Environment(AppManager.self) private var app
+
     /// private
     private let nodeSelector = NodeSelector()
+    @State private var tor = TorManager.shared
 
     @State private var selectedRow: NodeRowSelection
     @State private var presetNodes: [Node]
@@ -21,9 +52,12 @@ struct NodeSelectionView: View {
     @State private var showParseUrlAlert = false
     @State private var parseUrlMessage = ""
 
-    @State private var checkUrlTask: Task<Void, Never>?
+    @State private var check = NodeCheck.idle
 
     @State private var discovery = NodeDiscoveryManager()
+
+    /// Set while the Tor screen is open on top, so leaving for it doesn't save the form
+    @State private var isShowingTor = false
 
     init() {
         let savedNode = nodeSelector.selectedNode()
@@ -47,10 +81,23 @@ struct NodeSelectionView: View {
         customNodeApiType != nil
     }
 
+    /// Whether the saved node is on the local network, which connects directly even with Tor on
+    private var selectedNodeConnectsDirectly: Bool {
+        !nodeSelector.connectsThroughTor(node: nodeSelector.selectedNode().toNode())
+    }
+
     /// The saved custom node's url, which a server found on the network is saved as once picked
     private var selectedCustomUrl: String? {
         guard case let .custom(node) = nodeSelector.selectedNode() else { return nil }
         return node.url
+    }
+
+    /// What saving the custom form does, which turns on Tor first for a .onion URL while Tor is off
+    ///
+    /// Asked again each time the body runs, which a Tor mode change triggers since the body shows it
+    private var customNodeSave: CustomNodeSave {
+        guard let apiType = customNodeApiType, !customUrl.isEmpty else { return .save }
+        return nodeSelector.customNodeSave(url: customUrl, apiType: apiType)
     }
 
     /// Whether the custom form holds something other than the saved custom node
@@ -61,16 +108,17 @@ struct NodeSelectionView: View {
         return savedNode.apiType != apiType || savedNode.url != customUrl || savedNode.name != customNodeName
     }
 
-    /// Whether a selection is still being checked, which lasts until the check itself ends:
-    /// closing the loading popup cancels only the Swift task, never the Rust check and save
     private var isCheckingSelection: Bool {
-        checkUrlTask != nil
+        switch check {
+        case .idle, .declined: false
+        case .checking, .checkingInBackground, .awaitingTrust: true
+        }
     }
 
-    func cancelCheckUrlTask() {
-        if let checkUrlTask {
-            checkUrlTask.cancel()
-        }
+    /// Opens a Tor screen over this one, keeping the form as it is for the trip back
+    private func openTor(_ route: SettingsRoute) {
+        isShowingTor = true
+        app.pushRoute(.settings(route))
     }
 
     @MainActor
@@ -80,21 +128,10 @@ struct NodeSelectionView: View {
         selectedRow = NodeRowSelection(refreshedNodeSelector.selectedNode())
     }
 
-    private func showLoadingPopup() {
-        cancelCheckUrlTask()
-
-        Task { @MainActor in
-            await MiddlePopup(state: .loading, onClose: cancelCheckUrlTask)
-                .present()
-        }
-    }
-
     private func completeLoading(_ state: PopupState) {
-        checkUrlTask = nil
+        check = .idle
 
         Task { @MainActor in
-            await dismissAllPopups()
-
             let dismissAfter: Double = switch state {
             case .failure:
                 7
@@ -103,7 +140,6 @@ struct NodeSelectionView: View {
             default: 0
             }
 
-            try? await Task.sleep(for: .seconds(1))
             await MiddlePopup(state: state)
                 .dismissAfter(dismissAfter)
                 .present()
@@ -120,38 +156,72 @@ struct NodeSelectionView: View {
             customNodeName = node?.name ?? customNodeName
         } catch {
             showParseUrlAlert = true
+            Log.error("Unable to parse custom node URL")
             switch error {
-            case let NodeSelectorError.ParseNodeUrlError(errorString):
-                parseUrlMessage = errorString
+            case NodeSelectorError.ParseNodeUrlError:
+                parseUrlMessage = String(localized: "Enter a valid node URL.")
             default:
-                parseUrlMessage = "Unknown error \(error.localizedDescription)"
+                parseUrlMessage = String(localized: "Unable to check this node URL. Please try again.")
             }
         }
 
         if let node {
-            showLoadingPopup()
-            checkUrlTask = Task {
-                let result = await Result { try await nodeSelector.checkAndSaveNode(node: node) }
+            saveCustomNode(node, turnsOnTor: customNodeSave == .turnOnTor, action: .check)
+        }
+    }
 
-                switch result {
-                case .success:
-                    refreshNodeState()
-                    completeLoading(.success("Connected to node successfully"))
-                case let .failure(error):
-                    let errorMessage = "Failed to connect to node\n \(error.localizedDescription)"
-                    let formattedMessage = errorMessage.replacingOccurrences(of: "\\n", with: "\n")
-
-                    completeLoading(.failure(formattedMessage))
+    /// Checks and saves a custom node, offering to trust a certificate Cove can't verify
+    private func saveCustomNode(_ node: Node, turnsOnTor: Bool, action: CustomNodeSaveAction) {
+        check = .checking(message: turnsOnTor ? "Turning on Tor to reach this node…" : nil)
+        Task {
+            do {
+                switch action {
+                case .check:
+                    try await nodeSelector.checkAndSaveNode(node: node)
+                case let .trust(fingerprint):
+                    try await nodeSelector.trustCertificateAndSaveNode(node: node, fingerprint: fingerprint)
                 }
+
+                refreshNodeState()
+                completeLoading(.success(customNodeSavedMessage(node, turnedOnTor: turnsOnTor)))
+            } catch let NodeSelectorError.CertificateNotTrusted(fingerprint) {
+                check = .awaitingTrust(UntrustedCertificate(node: node, fingerprint: fingerprint))
+            } catch NodeSelectorError.SelectionSuperseded {
+                check = .idle
+            } catch NodeSelectorError.CertificateChanged {
+                completeLoading(.failure(String(localized: "This server presented a different certificate than the one you trusted. It may have been reissued, or something may be intercepting the connection. Cove won't connect until the server presents the certificate you trusted.")))
+            } catch NodeSelectorError.ReadCertificateError {
+                completeLoading(.failure(String(localized: "Couldn't read the server's certificate.")))
+            } catch {
+                // the underlying error can include credentials from the URL
+                Log.error("Failed to connect to custom node")
+                completeLoading(.failure(String(localized: "Failed to connect to node. Please check the URL and try again.")))
             }
         }
+    }
+
+    /// The user compared the fingerprint with their server's and chose to trust it
+    private func trustCertificate(_ untrusted: UntrustedCertificate) {
+        let node = untrusted.node
+        let turnsOnTor = nodeSelector.customNodeSave(url: node.url, apiType: node.apiType) == .turnOnTor
+        saveCustomNode(node, turnsOnTor: turnsOnTor, action: .trust(untrusted.fingerprint))
+    }
+
+    private var showUntrustedCertificate: Binding<Bool> {
+        Binding(
+            get: { check.certificate != nil },
+            set: { isPresented in
+                // dismissal after Trust must not clear the new check
+                if !isPresented, let certificate = check.certificate { check = .declined(certificate.node) }
+            }
+        )
     }
 
     /// A found server already proved it serves this network, and picking it runs the same check
     /// and save as a custom node
     private func selectDiscoveredNode(_ found: DiscoveredNode) {
-        showLoadingPopup()
-        checkUrlTask = Task {
+        check = .checking(message: nil)
+        Task {
             do {
                 try await nodeSelector.checkAndSaveNode(node: found.node)
 
@@ -159,11 +229,18 @@ struct NodeSelectionView: View {
                 customUrl = found.node.url
                 customNodeName = found.node.name
                 refreshNodeState()
-                completeLoading(.success("Connected to node successfully"))
+                completeLoading(.success(customNodeSavedMessage(found.node, turnedOnTor: false)))
+            } catch NodeSelectorError.SelectionSuperseded {
+                check = .idle
             } catch {
-                completeLoading(.failure("Failed to connect to node\n\(error.localizedDescription)"))
+                completeLoading(.failure(String(localized: "Failed to connect to node. Please check the URL and try again.")))
             }
         }
+    }
+
+    private func customNodeSavedMessage(_ node: Node, turnedOnTor: Bool) -> String {
+        if turnedOnTor { return "Tor is on and connected to your node" }
+        return nodeSelector.connectsThroughTor(node: node) ? "Connected to your node through Tor" : "Connected to node successfully"
     }
 
     var body: some View {
@@ -179,14 +256,20 @@ struct NodeSelectionView: View {
             ),
             customUrl: $customUrl,
             customNodeName: $customNodeName,
-            saveCustomNode: checkAndSaveNode
+            customNodeSave: customNodeSave,
+            saveCustomNode: checkAndSaveNode,
+            torMode: tor.mode,
+            nodeConnectsDirectly: selectedNodeConnectsDirectly,
+            openTor: openTor
         )
         // one selection is checked at a time, so an older check can't save over a newer choice
         .disabled(isCheckingSelection)
+        .overlay { NodeCheckOverlay(check: $check) }
         .scrollContentBackground(.hidden)
         .onChange(of: selectedRow) { _, newSelectedRow in
             nodeSelectionChanged(to: newSelectedRow)
         }
+        .onAppear { isShowingTor = false }
         .onDisappear(perform: saveCustomFormOnLeaving)
         .alert(isPresented: $showParseUrlAlert) {
             Alert(
@@ -195,17 +278,37 @@ struct NodeSelectionView: View {
                 dismissButton: .default(Text("OK")) {
                     showParseUrlAlert = false
                     parseUrlMessage = ""
-                    Task { await dismissAllPopups() }
                 }
             )
+        }
+        .alert(
+            "Unrecognized Certificate",
+            isPresented: showUntrustedCertificate,
+            presenting: check.certificate
+        ) { untrusted in
+            Button("Trust Certificate") { trustCertificate(untrusted) }
+            Button("Cancel", role: .cancel) { check = .declined(untrusted.node) }
+        } message: { untrusted in
+            Text("Cove can't verify the certificate of \(untrusted.node.url). Only trust it if this SHA-256 fingerprint matches the one your server reports.\n\n\(untrusted.fingerprint)")
         }
     }
 
     /// Saves what was typed into the custom form when the screen goes away
     private func saveCustomFormOnLeaving() {
+        // the Tor screen opens on top and comes back here, so the form isn't left yet; saving
+        // a .onion URL now would turn on built-in Tor while the user is picking a proxy
+        if isShowingTor { return }
+
         // one selection is checked at a time: older form values must not replace a preset or a
         // found server whose check is still running
         guard !isCheckingSelection else { return }
+
+        // an explicit Save can retry a declined address, but leaving must not reconnect to it
+        if case let .declined(node) = check, node.apiType == customNodeApiType, node.url == customUrl { return }
+
+        // turning on Tor takes a tap on Connect through Tor, so leaving keeps the draft unsaved
+        // and Tor off, as on Android
+        guard customNodeSave != .turnOnTor else { return }
 
         // an unchanged saved node is not re-checked
         if customFormHasUnsavedChanges { checkAndSaveNode() }
@@ -225,12 +328,14 @@ struct NodeSelectionView: View {
         guard NodeRowSelection(nodeSelector.selectedNode()) != newSelectedRow else { return }
         guard let node = try? nodeSelector.selectPresetNode(name: presetName) else { return }
 
-        showLoadingPopup()
-        checkUrlTask = Task {
+        check = .checking(message: nil)
+        Task {
             do {
                 try await nodeSelector.checkSelectedNode(node: node)
                 refreshNodeState()
-                completeLoading(.success("Succesfully connected to \(node.url)"))
+                // a clearnet node leaves Tor on, so the confirmation says how Cove reached it
+                let route = nodeSelector.connectsThroughTor(node: node) ? " through Tor" : ""
+                completeLoading(.success("Connected to \(node.url)\(route)"))
             } catch {
                 completeLoading(.failure("Failed to connect to \(node.url), reason: \(error.localizedDescription)"))
             }
@@ -261,7 +366,11 @@ private struct NodeSelectionForm: View {
     let lanSection: NodeSelectionLanSection
     @Binding var customUrl: String
     @Binding var customNodeName: String
+    let customNodeSave: CustomNodeSave
     let saveCustomNode: () -> Void
+    let torMode: TorMode?
+    let nodeConnectsDirectly: Bool
+    let openTor: (SettingsRoute) -> Void
 
     var body: some View {
         Form {
@@ -274,8 +383,53 @@ private struct NodeSelectionForm: View {
                 customRow: CustomNodeRow(selectedRow),
                 customUrl: $customUrl,
                 customNodeName: $customNodeName,
-                save: saveCustomNode
+                customNodeSave: customNodeSave,
+                save: saveCustomNode,
+                openProxy: { openTor(.torProxy) }
             )
+            NodeSelectionTorSection(
+                mode: torMode,
+                nodeConnectsDirectly: nodeConnectsDirectly,
+                openTor: { openTor(.tor) }
+            )
+        }
+    }
+}
+
+/// How Cove's connections leave the device: a quiet link to Tor while it's off, and the Tor mode
+/// while it's on, saying when the node itself connects directly
+private struct NodeSelectionTorSection: View {
+    let mode: TorMode?
+    let nodeConnectsDirectly: Bool
+    let openTor: () -> Void
+
+    private var footer: String {
+        nodeConnectsDirectly
+            ? "Your node is on your local network, so Cove connects to it directly. Fee estimates and prices go through Tor."
+            : "Your node, fee estimates and prices go through Tor."
+    }
+
+    var body: some View {
+        if mode == .off {
+            Section {} footer: {
+                Button("Hide your IP with Tor", action: openTor)
+                    .font(.footnote)
+                    .accessibilityIdentifier("node.tor.link")
+            }
+        } else {
+            Section {
+                SettingsRow(
+                    title: String(localized: "Tor"),
+                    value: mode?.settingsSummary,
+                    valueIdentifier: "node.tor.value",
+                    route: .tor,
+                    symbol: "network.badge.shield.half.filled",
+                    onTapGesture: openTor
+                )
+            } footer: {
+                Text(footer)
+                    .accessibilityIdentifier("node.tor.footer")
+            }
         }
     }
 }
@@ -501,11 +655,13 @@ private struct NodeSelectionCustomFields: View {
     let customRow: CustomNodeRow?
     @Binding var customUrl: String
     @Binding var customNodeName: String
+    let customNodeSave: CustomNodeSave
     let save: () -> Void
+    let openProxy: () -> Void
 
     var body: some View {
         if let customRow {
-            Section(customRow.rawValue) {
+            Section {
                 NodeSelectionTextField(
                     title: "URL",
                     placeholder: "Enter URL",
@@ -518,9 +674,27 @@ private struct NodeSelectionCustomFields: View {
                     text: $customNodeName,
                     isUrl: false
                 )
-                Button("Save Custom Node", action: save)
+                Button(saveTitle, action: save)
                     .disabled(customUrl.isEmpty)
+            } header: {
+                Text(customRow.rawValue)
+            } footer: {
+                if customNodeSave == .turnOnTor {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("This is a .onion address, so Cove will turn on built-in Tor to connect to it.")
+                        Button("Use Orbot or another proxy instead", action: openProxy)
+                            .font(.footnote)
+                            .accessibilityIdentifier("node.tor.proxyLink")
+                    }
+                }
             }
+        }
+    }
+
+    private var saveTitle: String {
+        switch customNodeSave {
+        case .save: "Save Custom Node"
+        case .turnOnTor: "Connect through Tor"
         }
     }
 }
@@ -548,4 +722,25 @@ private struct NodeSelectionTextField: View {
     SettingsContainer(route: .node)
         .environment(AppManager.shared)
         .environment(AuthManager.shared)
+}
+
+/// An immediate refusal can finish before a separately presented loading popup appears
+private struct NodeCheckOverlay: View {
+    @Binding var check: NodeCheck
+
+    var body: some View {
+        if case let .checking(message) = check {
+            ZStack {
+                Color.black.opacity(0.5).ignoresSafeArea()
+                    .onTapGesture { check = .checkingInBackground }
+                MiddlePopupView(state: .loading, message: message)
+                    .padding(30)
+                    .gesture(DragGesture().onEnded { value in
+                        if max(abs(value.translation.width), abs(value.translation.height)) > 40 {
+                            check = .checkingInBackground
+                        }
+                    })
+            }
+        }
+    }
 }

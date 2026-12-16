@@ -11,9 +11,9 @@ enum KeyTeleportFlowDirection: Equatable {
     var rejectedInputMessage: String {
         switch self {
         case .send:
-            "This isn't a KeyTeleport request. Scan or paste the request shown on the receiving device."
+            String(localized: "This isn't a KeyTeleport request. Scan or paste the request shown on the receiving device.")
         case .receive:
-            "This isn't a KeyTeleport response. Scan or paste the response shown on the sending device."
+            String(localized: "This isn't a KeyTeleport response. Scan or paste the response shown on the sending device.")
         }
     }
 }

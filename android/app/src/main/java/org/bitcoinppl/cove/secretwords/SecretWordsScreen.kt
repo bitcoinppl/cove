@@ -178,7 +178,7 @@ fun SecretWordsScreen(
                     IconButton(onClick = { app.popRoute() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "back",
+                            contentDescription = stringResource(R.string.content_description_back),
                             tint = Color.White,
                         )
                     }
