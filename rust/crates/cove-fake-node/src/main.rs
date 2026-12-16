@@ -37,6 +37,10 @@ struct Args {
     /// Port of the Electrum TCP server; 0 picks a free port
     #[arg(long, default_value_t = 39002)]
     electrum_port: u16,
+
+    /// Reserved loopback port for the on-demand TLS Electrum fixture
+    #[arg(long)]
+    electrum_tls_port: Option<u16>,
 }
 
 fn main() -> Result<()> {
@@ -49,8 +53,9 @@ fn main() -> Result<()> {
         .wrap_err("failed to start the Esplora and Electrum servers")?;
     node.reset();
 
-    let control =
-        node.serve_control(at(args.control_port)).wrap_err("failed to start the control API")?;
+    let control = node
+        .serve_control(at(args.control_port), args.electrum_tls_port)
+        .wrap_err("failed to start the control API")?;
 
     // the runner waits for this line, so it goes out only once every port listens
     let ready = json!({

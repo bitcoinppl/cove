@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.test
 
+import android.util.Base64
 import org.bitcoinppl.cove_core.WalletAddressType
 import org.bitcoinppl.cove_core.types.Network
 import org.json.JSONArray
@@ -70,6 +71,17 @@ class FakeNodeControl(
         network?.let { body.put("network", it.fakeNodeName()) }
 
         request("POST", "/reset", body)
+    }
+
+    /** Starts or replaces the TLS listener and returns its public leaf certificate in DER */
+    fun rotateElectrumCertificate(): ByteArray {
+        val reply = JSONObject(request("POST", "/electrum-tls"))
+        return Base64.decode(reply.getString("certificate"), Base64.DEFAULT)
+    }
+
+    /** Holds or releases incoming TLS handshakes during a node check */
+    fun holdElectrumHandshakes(hold: Boolean) {
+        request("POST", if (hold) "/electrum-tls/hold" else "/electrum-tls/resume")
     }
 
     /** Pays each amount to the address in its own confirmed transaction */

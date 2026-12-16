@@ -83,6 +83,7 @@ env:
     CoveUITests/VerifyWordsFullLaunchUITests,
     CoveUITests/RenameWalletFullLaunchUITests,
     CoveUITests/SendToMyWalletFullLaunchUITests,
+    CoveUITests/NodeCertificateFullLaunchUITests,
     CoveUITests/NodeLanDiscoveryFullLaunchUITests,
     CoveUITests/AddressOwnershipSendFullLaunchUITests,
     CoveUITests/AddressOwnershipScanFullLaunchUITests,
@@ -258,8 +259,8 @@ jobs:
         uses: astral-sh/setup-uv@v10.3.3
 
       # the recipe starts cove-fake-node and the hardware signer host on the first host port
-      # block, 39100-39111, and forwards them to 39000-39002 and 39010-39011 in the emulator, for
-      # the tests that fund a wallet or sign with a hardware wallet
+      # block, 39100-39111, and forwards them to 39000-39003 and 39010-39011 in the emulator, for
+      # wallet funding, certificate trust and hardware signing tests
       - name: Run instrumented tests
         if: steps.shard.outputs.run == 'true'
         uses: reactivecircus/android-emulator-runner@v2
@@ -401,8 +402,8 @@ jobs:
       # longest first by rust/xtask/src/ios_ui_shard/run_seconds.tsv, builds each scheme once, and runs each CoveUITests test on a fresh clone of a once-booted simulator so
       # it starts at first launch; each CoveCloudBackupUITests class shares one clone and one
       # xcodebuild call, since its host app wipes its data at every launch. It keeps
-      # cove-fake-node up on the first port block, 39100-39102, for the tests that fund a wallet
-      # from it and the hardware signer host on 39110-39111 for the hardware signing tests. Tests
+      # cove-fake-node on the first port block, 39100-39103, including on-demand TLS
+      # and the hardware signer host on 39110-39111 for the hardware signing tests. Tests
       # in ios/test-quarantine.toml are left out of the classes listed, and the log names each
       - name: Run iOS UI tests
         if: steps.plan.outputs.run == 'true' && steps.shard.outputs.count != '0'

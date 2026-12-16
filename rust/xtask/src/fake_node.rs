@@ -33,7 +33,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Subcommand)]
 pub enum FakeNodeCommand {
-    /// Start the fake node on the first free port block from 39100 (control), 39101 (Esplora) and 39102 (Electrum), run a command with COVE_UI_TEST_PORT_BASE set to the block, then stop the node
+    /// Start the fake node on the first free port block from 39100 (control), 39101 (Esplora), 39102 (Electrum) and 39103 (on-demand TLS), run a command with COVE_UI_TEST_PORT_BASE set to the block, then stop the node
     Run {
         /// Forward the ports with adb reverse to an emulator, the one ANDROID_SERIAL names or else the only connected one, and fail when there is none. Without it, ports go to such an emulator only if one is connected. Physical devices are never used
         #[arg(long)]
@@ -185,6 +185,7 @@ impl FakeNodeGuard {
             .args(["--control-port", &ports.control().to_string()])
             .args(["--esplora-port", &ports.esplora().to_string()])
             .args(["--electrum-port", &ports.electrum().to_string()])
+            .args(["--electrum-tls-port", &ports.electrum_tls().to_string()])
             .stdout(Stdio::piped())
             .spawn()
             .wrap_err_with(|| format!("Failed to start {}", binary.display()))?;
