@@ -8,6 +8,7 @@ pub const WALLET_SELECTION_LOAD_AND_RESET_DELAY_MS: u32 = 250;
 use crate::{
     app::FfiApp,
     database::{Database, global_config::SelectedWalletTarget},
+    manager::wallet_manager::payjoin::PayjoinIntent,
     mnemonic::NumberOfBip39Words,
     psbt::Psbt,
     tap_card::tap_signer_reader::{DeriveInfo, SetupCmdResponse, TapSignerSetupComplete},
@@ -167,7 +168,6 @@ pub struct SendRouteConfirmArgs {
     pub id: WalletId,
     pub details: Arc<ConfirmDetails>,
     pub input: SendConfirmationInput,
-    pub payjoin_endpoint: Option<String>,
 
     /// The pending send the transaction replaces when it is a fee bump, known before the
     /// screen opens so it shows as Speed Up from its first frame
@@ -176,9 +176,19 @@ pub struct SendRouteConfirmArgs {
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 pub enum SendConfirmationInput {
-    Unsigned,
+    Unsigned { mode: UnsignedPaymentMode },
     SignedTransaction(Arc<BitcoinTransaction>),
     SignedPsbt(Arc<Psbt>),
+}
+
+/// How an unsigned hot wallet payment is sent once the user confirms it
+#[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
+pub enum UnsignedPaymentMode {
+    /// Sign and broadcast the payment as built
+    Standard,
+
+    /// Offer the receiver a Payjoin first, falling back to the payment as built
+    Payjoin { intent: PayjoinIntent },
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Record)]
@@ -498,14 +508,13 @@ impl RouteFactory {
         &self,
         id: WalletId,
         details: Arc<ConfirmDetails>,
-        payjoin_endpoint: Option<String>,
+        mode: UnsignedPaymentMode,
         fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Route {
         let args = SendRouteConfirmArgs {
             id,
             details,
-            input: SendConfirmationInput::Unsigned,
-            payjoin_endpoint,
+            input: SendConfirmationInput::Unsigned { mode },
             fee_bump,
         };
 
@@ -525,7 +534,6 @@ impl RouteFactory {
             id,
             details,
             input: SendConfirmationInput::SignedTransaction(transaction),
-            payjoin_endpoint: None,
             fee_bump,
         };
 
@@ -545,7 +553,6 @@ impl RouteFactory {
             id,
             details,
             input: SendConfirmationInput::SignedPsbt(psbt),
-            payjoin_endpoint: None,
             fee_bump,
         };
 

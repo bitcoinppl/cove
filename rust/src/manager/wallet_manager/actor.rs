@@ -5,7 +5,7 @@ use crate::{
             WalletAddressTypePatch, WalletInternalMetadataPatch, WalletMetadataPatch,
             WalletUserMetadataPatch,
         },
-        wallet_data::WalletDataDb,
+        wallet_data::{WalletDataDb, WalletDataError},
     },
     historical_price_service::HistoricalPriceService,
     manager::cloud_backup_manager::CLOUD_BACKUP_MANAGER,
@@ -35,7 +35,9 @@ mod transaction_confirmation;
 mod transactions;
 
 use super::payjoin::{
-    PayjoinActor, PayjoinConfig, PayjoinSessionPersister, SessionResumption, resume_session,
+    FallbackReason, PayjoinActor, PayjoinConfig, PayjoinDeadline, PayjoinSessionId,
+    PayjoinSessionPersister, PayjoinStatus, PayjoinTransactionKind, SessionResumption,
+    TerminalTransaction, resume_session,
 };
 use crate::manager::deferred_sender::MessageSender;
 use act_zero::*;
@@ -130,36 +132,97 @@ pub(crate) enum ActorState {
 ///
 /// The persisted session record survives restarts, while this phase says whether this actor
 /// already owns that record. Startup recovery, the send gate and late negotiation results all
-/// check it, so one session can never dispatch a second negotiation or terminal broadcast
+/// check it, so one session can never dispatch a second negotiation or terminal broadcast.
+/// The status the send screens show is derived from it, see `PayjoinPhase::status`
 #[derive(Debug, Default)]
 enum PayjoinPhase {
     /// No Payjoin work is running, a stored session record may still need recovery
     #[default]
     Idle,
 
+    /// Negotiation stopped but the saved log still describes a live session
+    UnsavedFallback { session_id: PayjoinSessionId, reason: FallbackReason },
+
     /// A child actor is negotiating with the receiver
-    Negotiating(Addr<PayjoinActor>),
+    Negotiating(PayjoinNegotiation),
 
     /// The committed terminal transaction is being broadcast and applied to the wallet
-    Broadcasting(Txid),
+    Broadcasting(PayjoinBroadcast),
 
-    /// The node request survives deletion, but only a resumed wallet can apply its result
-    Quiesced { txid: Txid, completed: Option<Box<Result<BdkTransaction, Error>>> },
+    /// Hold the same broadcast and any result while deletion is pending
+    Quiesced { broadcast: PayjoinBroadcast, completed: Option<Box<Result<BdkTransaction, Error>>> },
+
+    /// The last session's terminal transaction was broadcast and its record cleared; no
+    /// Payjoin work is running
+    Completed(PayjoinBroadcast),
+}
+
+#[derive(Debug)]
+struct PayjoinNegotiation {
+    session_id: PayjoinSessionId,
+    deadline: PayjoinDeadline,
+    actor: Addr<PayjoinActor>,
+    shutdown: Option<Produces<Result<Option<TerminalTransaction>, WalletDataError>>>,
+}
+
+impl From<FallbackReason> for SendFlowErrorAlert {
+    fn from(reason: FallbackReason) -> Self {
+        match reason {
+            FallbackReason::Automatic => Self::RecoveryStateNotSaved,
+            FallbackReason::Cancelled => Self::PayjoinCancellationNotSaved,
+        }
+    }
+}
+
+impl PayjoinNegotiation {
+    /// Keep the reply with the negotiation if the wallet's shutdown future is cancelled
+    async fn shutdown_result(&mut self) -> Result<Option<TerminalTransaction>, String> {
+        let Some(reply) = &mut self.shutdown else {
+            return Ok(None);
+        };
+
+        let result = reply.await;
+        self.shutdown = None;
+        result.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PayjoinBroadcast {
+    session_id: PayjoinSessionId,
+    txid: Txid,
+    kind: PayjoinTransactionKind,
 }
 
 impl PayjoinPhase {
+    /// Whether no Payjoin work is running, so a new session or a stored record's recovery
+    /// may start
     const fn is_idle(&self) -> bool {
-        matches!(self, Self::Idle)
+        matches!(self, Self::Idle | Self::Completed(_))
     }
 
-    /// Take the negotiating child actor, leaving any other phase unchanged
-    fn take_negotiator(&mut self) -> Option<Addr<PayjoinActor>> {
-        match std::mem::take(self) {
-            Self::Negotiating(actor) => Some(actor),
-            other => {
-                *self = other;
-                None
+    fn status(&self) -> PayjoinStatus {
+        match self {
+            Self::Idle | Self::UnsavedFallback { .. } => PayjoinStatus::Idle,
+
+            Self::Negotiating(negotiation) => PayjoinStatus::Negotiating {
+                session_id: negotiation.session_id.clone(),
+                expires_at_secs: negotiation.deadline.expires_at_secs(),
+            },
+
+            Self::Broadcasting(broadcast) | Self::Quiesced { broadcast, .. } => {
+                PayjoinStatus::Broadcasting {
+                    session_id: broadcast.session_id.clone(),
+                    txid: Arc::new(broadcast.txid.into()),
+                    kind: broadcast.kind,
+                }
             }
+
+            Self::Completed(broadcast) => PayjoinStatus::Completed {
+                session_id: broadcast.session_id.clone(),
+                txid: Arc::new(broadcast.txid.into()),
+                kind: broadcast.kind,
+            },
         }
     }
 }
@@ -182,7 +245,10 @@ impl Actor for WalletActor {
         self.spawn_scan_actor();
         self.watch_cached_medium();
         send!(addr.check_node_connection());
-        send!(addr.resume_payjoin_session());
+
+        // resume before handling any message, a queued resume would let a screen's first
+        // status read run first and report no Payjoin while a stored session is pending
+        self.resume_payjoin_session().await?;
         Produces::ok(())
     }
 
@@ -383,7 +449,8 @@ impl WalletActor {
             }
             WalletManagerAction::OpenReceiveAddress
             | WalletManagerAction::CreateNewReceiveAddress
-            | WalletManagerAction::CloseReceiveAddress(_) => return None,
+            | WalletManagerAction::CloseReceiveAddress(_)
+            | WalletManagerAction::CancelPayjoin(_) => return None,
         };
 
         Some(patch)
@@ -490,7 +557,7 @@ impl WalletActor {
             pending_send_refresh_at: None,
             scan_actor: None,
             scan_generation: WalletScanGeneration::INITIAL,
-            payjoin_phase: PayjoinPhase::Idle,
+            payjoin_phase: PayjoinPhase::default(),
             payjoin_config: PayjoinConfig::default(),
             db,
         }
@@ -509,6 +576,11 @@ impl WalletActor {
 
     /// Resumes a persisted payjoin session from a previous app run, if one exists
     pub async fn resume_payjoin_session(&mut self) -> ActorResult<()> {
+        if let Err(error) = self.save_stopped_payjoin() {
+            error!("payjoin fallback is still unsaved: {error}");
+            return Produces::ok(());
+        }
+
         // a running negotiation or terminal broadcast already owns the stored record
         if !self.payjoin_phase.is_idle() {
             return Produces::ok(());
@@ -521,16 +593,17 @@ impl WalletActor {
 
             SessionResumption::Resume(actor) => self.spawn_payjoin_actor(*actor),
 
-            SessionResumption::BroadcastStoredProposal { proposal_tx } => {
-                self.start_payjoin_terminal_broadcast(proposal_tx);
+            SessionResumption::BroadcastStoredProposal { session_id, proposal_tx } => {
+                let kind = PayjoinTransactionKind::Proposal;
+                self.start_payjoin_terminal_broadcast(session_id, proposal_tx, kind);
             }
 
-            SessionResumption::SignRecoveredProposal { proposal_psbt, fallback_tx } => {
-                self.recover_payjoin_success(proposal_psbt, fallback_tx).await;
+            SessionResumption::SignRecoveredProposal { session_id, proposal_psbt, fallback_tx } => {
+                self.recover_payjoin_success(session_id, proposal_psbt, fallback_tx).await;
             }
 
-            SessionResumption::BroadcastFallback { fallback_tx } => {
-                self.start_payjoin_fallback_broadcast(fallback_tx);
+            SessionResumption::BroadcastFallback { session_id, fallback_tx } => {
+                self.start_payjoin_fallback_broadcast(session_id, fallback_tx);
             }
 
             SessionResumption::ReportError { message } => self.report_payjoin_error(message),
@@ -539,13 +612,80 @@ impl WalletActor {
         Produces::ok(())
     }
 
-    pub async fn notify_payjoin_error(&mut self, msg: String) -> ActorResult<()> {
-        self.report_payjoin_error(msg);
+    /// Never replay a stopped negotiation while its fallback still needs saving
+    fn save_stopped_payjoin(&mut self) -> Result<(), WalletDataError> {
+        let PayjoinPhase::UnsavedFallback { session_id, reason } = &self.payjoin_phase else {
+            return Ok(());
+        };
+
+        let persister = PayjoinSessionPersister::new(self.db.clone());
+        if let Err(error) = persister.retry_fallback(session_id) {
+            self.send(WalletManagerReconcileMessage::SendFlowError((*reason).into()));
+            return Err(error);
+        }
+
+        self.set_payjoin_phase(PayjoinPhase::Idle);
+        Ok(())
+    }
+
+    /// Release a stopped negotiation while retaining its recovery record
+    pub async fn payjoin_fallback_not_saved(
+        &mut self,
+        session_id: PayjoinSessionId,
+        reason: FallbackReason,
+    ) -> ActorResult<()> {
+        if let PayjoinPhase::Negotiating(negotiation) = &self.payjoin_phase
+            && negotiation.session_id == session_id
+        {
+            self.set_payjoin_phase(PayjoinPhase::UnsavedFallback { session_id, reason });
+            self.send(WalletManagerReconcileMessage::SendFlowError(reason.into()));
+        }
+
         Produces::ok(())
     }
 
     fn report_payjoin_error(&self, msg: String) {
         self.send(WalletManagerReconcileMessage::WalletError(Error::PayjoinSessionError(msg)));
+    }
+
+    /// The Payjoin status for a screen's initial snapshot, later changes arrive as
+    /// `PayjoinStatusChanged`
+    pub async fn payjoin_status(&mut self) -> ActorResult<PayjoinStatus> {
+        Produces::ok(self.payjoin_phase.status())
+    }
+
+    /// Stop waiting for the receiver and broadcast the original now
+    ///
+    /// The receiver may already hold the signed original, so the payment itself cannot be
+    /// aborted. The negotiating child commits the fallback and hands it back exactly as when
+    /// its deadline passes, and this handler returns without waiting for it. Any other
+    /// phase, or another session's id, only reports the current status
+    ///
+    /// A proposal the child accepted before the cancel reached it is still broadcast: the
+    /// receiver has signed it, it pays the same amount, and the status names which one went out
+    pub async fn cancel_payjoin(&mut self, session_id: PayjoinSessionId) -> ActorResult<()> {
+        match &self.payjoin_phase {
+            PayjoinPhase::Negotiating(negotiation) if negotiation.session_id == session_id => {
+                send!(negotiation.actor.cancel_negotiation());
+            }
+
+            phase => {
+                debug!("payjoin cancel for {session_id} has no negotiation to stop");
+                self.send(WalletManagerReconcileMessage::PayjoinStatusChanged(phase.status()));
+            }
+        }
+
+        Produces::ok(())
+    }
+
+    /// Move to `phase`, telling the screens when the status they show changes
+    fn set_payjoin_phase(&mut self, phase: PayjoinPhase) {
+        let previous = std::mem::replace(&mut self.payjoin_phase, phase).status();
+        let status = self.payjoin_phase.status();
+
+        if status != previous {
+            self.send(WalletManagerReconcileMessage::PayjoinStatusChanged(status));
+        }
     }
 
     #[into_actor_result]
@@ -902,53 +1042,77 @@ impl WalletActor {
         self.stop_receive_address_refresh_timer();
         match terminal_payjoin_authority {
             Some(authority) => {
-                if let Some(actor) = self.payjoin_phase.take_negotiator()
-                    && let Err(error) =
-                        call!(actor.cancel_and_fallback_for_terminal_shutdown(authority.clone()))
-                            .await
+                let terminal = if let PayjoinPhase::Negotiating(negotiation) =
+                    &mut self.payjoin_phase
                 {
-                    first_error.get_or_insert_with(|| error.to_string());
-                    self.payjoin_phase = PayjoinPhase::Negotiating(actor);
-                }
-
-                if self.payjoin_phase.is_idle() {
-                    let terminal_transaction = PayjoinSessionPersister::new(self.db.clone())
+                    negotiation.shutdown.get_or_insert_with(|| {
+                        call!(
+                            negotiation.actor.cancel_and_fallback_for_terminal_shutdown(authority)
+                        )
+                    });
+                    negotiation.shutdown_result().await
+                } else if self.payjoin_phase.is_idle()
+                    || matches!(self.payjoin_phase, PayjoinPhase::UnsavedFallback { .. })
+                {
+                    PayjoinSessionPersister::new(self.db.clone())
                         .terminal_transaction_for_shutdown(&authority)
-                        .map_err(|error| error.to_string());
+                        .map_err(|error| error.to_string())
+                } else {
+                    Ok(None)
+                };
 
-                    match terminal_transaction {
-                        Ok(Some(transaction)) => {
-                            // keep node latency outside the destructive shutdown deadline
-                            self.start_payjoin_terminal_broadcast(transaction);
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            first_error.get_or_insert(error);
-                        }
+                match terminal {
+                    Ok(Some(transaction)) => {
+                        // keep node latency outside the destructive shutdown deadline
+                        self.start_payjoin_terminal_broadcast(
+                            transaction.session_id,
+                            transaction.tx,
+                            transaction.kind,
+                        );
+                    }
+
+                    Ok(None) => {}
+                    Err(error) => {
+                        first_error.get_or_insert(error);
                     }
                 }
 
-                if let PayjoinPhase::Broadcasting(txid) = self.payjoin_phase {
-                    self.payjoin_phase = PayjoinPhase::Quiesced { txid, completed: None };
+                if let PayjoinPhase::Broadcasting(broadcast) = &self.payjoin_phase {
+                    self.payjoin_phase =
+                        PayjoinPhase::Quiesced { broadcast: broadcast.clone(), completed: None };
                 }
             }
 
             None => {
-                if let Some(actor) = self.payjoin_phase.take_negotiator() {
-                    let terminal_fallback = match call!(actor.cancel_and_fallback()).await {
-                        Ok(fallback) => fallback,
-                        Err(error) => {
-                            first_error.get_or_insert_with(|| error.to_string());
-                            self.payjoin_phase = PayjoinPhase::Negotiating(actor);
-                            None
-                        }
-                    };
+                if let Err(error) = self.save_stopped_payjoin() {
+                    first_error.get_or_insert_with(|| error.to_string());
+                }
 
-                    if let Some(fallback) = terminal_fallback
-                        && let Err(error) =
-                            self.broadcast_payjoin_terminal_for_shutdown(fallback).await
-                    {
-                        first_error.get_or_insert_with(|| error.to_string());
+                if let PayjoinPhase::Negotiating(negotiation) = &self.payjoin_phase {
+                    let actor = negotiation.actor.clone();
+                    let session_id = negotiation.session_id.clone();
+
+                    match call!(actor.cancel_and_fallback()).await {
+                        Ok(Some(fallback)) => {
+                            self.set_payjoin_phase(PayjoinPhase::Broadcasting(PayjoinBroadcast {
+                                session_id,
+                                txid: fallback.compute_txid(),
+                                kind: PayjoinTransactionKind::Fallback,
+                            }));
+
+                            if let Err(error) =
+                                self.broadcast_payjoin_terminal_for_shutdown(fallback).await
+                            {
+                                self.set_payjoin_phase(PayjoinPhase::Idle);
+                                first_error.get_or_insert_with(|| error.to_string());
+                            }
+                        }
+
+                        Ok(None) => {}
+                        Err(error) => {
+                            self.set_payjoin_phase(PayjoinPhase::Idle);
+                            first_error.get_or_insert_with(|| error.to_string());
+                        }
                     }
                 }
             }
@@ -993,10 +1157,20 @@ impl WalletActor {
             self.spawn_scan_actor();
         }
 
-        if let PayjoinPhase::Quiesced { txid, completed } = &mut self.payjoin_phase {
-            let txid = *txid;
+        if let PayjoinPhase::Negotiating(negotiation) = &mut self.payjoin_phase {
+            match negotiation.shutdown_result().await {
+                Ok(Some(transaction)) => self.start_payjoin_terminal_broadcast(
+                    transaction.session_id,
+                    transaction.tx,
+                    transaction.kind,
+                ),
+                Ok(None) => {}
+                Err(error) => self.report_payjoin_error(error),
+            }
+        } else if let PayjoinPhase::Quiesced { broadcast, completed } = &mut self.payjoin_phase {
+            let txid = broadcast.txid;
             let result = completed.take();
-            self.payjoin_phase = PayjoinPhase::Broadcasting(txid);
+            self.payjoin_phase = PayjoinPhase::Broadcasting(broadcast.clone());
 
             if let Some(result) = result {
                 self.finish_payjoin_broadcast(txid, *result).await?;
@@ -1850,6 +2024,12 @@ mod test_support {
 
 #[cfg(test)]
 mod tests {
+    use crate::{
+        manager::wallet_manager::payjoin::{
+            PayjoinIntent, PayjoinSessionId, PayjoinStatus, PayjoinTransactionKind, unix_now_secs,
+        },
+        router::UnsignedPaymentMode,
+    };
     use act_zero::{runtimes::tokio::spawn_actor, *};
     use bdk_wallet::{
         KeychainKind, LocalOutput,
@@ -1991,7 +2171,7 @@ mod tests {
             ))
         }
 
-        async fn payjoin_phase_is_idle_for_test(&mut self) -> ActorResult<bool> {
+        pub(crate) async fn payjoin_phase_is_idle_for_test(&mut self) -> ActorResult<bool> {
             Produces::ok(self.payjoin_phase.is_idle())
         }
 
@@ -3276,6 +3456,104 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_retry_cannot_commit_another_sessions_fallback() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        let (sender, receiver) = flume::unbounded();
+        let mut actor = new_test_wallet_actor(Wallet::preview_new_wallet(), sender);
+        let persister = super::PayjoinSessionPersister::new(actor.db.clone());
+        let saved_id = PayjoinSessionId::generate();
+        persister
+            .create_session(saved_id.clone(), &test_broadcast_transaction(), unix_now_secs())
+            .unwrap();
+
+        actor.payjoin_phase = super::PayjoinPhase::UnsavedFallback {
+            session_id: PayjoinSessionId::generate(),
+            reason: super::FallbackReason::Automatic,
+        };
+        actor_value(actor.resume_payjoin_session().await).await;
+
+        let saved = actor.db.get_payjoin_sender_session().unwrap().unwrap();
+        assert_eq!(saved.session_id, saved_id);
+        assert!(saved.pending_action.is_none());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            SingleOrMany::Single(WalletManagerReconcileMessage::SendFlowError(
+                super::SendFlowErrorAlert::RecoveryStateNotSaved
+            ))
+        ));
+    }
+
+    impl super::PayjoinActor {
+        async fn wait_before_shutdown(
+            &mut self,
+            release: oneshot::Receiver<()>,
+        ) -> ActorResult<()> {
+            release.await.unwrap();
+            act_zero::Produces::ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn interrupted_payjoin_quiesce_recovers_the_committed_fallback_once() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        let server = set_pending_broadcast_esplora_node().await;
+        let wallet = persisted_preview_wallet(WalletMetadata::preview_new());
+        let (sender, _receiver) = flume::unbounded();
+        let mut actor = new_test_wallet_actor(wallet, sender);
+        let db = actor.db.clone();
+        let persister = super::PayjoinSessionPersister::new(db.clone());
+        let tx = test_broadcast_transaction();
+        let txid = Arc::new(tx.compute_txid().into());
+        let child = crate::manager::wallet_manager::payjoin::test_support::terminal_actor(
+            persister.clone(),
+            tx.clone(),
+        );
+        let session_id = child.session_id().clone();
+        persister.create_session(session_id.clone(), &tx, unix_now_secs()).unwrap();
+        actor.spawn_payjoin_actor(child);
+        let super::PayjoinPhase::Negotiating(negotiation) = &actor.payjoin_phase else {
+            panic!("the child is negotiating");
+        };
+        let (release, blocked) = oneshot::channel();
+        send!(negotiation.actor.wait_before_shutdown(blocked));
+
+        let (authority, preparation) =
+            crate::wallet_lifecycle::test_support::begin_wallet_deletion(db.id.clone());
+
+        // poll only once, then let the child finish without consuming its reply
+        {
+            let mut shutdown = std::pin::pin!(actor.quiesce_for_terminal_shutdown(authority));
+            assert!(futures::poll!(&mut shutdown).is_pending());
+            release.send(()).unwrap();
+
+            let deadline = crate::test_support::LoadedHostDeadline::after(Duration::from_secs(5));
+            while db.get_payjoin_sender_session().unwrap().unwrap().pending_action.is_none() {
+                assert!(!deadline.has_passed(), "the child commits the fallback");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        drop(preparation);
+        let addr = spawn_actor(actor);
+        call!(addr.resume_after_failed_quiesce()).await.unwrap();
+        call!(addr.resume_payjoin_session()).await.unwrap();
+        wait_for_broadcast_request_count(&server.broadcast_requests, 1).await;
+        server.release.send(true).unwrap();
+        assert!(wait_for_payjoin_idle(&addr).await);
+        server.server.abort();
+        restore_default_bitcoin_node();
+
+        assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1);
+        assert!(db.get_payjoin_sender_session().unwrap().is_none());
+        assert_eq!(
+            call!(addr.payjoin_status()).await.unwrap(),
+            PayjoinStatus::Completed { session_id, txid, kind: PayjoinTransactionKind::Fallback }
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn destructive_quiesce_succeeds_after_terminal_broadcast_failure() {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
 
@@ -3288,7 +3566,9 @@ mod tests {
         let terminal_tx = test_broadcast_transaction();
         let persister =
             crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone());
-        persister.create_session(&terminal_tx).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &terminal_tx, unix_now_secs())
+            .unwrap();
         actor.spawn_payjoin_actor(
             crate::manager::wallet_manager::payjoin::test_support::terminal_actor(
                 persister,
@@ -3327,7 +3607,9 @@ mod tests {
         let terminal_tx = test_broadcast_transaction();
         let persister =
             crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone());
-        persister.create_session(&terminal_tx).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &terminal_tx, unix_now_secs())
+            .unwrap();
         persister.set_pending_fallback().unwrap();
         actor.db = db.clone();
 
@@ -3425,7 +3707,8 @@ mod tests {
         let db = actor.db.clone();
         let addr = spawn_actor(actor);
 
-        let result = call!(addr.initiate_payment(psbt, Some(endpoint)))
+        let mode = UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint) };
+        let result = call!(addr.initiate_payment(psbt, mode))
             .await
             .expect("initiate_payment actor responds");
 
@@ -3469,14 +3752,16 @@ mod tests {
                 .await;
         let db = actor.db.clone();
 
-        // spawning queues the startup resume behind this payment, as in the issue
+        // startup's resume finds no session yet; the explicit resume below runs after the
+        // payment saved its record, as the queued startup resume did in the issue
         let addr = spawn_actor(actor);
 
         // a v1 endpoint fails sender setup after the session record is saved, so the payment
         // takes the fallback without contacting a payjoin directory
-        let result = call!(
-            addr.start_payjoin_payment_for_test(psbt, "https://payjoin.example/pj".to_string())
-        )
+        let result = call!(addr.start_payjoin_payment_for_test(
+            psbt,
+            PayjoinIntent::new("https://payjoin.example/pj".to_string())
+        ))
         .await
         .expect("initiate_payjoin_payment actor responds");
 
@@ -3497,6 +3782,49 @@ mod tests {
         assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1, "fallback broadcasts");
         assert!(idle, "the applied fallback returns the payjoin phase to idle");
         assert!(payjoin_session.is_none(), "the applied fallback clears its session record");
+    }
+
+    // a screen opened as the wallet starts reads its status before anything else reaches the
+    // actor, and must already see the session the previous app run left behind
+    #[tokio::test(flavor = "current_thread")]
+    async fn first_payjoin_status_read_reports_the_stored_session() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        test_keychain();
+        crate::database::test_support::init_test_database();
+
+        let server = set_broadcast_esplora_node(200).await;
+        let PjV2Payment { actor, metadata, .. } =
+            PjV2Payment::new(CoveNetwork::Bitcoin, "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm")
+                .await;
+
+        // the previous run committed the fallback and exited before broadcasting it
+        let fallback_tx = test_broadcast_transaction();
+        let session_id = PayjoinSessionId::generate();
+        let persister =
+            crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(actor.db.clone());
+        persister.create_session(session_id.clone(), &fallback_tx, unix_now_secs()).unwrap();
+        persister.set_pending_fallback().unwrap();
+
+        let addr = spawn_actor(actor);
+        let status = call!(addr.payjoin_status()).await.expect("actor responds");
+        let idle = wait_for_payjoin_idle(&addr).await;
+
+        restore_default_bitcoin_node();
+        server.server.abort();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert_eq!(
+            status,
+            PayjoinStatus::Broadcasting {
+                session_id,
+                txid: Arc::new(fallback_tx.compute_txid().into()),
+                kind: PayjoinTransactionKind::Fallback,
+            },
+            "the first read reports the stored session's broadcast"
+        );
+        assert!(idle, "the stored fallback finishes broadcasting");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -3533,7 +3861,7 @@ mod tests {
         let mut actor = new_test_wallet_actor(wallet, sender);
         let persister = super::PayjoinSessionPersister::new(actor.db.clone());
         let tx = test_broadcast_transaction();
-        persister.create_session(&tx).unwrap();
+        persister.create_session(PayjoinSessionId::generate(), &tx, unix_now_secs()).unwrap();
         persister.set_pending_fallback().unwrap();
 
         let (outcome, new) =
@@ -3549,7 +3877,7 @@ mod tests {
         assert_eq!(old.broadcast_requests.load(Ordering::SeqCst), 0);
         assert_eq!(new.broadcast_requests.load(Ordering::SeqCst), 0);
         assert!(outcome.is_err());
-        assert!(persister.pending_txid().is_some());
+        assert!(actor.db.get_payjoin_sender_session().unwrap().unwrap().pending_action.is_some());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -3578,18 +3906,17 @@ mod tests {
         let manager = RustWalletManager::try_new(metadata.id.clone()).unwrap();
         let stop = manager.actor.termination();
 
-        call!(
-            manager
-                .actor
-                .start_payjoin_payment_for_test(psbt, "https://payjoin.example/pj".to_string())
-        )
+        call!(manager.actor.start_payjoin_payment_for_test(
+            psbt,
+            PayjoinIntent::new("https://payjoin.example/pj".to_string())
+        ))
         .await
         .unwrap()
         .unwrap();
 
         wait_for_broadcast_request_count(&server.broadcast_requests, 1).await;
         let saved = db.get_payjoin_sender_session().unwrap().unwrap();
-        let txid = super::PayjoinSessionPersister::new(db.clone()).pending_txid().unwrap();
+        let txid = super::TerminalTransaction::committed(saved.clone()).unwrap().tx.compute_txid();
         let count = || server.broadcast_requests.load(Ordering::SeqCst);
         assert_eq!(count(), 1);
 
@@ -3656,7 +3983,10 @@ mod tests {
         let actor = new_test_wallet_actor(wallet, sender);
         let db = actor.db.clone();
         let persister = super::PayjoinSessionPersister::new(db.clone());
-        persister.create_session(&test_broadcast_transaction()).unwrap();
+        let session_id = PayjoinSessionId::generate();
+        let tx = test_broadcast_transaction();
+        let txid: Arc<super::TxId> = Arc::new(tx.compute_txid().into());
+        persister.create_session(session_id.clone(), &tx, unix_now_secs()).unwrap();
         persister.set_pending_fallback().unwrap();
 
         let addr = spawn_actor(actor);
@@ -3673,6 +4003,15 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         let requests = server.broadcast_requests.load(Ordering::SeqCst);
         let active = !call!(addr.payjoin_phase_is_idle_for_test()).await.unwrap();
+
+        assert_eq!(
+            call!(addr.payjoin_status()).await.unwrap(),
+            PayjoinStatus::Broadcasting {
+                session_id: session_id.clone(),
+                txid: txid.clone(),
+                kind: PayjoinTransactionKind::Fallback,
+            }
+        );
 
         if complete_before_resume {
             server.release.send(true).unwrap();
@@ -3703,12 +4042,19 @@ mod tests {
         assert!(db.get_payjoin_sender_session().unwrap().is_none());
         assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 1);
 
+        assert_eq!(
+            call!(addr.payjoin_status()).await.unwrap(),
+            PayjoinStatus::Completed { session_id, txid, kind: PayjoinTransactionKind::Fallback }
+        );
+
         let completions = receiver
             .try_iter()
             .filter(|batch| {
                 matches!(
                     batch,
-                    SingleOrMany::Single(WalletManagerReconcileMessage::PayjoinTxBroadcast)
+                    SingleOrMany::Single(WalletManagerReconcileMessage::PayjoinStatusChanged(
+                        PayjoinStatus::Completed { .. }
+                    ))
                 )
             })
             .count();
@@ -3728,11 +4074,16 @@ mod tests {
         actor.db = db.clone();
         let saved = test_broadcast_transaction();
         assert_ne!(saved.compute_txid(), psbt.unsigned_tx.compute_txid());
-        super::PayjoinSessionPersister::new(db.clone()).create_session(&saved).unwrap();
+        super::PayjoinSessionPersister::new(db.clone())
+            .create_session(PayjoinSessionId::generate(), &saved, unix_now_secs())
+            .unwrap();
         let before = db.get_payjoin_sender_session().unwrap().unwrap();
 
         // run the send handler before startup gets its turn to resume the saved session
-        let result = actor_value(actor.start_payjoin_payment_for_test(psbt, endpoint).await).await;
+        let result = actor_value(
+            actor.start_payjoin_payment_for_test(psbt, PayjoinIntent::new(endpoint)).await,
+        )
+        .await;
         let after = db.get_payjoin_sender_session().unwrap().unwrap();
         let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
 
@@ -3751,16 +4102,19 @@ mod tests {
         mark_wallet_ledger_ready(&mut wallet);
         let (db, _tmp) = new_test_wallet_data_db(wallet.id.clone());
         let fallback_tx = test_broadcast_transaction();
+        let session_id = PayjoinSessionId::generate();
         crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone())
-            .create_session(&fallback_tx)
+            .create_session(session_id.clone(), &fallback_tx, unix_now_secs())
             .unwrap();
 
         let (addr, _receiver) = spawn_test_wallet_actor(wallet);
         call!(addr.set_test_wallet_data_db(db.clone())).await.expect("actor responds");
 
         // the node holds the first broadcast, so a second dispatch cannot find it in the wallet
-        call!(addr.handle_payjoin_fallback(fallback_tx.clone())).await.expect("actor responds");
-        call!(addr.handle_payjoin_fallback(fallback_tx)).await.expect("actor responds");
+        call!(addr.handle_payjoin_fallback(session_id.clone(), fallback_tx.clone()))
+            .await
+            .expect("actor responds");
+        call!(addr.handle_payjoin_fallback(session_id, fallback_tx)).await.expect("actor responds");
         wait_for_broadcast_request_count(&pending_server.broadcast_requests, 1).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         let held_broadcasts = pending_server.broadcast_requests.load(Ordering::SeqCst);
@@ -5267,13 +5621,13 @@ mod tests {
         };
 
         crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone())
-            .create_session(&fallback_tx)
+            .create_session(PayjoinSessionId::generate(), &fallback_tx, unix_now_secs())
             .unwrap();
 
         actor.db = db;
 
         let empty_psbt = bitcoin::Psbt::from_unsigned_tx(fallback_tx).unwrap();
-        let result = actor.initiate_payment(empty_psbt, None).await;
+        let result = actor.initiate_payment(empty_psbt, UnsignedPaymentMode::Standard).await;
         let outcome = actor_value(result).await;
 
         assert!(matches!(&outcome, Err(super::Error::PayjoinSessionError(_))));
@@ -5281,6 +5635,11 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn send_gate_clears_stale_session_when_terminal_tx_already_in_wallet() {
+        check_payjoin_cleanup(PayjoinTransactionKind::Fallback).await;
+        check_payjoin_cleanup(PayjoinTransactionKind::Proposal).await;
+    }
+
+    async fn check_payjoin_cleanup(kind: PayjoinTransactionKind) {
         // the actor opens its wallet database at the shared wallet-data root
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         crate::database::test_support::init_test_database();
@@ -5297,14 +5656,26 @@ mod tests {
         let terminal_tx =
             (*wallet.bdk.get_tx(outpoint.txid).expect("tx in wallet").tx_node.tx).clone();
 
-        let (sender, _receiver) = flume::bounded(10);
+        let (sender, receiver) = flume::unbounded();
+        let server = set_broadcast_esplora_node(200).await;
+        let session_id = PayjoinSessionId::generate();
         let mut actor = new_test_wallet_actor(wallet, sender);
         let (db, _tmp) = new_test_wallet_data_db(actor.wallet.id.clone());
 
         let persister =
             crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone());
-        persister.create_session(&terminal_tx).unwrap();
-        persister.set_pending_fallback().unwrap();
+        let original = match kind {
+            PayjoinTransactionKind::Fallback => terminal_tx.clone(),
+            PayjoinTransactionKind::Proposal => test_broadcast_transaction(),
+        };
+        persister.create_session(session_id.clone(), &original, unix_now_secs()).unwrap();
+
+        match kind {
+            PayjoinTransactionKind::Fallback => persister.set_pending_fallback().unwrap(),
+            PayjoinTransactionKind::Proposal => {
+                persister.set_pending_proposal(&terminal_tx).unwrap()
+            }
+        }
 
         actor.db = db;
 
@@ -5315,11 +5686,27 @@ mod tests {
             output: vec![],
         })
         .unwrap();
-        let result = actor.initiate_payment(dummy_psbt, None).await;
+        let result = actor.initiate_payment(dummy_psbt, UnsignedPaymentMode::Standard).await;
         let outcome = actor_value(result).await;
 
         let session = actor.db.get_payjoin_sender_session().expect("db query succeeded");
         assert!(session.is_none(), "gate should have cleared the stale session record");
+        server.server.abort();
+        restore_default_bitcoin_node();
+        assert_eq!(server.broadcast_requests.load(Ordering::SeqCst), 0);
+        let expected =
+            PayjoinStatus::Completed { session_id, txid: Arc::new(outpoint.txid.into()), kind };
+        assert_eq!(actor.payjoin_phase.status(), expected);
+        let statuses: Vec<_> = receiver
+            .try_iter()
+            .filter_map(|batch| match batch {
+                SingleOrMany::Single(WalletManagerReconcileMessage::PayjoinStatusChanged(
+                    status,
+                )) => Some(status),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(statuses, vec![expected]);
         assert!(matches!(outcome, Err(super::Error::PayjoinSessionError(_))));
     }
 
@@ -5345,7 +5732,9 @@ mod tests {
 
         let persister =
             crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone());
-        persister.create_session(&terminal_tx).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &terminal_tx, unix_now_secs())
+            .unwrap();
         persister.set_pending_proposal(&terminal_tx).unwrap();
 
         let (addr, _receiver) = spawn_test_wallet_actor(wallet);
@@ -5384,7 +5773,7 @@ mod tests {
         };
 
         crate::manager::wallet_manager::payjoin::PayjoinSessionPersister::new(db.clone())
-            .create_session(&fallback_tx)
+            .create_session(PayjoinSessionId::generate(), &fallback_tx, unix_now_secs())
             .unwrap();
 
         actor.db = db;
@@ -5397,7 +5786,9 @@ mod tests {
         })
         .unwrap();
 
-        actor.recover_payjoin_success(proposal_psbt, fallback_tx).await;
+        actor
+            .recover_payjoin_success(PayjoinSessionId::generate(), proposal_psbt, fallback_tx)
+            .await;
 
         let session = actor.db.get_payjoin_sender_session().expect("db query succeeded");
         assert!(session.is_some(), "session must be retained when signing fails");

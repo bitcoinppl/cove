@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{
     app::AppAction,
     manager::{deferred_dispatch::DeferredDispatch, wallet_manager::DraftSave},
-    router::RouteFactory,
+    router::{RouteFactory, UnsignedPaymentMode},
     transaction::{FeeRate, TxId},
     wallet::{Address, metadata::WalletType},
 };
@@ -259,7 +259,12 @@ impl RustSendFlowManager {
 
             // update the route send the frontend to the proper next screen
             let next_route = match wallet_type {
-                WalletType::Hot => RouteFactory::new().send_confirm(wallet_id, details, None, None),
+                WalletType::Hot => RouteFactory::new().send_confirm(
+                    wallet_id,
+                    details,
+                    UnsignedPaymentMode::Standard,
+                    None,
+                ),
                 WalletType::Cold | WalletType::XpubOnly => {
                     RouteFactory::new().send_hardware_export(wallet_id, details)
                 }

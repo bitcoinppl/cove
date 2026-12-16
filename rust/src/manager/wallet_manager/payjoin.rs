@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use act_zero::*;
+use act_zero_ext::into_actor_result;
 use bdk_wallet::chain::bitcoin::Psbt;
 use bitcoin::{
     FeeRate as BdkFeeRate, Script, Transaction as BdkTransaction, consensus, params::Params,
@@ -20,7 +21,7 @@ use payjoin::{
     uri::v2::PjParam as V2PjParam,
 };
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
 use crate::database::wallet_data::{
@@ -30,19 +31,28 @@ use crate::database::wallet_data::{
 use super::actor::WalletActor;
 
 mod config;
+mod status;
 
 pub(crate) use config::{OhttpRelays, PayjoinConfig};
+pub(crate) use status::{PayjoinDeadline, unix_now_secs};
+pub use status::{PayjoinIntent, PayjoinSessionId, PayjoinStatus, PayjoinTransactionKind};
 
 /// Persists payjoin session events to the wallet's database so sessions survive app restarts.
 ///
-/// `lock` serialises concurrent calls within a single actor lifetime — the `PayjoinActor`
+/// `events` serialises concurrent calls within a single actor lifetime — the `PayjoinActor`
 /// clones this persister for poll tasks, and all clones share the same lock.  Independently
 /// constructed instances (e.g. in `WalletActor` terminal handlers) do not share the lock
 /// and are safe because the actor is always closed before those handlers run.
 #[derive(Debug, Clone)]
 pub(crate) struct PayjoinSessionPersister {
     db: WalletDataDb,
-    lock: Arc<Mutex<()>>,
+    events: Arc<Mutex<EventLog>>,
+}
+
+#[derive(Debug)]
+enum EventLog {
+    Open,
+    Closed,
 }
 
 /// A saved payment takes precedence over a new payment
@@ -58,16 +68,23 @@ pub(crate) enum CreateSessionError {
     Write(WalletDataError),
 }
 
+#[derive(Debug)]
+pub(crate) struct TerminalTransaction {
+    pub(crate) session_id: PayjoinSessionId,
+    pub(crate) kind: PayjoinTransactionKind,
+    pub(crate) tx: BdkTransaction,
+}
+
+/// Why a negotiation stopped before receiving a proposal
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FallbackReason {
+    Automatic,
+    Cancelled,
+}
+
 impl PayjoinSessionPersister {
     pub(crate) fn new(db: WalletDataDb) -> Self {
-        Self { db, lock: Arc::new(Mutex::new(())) }
-    }
-
-    /// Marks the session as committed to broadcasting the fallback transaction.
-    /// Idempotent: `None → BroadcastFallback` and `BroadcastFallback → ok`.
-    /// Rejects an attempt to downgrade a `BroadcastProposal` commitment.
-    pub(crate) fn set_pending_fallback(&self) -> Result<(), WalletDataError> {
-        self.set_pending_fallback_with(|session| self.db.set_payjoin_sender_session(session))
+        Self { db, events: Arc::new(Mutex::new(EventLog::Open)) }
     }
 
     /// Return the exact committed terminal transaction for destructive shutdown
@@ -78,9 +95,9 @@ impl PayjoinSessionPersister {
     pub(crate) fn terminal_transaction_for_shutdown(
         &self,
         authority: &crate::wallet_lifecycle::TerminalPayjoinPersistenceAuthority,
-    ) -> Result<Option<BdkTransaction>, WalletDataError> {
+    ) -> Result<Option<TerminalTransaction>, WalletDataError> {
         let _guard = self
-            .lock
+            .events
             .lock()
             .map_err(|_| WalletDataError::Save("session lock poisoned".to_string()))?;
 
@@ -88,35 +105,63 @@ impl PayjoinSessionPersister {
             return Ok(None);
         };
 
-        let transaction = match &session.pending_action {
+        let (kind, transaction) = match &session.pending_action {
             None => {
                 session.pending_action = Some(PendingAction::BroadcastFallback);
                 self.db.set_terminal_payjoin_fallback(session.clone(), authority)?;
 
-                session.fallback_tx.as_ref()
+                (PayjoinTransactionKind::Fallback, session.fallback_tx.as_ref())
             }
-            Some(PendingAction::BroadcastFallback) => session.fallback_tx.as_ref(),
-            Some(PendingAction::BroadcastProposal { transaction }) => transaction.as_ref(),
+            Some(PendingAction::BroadcastFallback) => {
+                (PayjoinTransactionKind::Fallback, session.fallback_tx.as_ref())
+            }
+            Some(PendingAction::BroadcastProposal { transaction }) => {
+                (PayjoinTransactionKind::Proposal, transaction.as_ref())
+            }
         };
 
-        consensus::deserialize(transaction).map(Some).map_err(|error| {
-            WalletDataError::Read(format!("committed payjoin transaction is unreadable: {error}"))
-        })
+        consensus::deserialize(transaction)
+            .map(|tx| Some(TerminalTransaction { session_id: session.session_id, kind, tx }))
+            .map_err(|error| {
+                WalletDataError::Read(format!(
+                    "committed payjoin transaction is unreadable: {error}"
+                ))
+            })
     }
 
-    fn set_pending_fallback_with(
+    /// Stop event writes and commit the fallback unless a proposal already owns the session
+    pub(crate) fn set_pending_fallback(&self) -> Result<(), WalletDataError> {
+        self.commit_pending_fallback(None)
+    }
+
+    /// Retry a failed save only for the original session
+    pub(crate) fn retry_fallback(
         &self,
-        save: impl FnOnce(PayjoinSenderSession) -> Result<(), WalletDataError>,
+        session_id: &PayjoinSessionId,
     ) -> Result<(), WalletDataError> {
-        let _guard = self
-            .lock
+        self.commit_pending_fallback(Some(session_id))
+    }
+
+    fn commit_pending_fallback(
+        &self,
+        expected: Option<&PayjoinSessionId>,
+    ) -> Result<(), WalletDataError> {
+        let mut events = self
+            .events
             .lock()
             .map_err(|_| WalletDataError::Save("session lock poisoned".to_string()))?;
+
+        // an in-flight poll shares this log and can finish after a failed fallback write
+        *events = EventLog::Closed;
 
         let mut session = self
             .db
             .get_payjoin_sender_session()?
             .ok_or_else(|| WalletDataError::Save("no payjoin session record".to_string()))?;
+
+        if expected.is_some_and(|id| id != &session.session_id) {
+            return Err(WalletDataError::Save("payjoin session changed before retry".to_string()));
+        }
 
         match &session.pending_action {
             None => {}
@@ -132,7 +177,7 @@ impl PayjoinSessionPersister {
         }
 
         session.pending_action = Some(PendingAction::BroadcastFallback);
-        save(session)
+        self.db.set_payjoin_sender_session(session)
     }
 
     /// Persists the exact consensus-encoded proposal transaction before broadcasting.
@@ -142,7 +187,7 @@ impl PayjoinSessionPersister {
         let tx_bytes = consensus::serialize(tx);
 
         let _guard = self
-            .lock
+            .events
             .lock()
             .map_err(|_| WalletDataError::Save("session lock poisoned".to_string()))?;
 
@@ -176,40 +221,39 @@ impl PayjoinSessionPersister {
     /// The caller must clear any existing record before creating a new one.
     pub(crate) fn create_session(
         &self,
+        session_id: PayjoinSessionId,
         fallback_tx: &BdkTransaction,
+        created_at_secs: u64,
     ) -> Result<(), CreateSessionError> {
         if self.db.get_payjoin_sender_session()?.is_some() {
             return Err(CreateSessionError::Occupied);
         }
 
-        let created_at_secs =
-            SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
         let session = PayjoinSenderSession {
+            session_id,
             events: vec![],
             fallback_tx: consensus::serialize(fallback_tx).into(),
-            created_at_secs,
+            created_at_secs: Some(created_at_secs),
             pending_action: None,
         };
         self.db.set_payjoin_sender_session(session).map_err(CreateSessionError::Write)
     }
+}
 
-    /// Returns the txid committed in the session's terminal marker, if any.
-    /// Used by the send gate to detect stale-cleanup state without a network call.
-    pub(crate) fn pending_txid(&self) -> Option<bitcoin::Txid> {
-        let session = self.db.get_payjoin_sender_session().ok()??;
-        match &session.pending_action {
-            None => None,
-            Some(PendingAction::BroadcastFallback) => {
-                consensus::deserialize::<BdkTransaction>(session.fallback_tx.as_ref())
-                    .ok()
-                    .map(|tx| tx.compute_txid())
+impl TerminalTransaction {
+    /// The payment identified by a saved terminal marker
+    pub(crate) fn committed(session: PayjoinSenderSession) -> Option<Self> {
+        let (kind, bytes) = match session.pending_action? {
+            PendingAction::BroadcastFallback => {
+                (PayjoinTransactionKind::Fallback, session.fallback_tx)
             }
-            Some(PendingAction::BroadcastProposal { transaction }) => {
-                consensus::deserialize::<BdkTransaction>(transaction.as_ref())
-                    .ok()
-                    .map(|tx| tx.compute_txid())
+            PendingAction::BroadcastProposal { transaction } => {
+                (PayjoinTransactionKind::Proposal, transaction)
             }
-        }
+        };
+
+        let tx = consensus::deserialize(bytes.as_ref()).ok()?;
+        Some(Self { session_id: session.session_id, tx, kind })
     }
 }
 
@@ -218,10 +262,14 @@ impl SessionPersister for PayjoinSessionPersister {
     type SessionEvent = PayjoinSessionEvent;
 
     fn save_event(&self, event: Self::SessionEvent) -> Result<(), Self::InternalStorageError> {
-        let _guard = self
-            .lock
+        let events = self
+            .events
             .lock()
             .map_err(|_| WalletDataError::Save("session lock poisoned".to_string()))?;
+
+        if matches!(*events, EventLog::Closed) {
+            return Err(WalletDataError::Save("Payjoin negotiation stopped".to_string()));
+        }
 
         let mut session = self
             .db
@@ -542,9 +590,11 @@ pub(crate) struct PayjoinActor {
     wallet_addr: WeakAddr<WalletActor>,
     persister: PayjoinSessionPersister,
     config: PayjoinConfig,
+    session_id: PayjoinSessionId,
+    deadline: PayjoinDeadline,
     fallback_tx: BdkTransaction,
     session: PayjoinSession,
-    poll_deadline: Option<Instant>,
+
     /// Controls retry timing and suppresses repeated warnings until the failure changes or clears
     last_poll_failure: Option<PollFailure>,
 }
@@ -554,6 +604,8 @@ impl PayjoinActor {
         wallet_addr: WeakAddr<WalletActor>,
         persister: PayjoinSessionPersister,
         config: PayjoinConfig,
+        session_id: PayjoinSessionId,
+        deadline: PayjoinDeadline,
         sender: V2Sender<WithReplyKey>,
         fallback_tx: BdkTransaction,
     ) -> Self {
@@ -562,9 +614,10 @@ impl PayjoinActor {
             wallet_addr,
             persister,
             config,
+            session_id,
+            deadline,
             fallback_tx,
             session: PayjoinSession::PrePost { sender },
-            poll_deadline: None,
             last_poll_failure: None,
         }
     }
@@ -574,32 +627,30 @@ impl PayjoinActor {
         wallet_addr: WeakAddr<WalletActor>,
         persister: PayjoinSessionPersister,
         config: PayjoinConfig,
+        session_id: PayjoinSessionId,
+        deadline: PayjoinDeadline,
         polling_sender: V2Sender<PollingForProposal>,
         fallback_tx: BdkTransaction,
-        created_at_secs: Option<u64>,
     ) -> Self {
-        let session_timeout = config.session_timeout();
-        let poll_deadline = Some(match created_at_secs {
-            None => Instant::now() + session_timeout,
-
-            Some(start) => {
-                let now_secs =
-                    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-                let elapsed = Duration::from_secs(now_secs.saturating_sub(start));
-                Instant::now() + session_timeout.saturating_sub(elapsed)
-            }
-        });
-
         Self {
             addr: WeakAddr::default(),
             wallet_addr,
             persister,
             config,
+            session_id,
+            deadline,
             fallback_tx,
             session: PayjoinSession::Polling { polling_sender },
-            poll_deadline,
             last_poll_failure: None,
         }
+    }
+
+    pub(crate) fn session_id(&self) -> &PayjoinSessionId {
+        &self.session_id
+    }
+
+    pub(crate) const fn deadline(&self) -> PayjoinDeadline {
+        self.deadline
     }
 }
 
@@ -612,12 +663,21 @@ impl Actor for PayjoinActor {
             PayjoinSession::Polling { .. } => send!(addr.begin_poll()),
             _ => {}
         }
+
+        // a POST or long poll can run well past the deadline, so the deadline the screens
+        // count down to ends the wait by itself instead of waiting for that request
+        let deadline = tokio::time::Instant::from_std(self.deadline.instant());
+        self.addr.send_fut_with(move |addr| async move {
+            tokio::time::sleep_until(deadline).await;
+            send!(addr.deadline_passed());
+        });
+
         Produces::ok(())
     }
 
     async fn error(&mut self, error: ActorError) -> bool {
         error!("PayjoinActor error: {error:?}");
-        self.complete_with_fallback();
+        self.complete_with_fallback(FallbackReason::Automatic);
         false
     }
 }
@@ -629,6 +689,7 @@ impl PayjoinActor {
             PayjoinSession::PrePost { sender } => sender,
             PayjoinSession::Closed => {
                 self.session = PayjoinSession::Closed;
+                self.last_poll_failure = None;
                 return Produces::ok(());
             }
             unexpected => {
@@ -688,7 +749,7 @@ impl PayjoinActor {
         Produces::ok(())
     }
 
-    /// Stores the polling sender, sets the session deadline, and begins polling
+    /// Stores the polling sender and begins polling
     pub(crate) async fn post_succeeded(
         &mut self,
         polling_sender: V2Sender<PollingForProposal>,
@@ -702,7 +763,6 @@ impl PayjoinActor {
             return Produces::ok(());
         }
 
-        self.poll_deadline = Some(Instant::now() + self.config.session_timeout());
         self.session = PayjoinSession::Polling { polling_sender };
         self.begin_next_poll();
         Produces::ok(())
@@ -714,13 +774,9 @@ impl PayjoinActor {
             return Produces::ok(());
         }
 
-        // if the session deadline has passed, broadcast the fallback immediately
-        if self.poll_deadline.is_some_and(|d| Instant::now() >= d) {
-            let last_failure = self.last_poll_failure;
-            warn!(
-                "payjoin session deadline passed without a proposal, broadcasting fallback, last poll failure: {last_failure:?}"
-            );
-            self.complete_with_fallback();
+        // the deadline timer may still be queued behind this poll
+        if self.deadline.has_passed() {
+            self.fall_back_at_deadline();
             return Produces::ok(());
         }
 
@@ -786,7 +842,7 @@ impl PayjoinActor {
 
     fn poll_retry_at(&self, now: Instant) -> Option<Instant> {
         self.last_poll_failure?;
-        let deadline = self.poll_deadline?;
+        let deadline = self.deadline.instant();
         Some(deadline.min(now + Duration::from_secs(2)))
     }
 
@@ -803,40 +859,63 @@ impl PayjoinActor {
         });
     }
 
-    /// Cancel the session and return its committed fallback transaction
-    pub(crate) async fn cancel_and_fallback(&mut self) -> ActorResult<Option<BdkTransaction>> {
+    /// Broadcast the original once the session's deadline passes, even with a request in flight
+    async fn deadline_passed(&mut self) -> ActorResult<()> {
         if matches!(self.session, PayjoinSession::Closed) {
-            return Produces::ok(None);
+            return Produces::ok(());
         }
 
-        self.persister
-            .set_pending_fallback()
+        self.fall_back_at_deadline();
+        Produces::ok(())
+    }
+
+    fn fall_back_at_deadline(&mut self) {
+        let last_failure = self.last_poll_failure;
+        warn!(
+            "payjoin session deadline passed without a proposal, broadcasting fallback, last poll failure: {last_failure:?}"
+        );
+        self.complete_with_fallback(FallbackReason::Automatic);
+    }
+
+    /// Stop waiting for the receiver and hand the original back for broadcast, exactly as
+    /// when the deadline passes
+    ///
+    /// Sent without waiting for an answer, so the wallet actor never waits on this actor or
+    /// its network requests. A request still in flight finds the session closed, and its
+    /// late event is rejected once the fallback is committed
+    pub(crate) async fn cancel_negotiation(&mut self) -> ActorResult<()> {
+        info!("payjoin cancellation requested");
+        self.complete_with_fallback(FallbackReason::Cancelled);
+        Produces::ok(())
+    }
+
+    /// Cancel the session and return its committed fallback transaction
+    pub(crate) async fn cancel_and_fallback(&mut self) -> ActorResult<Option<BdkTransaction>> {
+        let fallback = self
+            .commit_fallback()
             .map_err(|error| act_zero::ActorError::from(error.to_string()))?;
-        self.close_session();
-        Produces::ok(Some(self.fallback_tx.clone()))
+        Produces::ok(fallback)
     }
 
     /// Commit the exact terminal transaction under the wallet shutdown capability
+    ///
+    /// Return storage failures to the wallet without triggering the actor error handler's
+    /// ordinary fallback while deletion still blocks writes
+    #[into_actor_result]
     pub(crate) async fn cancel_and_fallback_for_terminal_shutdown(
         &mut self,
         authority: crate::wallet_lifecycle::TerminalPayjoinPersistenceAuthority,
-    ) -> ActorResult<Option<BdkTransaction>> {
-        if matches!(self.session, PayjoinSession::Closed) {
-            return Produces::ok(None);
-        }
+    ) -> Result<Option<TerminalTransaction>, WalletDataError> {
+        let terminal_transaction = self.persister.terminal_transaction_for_shutdown(&authority)?;
 
-        let terminal_transaction = self
-            .persister
-            .terminal_transaction_for_shutdown(&authority)
-            .map_err(|error| act_zero::ActorError::from(error.to_string()))?;
-        let Some(terminal_transaction) = terminal_transaction else {
-            return Err(act_zero::ActorError::from(
+        if terminal_transaction.is_none() && !matches!(self.session, PayjoinSession::Closed) {
+            return Err(WalletDataError::Read(
                 "active payjoin session has no persisted recovery data".to_string(),
             ));
-        };
+        }
 
         self.close_session();
-        Produces::ok(Some(terminal_transaction))
+        Ok(terminal_transaction)
     }
 
     async fn complete_with_success(&mut self, proposal_psbt: Psbt) -> ActorResult<()> {
@@ -844,46 +923,38 @@ impl PayjoinActor {
             return Produces::ok(());
         }
 
+        let session_id = self.session_id.clone();
         let fallback_tx = self.fallback_tx.clone();
-        send!(self.wallet_addr.handle_payjoin_success(proposal_psbt, fallback_tx));
+        send!(self.wallet_addr.handle_payjoin_success(session_id, proposal_psbt, fallback_tx));
         Produces::ok(())
     }
 
     async fn complete_with_fallback_msg(&mut self) -> ActorResult<()> {
-        self.complete_with_fallback();
+        self.complete_with_fallback(FallbackReason::Automatic);
         Produces::ok(())
     }
 
-    fn complete_with_fallback(&mut self) {
-        if matches!(self.session, PayjoinSession::Closed) {
-            return;
+    fn commit_fallback(&mut self) -> Result<Option<BdkTransaction>, WalletDataError> {
+        if !self.close_session() {
+            return Ok(None);
         }
 
-        // Persist fallback intent before dispatching so a crash between here and the
-        // actual broadcast causes the next startup to go straight to fallback instead
-        // of replaying negotiation events and resuming polling or re-posting.
-        // Fail closed: do not dispatch if the intent cannot be persisted — the next
-        // restart will replay the event log and expire into a fallback via the deadline.
-        if let Err(error) = self.persister.set_pending_fallback() {
-            error!(
-                "failed to persist fallback intent, aborting fallback dispatch to preserve recovery state: {error}"
-            );
-            send!(self.wallet_addr.notify_payjoin_error(
-                "payment is paused — please restart the app to complete or cancel it".to_string()
-            ));
-            return;
-        }
-
-        self.dispatch_persisted_fallback();
+        // only a durable commitment permits a broadcast, even if a proposal arrives later
+        self.persister.set_pending_fallback()?;
+        Ok(Some(self.fallback_tx.clone()))
     }
 
-    fn dispatch_persisted_fallback(&mut self) {
-        if !self.close_session() {
-            return;
-        }
+    fn complete_with_fallback(&mut self, reason: FallbackReason) {
+        let session_id = self.session_id.clone();
+        match self.commit_fallback() {
+            Ok(Some(tx)) => send!(self.wallet_addr.handle_payjoin_fallback(session_id, tx)),
+            Ok(None) => {}
 
-        let fallback_tx = self.fallback_tx.clone();
-        send!(self.wallet_addr.handle_payjoin_fallback(fallback_tx));
+            Err(error) => {
+                error!("failed to persist fallback intent, keeping the recovery record: {error}");
+                send!(self.wallet_addr.payjoin_fallback_not_saved(session_id, reason));
+            }
+        }
     }
 
     fn close_session(&mut self) -> bool {
@@ -892,7 +963,7 @@ impl PayjoinActor {
         }
 
         self.session = PayjoinSession::Closed;
-        self.poll_deadline = None;
+        self.last_poll_failure = None;
         true
     }
 }
@@ -904,14 +975,18 @@ pub(crate) enum SessionResumption {
     /// Session is still in flight, spawn this actor to continue it
     Resume(Box<PayjoinActor>),
     /// A BroadcastProposal marker was stored: broadcast this exact consensus-encoded tx
-    BroadcastStoredProposal { proposal_tx: BdkTransaction },
+    BroadcastStoredProposal { session_id: PayjoinSessionId, proposal_tx: BdkTransaction },
     /// Session closed with a success outcome but no stored tx: sign the recovered PSBT and
     /// broadcast.  `fallback_tx` is carried so that if persisting the proposal intent fails,
     /// the actor can fall back to the original transaction.  A signing failure retains the
     /// session without selecting the fallback — the user must retry.
-    SignRecoveredProposal { proposal_psbt: Psbt, fallback_tx: BdkTransaction },
+    SignRecoveredProposal {
+        session_id: PayjoinSessionId,
+        proposal_psbt: Psbt,
+        fallback_tx: BdkTransaction,
+    },
     /// Session ended without a proposal, broadcast the original tx
-    BroadcastFallback { fallback_tx: BdkTransaction },
+    BroadcastFallback { session_id: PayjoinSessionId, fallback_tx: BdkTransaction },
     /// The session data is unreadable or the session is in an unrecoverable state; the user
     /// must be shown `message`.  Whether the record is retained or cleared depends on which
     /// producer returned this variant.
@@ -962,22 +1037,20 @@ pub(crate) fn resume_session(
         }
     };
 
+    let session_id = record.session_id.clone();
     let fallback_tx = history.fallback_tx();
     match session {
         SendSession::WithReplyKey(_) => {
             // The POST may have already reached the directory before the crash;
             // re-posting is not retry-safe so fall back to the original transaction.
-            SessionResumption::BroadcastFallback { fallback_tx }
+            SessionResumption::BroadcastFallback { session_id, fallback_tx }
         }
 
         SendSession::PollingForProposal(polling_sender) => {
-            let now_secs =
-                SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            let elapsed = record
-                .created_at_secs
-                .map(|start| Duration::from_secs(now_secs.saturating_sub(start)));
+            let deadline =
+                PayjoinDeadline::for_session(record.created_at_secs, config.session_timeout());
 
-            if elapsed.is_some_and(|e| e >= config.session_timeout()) {
+            if deadline.has_passed() {
                 warn!("payjoin session expired before resume, broadcasting fallback");
                 return fallback_from_record(&db, record);
             }
@@ -986,22 +1059,25 @@ pub(crate) fn resume_session(
                 wallet_addr,
                 persister,
                 config.clone(),
+                session_id,
+                deadline,
                 polling_sender,
                 fallback_tx,
-                record.created_at_secs,
             )))
         }
 
         // Cove never cancels through the library, but a replayed Cancelled event still means
         // the original transaction is the one to broadcast
-        SendSession::PendingFallback(_) => SessionResumption::BroadcastFallback { fallback_tx },
+        SendSession::PendingFallback(_) => {
+            SessionResumption::BroadcastFallback { session_id, fallback_tx }
+        }
 
         SendSession::Closed(SessionOutcome::Success(proposal_psbt)) => {
-            SessionResumption::SignRecoveredProposal { proposal_psbt, fallback_tx }
+            SessionResumption::SignRecoveredProposal { session_id, proposal_psbt, fallback_tx }
         }
 
         SendSession::Closed(SessionOutcome::Aborted) => {
-            SessionResumption::BroadcastFallback { fallback_tx }
+            SessionResumption::BroadcastFallback { session_id, fallback_tx }
         }
     }
 }
@@ -1009,7 +1085,9 @@ pub(crate) fn resume_session(
 /// Recovers the fallback tx from the session record when replay is not possible.
 fn fallback_from_record(db: &WalletDataDb, record: PayjoinSenderSession) -> SessionResumption {
     match consensus::deserialize(record.fallback_tx.as_ref()) {
-        Ok(fallback_tx) => SessionResumption::BroadcastFallback { fallback_tx },
+        Ok(fallback_tx) => {
+            SessionResumption::BroadcastFallback { session_id: record.session_id, fallback_tx }
+        }
 
         Err(error) if matches!(record.pending_action, Some(PendingAction::BroadcastFallback)) => {
             // Marker was written before broadcast, so the fallback may have reached the node.
@@ -1055,7 +1133,10 @@ fn proposal_from_record(_db: &WalletDataDb, record: PayjoinSenderSession) -> Ses
         }
     };
     match consensus::deserialize::<BdkTransaction>(&tx_bytes) {
-        Ok(proposal_tx) => SessionResumption::BroadcastStoredProposal { proposal_tx },
+        Ok(proposal_tx) => SessionResumption::BroadcastStoredProposal {
+            session_id: record.session_id,
+            proposal_tx,
+        },
         Err(error) => {
             error!(
                 "stored payjoin proposal tx is corrupt; retaining record for manual recovery: {error}"
@@ -1080,14 +1161,17 @@ pub(crate) mod test_support {
         persister: PayjoinSessionPersister,
         fallback_tx: BdkTransaction,
     ) -> PayjoinActor {
+        let deadline = PayjoinDeadline::for_session(None, Duration::from_secs(60));
+
         PayjoinActor {
             addr: WeakAddr::default(),
             wallet_addr: WeakAddr::default(),
             persister,
             config: PayjoinConfig::default(),
+            session_id: PayjoinSessionId::generate(),
+            deadline,
             fallback_tx,
             session: PayjoinSession::Posting,
-            poll_deadline: Some(Instant::now()),
             last_poll_failure: None,
         }
     }
@@ -1159,6 +1243,34 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_cancel_stops_late_success_when_the_fallback_write_fails() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        let (persister, db, _tmp) = new_persistent_test_persister();
+        let mut actor = terminal_test_actor(persister.clone());
+        persister
+            .create_session(actor.session_id.clone(), &actor.fallback_tx, unix_now_secs())
+            .unwrap();
+        let saved = db.get_payjoin_sender_session().unwrap().unwrap();
+
+        // deletion blocks ordinary writes until the preparation is released
+        let (_authority, preparation) =
+            crate::wallet_lifecycle::test_support::begin_wallet_deletion(db.id.clone());
+        actor.cancel_negotiation().await.unwrap();
+        drop(preparation);
+
+        let stopped = matches!(actor.session, PayjoinSession::Closed);
+        let (proposal, _) = make_psbt(&[false, true]);
+        let late_event = persister
+            .save_event(PayjoinSessionEvent::Closed(SessionOutcome::Success(proposal.clone())));
+        actor.complete_with_success(proposal).await.unwrap();
+
+        assert!(stopped, "cancel must close the session before the late proposal");
+        assert!(late_event.is_err(), "the late poll cannot change recovery data");
+        assert_eq!(db.get_payjoin_sender_session().unwrap(), Some(saved));
+    }
+
     fn terminal_test_actor(persister: PayjoinSessionPersister) -> PayjoinActor {
         super::test_support::terminal_actor(persister, empty_transaction())
     }
@@ -1168,7 +1280,9 @@ mod tests {
         crate::test_support::ensure_tokio_runtime();
 
         let (persister, db, _tmp) = new_persistent_test_persister();
-        persister.create_session(&test_fallback_tx()).expect("payjoin session is persisted");
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .expect("payjoin session is persisted");
         let wallet_id = db.id.clone();
         let actor = cove_tokio::task::spawn_actor(terminal_test_actor(persister));
         let (authority, preparation) = if full_wipe {
@@ -1179,6 +1293,7 @@ mod tests {
 
         call!(actor.cancel_and_fallback_for_terminal_shutdown(authority))
             .await
+            .expect("the Payjoin actor answers")
             .expect("terminal Payjoin actor persists fallback across its actor task");
 
         let session = db.get_payjoin_sender_session().unwrap().unwrap();
@@ -1212,7 +1327,7 @@ mod tests {
                 script_pubkey: bitcoin::ScriptBuf::new(),
             }],
         };
-        persister.create_session(&fallback).unwrap();
+        persister.create_session(PayjoinSessionId::generate(), &fallback, unix_now_secs()).unwrap();
         persister.set_pending_proposal(&proposal).unwrap();
         let (authority, preparation) =
             crate::wallet_lifecycle::test_support::begin_wallet_deletion(db.id.clone());
@@ -1222,7 +1337,8 @@ mod tests {
             .expect("stored proposal remains readable")
             .expect("terminal transaction is present");
 
-        assert_eq!(terminal, proposal);
+        assert_eq!(terminal.kind, PayjoinTransactionKind::Proposal);
+        assert_eq!(terminal.tx, proposal);
         assert!(matches!(
             db.get_payjoin_sender_session().unwrap().unwrap().pending_action,
             Some(PendingAction::BroadcastProposal { transaction })
@@ -1242,13 +1358,18 @@ mod tests {
             crate::wallet_lifecycle::test_support::begin_wallet_deletion(db.id.clone());
 
         assert!(
-            call!(actor.cancel_and_fallback_for_terminal_shutdown(authority)).await.is_err(),
+            matches!(
+                call!(actor.cancel_and_fallback_for_terminal_shutdown(authority)).await,
+                Ok(Err(WalletDataError::Read(_)))
+            ),
             "missing recovery data must fail quiescence"
         );
         assert!(db.get_payjoin_sender_session().unwrap().is_none());
         drop(preparation);
 
-        persister.create_session(&test_fallback_tx()).expect("recovery data is restored");
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .expect("recovery data is restored");
         call!(actor.cancel_and_fallback())
             .await
             .expect("the retained Payjoin actor retries after persistence recovers");
@@ -1262,7 +1383,6 @@ mod tests {
         let (persister, _db) = new_test_persister();
         let mut actor = terminal_test_actor(persister);
         let now = Instant::now();
-        actor.poll_deadline = Some(now + Duration::from_secs(10));
 
         assert_eq!(actor.poll_retry_at(now), None);
 
@@ -1277,11 +1397,9 @@ mod tests {
             assert_eq!(actor.poll_retry_at(now), Some(now + Duration::from_secs(2)));
         }
 
-        actor.poll_deadline = Some(now + Duration::from_millis(250));
-        assert_eq!(actor.poll_retry_at(now), actor.poll_deadline);
-
-        actor.poll_deadline = Some(now);
-        assert_eq!(actor.poll_retry_at(now), Some(now));
+        let deadline = actor.deadline.instant();
+        assert_eq!(actor.poll_retry_at(deadline - Duration::from_millis(250)), Some(deadline));
+        assert_eq!(actor.poll_retry_at(deadline), Some(deadline));
 
         actor.close_session();
         assert_eq!(actor.poll_retry_at(now), None);
@@ -1290,20 +1408,10 @@ mod tests {
     #[test]
     fn test_close_session_is_idempotent() {
         let (persister, _db) = new_test_persister();
-        let mut actor = PayjoinActor {
-            addr: WeakAddr::default(),
-            wallet_addr: WeakAddr::default(),
-            persister,
-            config: PayjoinConfig::default(),
-            fallback_tx: empty_transaction(),
-            session: PayjoinSession::Posting,
-            poll_deadline: Some(Instant::now()),
-            last_poll_failure: None,
-        };
+        let mut actor = super::test_support::terminal_actor(persister, empty_transaction());
 
         assert!(actor.close_session());
         assert!(matches!(actor.session, PayjoinSession::Closed));
-        assert!(actor.poll_deadline.is_none());
         assert!(!actor.close_session());
     }
 
@@ -1366,7 +1474,9 @@ mod tests {
     #[test]
     fn events_round_trip_in_order() {
         let (persister, _db) = new_test_persister();
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
 
         persister.save_event(PayjoinSessionEvent::PostedOriginalPsbt()).unwrap();
         persister.save_event(PayjoinSessionEvent::Closed(SessionOutcome::Aborted)).unwrap();
@@ -1384,10 +1494,16 @@ mod tests {
     #[test]
     fn create_session_rejects_when_session_exists() {
         let (persister, _db) = new_test_persister();
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
         persister.save_event(PayjoinSessionEvent::PostedOriginalPsbt()).unwrap();
 
-        let result = persister.create_session(&test_fallback_tx());
+        let result = persister.create_session(
+            PayjoinSessionId::generate(),
+            &test_fallback_tx(),
+            unix_now_secs(),
+        );
 
         assert!(matches!(result, Err(super::CreateSessionError::Occupied)));
         assert_eq!(persister.load().unwrap().count(), 1, "existing session must be unchanged");
@@ -1396,7 +1512,9 @@ mod tests {
     #[test]
     fn close_keeps_the_session_record() {
         let (persister, _db) = new_test_persister();
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
         persister.save_event(PayjoinSessionEvent::PostedOriginalPsbt()).unwrap();
 
         persister.close().unwrap();
@@ -1417,14 +1535,14 @@ mod tests {
     fn resume_with_unreplayable_log_broadcasts_stored_fallback() {
         let (persister, db) = new_test_persister();
         let tx = test_fallback_tx();
-        persister.create_session(&tx).unwrap();
+        persister.create_session(PayjoinSessionId::generate(), &tx, unix_now_secs()).unwrap();
         // a log that does not start with a Created event cannot be replayed
         persister.save_event(PayjoinSessionEvent::PostedOriginalPsbt()).unwrap();
 
         let resumption = resume_session(db, WeakAddr::default(), &PayjoinConfig::default());
 
         match resumption {
-            SessionResumption::BroadcastFallback { fallback_tx } => assert_eq!(fallback_tx, tx),
+            SessionResumption::BroadcastFallback { fallback_tx, .. } => assert_eq!(fallback_tx, tx),
             _ => panic!("expected BroadcastFallback"),
         }
     }
@@ -1432,7 +1550,9 @@ mod tests {
     #[test]
     fn save_event_rejected_after_set_pending_fallback() {
         let (persister, _db) = new_test_persister();
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
         persister.set_pending_fallback().unwrap();
 
         let result = persister.save_event(PayjoinSessionEvent::PostedOriginalPsbt());
@@ -1445,6 +1565,7 @@ mod tests {
         let (_persister, db) = new_test_persister();
         let tx = test_fallback_tx();
         let session = PayjoinSenderSession {
+            session_id: PayjoinSessionId::generate(),
             events: vec!["irrelevant_event".to_string()],
             fallback_tx: consensus::serialize(&tx).into(),
             created_at_secs: None,
@@ -1455,7 +1576,7 @@ mod tests {
         let resumption = resume_session(db, WeakAddr::default(), &PayjoinConfig::default());
 
         match resumption {
-            SessionResumption::BroadcastFallback { fallback_tx } => assert_eq!(fallback_tx, tx),
+            SessionResumption::BroadcastFallback { fallback_tx, .. } => assert_eq!(fallback_tx, tx),
             _ => panic!("expected BroadcastFallback"),
         }
     }
@@ -1464,7 +1585,9 @@ mod tests {
     fn set_pending_fallback_rejects_overwrite_of_proposal() {
         let (persister, _db) = new_test_persister();
         let tx = empty_transaction();
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
         persister.set_pending_proposal(&tx).unwrap();
 
         let result = persister.set_pending_fallback();
@@ -1478,7 +1601,9 @@ mod tests {
         let tx_a = empty_transaction();
         let mut tx_b = empty_transaction();
         tx_b.version = Version::ONE;
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
         persister.set_pending_proposal(&tx_a).unwrap();
 
         let result = persister.set_pending_proposal(&tx_b);
@@ -1490,7 +1615,9 @@ mod tests {
     fn set_pending_proposal_is_idempotent() {
         let (persister, db) = new_test_persister();
         let tx = empty_transaction();
-        persister.create_session(&test_fallback_tx()).unwrap();
+        persister
+            .create_session(PayjoinSessionId::generate(), &test_fallback_tx(), unix_now_secs())
+            .unwrap();
         persister.set_pending_proposal(&tx).unwrap();
 
         // calling again with the same tx must succeed
@@ -1508,6 +1635,7 @@ mod tests {
         let (_persister, db) = new_test_persister();
         let tx = empty_transaction();
         let session = PayjoinSenderSession {
+            session_id: PayjoinSessionId::generate(),
             events: vec![],
             fallback_tx: consensus::serialize(&test_fallback_tx()).into(),
             created_at_secs: None,
@@ -1520,7 +1648,7 @@ mod tests {
         let resumption = resume_session(db, WeakAddr::default(), &PayjoinConfig::default());
 
         match resumption {
-            SessionResumption::BroadcastStoredProposal { proposal_tx } => {
+            SessionResumption::BroadcastStoredProposal { proposal_tx, .. } => {
                 assert_eq!(proposal_tx, tx)
             }
             _ => panic!("expected BroadcastStoredProposal"),
@@ -1531,6 +1659,7 @@ mod tests {
     fn resume_with_corrupt_proposal_retains_record_and_reports_error() {
         let (_persister, db) = new_test_persister();
         let session = PayjoinSenderSession {
+            session_id: PayjoinSessionId::generate(),
             events: vec![],
             fallback_tx: consensus::serialize(&test_fallback_tx()).into(),
             created_at_secs: None,
@@ -1557,6 +1686,7 @@ mod tests {
     fn resume_with_corrupt_fallback_clears_the_record() {
         let (_persister, db) = new_test_persister();
         let session = PayjoinSenderSession {
+            session_id: PayjoinSessionId::generate(),
             events: vec![],
             fallback_tx: vec![0xff].into(),
             created_at_secs: None,
@@ -1581,6 +1711,7 @@ mod tests {
     fn resume_with_corrupt_committed_fallback_retains_the_record() {
         let (_persister, db) = new_test_persister();
         let session = PayjoinSenderSession {
+            session_id: PayjoinSessionId::generate(),
             events: vec![],
             fallback_tx: vec![0xff].into(),
             created_at_secs: None,

@@ -28,7 +28,7 @@ use crate::{
         send_flow_manager::alert_state::{FeeShare, FeeWarningLevel},
         wallet_manager::RustWalletManager,
     },
-    router::{Route, RouteFactory},
+    router::{Route, RouteFactory, UnsignedPaymentMode},
     transaction::{
         FeeRate,
         fee_bump::{
@@ -749,9 +749,12 @@ impl RustFeeBumpManager {
         }
 
         let route = match metadata.wallet_type {
-            WalletType::Hot => {
-                RouteFactory::new().send_confirm(metadata.id, details, None, fee_bump)
-            }
+            WalletType::Hot => RouteFactory::new().send_confirm(
+                metadata.id,
+                details,
+                UnsignedPaymentMode::Standard,
+                fee_bump,
+            ),
 
             // the export screen signs a saved draft, which the replacement must be too, and the
             // signed transaction comes back to the confirm screen through that draft

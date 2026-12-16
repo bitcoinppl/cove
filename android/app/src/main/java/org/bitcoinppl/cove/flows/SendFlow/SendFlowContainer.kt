@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.flows.SendFlow
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +43,16 @@ import org.bitcoinppl.cove_core.*
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.types.*
 import org.bitcoinppl.cove.Log
+
+@StringRes
+internal fun SendFlowErrorAlert.messageResource(): Int =
+    when (this) {
+        SendFlowErrorAlert.SIGN_AND_BROADCAST -> R.string.wallet_send_sign_and_broadcast_failed_message
+        SendFlowErrorAlert.RECOVERY_STATE_NOT_SAVED -> R.string.send_recovery_not_saved
+        SendFlowErrorAlert.PAYJOIN_CANCELLATION_NOT_SAVED -> R.string.send_payjoin_cancellation_not_saved
+        SendFlowErrorAlert.BROADCAST_NEEDS_RESTART -> R.string.send_broadcast_needs_restart
+        SendFlowErrorAlert.CONFIRM_DETAILS -> R.string.wallet_send_confirm_details_failed_message
+    }
 
 /** UI state for tracking send transaction progress */
 sealed interface SendState {
@@ -261,12 +272,6 @@ private fun SendFlowRouteToScreen(
     val sentSuccessfullyMessage = stringResource(R.string.wallet_send_transaction_sent_successfully)
     val errorTitle = stringResource(R.string.wallet_send_error)
     val failedToSendMessage = stringResource(R.string.wallet_send_failed_to_send_transaction)
-    val signAndBroadcastFailedMessage =
-        stringResource(R.string.wallet_send_sign_and_broadcast_failed_message)
-    val confirmDetailsFailedMessage =
-        stringResource(R.string.wallet_send_confirm_details_failed_message)
-    val recoveryNotSaved = stringResource(R.string.send_recovery_not_saved)
-    val broadcastNeedsRestart = stringResource(R.string.send_broadcast_needs_restart)
 
     val showTransferDestinations = {
         presenter.sheetState = TaggedItem(SendFlowPresenter.SheetState.TransferDestination)
@@ -479,7 +484,10 @@ private fun SendFlowRouteToScreen(
         is SendRoute.Confirm -> {
             val details = sendRoute.v1.details
             val input = sendRoute.v1.input
-            val payjoinEndpoint = sendRoute.v1.payjoinEndpoint
+            val payjoinSessionId =
+                ((input as? SendConfirmationInput.Unsigned)?.mode as? UnsignedPaymentMode.Payjoin)
+                    ?.intent
+                    ?.sessionId
 
             // the pending send this transaction replaces when it is a fee bump, which the route
             // carries so the screen shows Speed Up from its first frame
@@ -504,10 +512,13 @@ private fun SendFlowRouteToScreen(
                 }
             }
 
-            // show success UI on payjoin broadcast; TaggedItem key changes each time so
-            // no manual reset is needed even if the user sends multiple payjoin transactions
-            LaunchedEffect(walletManager.payjoinTxBroadcast) {
-                if (walletManager.payjoinTxBroadcast != null && sendState == SendState.Sending) {
+            // show success UI once this screen's own payjoin session completes
+            LaunchedEffect(walletManager.payjoinStatus) {
+                val status = walletManager.payjoinStatus
+                if (status is PayjoinStatus.Completed &&
+                    status.sessionId == payjoinSessionId &&
+                    sendState == SendState.Sending
+                ) {
                     sendState = SendState.Sent
                     showSuccessAlert = true
                 }
@@ -515,18 +526,12 @@ private fun SendFlowRouteToScreen(
 
             // payjoin broadcast failure arrives via sendFlowErrorAlert reconcile (not the
             // catch block), so unblock the UI from Sending and show the error alert
-            LaunchedEffect(walletManager.sendFlowErrorAlert) {
-                if (walletManager.sendFlowErrorAlert != null && sendState == SendState.Sending) {
-                    val message =
-                        when (walletManager.sendFlowErrorAlert!!.item) {
-                            SendFlowErrorAlert.SIGN_AND_BROADCAST ->
-                                signAndBroadcastFailedMessage
-                            SendFlowErrorAlert.RECOVERY_STATE_NOT_SAVED -> recoveryNotSaved
-                            SendFlowErrorAlert.BROADCAST_NEEDS_RESTART -> broadcastNeedsRestart
-                            SendFlowErrorAlert.CONFIRM_DETAILS ->
-                                confirmDetailsFailedMessage
-                        }
-                    sendState = SendState.Error(message)
+            val alert = walletManager.sendFlowErrorAlert
+            val alertMessage = alert?.let { stringResource(it.item.messageResource()) }
+
+            LaunchedEffect(alert) {
+                if (alertMessage != null && sendState == SendState.Sending) {
+                    sendState = SendState.Error(alertMessage)
                     showErrorAlert = true
                 }
             }
@@ -622,10 +627,10 @@ private fun SendFlowRouteToScreen(
                                     walletManager.broadcastTransaction(txnToBroadcast)
                                     sent(txnToBroadcast.txId())
                                 }
-                                SendConfirmationInput.Unsigned -> {
-                                    walletManager.initiatePayment(details.psbt(), payjoinEndpoint)
-                                    // for payjoin, stay in Sending — PayjoinTxBroadcast reconcile triggers success UI
-                                    if (payjoinEndpoint != null) return@launch
+                                is SendConfirmationInput.Unsigned -> {
+                                    walletManager.initiatePayment(details.psbt(), input.mode)
+                                    // for payjoin, stay in Sending until its session completes
+                                    if (input.mode is UnsignedPaymentMode.Payjoin) return@launch
                                     sent(details.id())
                                 }
                             }

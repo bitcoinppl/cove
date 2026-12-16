@@ -1,6 +1,8 @@
 package org.bitcoinppl.cove
 
+import org.bitcoinppl.cove.flows.SendFlow.messageResource
 import org.bitcoinppl.cove_core.LabelManagerException
+import org.bitcoinppl.cove_core.SendFlowErrorAlert
 import org.bitcoinppl.cove_core.WalletAddressType
 import org.bitcoinppl.cove_core.WalletLifecycleFailure
 import org.bitcoinppl.cove_core.WalletManagerException
@@ -11,6 +13,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WalletManagerErrorHandlingTest {
+    @Test
+    fun payjoinCancellationWarningIsDistinctFromRecoveryFailure() {
+        assertEquals(
+            R.string.send_payjoin_cancellation_not_saved,
+            SendFlowErrorAlert.PAYJOIN_CANCELLATION_NOT_SAVED.messageResource(),
+        )
+        assertEquals(R.string.send_recovery_not_saved, SendFlowErrorAlert.RECOVERY_STATE_NOT_SAVED.messageResource())
+    }
+
     @Test
     fun closingFailureRetriesOnlyTheRequestedWallet() {
         val error =
