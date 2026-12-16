@@ -14,6 +14,7 @@ pub(crate) mod log_capture;
 pub(crate) mod malformed_psbt;
 pub(crate) mod socks_proxy;
 pub(crate) mod tap_signer_emulator;
+pub(crate) mod tls_electrum_server;
 pub(crate) mod utxo_locks;
 pub(crate) mod wallet_target;
 

@@ -5,9 +5,16 @@ use tracing::{error, warn};
 use url::Url;
 
 use crate::{
-    database::Database,
+    database::{
+        Database,
+        global_config::{NodeSaveOutcome, PendingNodeSelection},
+    },
     network::Network,
-    node::{ApiType, Node},
+    node::{
+        ApiType, Node,
+        client::electrum::transport::Target,
+        tls::{CertificateFingerprint, TlsTrust},
+    },
     tor::{TorService, TorSettings},
 };
 use cove_macros::impl_default_for;
@@ -20,7 +27,7 @@ pub const BITCOIN_ESPLORA: [(&str, &str); 1] =
 
 // self-signed SSL presets: electrum.emzy.de, electrum.bitaroo.net,
 // fulcrum.sethforprivacy.com, electrum1.bluewallet.io
-// enable these if Cove supports self-signed SSL certs later
+// a custom node can pin a self-signed certificate, but a preset has no fingerprint to pin
 pub const BITCOIN_ELECTRUM: [(&str, &str); 3] = [
     ("fulcrum.bullbitcoin.com", "ssl://fulcrum.bullbitcoin.com:50002"),
     ("electrum.blockstream.info", "ssl://electrum.blockstream.info:50002"),
@@ -92,6 +99,24 @@ pub enum NodeSelectorError {
 
     #[error("couldn't turn on Tor: {0}")]
     TorUnavailable(String),
+
+    /// The node answered with a certificate Cove can't verify and nothing is trusted for its url
+    /// yet, so the user can compare `fingerprint` with their server's and trust it
+    #[error("the node's certificate isn't trusted, its SHA-256 fingerprint is {fingerprint}")]
+    CertificateNotTrusted { fingerprint: CertificateFingerprint },
+
+    /// The node's url already trusts a different certificate. Offering the new one would undo the
+    /// user's earlier decision, so it's reported instead of asked about
+    #[error(
+        "the node presented a different certificate than the one you trusted. It may have been reissued, or something may be intercepting the connection"
+    )]
+    CertificateChanged,
+
+    #[error("couldn't read the node's certificate: {0}")]
+    ReadCertificateError(String),
+
+    #[error("a newer selection replaced this node check")]
+    SelectionSuperseded,
 }
 
 impl_default_for!(NodeSelector);
@@ -207,29 +232,89 @@ impl NodeSelector {
     ///
     /// A .onion node while Tor is off turns on built-in Tor first, as [`CustomNodeSave::TurnOnTor`]
     /// describes
+    ///
+    /// The node keeps the certificate already trusted for its url, so re-saving a pinned node
+    /// doesn't ask about its certificate again. A certificate the node can't verify fails with
+    /// [`NodeSelectorError::CertificateNotTrusted`], or [`NodeSelectorError::CertificateChanged`]
+    /// when the url already trusts a different one
     pub async fn check_and_save_node(&self, node: Node) -> Result<(), Error> {
-        match CustomNodeSave::for_node(&node) {
-            CustomNodeSave::Save => check_and_save(node).await,
-            CustomNodeSave::TurnOnTor => save_turning_on_tor(node, TorSettings::BuiltIn).await,
+        // only an explicit trust decision can supply a new pin
+        let mut pending = Database::global().global_config.begin_node_selection(node);
+        pending.node.tls = saved_trust(&pending.node);
+        save(pending).await
+    }
+
+    /// Pins the certificate with `fingerprint` to `node`, then checks and saves it like
+    /// [`Self::check_and_save_node`]
+    ///
+    /// For after the user compared the fingerprint from
+    /// [`NodeSelectorError::CertificateNotTrusted`] with their server's
+    pub async fn trust_certificate_and_save_node(
+        &self,
+        node: Node,
+        fingerprint: CertificateFingerprint,
+    ) -> Result<(), Error> {
+        let pending =
+            Database::global().global_config.begin_node_selection(node.pinned_to(fingerprint));
+
+        // a url keeps the certificate it trusts until it's replaced on purpose
+        if saved_trust(&pending.node).is_some_and(|saved| Some(saved) != pending.node.tls) {
+            return Err(Error::CertificateChanged);
         }
+
+        save(pending).await
     }
 }
 
-async fn check_and_save(node: Node) -> Result<(), Error> {
-    // node errors leave out the URL, which can carry an access token, so the alert names
-    // the node the user entered here. Neither app logs this error, and the log here keeps
-    // only the node error
-    node.check_url().await.map_err(|error| {
+/// The certificate trust saved for `node`'s url, which only an unchanged url keeps, since another
+/// url is another server
+fn saved_trust(node: &Node) -> Option<TlsTrust> {
+    let saved = Database::global().global_config.selected_node_for_network(node.network);
+    trust_for(&saved, node)
+}
+
+fn trust_for(saved: &Node, node: &Node) -> Option<TlsTrust> {
+    // a pin belongs to the server, so another spelling of the same url keeps it, while a url
+    // that isn't a valid ssl:// one matches nothing
+    let same_server = match (Target::parse(&saved.url), Target::parse(&node.url)) {
+        (Ok(saved_target), Ok(target)) => saved_target == target,
+        _ => false,
+    };
+
+    saved.tls.filter(|_| same_server && saved.api_type == node.api_type)
+}
+
+async fn save(pending: PendingNodeSelection) -> Result<(), Error> {
+    match CustomNodeSave::for_node(&pending.node) {
+        CustomNodeSave::Save => check_and_save(pending).await,
+        CustomNodeSave::TurnOnTor => save_turning_on_tor(pending, TorSettings::BuiltIn).await,
+    }
+}
+
+async fn check_and_save(pending: PendingNodeSelection) -> Result<(), Error> {
+    let node = &pending.node;
+
+    if let Err(error) = node.check_url().await {
         warn!("error checking node: {error:?}");
-        Error::NodeAccessError(format!("{}: {error}", node.url))
-    })?;
 
-    Database::global()
+        if error.is_certificate_rejected() {
+            return Err(certificate_error(node).await);
+        }
+
+        // node errors leave out the URL, which can carry an access token, so the alert names
+        // the node the user entered here. Neither app logs this error, and the log here keeps
+        // only the node error
+        return Err(Error::NodeAccessError(format!("{}: {error}", node.url)));
+    }
+
+    match Database::global()
         .global_config
-        .set_selected_node(&node)
-        .map_err_str(Error::SetSelectedNodeError)?;
-
-    Ok(())
+        .finish_node_selection(pending)
+        .map_err_str(Error::SetSelectedNodeError)?
+    {
+        NodeSaveOutcome::Saved => Ok(()),
+        NodeSaveOutcome::Superseded => Err(Error::SelectionSuperseded),
+    }
 }
 
 /// Turns on `tor` to reach an onion node, then checks and saves the node, turning Tor back off
@@ -237,7 +322,7 @@ async fn check_and_save(node: Node) -> Result<(), Error> {
 ///
 /// The work runs as its own task, so closing the loading popup, which drops the caller's future,
 /// stops the check and still turns Tor back off
-async fn save_turning_on_tor(node: Node, tor: TorSettings) -> Result<(), Error> {
+async fn save_turning_on_tor(pending: PendingNodeSelection, tor: TorSettings) -> Result<(), Error> {
     let cancel = CancellationToken::new();
     let _cancel_when_dropped = cancel.clone().drop_guard();
 
@@ -251,7 +336,7 @@ async fn save_turning_on_tor(node: Node, tor: TorSettings) -> Result<(), Error> 
         turned_on.map_err_str(Error::TorUnavailable)?.map_err_str(Error::TorUnavailable)?;
 
         let saved = tokio::select! {
-            saved = connect_and_save(node) => saved,
+            saved = connect_and_save(pending) => saved,
             () = cancel.cancelled() => Err(Error::NodeAccessError("cancelled".to_string())),
         };
 
@@ -274,7 +359,23 @@ async fn save_turning_on_tor(node: Node, tor: TorSettings) -> Result<(), Error> 
     task.await.map_err_str(Error::NodeAccessError)?
 }
 
-async fn connect_and_save(node: Node) -> Result<(), Error> {
+/// What a certificate `node` rejected means: a changed certificate when the node pins one, or
+/// else the certificate to offer the user
+async fn certificate_error(node: &Node) -> Error {
+    if node.tls.is_some() {
+        return Error::CertificateChanged;
+    }
+
+    match node.read_certificate().await {
+        Ok(fingerprint) => Error::CertificateNotTrusted { fingerprint },
+        Err(error) => {
+            warn!("couldn't read the node's certificate: {error}");
+            Error::ReadCertificateError(error.to_string())
+        }
+    }
+}
+
+async fn connect_and_save(pending: PendingNodeSelection) -> Result<(), Error> {
     TorService::global()
         .wait_until_connected()
         .with_timeout(TOR_START_TIMEOUT)
@@ -285,7 +386,7 @@ async fn connect_and_save(node: Node) -> Result<(), Error> {
         })?
         .map_err(Error::TorUnavailable)?;
 
-    check_and_save(node).await
+    check_and_save(pending).await
 }
 
 fn node_list(network: Network) -> Vec<Node> {
@@ -364,6 +465,8 @@ fn parse_node_url(url: &str) -> eyre::Result<Url> {
         let url_str = format!("none://{url}/");
         Url::parse(&url_str)?
     };
+
+    Target::endpoint_host(&url)?;
 
     // set the scheme properly, use the port as a hint
     match (url.scheme(), url.port()) {
@@ -474,6 +577,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn electrum_urls_cannot_include_user_information() {
+        for url in ["ssl://user:pass@localhost:50002", "user@localhost:50001"] {
+            assert!(matches!(parse_electrum(url), Err(Error::ParseNodeUrlError(_))));
+        }
+    }
+
+    #[test]
     fn parse_custom_node_maps_electrum_urls_to_electrum_schemes_and_ports() {
         let selector = selector(Network::Bitcoin);
         let parse = |url: &str| {
@@ -520,6 +630,25 @@ pub(crate) mod tests {
             .global_config
             .set_selected_node(&Node::default(Network::Bitcoin))
             .expect("default node is saved");
+    }
+
+    #[tokio::test]
+    async fn a_late_node_check_cannot_overwrite_a_newer_selection() {
+        let _guard = global_state_test_lock().lock().await;
+        ensure_tokio_runtime();
+        crate::database::test_support::init_test_database();
+        reset_selected_node();
+
+        let fake = FakeNode::start(BitcoinNetwork::Bitcoin);
+        let config = Database::global().global_config();
+        let earlier = config.begin_node_selection(fake.electrum_node("earlier"));
+        let newer = fake.esplora_node("newer");
+        NodeSelector::new().check_and_save_node(newer.clone()).await.unwrap();
+
+        assert_eq!(check_and_save(earlier).await, Err(Error::SelectionSuperseded));
+        assert_eq!(selected_node(), newer);
+
+        reset_selected_node();
     }
 
     #[tokio::test]
@@ -627,6 +756,170 @@ pub(crate) mod tests {
         crate::test_support::assert_no_debug_dump(&message);
     }
 
+    mod certificates {
+        use super::*;
+        use crate::test_support::tls_electrum_server::{TlsElectrumServer, self_signed};
+
+        fn custom_electrum(url: &str) -> Node {
+            parse_electrum(url).expect("a valid electrum url")
+        }
+
+        fn fingerprint_of_another_certificate() -> CertificateFingerprint {
+            CertificateFingerprint::of(&self_signed("localhost").0)
+        }
+
+        // the server can't be verified, so the user is shown its fingerprint, and trusting it
+        // saves the node pinned to that certificate
+        #[tokio::test]
+        async fn an_unverifiable_certificate_is_offered_then_pinned_once_trusted() {
+            let _guard = global_state_test_lock().lock().await;
+            ensure_tokio_runtime();
+            crate::database::test_support::init_test_database();
+            reset_selected_node();
+
+            // an IPv6 address fails the default trust before any certificate check, by name
+            let servers = [
+                Some((TlsElectrumServer::start("fulcrum.local"), "127.0.0.1")),
+                TlsElectrumServer::start_ipv6("fulcrum.local").map(|server| (server, "[::1]")),
+            ];
+
+            for (server, host) in servers.into_iter().flatten() {
+                let node = custom_electrum(&format!("ssl://{host}:{}", server.port));
+                let selector = NodeSelector::new();
+
+                let error = selector.check_and_save_node(node.clone()).await.unwrap_err();
+                let Error::CertificateNotTrusted { fingerprint } = error else {
+                    panic!("expected the certificate of {host} to be offered, got {error:?}");
+                };
+                assert_eq!(fingerprint, server.fingerprint(), "offered a different certificate");
+                assert_eq!(
+                    selected_node(),
+                    Node::default(Network::Bitcoin),
+                    "saved an untrusted node"
+                );
+
+                selector.trust_certificate_and_save_node(node.clone(), fingerprint).await.unwrap();
+                assert_eq!(selected_node(), node.pinned_to(server.fingerprint()));
+
+                reset_selected_node();
+            }
+        }
+
+        // re-saving the form feeds the node back in without its trust, which must not ask about
+        // the same certificate again
+        #[tokio::test]
+        async fn a_saved_pinned_node_keeps_its_certificate_when_saved_again() {
+            let _guard = global_state_test_lock().lock().await;
+            ensure_tokio_runtime();
+            crate::database::test_support::init_test_database();
+            reset_selected_node();
+
+            let server = TlsElectrumServer::start("fulcrum.local");
+            let node = custom_electrum(&format!("ssl://127.0.0.1:{}", server.port));
+            let selector = NodeSelector::new();
+            selector
+                .trust_certificate_and_save_node(node.clone(), server.fingerprint())
+                .await
+                .unwrap();
+
+            let renamed = Node { name: "Home node".to_string(), ..node };
+            selector.check_and_save_node(renamed.clone()).await.unwrap();
+
+            assert_eq!(selected_node(), renamed.pinned_to(server.fingerprint()));
+
+            reset_selected_node();
+        }
+
+        // a url that trusts one certificate is never offered another, which would turn trust on
+        // first use into trust on every save
+        #[tokio::test]
+        async fn a_changed_certificate_is_refused_instead_of_offered() {
+            let _guard = global_state_test_lock().lock().await;
+            ensure_tokio_runtime();
+            crate::database::test_support::init_test_database();
+            reset_selected_node();
+
+            let server = TlsElectrumServer::start("fulcrum.local");
+            let node = custom_electrum(&format!("ssl://127.0.0.1:{}", server.port));
+            let trusted = node.clone().pinned_to(fingerprint_of_another_certificate());
+            Database::global().global_config.set_selected_node(&trusted).unwrap();
+            let selector = NodeSelector::new();
+
+            let error = selector.check_and_save_node(node.clone()).await.unwrap_err();
+            assert!(matches!(error, Error::CertificateChanged), "{error:?}");
+
+            // a stale caller can still hold a different pin for this same endpoint
+            let stale = node.clone().pinned_to(server.fingerprint());
+            let error = selector.check_and_save_node(stale).await.unwrap_err();
+            assert!(matches!(error, Error::CertificateChanged), "{error:?}");
+
+            let error = selector
+                .trust_certificate_and_save_node(node, server.fingerprint())
+                .await
+                .unwrap_err();
+            assert!(matches!(error, Error::CertificateChanged), "{error:?}");
+
+            assert_eq!(selected_node(), trusted, "the trusted certificate was replaced");
+
+            reset_selected_node();
+        }
+
+        // a node that can't be reached isn't a certificate problem, so it's never offered
+        #[tokio::test]
+        async fn an_unreachable_ssl_node_is_not_offered_a_certificate() {
+            let _guard = global_state_test_lock().lock().await;
+            ensure_tokio_runtime();
+            crate::database::test_support::init_test_database();
+            reset_selected_node();
+
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            drop(listener);
+
+            let node = custom_electrum(&format!("ssl://127.0.0.1:{port}"));
+            let error = NodeSelector::new().check_and_save_node(node).await.unwrap_err();
+
+            assert!(matches!(error, Error::NodeAccessError(_)), "{error:?}");
+        }
+
+        #[test]
+        fn trust_carries_forward_only_to_the_same_electrum_url() {
+            let saved = Node::new_electrum(
+                "saved".to_string(),
+                "ssl://node.example.com:50002".to_string(),
+                Network::Bitcoin,
+            )
+            .pinned_to(fingerprint_of_another_certificate());
+
+            let same = Node { tls: None, name: "renamed".to_string(), ..saved.clone() };
+            let other_url =
+                Node { url: "ssl://other.example.com:50002".to_string(), ..same.clone() };
+            let esplora = Node { api_type: ApiType::Esplora, ..same.clone() };
+
+            assert_eq!(trust_for(&saved, &same), saved.tls);
+            assert_eq!(trust_for(&saved, &other_url), None);
+
+            // the parser writes some urls with a trailing slash and others without a port
+            for spelling in ["ssl://node.example.com:50002/", "ssl://NODE.example.com"] {
+                let respelled = Node { url: spelling.to_string(), ..same.clone() };
+                assert_eq!(trust_for(&saved, &respelled), saved.tls, "{spelling}");
+            }
+
+            assert_eq!(trust_for(&saved, &esplora), None);
+            assert_eq!(trust_for(&Node::default(Network::Bitcoin), &same), None);
+        }
+
+        #[test]
+        fn certificate_errors_name_the_fingerprint_and_hold_no_debug_text() {
+            let fingerprint = fingerprint_of_another_certificate();
+            let message = Error::CertificateNotTrusted { fingerprint }.to_string();
+
+            assert!(message.contains(&fingerprint.to_string()), "{message}");
+            crate::test_support::assert_no_debug_dump(&message);
+            crate::test_support::assert_no_debug_dump(&Error::CertificateChanged.to_string());
+        }
+    }
+
     mod onion {
         use std::time::Duration;
 
@@ -645,6 +938,10 @@ pub(crate) mod tests {
             Database::global().global_config.selected_node()
         }
 
+        fn pending(node: Node) -> PendingNodeSelection {
+            Database::global().global_config.begin_node_selection(node)
+        }
+
         #[tokio::test]
         async fn saving_an_onion_node_with_tor_off_turns_tor_on_and_saves_it() {
             let _tor = TorTest::start().await;
@@ -660,7 +957,7 @@ pub(crate) mod tests {
                 "the screen should say saving turns on Tor"
             );
 
-            save_turning_on_tor(node.clone(), TorSettings::Proxy(proxy.proxy_address()))
+            save_turning_on_tor(pending(node.clone()), TorSettings::Proxy(proxy.proxy_address()))
                 .await
                 .unwrap();
 
@@ -684,9 +981,10 @@ pub(crate) mod tests {
             fake.go_offline();
             let before = selected_node();
 
-            let error = save_turning_on_tor(node, TorSettings::Proxy(proxy.proxy_address()))
-                .await
-                .unwrap_err();
+            let error =
+                save_turning_on_tor(pending(node), TorSettings::Proxy(proxy.proxy_address()))
+                    .await
+                    .unwrap_err();
 
             assert!(matches!(error, Error::NodeAccessError(_)), "{error:?}");
             assert!(TorService::global().is_off(), "Tor stayed on for a node that wasn't saved");
@@ -708,8 +1006,10 @@ pub(crate) mod tests {
             let before = selected_node();
 
             let mut state = TorService::global().subscribe();
-            let save =
-                tokio::spawn(save_turning_on_tor(node, TorSettings::Proxy(proxy.proxy_address())));
+            let save = tokio::spawn(save_turning_on_tor(
+                pending(node),
+                TorSettings::Proxy(proxy.proxy_address()),
+            ));
 
             state
                 .wait_for(|state| {

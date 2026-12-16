@@ -39,6 +39,12 @@ impl EsploraClient {
         options: NodeClientOptions,
         route: &NetworkRoute,
     ) -> Result<Self, Error> {
+        // honoring a pinned certificate would take a custom reqwest client, so refuse instead of
+        // connecting with weaker trust than the node asked for
+        if node.tls.is_some() {
+            return Err(Error::PinnedCertificateUnsupported(node.api_type));
+        }
+
         let builder = esplora_client::Builder::new(&node.url);
 
         // `socks5h` has the proxy resolve the node's name, see `SocksProxy::url`
@@ -172,6 +178,30 @@ mod tests {
 
     use super::EsploraClient;
     use crate::node::Node;
+
+    // a pinned certificate is never dropped, which would connect with the default roots instead
+    #[test]
+    fn a_pinned_certificate_is_refused() {
+        let fingerprint = "01:".repeat(31) + "01";
+        let node = Node::new_esplora(
+            "Pinned".to_string(),
+            "https://esplora.example.com/api".to_string(),
+            Network::Signet,
+        )
+        .pinned_to(fingerprint.parse().unwrap());
+
+        let error = EsploraClient::new_from_node(
+            &node,
+            EsploraClient::default_options(),
+            &NetworkRoute::Direct,
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(error, crate::node::client::Error::PinnedCertificateUnsupported(_)),
+            "{error:?}"
+        );
+    }
 
     // a node URL can carry an access token, and node errors reach logs
     #[tokio::test]

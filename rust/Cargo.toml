@@ -271,8 +271,9 @@ ahash = { workspace = true }
 # http client
 reqwest = { workspace = true, features = ["json", "rustls-no-provider"], default-features = false }
 
-# tls (needed for crypto provider install in bootstrap)
-rustls = { version = "0.23.46", features = ["ring"], default-features = false }
+# tls (needed for crypto provider install in bootstrap, and tls12 for pinned self-hosted
+# Electrum servers that only speak TLS 1.2)
+rustls = { version = "0.23.46", features = ["ring", "tls12"], default-features = false }
 
 # parsing
 winnow = { workspace = true }
@@ -321,6 +322,7 @@ pbkdf2 = { workspace = true }
 ciborium = "0.2.2"
 tempfile = "3.27.0"
 pretty_assertions = "1.4.1"
+rcgen = "0.14.8"
 minicbor = { workspace = true }
 serde_bytes = "0.11.17"
 

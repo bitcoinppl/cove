@@ -55,6 +55,10 @@ paths = ["ios/CoveUITests/NfcScanPrivacyCoverFullLaunchUITests.swift"]
 suites = ["CoveUITests/NfcScanPrivacyCoverFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/NodeCertificateFullLaunchUITests.swift"]
+suites = ["CoveUITests/NodeCertificateFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/NodeLanDiscoveryFullLaunchUITests.swift"]
 suites = ["CoveUITests/NodeLanDiscoveryFullLaunchUITests"]
 
@@ -358,8 +362,15 @@ suites = [
 
 # node settings, which only Settings' Node row opens, and the local network search it starts
 [[rule]]
+paths = ["ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift"]
+suites = [
+    "CoveUITests/NodeCertificateFullLaunchUITests",
+    "CoveUITests/NodeLanDiscoveryFullLaunchUITests",
+    "CoveUITests/NodeOnionTorFullLaunchUITests",
+]
+
+[[rule]]
 paths = [
-    "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/LanNodeDiscovery.swift",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeDiscoveryManager.swift",
 ]
