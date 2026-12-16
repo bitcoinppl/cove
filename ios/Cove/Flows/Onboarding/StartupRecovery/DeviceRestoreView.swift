@@ -226,9 +226,9 @@ private struct DeviceRestoreBottomContent: View {
         case let .complete(report):
             DeviceRestoreCompleteActions(report: report, onDone: onDone)
 
-        case let .failed(message):
+        case let .failed(failure):
             DeviceRestoreFailedActions(
-                message: message,
+                message: Text(failure.localizedMessage),
                 onRetry: onRetry,
                 onContinueWithoutBackup: onContinueWithoutBackup
             )
@@ -244,13 +244,13 @@ private struct DeviceRestoreCompleteActions: View {
         VStack(spacing: 16) {
             if report.walletsFailed > 0 {
                 DeviceRestoreWarningCard(
-                    message: "\(report.walletsFailed) wallet(s) could not be restored"
+                    message: Text("^[\(Int(report.walletsFailed)) wallet](inflect: true) could not be restored")
                 )
             }
 
             if !report.labelsFailedWalletNames.isEmpty {
                 DeviceRestoreWarningCard(
-                    message: "\(report.labelsFailedWalletNames.count) restored wallet(s) had labels that could not be imported"
+                    message: Text("^[\(report.labelsFailedWalletNames.count) restored wallet](inflect: true) had labels that could not be imported")
                 )
             }
 
@@ -261,7 +261,7 @@ private struct DeviceRestoreCompleteActions: View {
 }
 
 private struct DeviceRestoreFailedActions: View {
-    let message: String
+    let message: Text
     let onRetry: () -> Void
     let onContinueWithoutBackup: () -> Void
 
@@ -279,7 +279,7 @@ private struct DeviceRestoreFailedActions: View {
 }
 
 private struct DeviceRestoreWarningCard: View {
-    let message: String
+    let message: Text
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -288,7 +288,7 @@ private struct DeviceRestoreWarningCard: View {
                 .foregroundStyle(.orange)
                 .padding(.top, 2)
 
-            Text(message)
+            message
                 .font(OnboardingRecoveryTypography.footnote)
                 .foregroundStyle(.orange.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)
@@ -355,7 +355,7 @@ private struct DeviceRestoreWarningCard: View {
 
 #Preview("Restore Error") {
     DeviceRestoreContent(
-        restoreState: .failed(message: "Restore timed out. Please try again."),
+        restoreState: .failed(failure: .interrupted),
         combinedProgress: 0,
         onDone: {},
         onRetry: {},

@@ -1,5 +1,7 @@
 package org.bitcoinppl.cove
 
+import android.content.Intent
+import android.content.Context
 import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,19 +24,33 @@ class ScanManager private constructor() {
     private val latestAddressScan = AtomicLong()
     private val keyTeleport = KeyTeleportScanHandler(app)
 
-    fun handleMultiFormat(multiFormat: MultiFormat) {
+    internal fun handlePaymentIntent(intent: Intent): Boolean {
         try {
-            routeMultiFormat(multiFormat)
+            val payment = intent.consumePaymentRequest() ?: return false
+            handleAddress(payment)
+        } catch (_: AddressException) {
+            app.alertState = TaggedItem(AppAlertState.InvalidPaymentRequest)
+        }
+
+        return true
+    }
+
+    fun handleMultiFormat(
+        context: Context,
+        multiFormat: MultiFormat,
+    ) {
+        try {
+            routeMultiFormat(context, multiFormat)
         } catch (e: Exception) {
             Log.e(tag, "Unable to handle scanned code", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(e.displayMessage("Unknown error")),
+                    AppAlertState.InvalidFileFormat,
                 )
         }
     }
 
-    private fun routeMultiFormat(multiFormat: MultiFormat) {
+    private fun routeMultiFormat(context: Context, multiFormat: MultiFormat) {
         when (multiFormat) {
             is MultiFormat.Mnemonic -> {
                 multiFormat.v1.use { mnemonic ->
@@ -72,7 +88,7 @@ class ScanManager private constructor() {
             }
 
             is MultiFormat.Bip329Labels -> {
-                importLabels(multiFormat.v1)
+                importLabels(context, multiFormat.v1)
             }
 
             is MultiFormat.KeyTeleportReceiver -> {
@@ -88,14 +104,18 @@ class ScanManager private constructor() {
     internal fun handleKeyTeleportText(input: String): KeyTeleportIngestOutcome =
         keyTeleport.handleText(input)
 
-    private fun importLabels(labels: Bip329Labels) {
+    private fun importLabels(
+        context: Context,
+        labels: Bip329Labels,
+    ) {
         val manager = app.walletManager
         val selectedWallet = Database().globalConfig().selectedWallet()
         if (manager == null || selectedWallet != manager.id) {
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(
-                        "Currently BIP329 labels must be imported through the wallet actions",
+                    AppAlertState.General(
+                        context.getString(R.string.app_alert_invalid_file_format_title),
+                        context.getString(R.string.common_remaining_labels_import_wallet_actions),
                     ),
                 )
             return
@@ -108,9 +128,7 @@ class ScanManager private constructor() {
             Log.e(tag, "Failed to import labels", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.InvalidFileFormat(
-                        e.displayMessage("Failed to import labels"),
-                    ),
+                    AppAlertState.InvalidFileFormat,
                 )
         }
     }
@@ -135,7 +153,7 @@ class ScanManager private constructor() {
             Log.e(tag, "Unable to import wallet", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.ErrorImportingHotWallet(e.displayMessage("Unknown error")),
+                    AppAlertState.ErrorImportingHotWallet,
                 )
         } finally {
             manager.close()
@@ -165,9 +183,7 @@ class ScanManager private constructor() {
                             Log.e(tag, "Failed to set wallet type to cold", e)
                             app.alertState =
                                 TaggedItem(
-                                    AppAlertState.ErrorImportingHardwareWallet(
-                                        e.displayMessage("Failed to convert wallet to hardware wallet"),
-                                    ),
+                                    AppAlertState.ErrorImportingHardwareWallet,
                                 )
                         }
                     }
@@ -189,7 +205,7 @@ class ScanManager private constructor() {
             Log.e(tag, "Error importing hardware wallet", e)
             app.alertState =
                 TaggedItem(
-                    AppAlertState.ErrorImportingHardwareWallet(e.displayMessage("Unknown error")),
+                    AppAlertState.ErrorImportingHardwareWallet,
                 )
         }
     }
@@ -253,6 +269,7 @@ class ScanManager private constructor() {
                 id = txnRecord.walletId(),
                 details = txnRecord.confirmDetails(),
                 transaction = transaction,
+                feeBump = txnRecord.feeBump(),
             )
 
         app.pushRoute(route)
@@ -275,6 +292,7 @@ class ScanManager private constructor() {
                 id = txnRecord.walletId(),
                 details = txnRecord.confirmDetails(),
                 psbt = psbt,
+                feeBump = txnRecord.feeBump(),
             )
 
         app.pushRoute(route)
@@ -293,3 +311,15 @@ class ScanManager private constructor() {
 
 val Scanner: ScanManager
     get() = ScanManager.getInstance()
+
+/** Leaves other intents for their handlers and consumes even malformed payment links once */
+internal fun Intent.consumePaymentRequest(): AddressWithNetwork? {
+    val uri = data
+    if (action != Intent.ACTION_VIEW || uri == null || uri.scheme?.lowercase() !in setOf("bitcoin", "cove")) return null
+
+    action = Intent.ACTION_MAIN
+    data = null
+
+    // preserve the full encoded query for the BIP21 parser
+    return AddressWithNetwork("bitcoin:" + uri.toString().substringAfter(':'))
+}

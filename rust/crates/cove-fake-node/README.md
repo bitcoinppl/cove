@@ -11,11 +11,13 @@ It runs two ways:
 
 Esplora `POST /tx` and Electrum `blockchain.transaction.broadcast` check a new transaction before accepting it, the way consensus would:
 
-- Every input must spend an output the chain knows, whether confirmed or pending. Otherwise the reply is `bad-txns-inputs-missingorspent`.
+- Every input must spend an output the chain knows, whether confirmed or pending, that no confirmed transaction has spent. Otherwise the reply is `bad-txns-inputs-missingorspent`.
+- A transaction whose outputs add up to more than its inputs is refused with `bad-txns-in-belowout`.
+- A transaction that spends the same output as pending ones replaces them, along with their pending descendants, the way Bitcoin Core 28 and later do with full RBF: the replaced transactions need not signal BIP 125, but the replacement must pay for them. The checks run in Core's order. The replacement may not spend an output of a transaction it evicts. Its fee rate, in whole sat/kvB of Core's virtual size, the larger of its weight and 20 times its signature operation cost, divided by 4 and rounded up, must be above that of each transaction it double-spends. It may evict at most 100 transactions, counting each one it double-spends with its descendants. It may not spend a pending output unless an evicted transaction, descendants included, spent from the same parent. Its fee must be at least that of everything it evicts, and the difference must pay 1 sat/vB of that size, Core's incremental relay fee before 29.1. Otherwise the reply starts with Core's `bad-txns-spends-conflicting-tx`, `insufficient fee`, `too many potential replacements` or `replacement-adds-unconfirmed`, and the mempool is left as it was. A double spend of a transaction added with `add_to_mempool` whose inputs the chain doesn't know is refused, since its fee is unknown.
 - Every input's scripts and signatures must satisfy the output it spends, checked by libbitcoinconsensus from Bitcoin Core 26 with taproot enabled. Otherwise the reply is `mandatory-script-verify-flag-failed (input N)`.
 - A transaction that is already confirmed is refused with `Transaction already in block chain`. A rebroadcast of one in the mempool is accepted again.
 
-Esplora replies with status 400 and the message, and Electrum replies with a JSON-RPC error. Mempool policy is not checked: fees, dust, standardness, double spends, replacement and coinbase maturity all pass. Funding transactions from `pay`, `/fund` and `/fund-wallet` spend synthetic `OP_1` outputs and skip the check, since they never go through a broadcast.
+Esplora replies with status 400 and the message, and Electrum replies with a JSON-RPC error. Other mempool policy is not checked: the fee of a transaction that replaces nothing, dust, standardness and coinbase maturity all pass. Funding transactions from `pay`, `/fund` and `/fund-wallet` spend synthetic `OP_1` outputs and skip the check, since they never go through a broadcast.
 
 ## Running the binary
 
@@ -30,8 +32,9 @@ cd rust && cargo run -p cove-fake-node
 | `--control-port` | `39000` | JSON control API |
 | `--esplora-port` | `39001` | Esplora HTTP API |
 | `--electrum-port` | `39002` | Electrum TCP (no TLS) |
+| `--electrum-tls-port` | disabled | Loopback port reserved for `POST /electrum-tls` |
 
-Port `0` picks a free port. Once every port listens, the binary prints one JSON line with the URLs and serves until SIGINT or SIGTERM:
+Port `0` picks a free port. Once the three standard ports listen, the binary prints one JSON line with the URLs and serves until SIGINT or SIGTERM:
 
 ```json
 {"control":"http://127.0.0.1:39000","electrum":"tcp://127.0.0.1:39002","esplora":"http://127.0.0.1:39001","network":"signet"}
@@ -47,11 +50,13 @@ cd rust && cargo xtask fake-node run -- <command>
 cargo xtask fake-node run --android -- <command> # fail when no emulator is connected
 ```
 
-Without `--android`, the wrapper forwards the three ports with `adb reverse` to the connected emulator, if any, and removes the forwards afterwards. It only uses emulators, the one `ANDROID_SERIAL` names or else the only one connected, and never a physical device. The device always sees 39000-39002, whichever block the run took, and the run locks the device so a second run can't replace its forwards. No run takes 39000-39002 on the host, since revisions before port blocks use it. Every test resets and funds the one node, so the wrapper refuses to run with more than one emulator connected unless `ANDROID_SERIAL` picks one. The command runs with `ANDROID_SERIAL` set to the emulator, which Gradle honors. Interrupting or terminating the run with SIGINT, SIGTERM or SIGHUP still stops the command and the node and removes the forwards. `xtask ios-ui` (behind `just ios-ui-background` and `just ios-ui-foreground`), `xtask android-ui-manual` and `just android-instrumented-ci` run their tests with the node up. On Android the app reaches the node at `http://127.0.0.1:39001`. The iOS simulator shares the host's loopback, so the iOS tests read the block from `COVE_UI_TEST_PORT_BASE` and reach Esplora at base + 1, such as 39101.
+Without `--android`, the wrapper forwards the four ports with `adb reverse` to the connected emulator, if any, and removes the forwards afterwards. It only uses emulators, the one `ANDROID_SERIAL` names or else the only one connected, and never a physical device. The device always sees 39000-39003, whichever block the run took, and the run locks the device so a second run can't replace its forwards. No run takes 39000-39003 on the host, since revisions before port blocks use it. Every test resets and funds the one node, so the wrapper refuses to run with more than one emulator connected unless `ANDROID_SERIAL` picks one. The command runs with `ANDROID_SERIAL` set to the emulator, which Gradle honors. Interrupting or terminating the run with SIGINT, SIGTERM or SIGHUP still stops the command and the node and removes the forwards. `xtask ios-ui` (behind `just ios-ui-background` and `just ios-ui-foreground`), `xtask android-ui-manual` and `just android-instrumented-ci` run their tests with the node up. On Android the app reaches the node at `http://127.0.0.1:39001`. The iOS simulator shares the host's loopback, so the iOS tests read the block from `COVE_UI_TEST_PORT_BASE` and reach Esplora at base + 1, such as 39101.
 
 Point the app at the node with a custom Esplora node at its Esplora port: `http://127.0.0.1:39001` on Android, or base + 1 on the host, such as `http://127.0.0.1:39101` for a lone run. Started by hand with its defaults, the binary's Esplora port is 39001.
 
 The Esplora port also answers mempool.space's `GET /api/v1/fees/recommended` with fixed fee rates. Debug builds of the app fetch fees from `COVE_FEE_URL` when it is set, so pointing it at `/api/v1/fees/recommended` on the Esplora port, such as `http://127.0.0.1:39001/api/v1/fees/recommended` on Android, keeps sends off the internet.
+
+For delayed payment tests, `GET /api/v1/fees/close-tiers` sets Slow, Medium and Fast to 2.25, 2.5 and 2.75 sat/vB. A Slow payment can become delayed, but adding the minimum replacement fee puts the suggested Medium rate above Fast. The popup and fee sheet must show the same rate and confirmation time.
 
 ## Control API
 
@@ -67,9 +72,17 @@ Every response is JSON. Errors are `{"error":"…"}` with status 400 for bad inp
 
 ### `POST /reset`
 
-Replaces the chain with genesis plus 10 empty blocks (`RESET_BLOCKS`) and clears the broadcast log, the request log and any scripted rules. Returns `{"ok":true,"tip":10}`.
+Stops the TLS listener, replaces the chain with genesis plus 10 empty blocks (`RESET_BLOCKS`) and clears the broadcast log, the request log and any scripted rules. Returns `{"ok":true,"tip":10}`.
 
 `{"network":"bitcoin"}` starts the new chain from that network's genesis block instead of the one `--network` named, taking the same names as the flag. Every route then works on that network, so a test that needs mainnet history, such as the address type discovery that follows a wallet import on mainnet, can get it from a node started on Signet. The next reset without `network` returns to the `--network` one, so a test that switches networks resets without it when it finishes.
+
+### `POST /electrum-tls`
+
+Starts a separate Electrum listener on IPv4 loopback with a new self-signed certificate. Returns `{"port":39103,"certificate":"…"}` with the host port and the base64-encoded DER leaf. The private key stays in memory. A second call closes existing sessions and replaces the certificate on the same port. The plain Electrum listener is unchanged.
+
+This route is available only when the control server listens on loopback and the runner supplied `--electrum-tls-port`. The UI runners reserve base + 3 for it (39003 on the emulator). Call `/reset` before and after the test. No certificate is installed on the device.
+
+`POST /electrum-tls/hold` pauses new handshakes until `POST /electrum-tls/resume`. Existing sessions keep running. To simulate a connection failure before any certificate arrives, reset the fixture while the handshake is held.
 
 ### `POST /fund`
 

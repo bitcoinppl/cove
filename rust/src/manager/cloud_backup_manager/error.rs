@@ -60,6 +60,99 @@ const ANDROID_PASSKEY_ASSOCIATION_MESSAGE: &str = concat!(
     "If this keeps happening, update Cove or contact support."
 );
 
+/// A recovery instruction the native screens can localize without exposing provider diagnostics
+#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, uniffi::Enum)]
+pub enum CloudBackupFailureReason {
+    PasskeyAccess,
+    PasskeyNotFound,
+    PasskeyFailed,
+    UnsupportedProvider,
+    RequestFailed,
+    AuthorizationRequired,
+    AccountUnavailable,
+    Offline,
+    SyncPending,
+    Unavailable,
+    NotFound,
+    QuotaExceeded,
+    CannotUnlock,
+    UnsupportedVersion,
+    UnsupportedWallet,
+    PasskeyIncomplete,
+    NeedsPasskey,
+    PasskeyBusy,
+    KeychainUnavailable,
+    PasskeySetup,
+    PasskeyMismatch,
+    NoBackupFound,
+    FilesUnavailable,
+    Cancelled,
+    RestoreBusy,
+    ConfirmationExpired,
+    UploadNotConfirmed,
+    MissingLocalKey,
+}
+
+impl CloudBackupFailureReason {
+    fn reader_message(self) -> &'static str {
+        match self {
+            Self::PasskeyAccess => PASSKEY_ACCESS_RECOVERY_MESSAGE,
+            Self::PasskeyNotFound => PASSKEY_NOT_FOUND_MESSAGE,
+            Self::PasskeyFailed => GENERIC_PASSKEY_ERROR_MESSAGE,
+            Self::UnsupportedProvider => UNSUPPORTED_PASSKEY_PROVIDER_MESSAGE,
+            Self::RequestFailed => GENERIC_CLOUD_BACKUP_ERROR_MESSAGE,
+            Self::AuthorizationRequired => CLOUD_BACKUP_AUTHORIZATION_MESSAGE,
+            Self::AccountUnavailable => CLOUD_BACKUP_ACCOUNT_UNAVAILABLE_MESSAGE,
+            Self::Offline => CLOUD_BACKUP_OFFLINE_MESSAGE,
+            Self::SyncPending => CLOUD_BACKUP_SYNC_PENDING_MESSAGE,
+            Self::Unavailable => CLOUD_BACKUP_UNAVAILABLE_MESSAGE,
+            Self::NotFound => CLOUD_BACKUP_NOT_FOUND_MESSAGE,
+            Self::QuotaExceeded => CLOUD_BACKUP_QUOTA_MESSAGE,
+            Self::CannotUnlock => CLOUD_BACKUP_CRYPTO_MESSAGE,
+            Self::UnsupportedVersion => CLOUD_BACKUP_COMPATIBILITY_MESSAGE,
+            Self::UnsupportedWallet => CLOUD_BACKUP_WALLET_SUPPORT_MESSAGE,
+            Self::PasskeyIncomplete => PASSKEY_REQUEST_INCOMPLETE_MESSAGE,
+            Self::NeedsPasskey => NEEDS_PASSKEY_MESSAGE,
+            Self::PasskeyBusy => PASSKEY_BUSY_MESSAGE,
+            Self::KeychainUnavailable => LOCAL_KEYCHAIN_UNAVAILABLE_MESSAGE,
+            Self::PasskeySetup => ANDROID_PASSKEY_ASSOCIATION_MESSAGE,
+            Self::PasskeyMismatch => {
+                "This passkey did not unlock backups currently available in cloud storage. Wait for cloud storage to finish syncing, then try again."
+            }
+            Self::NoBackupFound => "No cloud backups found.",
+            Self::FilesUnavailable => {
+                "The backup's files still aren't available on this device. Wait for cloud storage to finish syncing, then try again."
+            }
+            Self::Cancelled => "Restore cancelled.",
+            Self::RestoreBusy => "A restore is already in progress.",
+            Self::ConfirmationExpired => {
+                "Cloud backup upload confirmation expired. Start verification again."
+            }
+            Self::UploadNotConfirmed => {
+                "Cloud backup upload could not be confirmed. Check your cloud storage and try again."
+            }
+            Self::MissingLocalKey => {
+                "The local backup key is missing. Verify Cloud Backup with your passkey."
+            }
+        }
+    }
+}
+
+impl From<CloudStorageIssue> for CloudBackupFailureReason {
+    fn from(issue: CloudStorageIssue) -> Self {
+        match issue {
+            CloudStorageIssue::AuthorizationRequired => Self::AuthorizationRequired,
+            CloudStorageIssue::AccountUnavailable => Self::AccountUnavailable,
+            CloudStorageIssue::Offline => Self::Offline,
+            CloudStorageIssue::SyncPending => Self::SyncPending,
+            CloudStorageIssue::Unavailable => Self::Unavailable,
+            CloudStorageIssue::NotFound => Self::NotFound,
+            CloudStorageIssue::QuotaExceeded => Self::QuotaExceeded,
+            CloudStorageIssue::Other => Self::RequestFailed,
+        }
+    }
+}
+
 /// Why a step of an Android Google Drive account switch could not run
 ///
 /// Internal to the switch's owner, which turns each into what the screen shows
@@ -554,7 +647,9 @@ impl CloudBackupError {
         matches!(self, Self::Cloud(_) | Self::CloudStorage(_) | Self::CloudStorageContext { .. })
     }
 
-    pub(crate) fn reader_message(&self) -> String {
+    pub(crate) fn failure_reason(&self) -> CloudBackupFailureReason {
+        use CloudBackupFailureReason as Reason;
+
         match self {
             Self::Passkey(error) => match error.passkey_error() {
                 Some(PasskeyError::RequestFailed {
@@ -562,43 +657,50 @@ impl CloudBackupError {
                         PasskeyFailureReason::PlatformAuthorizationFailed
                         | PasskeyFailureReason::PlatformAuthorizationFailedAfterPresentation,
                     ..
-                }) => PASSKEY_ACCESS_RECOVERY_MESSAGE.into(),
+                }) => Reason::PasskeyAccess,
                 Some(PasskeyError::RequestFailed {
                     operation: PasskeyOperation::Registration,
                     reason: PasskeyFailureReason::DeviceNotConfigured,
-                }) => ANDROID_PASSKEY_ASSOCIATION_MESSAGE.into(),
+                }) => Reason::PasskeySetup,
                 Some(PasskeyError::NotCompleted | PasskeyError::NotReady { .. }) => {
-                    PASSKEY_REQUEST_INCOMPLETE_MESSAGE.into()
+                    Reason::PasskeyIncomplete
                 }
-                Some(PasskeyError::NoCredentialFound) => PASSKEY_NOT_FOUND_MESSAGE.into(),
-                Some(PasskeyError::PrfUnsupportedProvider) => {
-                    UNSUPPORTED_PASSKEY_PROVIDER_MESSAGE.into()
-                }
-                Some(_) | None => GENERIC_PASSKEY_ERROR_MESSAGE.into(),
+                Some(PasskeyError::NoCredentialFound) => Reason::PasskeyNotFound,
+                Some(PasskeyError::PrfUnsupportedProvider) => Reason::UnsupportedProvider,
+                Some(_) | None => Reason::PasskeyFailed,
             },
-            Self::UnsupportedPasskeyProvider => UNSUPPORTED_PASSKEY_PROVIDER_MESSAGE.into(),
+            Self::UnsupportedPasskeyProvider => Reason::UnsupportedProvider,
             Self::CloudStorage(error) | Self::CloudStorageContext { source: error, .. } => {
-                cloud_storage_reader_message(error).into()
+                CloudStorageIssue::from(error).into()
             }
-            Self::Offline(message) | Self::RecoveryRequired(message) => message.clone(),
-            Self::NotSupported(_) => CLOUD_BACKUP_WALLET_SUPPORT_MESSAGE.into(),
-            Self::Crypto(_) => CLOUD_BACKUP_CRYPTO_MESSAGE.into(),
-            Self::Compatibility(_) => CLOUD_BACKUP_COMPATIBILITY_MESSAGE.into(),
+            Self::Offline(_) => Reason::Offline,
+            Self::RecoveryRequired(_) => Reason::NeedsPasskey,
+            Self::NotSupported(_) => Reason::UnsupportedWallet,
+            Self::Crypto(_) => Reason::CannotUnlock,
+            Self::Compatibility(_) => Reason::UnsupportedVersion,
             Self::Cloud(_)
             | Self::Deferred(_)
             | Self::WritesPaused(_)
             | Self::NotAdmitted(_)
-            | Self::Internal(_) => GENERIC_CLOUD_BACKUP_ERROR_MESSAGE.into(),
-            Self::LocalKeychainUnavailable => LOCAL_KEYCHAIN_UNAVAILABLE_MESSAGE.into(),
+            | Self::Internal(_) => Reason::RequestFailed,
+            Self::LocalKeychainUnavailable => Reason::KeychainUnavailable,
             // a bare platform cancellation does not prove the reader cancelled, so the
             // copy states the outcome instead of claiming intent
-            Self::PasskeyDiscoveryCancelled => PASSKEY_REQUEST_INCOMPLETE_MESSAGE.into(),
-            Self::NeedsPasskey => NEEDS_PASSKEY_MESSAGE.into(),
-            Self::PasskeyBusy => PASSKEY_BUSY_MESSAGE.into(),
-            Self::PasskeyMismatch
-            | Self::NoBackupFound
-            | Self::BackupFilesUnavailable
-            | Self::Cancelled => self.to_string(),
+            Self::PasskeyDiscoveryCancelled => Reason::PasskeyIncomplete,
+            Self::NeedsPasskey => Reason::NeedsPasskey,
+            Self::PasskeyBusy => Reason::PasskeyBusy,
+            Self::PasskeyMismatch => Reason::PasskeyMismatch,
+            Self::NoBackupFound => Reason::NoBackupFound,
+            Self::BackupFilesUnavailable => Reason::FilesUnavailable,
+            Self::Cancelled => Reason::Cancelled,
+        }
+    }
+
+    pub(crate) fn reader_message(&self) -> String {
+        match self {
+            Self::Offline(message) | Self::RecoveryRequired(message) => message.clone(),
+            Self::NoBackupFound | Self::Cancelled => self.to_string(),
+            _ => self.failure_reason().reader_message().into(),
         }
     }
 
@@ -649,19 +751,6 @@ impl CloudBackupError {
         }
 
         self.reader_message()
-    }
-}
-
-fn cloud_storage_reader_message(error: &CloudStorageError) -> &'static str {
-    match CloudStorageIssue::from(error) {
-        CloudStorageIssue::AuthorizationRequired => CLOUD_BACKUP_AUTHORIZATION_MESSAGE,
-        CloudStorageIssue::AccountUnavailable => CLOUD_BACKUP_ACCOUNT_UNAVAILABLE_MESSAGE,
-        CloudStorageIssue::Offline => CLOUD_BACKUP_OFFLINE_MESSAGE,
-        CloudStorageIssue::SyncPending => CLOUD_BACKUP_SYNC_PENDING_MESSAGE,
-        CloudStorageIssue::Unavailable => CLOUD_BACKUP_UNAVAILABLE_MESSAGE,
-        CloudStorageIssue::NotFound => CLOUD_BACKUP_NOT_FOUND_MESSAGE,
-        CloudStorageIssue::QuotaExceeded => CLOUD_BACKUP_QUOTA_MESSAGE,
-        CloudStorageIssue::Other => GENERIC_CLOUD_BACKUP_ERROR_MESSAGE,
     }
 }
 
@@ -839,6 +928,23 @@ mod tests {
                 assert!(!message.contains(marker), "reader message leaked {marker}: {message}");
             }
         }
+    }
+
+    #[test]
+    fn native_backup_recovery_distinguishes_passkey_and_storage_failures() {
+        assert_eq!(
+            CloudBackupError::from(PasskeyError::NoCredentialFound).failure_reason(),
+            CloudBackupFailureReason::PasskeyNotFound
+        );
+        assert_eq!(
+            CloudBackupError::from(CloudStorageError::QuotaExceeded).failure_reason(),
+            CloudBackupFailureReason::QuotaExceeded
+        );
+        assert_eq!(
+            CloudBackupError::from(CloudStorageError::NotAvailable("provider internals".into()))
+                .failure_reason(),
+            CloudBackupFailureReason::Unavailable
+        );
     }
 
     #[test]

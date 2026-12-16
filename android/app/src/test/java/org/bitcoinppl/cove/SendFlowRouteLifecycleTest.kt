@@ -176,6 +176,7 @@ class SendFlowRouteLifecycleTest {
                     details = ConfirmDetails(NoHandle),
                     input = SendConfirmationInput.Unsigned,
                     payjoinEndpoint = null,
+                    feeBump = null,
                 ),
             )
 

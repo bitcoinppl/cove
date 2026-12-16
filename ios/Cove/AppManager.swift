@@ -15,15 +15,15 @@ enum WalletTargetPreparationOutcome {
 }
 
 private enum CorruptedWalletDeletionCall {
-    case initial(walletId: WalletId, databaseError: String)
+    case initial(walletId: WalletId)
     case retry(CorruptedWalletDeletionRetry)
 
-    var context: (walletId: WalletId, databaseError: String) {
+    var walletId: WalletId {
         switch self {
-        case let .initial(walletId, databaseError):
-            (walletId, databaseError)
+        case let .initial(walletId):
+            walletId
         case let .retry(retry):
-            (retry.walletId, retry.databaseError)
+            retry.walletId
         }
     }
 }
@@ -48,7 +48,6 @@ struct WalletTransitionRecoveryPlan {
 
 struct CorruptedWalletDeletionRetry: Equatable {
     let walletId: WalletId
-    let databaseError: String
     let attemptId: ShutdownAttemptId
 }
 
@@ -172,8 +171,8 @@ struct CorruptedWalletDeletionRetry: Equatable {
 
     func showInitialScanIncompleteAlert() {
         alertState = .init(.general(
-            title: "Initial Scan Incomplete",
-            message: "Can't send until initial scan completes."
+            title: String(localized: "Initial Scan Incomplete"),
+            message: String(localized: "Can't send until initial scan completes.")
         ))
     }
 
@@ -386,47 +385,6 @@ struct CorruptedWalletDeletionRetry: Equatable {
         }
     }
 
-    func pushRoute(_ route: Route) {
-        if route.keyTeleportFlowDirection != nil, restoreExistingRouteIfPresent(route) {
-            return
-        }
-
-        if let routes = router.routesReplacingOpenSend(with: route) {
-            setRoute(routes)
-            return
-        }
-
-        navigationCoordinator.pushRoute(
-            route,
-            router: &router,
-            isSidebarVisible: &isSidebarVisible
-        ) { router in
-            self.managerCache.reconcileRouteOwnedManagers(router: router)
-        }
-    }
-
-    func pushRoutes(_ routes: [Route]) {
-        navigationCoordinator.pushRoutes(
-            routes,
-            router: &router,
-            isSidebarVisible: &isSidebarVisible
-        ) { router in
-            self.managerCache.reconcileRouteOwnedManagers(router: router)
-        }
-    }
-
-    func popRoute() {
-        navigationCoordinator.popRoute(router: &router) { router in
-            self.managerCache.reconcileRouteOwnedManagers(router: router)
-        }
-    }
-
-    func setRoute(_ routes: [Route]) {
-        navigationCoordinator.setRoute(routes, router: &router) { router in
-            self.managerCache.reconcileRouteOwnedManagers(router: router)
-        }
-    }
-
     func reconcileRouteOwnedManagers() {
         managerCache.reconcileRouteOwnedManagers(router: router)
     }
@@ -494,14 +452,7 @@ struct CorruptedWalletDeletionRetry: Equatable {
     func closeSidebarAndOpenNewWallet() {
         closeSidebarThenNavigate {
             if self.hasWallets {
-                self.navigationCoordinator.pushRoute(
-                    RouteFactory().newWalletSelect(),
-                    router: &self.router,
-                    isSidebarVisible: &self.isSidebarVisible,
-                    advancesGeneration: false
-                ) { router in
-                    self.managerCache.reconcileRouteOwnedManagers(router: router)
-                }
+                self.pushRouteWithoutNavigationGeneration(RouteFactory().newWalletSelect())
             } else {
                 self.navigationCoordinator.resetRoute(
                     to: [RouteFactory().newWalletSelect()],
@@ -511,16 +462,22 @@ struct CorruptedWalletDeletionRetry: Equatable {
         }
     }
 
-    func closeSidebarAndOpenSettings() {
+    func closeSidebarAndOpenSettings(_ route: SettingsRoute) {
         closeSidebarThenNavigate {
-            self.navigationCoordinator.pushRoute(
-                .settings(.main),
-                router: &self.router,
-                isSidebarVisible: &self.isSidebarVisible,
-                advancesGeneration: false
-            ) { router in
-                self.managerCache.reconcileRouteOwnedManagers(router: router)
-            }
+            self.pushRouteWithoutNavigationGeneration(.settings(route))
+        }
+    }
+
+    /// The sidebar already advanced the generation when it started closing
+    private func pushRouteWithoutNavigationGeneration(_ route: Route) {
+        changeNavigation { router, isSidebarVisible in
+            navigationCoordinator.pushRoute(
+                route,
+                router: &router,
+                isSidebarVisible: &isSidebarVisible,
+                advancesGeneration: false,
+                reconcileRouteOwnership: reconcileRouteOwnedManagers(router:)
+            )
         }
     }
 
@@ -618,10 +575,10 @@ struct CorruptedWalletDeletionRetry: Equatable {
 
     @MainActor
     private func handleWalletPreparationError(_ error: Error, walletId: WalletId) {
-        if case let WalletManagerError.DatabaseCorruption(corruptedId, errorMessage) = error {
-            logger.error("Wallet database corrupted for \(corruptedId): \(errorMessage)")
+        if case let WalletManagerError.DatabaseCorruption(corruptedId) = error {
+            logger.error("Wallet database corrupted for \(corruptedId)")
             alertState = TaggedItem(
-                .walletDatabaseCorrupted(walletId: corruptedId, error: errorMessage)
+                .walletDatabaseCorrupted(walletId: corruptedId)
             )
             return
         }
@@ -692,31 +649,37 @@ struct CorruptedWalletDeletionRetry: Equatable {
     private func applyNavigationMessage(_ message: AppStateReconcileMessage) {
         switch message {
         case let .routeUpdated(routes):
-            navigationCoordinator.applyRouteUpdated(
-                routes: routes,
-                router: &router
-            ) { router in
-                self.managerCache.reconcileRouteOwnedManagers(router: router)
+            changeNavigation { router, _ in
+                navigationCoordinator.applyRouteUpdated(
+                    routes: routes,
+                    router: &router,
+                    reconcileRouteOwnership: reconcileRouteOwnedManagers(router:)
+                )
             }
 
         case let .pushedRoute(route):
-            navigationCoordinator.applyPushedRoute(
-                route,
-                router: &router,
-                isSidebarVisible: &isSidebarVisible
-            ) { router in
-                self.managerCache.reconcileRouteOwnedManagers(router: router)
+            changeNavigation { router, isSidebarVisible in
+                navigationCoordinator.applyPushedRoute(
+                    route,
+                    router: &router,
+                    isSidebarVisible: &isSidebarVisible,
+                    reconcileRouteOwnership: reconcileRouteOwnedManagers(router:)
+                )
             }
 
         case let .defaultRouteChanged(route, nestedRoutes):
-            navigationCoordinator.applyDefaultRouteChanged(
-                route: route,
-                nestedRoutes: nestedRoutes,
-                router: &router,
-                routeId: &routeId
-            ) { router in
-                self.managerCache.reconcileRouteOwnedManagers(router: router)
+            var routeId = routeId
+            changeNavigation { router, _ in
+                navigationCoordinator.applyDefaultRouteChanged(
+                    route: route,
+                    nestedRoutes: nestedRoutes,
+                    router: &router,
+                    routeId: &routeId,
+                    reconcileRouteOwnership: reconcileRouteOwnedManagers(router:)
+                )
             }
+
+            self.routeId = routeId
 
         default:
             preconditionFailure("Expected an app navigation reconcile message")
@@ -733,6 +696,76 @@ struct CorruptedWalletDeletionRetry: Equatable {
         } catch {
             logger.error("Unable to dispatch app action \(actionKind), error: \(error)")
         }
+    }
+}
+
+// MARK: navigation
+
+extension AppManager {
+    func pushRoute(_ route: Route) {
+        if route.keyTeleportFlowDirection != nil, restoreExistingRouteIfPresent(route) {
+            return
+        }
+
+        if let routes = router.routesReplacingOpenSend(with: route) {
+            // the intermediate loading route releases the draft even for an identical recipient
+            resetRoute(to: RouteFactory().loadAndResetNestedTo(defaultRoute: router.default, nestedRoutes: routes))
+            return
+        }
+
+        changeNavigation { router, isSidebarVisible in
+            navigationCoordinator.pushRoute(
+                route,
+                router: &router,
+                isSidebarVisible: &isSidebarVisible,
+                reconcileRouteOwnership: reconcileRouteOwnedManagers(router:)
+            )
+        }
+    }
+
+    func pushRoutes(_ routes: [Route]) {
+        changeNavigation { router, isSidebarVisible in
+            navigationCoordinator.pushRoutes(
+                routes,
+                router: &router,
+                isSidebarVisible: &isSidebarVisible,
+                reconcileRouteOwnership: reconcileRouteOwnedManagers(router:)
+            )
+        }
+    }
+
+    func popRoute() {
+        changeNavigation { router, _ in
+            navigationCoordinator.popRoute(router: &router, reconcileRouteOwnership: reconcileRouteOwnedManagers(router:))
+        }
+    }
+
+    func setRoute(_ routes: [Route]) {
+        changeNavigation { router, _ in
+            navigationCoordinator.setRoute(routes, router: &router, reconcileRouteOwnership: reconcileRouteOwnedManagers(router:))
+        }
+    }
+
+    /// Runs a navigation change on copies of the router and sidebar state, then stores them
+    ///
+    /// An inout argument keeps exclusive access to an observed property for the whole call, and
+    /// any observed write meanwhile, such as a second inout argument's willSet or the route owned
+    /// manager reconcile, can make SwiftUI redraw synchronously when the change runs outside a
+    /// view update, as it does after an async broadcast. A view that reads `router` in that
+    /// redraw would crash on the exclusivity conflict
+    private func changeNavigation(_ change: (inout Router, inout Bool) -> Void) {
+        var router = router
+        var isSidebarVisible = isSidebarVisible
+        change(&router, &isSidebarVisible)
+
+        self.router = router
+        if self.isSidebarVisible != isSidebarVisible {
+            self.isSidebarVisible = isSidebarVisible
+        }
+    }
+
+    private func reconcileRouteOwnedManagers(router: Router) {
+        managerCache.reconcileRouteOwnedManagers(router: router)
     }
 }
 
@@ -887,8 +920,8 @@ extension AppManager {
 /// Corrupted wallet deletion, kept out of the class body because that body is at the SwiftLint
 /// length limit
 extension AppManager {
-    func deleteCorruptedWallet(id: WalletId, databaseError: String) {
-        performCorruptedWalletDeletion(.initial(walletId: id, databaseError: databaseError))
+    func deleteCorruptedWallet(id: WalletId) {
+        performCorruptedWalletDeletion(.initial(walletId: id))
     }
 
     func retryCorruptedWalletDeletion(_ retry: CorruptedWalletDeletionRetry) {
@@ -913,7 +946,7 @@ extension AppManager {
         Task { @MainActor in
             do {
                 switch call {
-                case let .initial(walletId, _):
+                case let .initial(walletId):
                     try await rust.deleteCorruptedWallet(id: walletId)
                 case let .retry(retry):
                     try await rust.retryDeleteCorruptedWallet(
@@ -926,25 +959,20 @@ extension AppManager {
             } catch is CancellationError {
                 return
             } catch let AppError.WalletLifecycle(.shutdownBlocked(attemptId, _, _)) {
-                let context = call.context
                 corruptedWalletDeletionRetry = CorruptedWalletDeletionRetry(
-                    walletId: context.walletId,
-                    databaseError: context.databaseError,
+                    walletId: call.walletId,
                     attemptId: attemptId
                 )
                 alertState = .init(
-                    .walletDatabaseCorrupted(
-                        walletId: context.walletId,
-                        error: "Cove could not stop all wallet work. Retry or cancel the deletion."
-                    )
+                    .walletDatabaseCorrupted(walletId: call.walletId)
                 )
             } catch {
                 corruptedWalletDeletionRetry = nil
                 logger.error("Unable to delete corrupted wallet: \(error)")
                 alertState = .init(
                     .general(
-                        title: "Unable to Delete Wallet",
-                        message: "Cove could not delete this wallet. Try again."
+                        title: String(localized: "Unable to Delete Wallet"),
+                        message: String(localized: "Cove could not delete this wallet. Try again.")
                     )
                 )
             }

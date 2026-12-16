@@ -2,16 +2,42 @@ use std::sync::Arc;
 
 use crate::{
     app::AppAction,
-    manager::deferred_dispatch::DeferredDispatch,
+    manager::{deferred_dispatch::DeferredDispatch, wallet_manager::DraftSave},
     router::RouteFactory,
+    transaction::{FeeRate, TxId},
     wallet::{Address, metadata::WalletType},
 };
-use cove_types::{amount::Amount, fees::FeeRateOptionWithTotalFee};
+use cove_types::{amount::Amount, confirm::ConfirmDetails, fees::FeeRateOptionWithTotalFee};
+use tokio::sync::OwnedMutexGuard;
+use tracing::{debug, warn};
 
 use super::{
     EnterMode, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
     amount_input::MaxTrigger, validation::AmountAlert,
 };
+
+/// What a send built its hardware draft from, so Next can tell whether the send changed since
+#[derive(Debug, Clone, PartialEq)]
+struct DraftRequest {
+    amount: Amount,
+    address: Arc<Address>,
+    fee_rate: FeeRate,
+    mode: EnterMode,
+}
+
+#[derive(Debug)]
+enum DraftOwnership {
+    Owned,
+    Shared,
+}
+
+/// A send may reopen any draft it showed, but only replace one it created
+#[derive(Debug)]
+pub(crate) struct SessionDraft {
+    request: DraftRequest,
+    tx_id: TxId,
+    ownership: DraftOwnership,
+}
 
 #[derive(Clone)]
 struct FinalizeSnapshot {
@@ -24,6 +50,17 @@ struct FinalizeSnapshot {
 impl RustSendFlowManager {
     /// Create the PSBT and everything is valid go to the next screen
     pub(crate) fn finalize_and_go_to_next_screen(self: &Arc<Self>) {
+        // one Next at a time, from its first check until the send is built, so a second tap
+        // while fees or Max are still being prepared can't build and save another draft
+        let Ok(saved_draft) = self.saved_draft.clone().try_lock_owned() else {
+            debug!("ignoring Next while the send is still being built");
+            return;
+        };
+
+        self.finalize_holding(saved_draft);
+    }
+
+    fn finalize_holding(self: &Arc<Self>, saved_draft: OwnedMutexGuard<Option<SessionDraft>>) {
         if !self.validate_amount_internal(AmountAlert::Shown)
             || !self.validate_address_internal(true)
         {
@@ -48,7 +85,7 @@ impl RustSendFlowManager {
             let me = self.clone();
             cove_tokio::task::spawn(async move {
                 match me.drain_max_send(MaxTrigger::Refresh).await {
-                    Ok(Some(_)) => me.finalize_and_go_to_next_screen(),
+                    Ok(Some(_)) => me.finalize_holding(saved_draft),
 
                     // the user cleared Max meanwhile, so the next Next sends what they entered
                     Ok(None) => {}
@@ -107,7 +144,7 @@ impl RustSendFlowManager {
                                 Ok(total_fee) => total_fee,
                                 Err(error) => {
                                     return me
-                                        .send_alert_async(SendFlowError::UnableToGetFeeDetails(
+                                        .send_alert_async(SendFlowError::unable_to_get_fee_details(
                                             format!("selected fee total unavailable: {error}"),
                                         ))
                                         .await;
@@ -118,6 +155,7 @@ impl RustSendFlowManager {
                             selected_fee_rate.total_fee = Some(total_fee);
 
                             me.continue_with_selected_fee(
+                                saved_draft,
                                 snapshot.amount_sats,
                                 amount,
                                 snapshot.address.clone(),
@@ -134,20 +172,21 @@ impl RustSendFlowManager {
                         }
                         Err(error) => {
                             return me
-                                .send_alert_async(SendFlowError::UnableToGetFeeDetails(format!(
-                                    "selected fee total unavailable: {error}"
-                                )))
+                                .send_alert_async(SendFlowError::unable_to_get_fee_details(
+                                    format!("selected fee total unavailable: {error}"),
+                                ))
                                 .await;
                         }
                     }
                 }
 
-                me.finalize_and_go_to_next_screen();
+                me.finalize_holding(saved_draft);
             });
             return;
         };
 
         self.continue_with_selected_fee(
+            saved_draft,
             amount_sats,
             amount,
             address,
@@ -158,6 +197,7 @@ impl RustSendFlowManager {
 
     fn continue_with_selected_fee(
         self: &Arc<Self>,
+        mut saved_draft: OwnedMutexGuard<Option<SessionDraft>>,
         amount_sats: u64,
         amount: Amount,
         address: Arc<Address>,
@@ -165,10 +205,7 @@ impl RustSendFlowManager {
         total_fee: Option<Amount>,
     ) {
         if self.total_fee_blocks_send(amount_sats, total_fee) {
-            return self.send_alert(SendFlowAlertState::General {
-                title: "Fee Too High!".to_string(),
-                message: "The fee is too high for the amount you are sending".to_string(),
-            });
+            return self.send_alert(SendFlowAlertState::FeeTooHigh);
         }
 
         self.update_selected_fee_total_if_current(selected_fee_rate.clone());
@@ -185,50 +222,44 @@ impl RustSendFlowManager {
         };
 
         let me = self.clone();
-        let send_mode = self.state.lock().mode.clone();
-        let manager = self.wallet_manager.clone();
+        let is_hardware = matches!(wallet_type, WalletType::Cold | WalletType::XpubOnly);
+        let request = DraftRequest {
+            amount,
+            address,
+            fee_rate: selected_fee_rate.fee_rate,
+            mode: self.state.lock().mode.clone(),
+        };
 
         cove_tokio::task::spawn(async move {
-            let confirm_details = match send_mode {
-                EnterMode::SetAmount => {
-                    manager.confirm_txn(amount, address, selected_fee_rate.fee_rate).await
-                }
-                EnterMode::CoinControl(coin_control) => {
-                    let amount =
-                        if coin_control.is_max_selected { coin_control.max_send() } else { amount };
-
-                    manager
-                        .confirm_manual_txn(
-                            coin_control.outpoints(),
-                            amount,
-                            address,
-                            selected_fee_rate.fee_rate,
-                        )
-                        .await
-                }
+            // Back then Next with the send unchanged reopens its draft, so a signature for the
+            // transaction already exported still imports
+            let reopened = match saved_draft.as_ref().filter(|draft| draft.request == request) {
+                Some(draft) => match me.wallet_manager.reopen_draft(draft.tx_id).await {
+                    Ok(details) => details.map(Arc::new),
+                    Err(error) => return me.send_alert_async(SendFlowError::from(error)).await,
+                },
+                None => None,
             };
 
-            let details = match confirm_details {
-                Ok(details) => details,
-                Err(error) => {
-                    let error = SendFlowError::from(error);
-                    return me.send_alert_async(error).await;
+            let details = match reopened {
+                Some(details) => details,
+                None => {
+                    let details = match me.build_send(&request).await {
+                        Ok(details) => Arc::new(details),
+                        Err(error) => return me.send_alert_async(error).await,
+                    };
+
+                    if is_hardware {
+                        me.save_hardware_draft(&mut saved_draft, request, details.clone()).await;
+                    }
+
+                    details
                 }
             };
-
-            let details = Arc::new(details);
-
-            // save the unsigned transaction if its a cold wallet
-            if matches!(wallet_type, WalletType::Cold | WalletType::XpubOnly)
-                && let Err(e) = manager.save_unsigned_transaction(details.clone())
-            {
-                let error = SendFlowError::unable_to_save_unsigned_transaction(e);
-                me.send_alert_async(error).await;
-            }
 
             // update the route send the frontend to the proper next screen
             let next_route = match wallet_type {
-                WalletType::Hot => RouteFactory::new().send_confirm(wallet_id, details, None),
+                WalletType::Hot => RouteFactory::new().send_confirm(wallet_id, details, None, None),
                 WalletType::Cold | WalletType::XpubOnly => {
                     RouteFactory::new().send_hardware_export(wallet_id, details)
                 }
@@ -242,6 +273,65 @@ impl RustSendFlowManager {
             let mut deferred = DeferredDispatch::<AppAction>::new();
             deferred.queue(AppAction::PushRoute(next_route));
         });
+    }
+
+    async fn build_send(&self, request: &DraftRequest) -> Result<ConfirmDetails, SendFlowError> {
+        let DraftRequest { amount, address, fee_rate, mode } = request.clone();
+        let confirm_details = match mode {
+            EnterMode::SetAmount => {
+                self.wallet_manager.confirm_txn(amount, address, fee_rate).await
+            }
+            EnterMode::CoinControl(coin_control) => {
+                let amount =
+                    if coin_control.is_max_selected { coin_control.max_send() } else { amount };
+
+                self.wallet_manager
+                    .confirm_manual_txn(coin_control.outpoints(), amount, address, fee_rate)
+                    .await
+            }
+        };
+
+        confirm_details.map_err(SendFlowError::from)
+    }
+
+    /// Saves the send for a hardware wallet to sign, replacing the draft an earlier Next saved,
+    /// so going back and changing the send leaves one draft rather than one per build
+    async fn save_hardware_draft(
+        self: &Arc<Self>,
+        saved_draft: &mut Option<SessionDraft>,
+        request: DraftRequest,
+        details: Arc<ConfirmDetails>,
+    ) {
+        let tx_id = details.psbt.tx_id();
+        let save = match self.wallet_manager.save_draft(details.clone()) {
+            Ok(save) => save,
+            Err(error) => {
+                let error = SendFlowError::unable_to_save_unsigned_transaction(error);
+                return self.send_alert_async(error).await;
+            }
+        };
+
+        let previous = saved_draft
+            .as_ref()
+            .filter(|draft| matches!(draft.ownership, DraftOwnership::Owned))
+            .map(|draft| draft.tx_id);
+
+        let ownership = match save {
+            DraftSave::New => DraftOwnership::Owned,
+            DraftSave::Existing if previous == Some(tx_id) => DraftOwnership::Owned,
+            DraftSave::Existing => DraftOwnership::Shared,
+        };
+
+        *saved_draft = Some(SessionDraft { request, tx_id, ownership });
+
+        // a rebuild with the same coins and no change, such as Max, makes the same draft again
+        let Some(replaced) = previous.filter(|replaced| *replaced != tx_id) else {
+            return;
+        };
+
+        if let Err(error) = self.wallet_manager.delete_replaced_unsigned_transaction(replaced) {
+            warn!("failed to delete the draft a rebuilt send replaced: {error}");
+        }
     }
 
     fn finalize_snapshot_matches(&self, snapshot: &FinalizeSnapshot) -> bool {
@@ -325,9 +415,7 @@ mod tests {
         wallet::Address,
     };
 
-    use super::super::{
-        FeeSelection, RustSendFlowManager, SendFlowAlertState, SendFlowWarningKind,
-    };
+    use super::super::{FeeSelection, RustSendFlowManager, SendFlowAlertState, SendFlowWarning};
     use super::*;
 
     fn manager_for_finalize() -> Arc<RustSendFlowManager> {
@@ -438,7 +526,9 @@ mod tests {
         let mut selected = selected_fee_without_total();
         selected.total_fee = Some(total_fee);
 
+        let saved_draft = manager.saved_draft.clone().try_lock_owned().unwrap();
         manager.continue_with_selected_fee(
+            saved_draft,
             10_000,
             Amount::from_sat(10_000),
             address,
@@ -453,10 +543,9 @@ mod tests {
 
         assert!(matches!(
             message,
-            super::super::SendFlowManagerReconcileMessage::SetAlert(SendFlowAlertState::Warning {
-                kind: SendFlowWarningKind::VeryHighFee,
-                ..
-            })
+            super::super::SendFlowManagerReconcileMessage::SetAlert(SendFlowAlertState::Warning(
+                SendFlowWarning::VeryHighFee { .. }
+            ))
         ));
 
         assert_eq!(manager.selected_fee_rate().and_then(|fee| fee.total_fee), Some(total_fee));

@@ -213,10 +213,7 @@ struct SendFlowHardwareScreen: View {
             let fileData = try FileReader(for: file).readData()
             let (txnRecord, parsed) = try parseSignedImport(fileData)
 
-            let route = parsed.sendConfirmRoute(
-                id: txnRecord.walletId(),
-                details: txnRecord.confirmDetails()
-            )
+            let route = parsed.sendConfirmRoute(record: txnRecord)
 
             app.pushRoute(route)
         } catch {
@@ -236,10 +233,7 @@ struct SendFlowHardwareScreen: View {
 
         do {
             let (txnRecord, parsed) = try parseSignedImport(code)
-            let route = parsed.sendConfirmRoute(
-                id: txnRecord.walletId(),
-                details: txnRecord.confirmDetails()
-            )
+            let route = parsed.sendConfirmRoute(record: txnRecord)
             app.pushRoute(route)
         } catch {
             Log.warn("signed transaction paste import failed: \(error.logSummary)")
@@ -256,10 +250,7 @@ struct SendFlowHardwareScreen: View {
             let db = Database().unsignedTransactions()
             let txnRecord = try db.getTxThrow(txId: parsed.unsignedTxId())
 
-            let route = parsed.sendConfirmRoute(
-                id: txnRecord.walletId(),
-                details: txnRecord.confirmDetails()
-            )
+            let route = parsed.sendConfirmRoute(record: txnRecord)
 
             app.pushRoute(route)
         } catch {

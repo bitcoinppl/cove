@@ -194,7 +194,7 @@ struct KeyTeleportReadyActionsToolbar: ToolbarContent {
                 try ShareSheet.presentFromMenu(text: url())
             } catch {
                 app.alertState = TaggedItem(
-                    .invalidFormat(message: "Unable to encode this KeyTeleport packet.")
+                    .general(title: String(localized: "Invalid Format"), message: String(localized: "Unable to encode this KeyTeleport packet."))
                 )
             }
         } label: {

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -125,7 +126,7 @@ fun VerificationCompleteScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Success",
+                        contentDescription = stringResource(R.string.new_wallet_flow_success),
                         modifier =
                             Modifier
                                 .fillMaxWidth(0.46f)
@@ -152,7 +153,7 @@ fun VerificationCompleteScreen(
                     }
 
                     Text(
-                        text = "You're all set!",
+                        text = stringResource(R.string.new_wallet_flow_verification_complete_title),
                         color = Color.White,
                         fontSize = 38.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -160,7 +161,7 @@ fun VerificationCompleteScreen(
                     )
 
                     Text(
-                        text = "All set! You've successfully verified your recovery words and can now access your wallet.",
+                        text = stringResource(R.string.new_wallet_flow_verification_complete_message),
                         color = CoveColor.coveLightGray.copy(alpha = 0.75f),
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
@@ -173,7 +174,7 @@ fun VerificationCompleteScreen(
                     )
 
                     ImageButton(
-                        text = "Go To Wallet",
+                        text = stringResource(R.string.new_wallet_flow_go_to_wallet),
                         onClick = { goToWallet() },
                         colors =
                             ButtonDefaults.buttonColors(

@@ -5,9 +5,12 @@ package org.bitcoinppl.cove.flows.SettingsFlow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.AuthManager
 import org.bitcoinppl.cove.Log
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.localizedMessage
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.AuthManagerAction
 import org.bitcoinppl.cove_core.SecurityAlertState
@@ -53,7 +56,7 @@ private fun UnverifiedWalletsAlert(
 ) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Can't Enable Wipe Data PIN") },
+        title = { Text(stringResource(R.string.settings_security_unverified_wallets_title)) },
         text = {
             Text(
                 "You have wallets that have not been backed up. Please back up your wallets before " +
@@ -72,7 +75,7 @@ private fun UnverifiedWalletsAlert(
                     callbacks.onDismiss()
                 },
             ) {
-                Text("Go To Wallet")
+                Text(stringResource(R.string.settings_action_go_to_wallet))
             }
         },
         dismissButton = {
@@ -87,7 +90,7 @@ private fun UnverifiedWalletsAlert(
 private fun ConfirmEnableWipeDataPinAlert(callbacks: SecurityAlertDialogCallbacks) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Are you sure?") },
+        title = { Text(stringResource(R.string.common_remaining_are_you_sure)) },
         text = {
             Text(
                 "Enabling the Wipe Data PIN will let you choose a PIN that if entered will wipe all " +
@@ -98,7 +101,7 @@ private fun ConfirmEnableWipeDataPinAlert(callbacks: SecurityAlertDialogCallback
         },
         confirmButton = {
             TextButton(onClick = { callbacks.onConfirmSheet(SecuritySheetState.ENABLE_WIPE_DATA_PIN) }) {
-                Text("Yes, Enable Wipe Data PIN")
+                Text(stringResource(R.string.settings_action_yes_enable_wipe_data_pin))
             }
         },
         dismissButton = {
@@ -113,7 +116,7 @@ private fun ConfirmEnableWipeDataPinAlert(callbacks: SecurityAlertDialogCallback
 private fun ConfirmDecoyPinAlert(callbacks: SecurityAlertDialogCallbacks) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Are you sure?") },
+        title = { Text(stringResource(R.string.common_remaining_are_you_sure)) },
         text = {
             Text(
                 "Enabling Decoy PIN will let you choose a PIN that if entered, will show you a different " +
@@ -124,7 +127,7 @@ private fun ConfirmDecoyPinAlert(callbacks: SecurityAlertDialogCallbacks) {
         },
         confirmButton = {
             TextButton(onClick = { callbacks.onConfirmSheet(SecuritySheetState.ENABLE_DECOY_PIN) }) {
-                Text("Yes, Enable Decoy PIN")
+                Text(stringResource(R.string.settings_action_yes_enable_decoy_pin))
             }
         },
         dismissButton = {
@@ -139,8 +142,8 @@ private fun ConfirmDecoyPinAlert(callbacks: SecurityAlertDialogCallbacks) {
 private fun NotePinRequiredAlert(callbacks: SecurityAlertDialogCallbacks) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("PIN is required") },
-        text = { Text("Setting a PIN is required to have a wipe data PIN or decoy PIN.") },
+        title = { Text(stringResource(R.string.settings_security_pin_required_title)) },
+        text = { Text(stringResource(R.string.settings_security_pin_required_message)) },
         confirmButton = {
             TextButton(onClick = callbacks.onDismiss) {
                 Text("OK")
@@ -156,7 +159,7 @@ private fun FaceIdDisablingForWipeDataPinAlert(
 ) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Disable Biometric Unlock?") },
+        title = { Text(stringResource(R.string.settings_security_disable_biometric_unlock_title)) },
         text = {
             Text(
                 "Enabling this trick PIN will disable biometric unlock for Cove.\n\nGoing forward, you " +
@@ -170,7 +173,7 @@ private fun FaceIdDisablingForWipeDataPinAlert(
                     callbacks.onConfirmAlert(SecurityAlertState.ConfirmEnableWipeMePin)
                 },
             ) {
-                Text("Disable Biometric")
+                Text(stringResource(R.string.settings_action_disable_biometric))
             }
         },
         dismissButton = {
@@ -188,7 +191,7 @@ private fun FaceIdDisablingForDecoyPinAlert(
 ) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Disable Biometric Unlock?") },
+        title = { Text(stringResource(R.string.settings_security_disable_biometric_unlock_title)) },
         text = {
             Text(
                 "Enabling this trick PIN will disable biometric unlock for Cove.\n\nGoing forward, you " +
@@ -202,7 +205,7 @@ private fun FaceIdDisablingForDecoyPinAlert(
                     callbacks.onConfirmAlert(SecurityAlertState.ConfirmDecoyPin)
                 },
             ) {
-                Text("Disable Biometric")
+                Text(stringResource(R.string.settings_action_disable_biometric))
             }
         },
         dismissButton = {
@@ -217,7 +220,7 @@ private fun FaceIdDisablingForDecoyPinAlert(
 private fun NoteNoFaceIdWhenTrickPinsAlert(callbacks: SecurityAlertDialogCallbacks) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Can't do that") },
+        title = { Text(stringResource(R.string.settings_security_trick_pin_unavailable_title)) },
         text = {
             Text(
                 "You can't have Decoy PIN & Wipe Data Pin enabled and biometric active at the same time.\n\n" +
@@ -226,7 +229,7 @@ private fun NoteNoFaceIdWhenTrickPinsAlert(callbacks: SecurityAlertDialogCallbac
         },
         confirmButton = {
             TextButton(onClick = { callbacks.onConfirmSheet(SecuritySheetState.REMOVE_ALL_TRICK_PINS) }) {
-                Text("Yes, Disable trick PINs")
+                Text(stringResource(R.string.settings_action_yes_disable_trick_pins))
             }
         },
         dismissButton = {
@@ -244,8 +247,8 @@ private fun NoteNoFaceIdWhenWipeDataPinAlert(
 ) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Can't do that") },
-        text = { Text("You can't have both Wipe Data PIN and biometric active at the same time.") },
+        title = { Text(stringResource(R.string.settings_security_trick_pin_unavailable_title)) },
+        text = { Text(stringResource(R.string.settings_security_no_biometric_with_wipe_message)) },
         confirmButton = {
             TextButton(
                 onClick = {
@@ -259,7 +262,7 @@ private fun NoteNoFaceIdWhenWipeDataPinAlert(
                     callbacks.onConfirmSheet(nextSheet)
                 },
             ) {
-                Text("Disable Wipe Data PIN")
+                Text(stringResource(R.string.settings_action_disable_wipe_data_pin))
             }
         },
         dismissButton = {
@@ -277,8 +280,8 @@ private fun NoteNoFaceIdWhenDecoyPinAlert(
 ) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Can't do that") },
-        text = { Text("You can't have both Decoy PIN and biometric active at the same time.") },
+        title = { Text(stringResource(R.string.settings_security_trick_pin_unavailable_title)) },
+        text = { Text(stringResource(R.string.settings_security_no_biometric_with_decoy_message)) },
         confirmButton = {
             TextButton(
                 onClick = {
@@ -292,7 +295,7 @@ private fun NoteNoFaceIdWhenDecoyPinAlert(
                     callbacks.onConfirmSheet(nextSheet)
                 },
             ) {
-                Text("Disable Decoy PIN")
+                Text(stringResource(R.string.settings_action_disable_decoy_pin))
             }
         },
         dismissButton = {
@@ -311,7 +314,7 @@ private fun ExtraSetPinErrorAlert(
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
         title = { Text("Something went wrong!") },
-        text = { Text(state.message) },
+        text = { Text(state.failure.localizedMessage().asString()) },
         confirmButton = {
             TextButton(onClick = callbacks.onDismiss) {
                 Text("OK")

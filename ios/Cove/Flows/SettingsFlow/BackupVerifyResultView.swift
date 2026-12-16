@@ -105,8 +105,8 @@ private struct BackupVerifyWalletMetadata: View {
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
             GridRow {
-                IconLabel("globe", wallet.network.displayName())
-                IconLabel("wallet.bifold", wallet.walletType.displayName())
+                IconLabel("globe", wallet.network.localizedDisplayName)
+                IconLabel("wallet.bifold", wallet.walletType.localizedDisplayName)
             }
 
             GridRow {
@@ -115,7 +115,7 @@ private struct BackupVerifyWalletMetadata: View {
                 } else {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                 }
-                IconLabel("key", wallet.secretType.displayName())
+                IconLabel("key", wallet.secretType.localizedDisplayName)
             }
 
             if wallet.labelCount > 0 {

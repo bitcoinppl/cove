@@ -62,7 +62,7 @@ class TapSignerLayoutFullLaunchTest {
         const val FUNDED_SATS = 100_000L
 
         // where signing's CVC message differs from import's
-        const val SIGNING_MESSAGE_START = "For security purposes, you must enter your TAPSIGNER PIN before you can sign"
+        const val SIGNING_MESSAGE_START = "For security purposes, enter your TAPSIGNER PIN before signing"
 
         // drops the card's session once the operation has started on it, so the app offers to
         // continue instead of failing outright
@@ -110,7 +110,7 @@ class TapSignerLayoutFullLaunchTest {
     /** A new card walks choose, advanced, the three PIN screens, setup retry and setup success */
     @Test
     fun tapSignerSetupScreensFitAtLargestFontScale() {
-        openTapSignerAtLargestFontScale(needsSetup = true, alert = "Setup TAPSIGNER?")
+        openTapSignerAtLargestFontScale(needsSetup = true, alert = "Set Up TAPSIGNER?")
         setUpCardThroughEveryScreen()
     }
 

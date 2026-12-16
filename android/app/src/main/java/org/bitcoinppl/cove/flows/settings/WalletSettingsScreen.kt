@@ -37,6 +37,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.Auth
+import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
+import androidx.compose.ui.res.stringResource
 import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SettingsFlow.SettingsTopAppBar
@@ -75,19 +78,17 @@ fun WalletSettingsScreen(
     val finalDeleteWarning =
         if (isBackedUpByCloudBackup) {
             WalletDeletionFinalWarning(
-                message =
-                    "This wallet will be deleted from this device. You can recover it from " +
-                        "the Cloud Backup screen, or permanently delete it from there.",
-                buttonTitle = "Delete",
+                message = UiText.resource(R.string.wallet_delete_confirm_cloud),
+                buttonTitle = UiText.resource(R.string.delete),
             )
         } else {
             WalletDeletionFinalWarning(
-                message =
-                    "This wallet is not backed up and contains funds. You will lose access to " +
-                        "these funds forever.",
-                buttonTitle = "Delete Forever",
+                message = UiText.resource(R.string.wallet_delete_confirm_no_backup),
+                buttonTitle = UiText.resource(R.string.action_delete_forever),
             )
         }
+
+    val deleteFailed = stringResource(R.string.settings_wallet_delete_error_fallback)
 
     fun deleteWallet(call: WalletDeletionCall) {
         val deletion =
@@ -108,7 +109,7 @@ fun WalletSettingsScreen(
                 deletionDialog = if (lifecycle is WalletLifecycleFailure.ShutdownBlocked) {
                     WalletDeletionDialog.ShutdownBlocked(lifecycle.attemptId)
                 } else {
-                    WalletDeletionDialog.Error(e.displayMessage("Failed to delete wallet"))
+                    WalletDeletionDialog.Error(deleteFailed)
                 }
 
                 Log.e("WalletSettingsScreen", "failed to delete wallet", e)

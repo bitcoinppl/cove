@@ -7,10 +7,11 @@ use bitcoin::{
 };
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
-    net::{TcpListener, TcpStream},
+    io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader},
+    net::TcpListener,
     sync::watch,
 };
+use tokio_rustls::TlsAcceptor;
 
 use crate::{
     Shared,
@@ -49,12 +50,27 @@ pub(crate) async fn serve(
     listener: TcpListener,
     shared: Arc<Shared>,
     mut shutdown: watch::Receiver<bool>,
+    tls: Option<(TlsAcceptor, watch::Receiver<bool>)>,
 ) {
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let Ok((stream, _)) = accepted else { continue };
-                tokio::spawn(serve_connection(stream, shared.clone()));
+                let shared = shared.clone();
+                let tls = tls.clone();
+                tokio::spawn(async move {
+                    if let Some((acceptor, mut paused)) = tls {
+                        if paused.wait_for(|held| !held).await.is_err() {
+                            return;
+                        }
+
+                        if let Ok(stream) = acceptor.accept(stream).await {
+                            serve_connection(stream, shared).await;
+                        }
+                    } else {
+                        serve_connection(stream, shared).await;
+                    }
+                });
             }
 
             _ = shutdown.wait_for(|stop| *stop) => return,
@@ -66,7 +82,7 @@ pub(crate) async fn serve(
 ///
 /// electrum-client sends a batch as several request lines rather than a JSON
 /// array, and matches responses to requests by id
-async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
+async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: Arc<Shared>) {
     let mut reader = BufReader::new(stream);
 
     loop {
@@ -101,7 +117,8 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
 
         let mut bytes = reply.to_string().into_bytes();
         bytes.push(b'\n');
-        if reader.get_mut().write_all(&bytes).await.is_err() {
+        let stream = reader.get_mut();
+        if stream.write_all(&bytes).await.is_err() || stream.flush().await.is_err() {
             return;
         }
     }

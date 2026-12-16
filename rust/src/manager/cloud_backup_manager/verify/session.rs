@@ -34,15 +34,14 @@ use crate::manager::cloud_backup_manager::pending::{
 use crate::manager::cloud_backup_manager::{
     BlockingCloudStep, CLOUD_BACKUP_COMPATIBILITY_MESSAGE, CLOUD_BACKUP_IO_CONCURRENCY,
     CLOUD_BACKUP_RECREATE_MESSAGE, CLOUD_BACKUP_REINITIALIZE_MESSAGE, CloudBackupDetail,
-    CloudBackupError, CloudBackupKeychain, CloudBackupRetryAction, CloudBackupStore,
-    CloudBackupWalletVerificationIssues, DeepVerificationFailure, DeepVerificationReport,
-    DeepVerificationResult, GENERIC_CLOUD_BACKUP_ERROR_MESSAGE, PasskeyRequestFailure,
+    CloudBackupError, CloudBackupFailureReason, CloudBackupKeychain, CloudBackupRetryAction,
+    CloudBackupStore, CloudBackupWalletVerificationIssues, DeepVerificationFailure,
+    DeepVerificationReport, DeepVerificationResult, PasskeyRequestFailure,
     PendingVerificationCompletion, PendingVerificationUpload, RustCloudBackupManager,
     actors::CloudBackupUploadedWallet,
     blocking_cloud_error,
     cloud_inventory::{CloudWalletInventory, RemoteWalletTruth},
     is_connectivity_related_issue, is_provider_wide_interruption, master_key_wrapper_revision_hash,
-    offline_error_for_step,
     wallets::{
         PasskeyRequestAuthority, RemoteWalletBackupSummary, WalletBackupLookup, WalletBackupReader,
     },
@@ -650,11 +649,10 @@ impl VerificationSession {
                     provider_hint: encrypted_master.passkey_provider_hint.clone(),
                 };
                 if let Err(error) = self.save_owned(write).await {
+                    let error =
+                        CloudBackupError::internal_context("save cloud backup passkey", error);
                     return Ok(MasterKeyResolution::Finished(
-                        self.retry_result(
-                            CloudBackupError::internal_context("save cloud backup passkey", error)
-                                .logged_reader_message("Verify failed"),
-                        ),
+                        self.cloud_backup_retry_result("save cloud backup passkey", &error),
                     ));
                 }
 
@@ -799,7 +797,7 @@ impl VerificationSession {
             )),
 
             Err(WrapperRepairError::Inconclusive) => Ok(RepairedMasterKeyResolution::Finished(
-                self.retry_result(GENERIC_CLOUD_BACKUP_ERROR_MESSAGE),
+                self.retry_result(CloudBackupFailureReason::RequestFailed),
             )),
 
             // a request that didn't complete, dismissed or not presentable yet, says nothing
@@ -882,7 +880,7 @@ impl VerificationSession {
                 self.report.detail = Some(detail);
                 if inventory.has_unknown_remote_wallets() {
                     return CloudBackupDeepVerificationStep::Complete(
-                        self.retry_result(GENERIC_CLOUD_BACKUP_ERROR_MESSAGE),
+                        self.retry_result(CloudBackupFailureReason::RequestFailed),
                     );
                 }
 
@@ -988,7 +986,7 @@ impl VerificationSession {
 
         if inventory.has_unknown_remote_wallets() {
             return CloudBackupDeepVerificationAutoSyncCompletion::complete(
-                self.retry_result(GENERIC_CLOUD_BACKUP_ERROR_MESSAGE),
+                self.retry_result(CloudBackupFailureReason::RequestFailed),
             );
         }
 
@@ -1096,17 +1094,17 @@ impl VerificationSession {
     }
 
     /// Builds a retryable verification failure while preserving the latest backup detail for UI recovery prompts
-    fn retry_result(&self, message: impl Into<String>) -> DeepVerificationResult {
-        self.retry_result_with_context(message, None)
+    fn retry_result(&self, reason: CloudBackupFailureReason) -> DeepVerificationResult {
+        self.retry_result_with_context(reason, None)
     }
 
     fn retry_result_with_context(
         &self,
-        message: impl Into<String>,
+        reason: CloudBackupFailureReason,
         retry_action: Option<CloudBackupRetryAction>,
     ) -> DeepVerificationResult {
         DeepVerificationResult::Failed(DeepVerificationFailure::retry(
-            message,
+            reason,
             self.detail(),
             retry_action,
         ))
@@ -1134,7 +1132,7 @@ impl VerificationSession {
         let retry_action =
             is_connectivity_related_issue(&error).then_some(self.connectivity_retry_action());
 
-        self.retry_result_with_context(error.reader_message(), retry_action)
+        self.retry_result_with_context(error.failure_reason(), retry_action)
     }
 
     fn cloud_backup_retry_result(
@@ -1146,12 +1144,12 @@ impl VerificationSession {
 
         if is_connectivity_related_issue(error) {
             return self.retry_result_with_context(
-                offline_error_for_step(BlockingCloudStep::Verify).reader_message(),
+                CloudBackupFailureReason::Offline,
                 Some(self.connectivity_retry_action()),
             );
         }
 
-        self.retry_result(error.reader_message())
+        self.retry_result(error.failure_reason())
     }
 
     /// Builds the failure shown when wallet blobs are missing but local data can recreate the manifest

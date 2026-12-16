@@ -273,7 +273,7 @@ private struct CloudRestoreProviderDetailItem: View {
                     .font(OnboardingRecoveryTypography.captionSemibold)
                     .foregroundStyle(.coveLightGray.opacity(0.64))
 
-                Text(value)
+                Text(verbatim: value)
                     .font(OnboardingRecoveryTypography.footnote)
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
@@ -364,7 +364,7 @@ private struct CloudRestoreMessageCard: View {
                 .foregroundStyle(foregroundColor)
                 .padding(.top, 2)
 
-            Text(message)
+            Text(verbatim: message)
                 .font(OnboardingRecoveryTypography.footnote)
                 .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)

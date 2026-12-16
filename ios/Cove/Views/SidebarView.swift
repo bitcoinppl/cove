@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 
 struct SidebarView: View {
     @Environment(AppManager.self) private var app
+    @State private var tor = TorManager.shared
     @State private var localWallets: [WalletMetadata] = []
     @State private var draggedWalletId: WalletId?
 
@@ -75,8 +76,10 @@ struct SidebarView: View {
             }
 
             SidebarFooter(
+                torStatus: tor.status,
                 addWallet: app.closeSidebarAndOpenNewWallet,
-                openSettings: app.closeSidebarAndOpenSettings
+                openSettings: { app.closeSidebarAndOpenSettings(.main) },
+                openTor: { app.closeSidebarAndOpenSettings(.tor) }
             )
         }
         .padding(20)
@@ -293,8 +296,10 @@ private struct SidebarHeader: View {
 }
 
 private struct SidebarFooter: View {
+    let torStatus: TorStatus
     let addWallet: () -> Void
     let openSettings: () -> Void
+    let openTor: () -> Void
 
     var body: some View {
         VStack(spacing: 32) {
@@ -317,6 +322,14 @@ private struct SidebarFooter: View {
                     spacing: 22
                 )
             }
+
+            TorConnectionStatusLine(
+                status: torStatus,
+                textColor: .white.opacity(0.7),
+                identifier: "sidebar.torStatus",
+                openTor: openTor
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.top, 20)
     }

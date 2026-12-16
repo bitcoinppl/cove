@@ -402,6 +402,12 @@ fn v2_pj_param(endpoint: &str) -> Result<V2PjParam> {
     }
 }
 
+/// An HTTP client on the current route, so the relay and directory see a Tor exit while Tor is on
+fn routed_client() -> Result<reqwest::Client, String> {
+    let route = crate::tor::current_route().map_err(|error| error.to_string())?;
+    cove_http::new_client(&route).map_err(|error| format!("{error:?}"))
+}
+
 // polls the payjoin directory for a receiver proposal; called from begin_poll via send_fut_with
 async fn do_poll(
     addr: WeakAddr<PayjoinActor>,
@@ -409,10 +415,10 @@ async fn do_poll(
     persister: PayjoinSessionPersister,
     relays: OhttpRelays,
 ) {
-    let client = match cove_http::new_client() {
+    let client = match routed_client() {
         Ok(c) => c,
         Err(e) => {
-            warn!("payjoin poll: failed to create HTTP client: {e:?}");
+            warn!("payjoin poll: failed to create HTTP client: {e}");
             send!(addr.complete_with_fallback_msg());
             return;
         }
@@ -434,7 +440,6 @@ async fn do_poll(
                 return;
             }
             Err(RelayRoundError::AllRelaysFailed(e)) => {
-                tokio::time::sleep(Duration::from_secs(2)).await;
                 send!(addr.retry_poll_after_failure(PollFailure::RelaysUnreachable, e.to_string()));
                 return;
             }
@@ -461,7 +466,7 @@ async fn do_poll(
                     warn!("payjoin poll: receiver rejected session with code {code}");
                 }
                 Some(ResponseError::Validation(_)) => {
-                    warn!("payjoin poll: receiver proposal failed validation");
+                    warn!("payjoin poll: response failed validation");
                 }
                 Some(ResponseError::Unrecognized { .. }) => {
                     warn!("payjoin poll: receiver rejected session with an unrecognized error");
@@ -520,7 +525,7 @@ pub(crate) struct PayjoinActor {
     fallback_tx: BdkTransaction,
     session: PayjoinSession,
     poll_deadline: Option<Instant>,
-    /// Kept so a failure that repeats on every poll logs once until it changes or clears
+    /// Controls retry timing and suppresses repeated warnings until the failure changes or clears
     last_poll_failure: Option<PollFailure>,
 }
 
@@ -617,10 +622,10 @@ impl PayjoinActor {
         let relays = self.config.relays().clone();
 
         self.addr.send_fut_with(|addr| async move {
-            let client = match cove_http::new_client() {
+            let client = match routed_client() {
                 Ok(c) => c,
                 Err(e) => {
-                    warn!("payjoin POST: failed to create HTTP client: {e:?}");
+                    warn!("payjoin POST: failed to create HTTP client: {e}");
                     send!(addr.complete_with_fallback_msg());
                     return;
                 }
@@ -759,9 +764,21 @@ impl PayjoinActor {
         Produces::ok(())
     }
 
+    fn poll_retry_at(&self, now: Instant) -> Option<Instant> {
+        self.last_poll_failure?;
+        let deadline = self.poll_deadline?;
+        Some(deadline.min(now + Duration::from_secs(2)))
+    }
+
     fn begin_next_poll(&mut self) {
-        let addr = self.addr.clone();
-        self.addr.send_fut(async move {
+        let retry_at = self.poll_retry_at(Instant::now());
+
+        // keep cancellation responsive while waiting and recheck the session in begin_poll
+        self.addr.send_fut_with(move |addr| async move {
+            if let Some(at) = retry_at.filter(|at| *at > Instant::now()) {
+                tokio::time::sleep_until(at.into()).await;
+            }
+
             send!(addr.begin_poll());
         });
     }
@@ -1220,6 +1237,36 @@ mod tests {
 
         let session = db.get_payjoin_sender_session().unwrap().unwrap();
         assert_eq!(session.pending_action, Some(PendingAction::BroadcastFallback));
+    }
+
+    #[tokio::test]
+    async fn failed_polls_back_off_once_without_passing_the_session_deadline() {
+        let (persister, _db) = new_test_persister();
+        let mut actor = terminal_test_actor(persister);
+        let now = Instant::now();
+        actor.poll_deadline = Some(now + Duration::from_secs(10));
+
+        assert_eq!(actor.poll_retry_at(now), None);
+
+        for failure in [
+            PollFailure::RelaysUnreachable,
+            PollFailure::InvalidResponse,
+            PollFailure::Storage,
+            PollFailure::Storage,
+            PollFailure::Other,
+        ] {
+            actor.retry_poll_after_failure(failure, String::new()).await.unwrap();
+            assert_eq!(actor.poll_retry_at(now), Some(now + Duration::from_secs(2)));
+        }
+
+        actor.poll_deadline = Some(now + Duration::from_millis(250));
+        assert_eq!(actor.poll_retry_at(now), actor.poll_deadline);
+
+        actor.poll_deadline = Some(now);
+        assert_eq!(actor.poll_retry_at(now), Some(now));
+
+        actor.close_session();
+        assert_eq!(actor.poll_retry_at(now), None);
     }
 
     #[test]

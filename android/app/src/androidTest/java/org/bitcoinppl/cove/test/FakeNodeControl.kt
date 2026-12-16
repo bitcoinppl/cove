@@ -1,5 +1,6 @@
 package org.bitcoinppl.cove.test
 
+import android.util.Base64
 import org.bitcoinppl.cove_core.WalletAddressType
 import org.bitcoinppl.cove_core.types.Network
 import org.json.JSONArray
@@ -72,6 +73,17 @@ class FakeNodeControl(
         request("POST", "/reset", body)
     }
 
+    /** Starts or replaces the TLS listener and returns its public leaf certificate in DER */
+    fun rotateElectrumCertificate(): ByteArray {
+        val reply = JSONObject(request("POST", "/electrum-tls"))
+        return Base64.decode(reply.getString("certificate"), Base64.DEFAULT)
+    }
+
+    /** Holds or releases incoming TLS handshakes during a node check */
+    fun holdElectrumHandshakes(hold: Boolean) {
+        request("POST", if (hold) "/electrum-tls/hold" else "/electrum-tls/resume")
+    }
+
     /** Pays each amount to the address in its own confirmed transaction */
     fun fund(
         address: String,
@@ -88,12 +100,13 @@ class FakeNodeControl(
 
     /**
      * Funds the receive addresses `index` of the mnemonic's first account of [addressType], one
-     * confirmed transaction per amount
+     * transaction per amount, leaving them in the mempool unless [confirm]
      */
     fun fundWallet(
         mnemonic: String,
         satsByIndex: List<Pair<Int, Long>>,
         addressType: WalletAddressType = WalletAddressType.NATIVE_SEGWIT,
+        confirm: Boolean = true,
     ): List<FakeNodeFundedOutput> {
         val outputs = JSONArray()
         satsByIndex.forEach { (index, sats) ->
@@ -105,7 +118,7 @@ class FakeNodeControl(
                 .put("mnemonic", mnemonic)
                 .put("address_type", addressType.fakeNodeName())
                 .put("outputs", outputs)
-                .put("confirm", true)
+                .put("confirm", confirm)
 
         return fundedOutputs(request("POST", "/fund-wallet", body))
     }
@@ -128,8 +141,14 @@ class FakeNodeControl(
             )
         }
 
-    fun isSpent(outpoint: FakeNodeOutPoint): Boolean =
-        JSONObject(request("GET", "/outspend/${outpoint.txid}/${outpoint.vout}")).getBoolean("spent")
+    fun isSpent(outpoint: FakeNodeOutPoint): Boolean = outspend(outpoint).getBoolean("spent")
+
+    /** The transaction spending the output, pending or confirmed, or null while it is unspent */
+    fun spendingTxid(outpoint: FakeNodeOutPoint): String? =
+        outspend(outpoint).let { if (it.isNull("spending_txid")) null else it.getString("spending_txid") }
+
+    private fun outspend(outpoint: FakeNodeOutPoint): JSONObject =
+        JSONObject(request("GET", "/outspend/${outpoint.txid}/${outpoint.vout}"))
 
     private fun request(
         method: String,

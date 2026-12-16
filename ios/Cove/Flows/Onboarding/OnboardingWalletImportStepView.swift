@@ -59,7 +59,7 @@ private struct OnboardingSoftwareImportStep: View {
 
     var body: some View {
         OnboardingSoftwareImportFlowView(
-            errorMessage: manager.state.errorMessage,
+            errorMessage: manager.state.error?.localizedMessage,
             cloudRestoreAlertVisible: cloudRestoreAlertVisible,
             onImported: { manager.dispatch(.softwareImportCompleted(walletId: $0)) },
             onCreateWallet: { manager.dispatch(.createSoftwareWallet) },
