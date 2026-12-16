@@ -12,6 +12,7 @@ pub(crate) mod fake_node;
 pub(crate) mod hardware_signing;
 pub(crate) mod log_capture;
 pub(crate) mod malformed_psbt;
+pub(crate) mod payjoin;
 pub(crate) mod socks_proxy;
 pub(crate) mod tap_signer_emulator;
 pub(crate) mod tls_electrum_server;
@@ -348,7 +349,7 @@ pub(crate) fn ensure_tokio_runtime() {
     INIT.get_or_init(|| {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let runtime_state = TEST_RUNTIME.get_or_init(|| TestRuntime {
-            stop: tokio::sync::Notify::new(),
+            stop_requested: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         });
 
@@ -363,7 +364,10 @@ pub(crate) fn ensure_tokio_runtime() {
                 runtime.block_on(async move {
                     cove_tokio::init();
                     sender.send(()).expect("signal cove test tokio runtime");
-                    runtime_state.stop.notified().await;
+
+                    while !runtime_state.stop_requested.load(Ordering::Acquire) {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
                 });
 
                 // drops every task still on the runtime, such as a wallet actor that owns a
@@ -380,7 +384,7 @@ pub(crate) fn ensure_tokio_runtime() {
 
 /// The shared test runtime's stop signal, and word that it stopped
 struct TestRuntime {
-    stop: tokio::sync::Notify,
+    stop_requested: AtomicBool,
     stopped: AtomicBool,
 }
 
@@ -394,10 +398,12 @@ static TEST_RUNTIME: OnceLock<TestRuntime> = OnceLock::new();
 fn stop_test_runtime_at_exit() {
     extern "C" fn stop_test_runtime() {
         let Some(runtime) = TEST_RUNTIME.get() else { return };
-        runtime.stop.notify_one();
 
-        // the main thread's thread-locals are gone by now, which channels and parking need, so
-        // this polls; it's bounded, so a task that won't stop can't hang the exit
+        // macOS can destroy main-thread locals before atexit. even Notify can lock a
+        // parking_lot mutex whose deadlock tracking reads the current thread ID
+        runtime.stop_requested.store(true, Ordering::Release);
+
+        // bound the wait so a task that won't stop can't hang the exit
         for _ in 0..500 {
             if runtime.stopped.load(Ordering::Acquire) {
                 return;
