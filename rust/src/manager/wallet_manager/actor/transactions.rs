@@ -31,12 +31,20 @@ use crate::{
     manager::wallet_manager::{
         Error, SendFlowErrorAlert, WalletManagerBuildTxError, WalletManagerError,
         WalletManagerFeesError, WalletManagerReconcileMessage,
-        actor::{SpendPolicy, WalletActor, current_wallet_unspent_outpoints_for_txid},
+        actor::{
+            SpendPolicy, WalletActor, current_wallet_unspent_outpoints_for_txid,
+            fee_bump::ReplacedTransaction,
+        },
         payjoin::{PayjoinActor, PayjoinSessionPersister, build_sender},
     },
     node::{Node, client::NodeClient},
-    transaction::{FeeRate, Transaction, TransactionDetails, TransactionDetailsPresentation, TxId},
-    transfer_labels::label_transfer,
+    transaction::{
+        FeeRate, SentAndReceived, Transaction, TransactionDetails, TransactionDetailsPresentation,
+        TransactionDirection, TxId,
+        fee_bump::check_replacement_descendants,
+        pending_send::{PendingSendContext, PendingSendStatus},
+    },
+    transfer_labels::{TransferBroadcast, label_transfer},
     wallet::Address,
     wallet_secret::WalletSecretExt as _,
 };
@@ -794,6 +802,10 @@ impl WalletActor {
         &mut self,
         transaction: BdkTransaction,
     ) -> Produces<Result<(), Error>> {
+        if let Err(blocker) = check_replacement_descendants(&self.wallet.bdk, &transaction) {
+            return Produces::Value(Err(Error::BroadcastError(blocker.user_message())));
+        }
+
         let connection = self.deferred_node_connection();
         let (reply, receiver) = futures::channel::oneshot::channel();
 
@@ -843,10 +855,21 @@ impl WalletActor {
             });
 
         let txid = transaction.compute_txid();
-        self.label_transfer_in_background(transaction.clone());
+
+        // a replacement must be seen after the transactions it replaces, since the wallet keeps
+        // whichever of two double spends it saw last
+        let replaced = self.transactions_replaced_by(&transaction);
+        let seen_at = ReplacedTransaction::seen_at(&replaced, now);
+
+        let broadcast = match self.previous_version_of_payment(&replaced, &transaction) {
+            Some(previous) => TransferBroadcast::FeeBump { previous },
+            None => TransferBroadcast::NewPayment,
+        };
+
+        self.label_transfer_in_background(transaction.clone(), broadcast);
 
         // insert the unconfirmed transaction into the local wallet
-        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), now)]);
+        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
 
         // persist the wallet to save the new transaction
         let persisted = match self.wallet.persist() {
@@ -870,6 +893,10 @@ impl WalletActor {
             self.prune_unsigned_transactions_after_broadcast(&transaction);
         }
 
+        if !replaced.is_empty() {
+            self.hand_over_to_replacement(&replaced, &transaction).await;
+        }
+
         send!(self.addr.start_transaction_watcher(txid));
     }
 
@@ -877,14 +904,19 @@ impl WalletActor {
     ///
     /// The ownership lookup reads every wallet store on this network, so it runs on a blocking
     /// thread and only the refresh of this wallet's transaction list comes back to the actor
-    fn label_transfer_in_background(&self, transaction: BdkTransaction) {
+    fn label_transfer_in_background(
+        &self,
+        transaction: BdkTransaction,
+        broadcast: TransferBroadcast,
+    ) {
         let sender = self.wallet.metadata.clone();
 
         self.addr.send_fut_with(|addr| async move {
             let txid = transaction.compute_txid();
-            let labeled =
-                cove_tokio::task::spawn_blocking(move || label_transfer(&sender, &transaction))
-                    .await;
+            let labeled = cove_tokio::task::spawn_blocking(move || {
+                label_transfer(&sender, &transaction, broadcast)
+            })
+            .await;
 
             match labeled {
                 Ok(true) => send!(addr.transaction_labels_changed(txid)),
@@ -961,7 +993,9 @@ impl WalletActor {
         // the actor is shutting down, so nothing refreshes and the labels are read when the
         // wallets next load. A wallet being deleted refuses the label's persistence operation
         let sender = self.wallet.metadata.clone();
-        drop(cove_tokio::task::spawn_blocking(move || label_transfer(&sender, &tx)));
+        drop(cove_tokio::task::spawn_blocking(move || {
+            label_transfer(&sender, &tx, TransferBroadcast::NewPayment)
+        }));
 
         Ok(())
     }
@@ -997,7 +1031,7 @@ impl WalletActor {
             });
 
         let txid = tx.compute_txid();
-        self.label_transfer_in_background(tx.clone());
+        self.label_transfer_in_background(tx.clone(), TransferBroadcast::NewPayment);
 
         self.wallet.bdk.apply_unconfirmed_txs([(tx, now)]);
 
@@ -1272,7 +1306,9 @@ impl WalletActor {
             return Ok(None);
         };
 
-        let sent_and_received = self.wallet.bdk.sent_and_received(&tx.tx_node.tx).into();
+        let sent_and_received: SentAndReceived =
+            self.wallet.bdk.sent_and_received(&tx.tx_node.tx).into();
+
         let labels = self
             .db
             .labels
@@ -1280,7 +1316,27 @@ impl WalletActor {
             .map_err_str(Error::TransactionDetailsError)?
             .into();
 
-        Ok(Some(Transaction::new_with_labels(sent_and_received, tx, labels)))
+        let context = PendingSendContext::current(self.fee_bump_wallet());
+        let pending_send = self.pending_send_status(&context, &tx, sent_and_received.direction);
+
+        Ok(Some(Transaction::new_with_labels(
+            sent_and_received,
+            tx,
+            labels,
+            &context,
+            pending_send,
+        )))
+    }
+
+    /// The status of `tx` when it is a pending payment this wallet sent
+    fn pending_send_status(
+        &self,
+        context: &PendingSendContext,
+        tx: &bdk_wallet::WalletTx<'_>,
+        direction: TransactionDirection,
+    ) -> Option<PendingSendStatus> {
+        let bdk = &self.wallet.bdk;
+        context.status(bdk, tx, direction, |txid| bdk.get_tx(txid).is_some())
     }
 
     pub(crate) fn transaction_details_for_tx_id(
@@ -1309,7 +1365,12 @@ impl WalletActor {
         let details = self.transaction_details_for_tx_id(tx_id)?;
         let current_height = self.current_confirmation_height();
 
-        Ok(TransactionDetailsPresentation::new(details, current_height))
+        let context = PendingSendContext::current(self.fee_bump_wallet());
+        let pending_send = self.wallet.bdk.get_tx(tx_id.0).and_then(|tx| {
+            self.pending_send_status(&context, &tx, details.sent_and_received.direction)
+        });
+
+        Ok(TransactionDetailsPresentation::new(details, current_height, pending_send))
     }
 
     fn current_confirmation_height(&mut self) -> u32 {
@@ -1595,6 +1656,7 @@ mod tests {
             tx_id: psbt.tx_id(),
             confirm_details,
             created_at: 0,
+            fee_bump: None,
         }
     }
 

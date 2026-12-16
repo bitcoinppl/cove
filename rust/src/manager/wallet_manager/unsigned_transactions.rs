@@ -7,7 +7,9 @@ use crate::{
     database::{
         Database, error::DatabaseError, unsigned_transactions::UnsignedTransactionsTableError,
     },
-    transaction::{TxId, unsigned_transaction::UnsignedTransaction},
+    transaction::{
+        TxId, fee_bump::FeeBumpConfirmContext, unsigned_transaction::UnsignedTransaction,
+    },
 };
 use cove_types::confirm::ConfirmDetails;
 
@@ -27,12 +29,13 @@ impl RustWalletManager {
     /// Saves a draft for a hardware wallet to sign, telling a send whether the draft is its own
     pub(crate) fn save_draft(&self, details: Arc<ConfirmDetails>) -> Result<DraftSave, Error> {
         self.ensure_active()?;
-        self.save_unsigned_transaction_internal(details)
+        self.save_unsigned_transaction_internal(details, None)
     }
 
     pub(crate) fn save_unsigned_transaction_internal(
         &self,
         details: Arc<ConfirmDetails>,
+        fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Result<DraftSave, Error> {
         if self.unsigned_transactions.is_in_memory() {
             return Ok(DraftSave::New);
@@ -64,6 +67,7 @@ impl RustWalletManager {
                 tx_id,
                 confirm_details,
                 created_at: jiff::Timestamp::now().as_second() as u64,
+                fee_bump,
             }
             .into(),
         )

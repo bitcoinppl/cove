@@ -462,6 +462,15 @@ class WalletManager :
             },
         )
 
+    /** A manager that speeds up the pending send [txId], for the sheet or popup that opens it to own */
+    fun newFeeBumpManager(txId: TxId): FeeBumpManager =
+        FeeBumpManager(
+            withRust {
+                newFeeBumpManager(txId)
+            },
+            txId,
+        )
+
     suspend fun refreshTransactions() {
         withRustSuspend {
             getTransactions()
@@ -601,6 +610,15 @@ class WalletManager :
     fun convertAndDisplayFiat(amount: Amount, prices: PriceResponse): String =
         withRustOr("") {
             convertAndDisplayFiat(amount, prices)
+        }
+
+    fun feeBumpFiatCost(
+        originalFee: Amount,
+        newFee: Amount,
+        prices: PriceResponse,
+    ): FeeBumpFiatCost? =
+        withRustOr(null) {
+            feeBumpFiatCost(originalFee, newFee, prices)
         }
 
     suspend fun finalizePsbt(psbt: Psbt): BitcoinTransaction =

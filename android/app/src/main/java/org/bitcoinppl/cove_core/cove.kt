@@ -783,6 +783,12 @@ internal interface UniffiCallbackInterfaceCoinControlManagerReconcilerMethod0 : 
 internal interface UniffiCallbackInterfaceCoinControlManagerReconcilerMethod1 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`messages`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`messages`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceKeyTeleportManagerReconcilerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -903,6 +909,28 @@ internal open class UniffiVTableCallbackInterfaceCoinControlManagerReconciler(
     ): UniffiVTableCallbackInterfaceCoinControlManagerReconciler(`uniffiFree`,`uniffiClone`,`reconcile`,`reconcileMany`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCoinControlManagerReconciler) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `reconcile` = other.`reconcile`
+        `reconcileMany` = other.`reconcileMany`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "reconcile", "reconcileMany")
+internal open class UniffiVTableCallbackInterfaceFeeBumpManagerReconciler(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `reconcile`: UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod0? = null,
+    @JvmField internal var `reconcileMany`: UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod1? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `reconcile`: UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod0? = null,
+        `reconcileMany`: UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod1? = null,
+    ): UniffiVTableCallbackInterfaceFeeBumpManagerReconciler(`uniffiFree`,`uniffiClone`,`reconcile`,`reconcileMany`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceFeeBumpManagerReconciler) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `reconcile` = other.`reconcile`
@@ -1178,6 +1206,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_func_cloud_backup_ui_elements(
     ): Short
     external fun uniffi_cove_checksum_func_passkey_request_may_present(
+    ): Short
+    external fun uniffi_cove_checksum_func_fee_bump_broadcast(
     ): Short
     external fun uniffi_cove_checksum_func_send_flow_alert_state_from_address_error(
     ): Short
@@ -1467,6 +1497,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_unsignedtransactionrecord_created_at(
     ): Short
+    external fun uniffi_cove_checksum_method_unsignedtransactionrecord_fee_bump(
+    ): Short
     external fun uniffi_cove_checksum_method_unsignedtransactionrecord_tx_id(
     ): Short
     external fun uniffi_cove_checksum_method_unsignedtransactionrecord_wallet_id(
@@ -1649,6 +1681,16 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rustconnectivitymanager_state(
     ): Short
+    external fun uniffi_cove_checksum_method_rustfeebumpmanager_custom_fee_option(
+    ): Short
+    external fun uniffi_cove_checksum_method_rustfeebumpmanager_dispatch(
+    ): Short
+    external fun uniffi_cove_checksum_method_rustfeebumpmanager_listen_for_updates(
+    ): Short
+    external fun uniffi_cove_checksum_method_rustfeebumpmanager_selected_fee_rate(
+    ): Short
+    external fun uniffi_cove_checksum_method_rustfeebumpmanager_status(
+    ): Short
     external fun uniffi_cove_checksum_method_rustimportwalletmanager_import_wallet(
     ): Short
     external fun uniffi_cove_checksum_method_keyteleportpassword_display_text(
@@ -1763,6 +1805,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rusttormanager_validate_proxy_address(
     ): Short
+    external fun uniffi_cove_checksum_method_rustwalletmanager_new_fee_bump_manager(
+    ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_address_at(
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_balance(
@@ -1872,6 +1916,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_rustwalletmanager_display_fiat_amount_with_direction(
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_display_sent_and_received_amount(
+    ): Short
+    external fun uniffi_cove_checksum_method_rustwalletmanager_fee_bump_fiat_cost(
     ): Short
     external fun uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency(
     ): Short
@@ -2013,11 +2059,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_unconfirmedtransaction_fiat_amount(
     ): Short
+    external fun uniffi_cove_checksum_method_unconfirmedtransaction_first_seen(
+    ): Short
     external fun uniffi_cove_checksum_method_unconfirmedtransaction_id(
     ): Short
     external fun uniffi_cove_checksum_method_unconfirmedtransaction_label(
     ): Short
     external fun uniffi_cove_checksum_method_unconfirmedtransaction_last_seen(
+    ): Short
+    external fun uniffi_cove_checksum_method_unconfirmedtransaction_pending_send(
     ): Short
     external fun uniffi_cove_checksum_method_unconfirmedtransaction_sent_and_received(
     ): Short
@@ -2047,13 +2097,21 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_confirmation_date_time(
     ): Short
+    external fun uniffi_cove_checksum_method_transactiondetails_confirmation_estimate(
+    ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_display_amount(
+    ): Short
+    external fun uniffi_cove_checksum_method_transactiondetails_fee(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_fee_fiat_fmt(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_fee_fiat_fmt_cached(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_fee_fmt(
+    ): Short
+    external fun uniffi_cove_checksum_method_transactiondetails_fee_history(
+    ): Short
+    external fun uniffi_cove_checksum_method_transactiondetails_fee_rate(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_historical_fiat_fmt(
     ): Short
@@ -2066,6 +2124,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_transactiondetails_is_received(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_is_sent(
+    ): Short
+    external fun uniffi_cove_checksum_method_transactiondetails_previous_fee(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetails_sent_sans_fee_fiat_fmt(
     ): Short
@@ -2082,6 +2142,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_transactiondetailspresentation_confirmations(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetailspresentation_details(
+    ): Short
+    external fun uniffi_cove_checksum_method_transactiondetailspresentation_pending_send(
     ): Short
     external fun uniffi_cove_checksum_method_transactiondetailspresentation_tx_id(
     ): Short
@@ -2263,6 +2325,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_coincontrolmanagerreconciler_reconcile_many(
     ): Short
+    external fun uniffi_cove_checksum_method_feebumpmanagerreconciler_reconcile(
+    ): Short
+    external fun uniffi_cove_checksum_method_feebumpmanagerreconciler_reconcile_many(
+    ): Short
     external fun uniffi_cove_checksum_method_keyteleportmanagerreconciler_reconcile(
     ): Short
     external fun uniffi_cove_checksum_method_keyteleportmanagerreconciler_reconcile_many(
@@ -2311,6 +2377,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceAuthManagerReconciler.register(this)
         uniffiCallbackInterfaceCloudBackupManagerReconciler.register(this)
         uniffiCallbackInterfaceCoinControlManagerReconciler.register(this)
+        uniffiCallbackInterfaceFeeBumpManagerReconciler.register(this)
         uniffiCallbackInterfaceFfiReconcile.register(this)
         uniffiCallbackInterfaceKeyTeleportManagerReconciler.register(this)
         uniffiCallbackInterfaceNodeDiscoveryManagerReconciler.register(this)
@@ -2607,6 +2674,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_method_unsignedtransactionrecord_created_at(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_cove_fn_method_unsignedtransactionrecord_fee_bump(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_unsignedtransactionrecord_tx_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_method_unsignedtransactionrecord_wallet_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -2887,6 +2956,20 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_rustconnectivitymanager_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_clone_rustfeebumpmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_cove_fn_free_rustfeebumpmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_fn_method_rustfeebumpmanager_custom_fee_option(`ptr`: Long,`feeRate`: Long,
+    ): Long
+    external fun uniffi_cove_fn_method_rustfeebumpmanager_dispatch(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_fn_method_rustfeebumpmanager_listen_for_updates(`ptr`: Long,`reconciler`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_fn_method_rustfeebumpmanager_selected_fee_rate(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_rustfeebumpmanager_status(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_clone_rustimportwalletmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_free_rustimportwalletmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3063,6 +3146,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_constructor_rustwalletmanager_try_new_from_xpub(`xpub`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_cove_fn_method_rustwalletmanager_new_fee_bump_manager(`ptr`: Long,`txId`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_address_at(`ptr`: Long,`index`: Int,
     ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_balance(`ptr`: Long,
@@ -3172,6 +3257,8 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_rustwalletmanager_display_fiat_amount_with_direction(`ptr`: Long,`amount`: Double,`direction`: RustBufferTransactionDirection.ByValue,`withSuffix`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustwalletmanager_display_sent_and_received_amount(`ptr`: Long,`sentAndReceived`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_rustwalletmanager_fee_bump_fiat_cost(`ptr`: Long,`originalFee`: Long,`newFee`: Long,`prices`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustwalletmanager_selected_fiat_currency(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -3299,11 +3386,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_routefactory_send(`ptr`: Long,`send`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_confirm(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`payjoinEndpoint`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_confirm(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`payjoinEndpoint`: RustBuffer.ByValue,`feeBump`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_psbt(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`psbt`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_psbt(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`psbt`: Long,`feeBump`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_transaction(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`transaction`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_confirm_signed_transaction(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,`transaction`: Long,`feeBump`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_routefactory_send_hardware_export(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -3401,12 +3488,16 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_unconfirmedtransaction_fiat_amount(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_unconfirmedtransaction_first_seen(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_cove_fn_method_unconfirmedtransaction_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_method_unconfirmedtransaction_label(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_unconfirmedtransaction_last_seen(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_cove_fn_method_unconfirmedtransaction_pending_send(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_unconfirmedtransaction_sent_and_received(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_clone_bitcointransaction(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3459,13 +3550,21 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_confirmation_date_time(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_transactiondetails_confirmation_estimate(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_display_amount(`ptr`: Long,`metadata`: RustBuffer.ByValue,`showUnit`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_transactiondetails_fee(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_fee_fiat_fmt(`ptr`: Long,
     ): Long
     external fun uniffi_cove_fn_method_transactiondetails_fee_fiat_fmt_cached(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_fee_fmt(`ptr`: Long,`unit`: RustBufferBitcoinUnit.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_transactiondetails_fee_history(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_transactiondetails_fee_rate(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_historical_fiat_fmt(`ptr`: Long,
     ): Long
@@ -3479,6 +3578,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cove_fn_method_transactiondetails_is_sent(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_cove_fn_method_transactiondetails_previous_fee(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetails_sent_sans_fee_fiat_fmt(`ptr`: Long,
     ): Long
     external fun uniffi_cove_fn_method_transactiondetails_sent_sans_fee_fiat_fmt_cached(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3507,6 +3608,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetailspresentation_details(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_cove_fn_method_transactiondetailspresentation_pending_send(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_transactiondetailspresentation_tx_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_clone_unsignedtransaction(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3627,6 +3730,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_init_callback_vtable_coincontrolmanagerreconciler(`vtable`: UniffiVTableCallbackInterfaceCoinControlManagerReconciler,
     ): Unit
+    external fun uniffi_cove_fn_init_callback_vtable_feebumpmanagerreconciler(`vtable`: UniffiVTableCallbackInterfaceFeeBumpManagerReconciler,
+    ): Unit
     external fun uniffi_cove_fn_init_callback_vtable_keyteleportmanagerreconciler(`vtable`: UniffiVTableCallbackInterfaceKeyTeleportManagerReconciler,
     ): Unit
     external fun uniffi_cove_fn_init_callback_vtable_nodediscoverymanagerreconciler(`vtable`: UniffiVTableCallbackInterfaceNodeDiscoveryManagerReconciler,
@@ -3729,6 +3834,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_coincontrollistsortkey_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumppayment_amounttaken(`ptr`: RustBuffer.ByValue,`option`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumppayment_recipientamount(`ptr`: RustBuffer.ByValue,`option`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumprateerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumpunavailable_usermessage(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_importwalleterror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_keyteleportalert_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -3801,8 +3914,16 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cove_fn_method_tapsignerreadererror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumpblocker_usermessage(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_bitcointransactionerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_pendingsendstatus_elapsedfmt(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_pendingsendstatus_isbumpable(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+    external fun uniffi_cove_fn_method_pendingsendstatus_isdelayed(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_cove_fn_method_transactiondetailerror_uniffi_trait_display(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_walletaddresstype_sortorder(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -3848,6 +3969,10 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_cloudbackupscreen_listed_row(`ptr`: RustBuffer.ByValue,`recordId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_cloudbackupscreen_row_action(`ptr`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumpbroadcast_confirmation_estimate(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_feebumpbroadcast_confirmation_speed(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_walletmetadata_ident_or_fingerprint(`ptr`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -3915,6 +4040,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_passkey_request_may_present(uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_cove_fn_func_fee_bump_broadcast(`txId`: Long,`details`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_send_flow_alert_state_from_address_error(`error`: RustBufferAddressError.ByValue,`address`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_balance_presentation_provisional(uniffi_out_err: UniffiRustCallStatus,
@@ -4201,6 +4328,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_passkey_request_may_present() != 31752.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_fee_bump_broadcast() != 30057.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_send_flow_alert_state_from_address_error() != 5267.toShort()) {
@@ -4635,6 +4765,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_unsignedtransactionrecord_created_at() != 64486.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_unsignedtransactionrecord_fee_bump() != 29716.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_unsignedtransactionrecord_tx_id() != 11601.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -4908,6 +5041,21 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustconnectivitymanager_state() != 43225.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_custom_fee_option() != 13724.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_dispatch() != 42929.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_listen_for_updates() != 54547.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_selected_fee_rate() != 60418.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rustfeebumpmanager_status() != 12224.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_rustimportwalletmanager_import_wallet() != 59354.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5079,6 +5227,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rusttormanager_validate_proxy_address() != 16199.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_new_fee_bump_manager() != 49383.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_address_at() != 47845.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5244,6 +5395,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_display_sent_and_received_amount() != 9013.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_fee_bump_fiat_cost() != 15081.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency() != 25350.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5367,13 +5521,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_routefactory_send() != 19857.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm() != 6786.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm() != 2438.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 63483.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_psbt() != 52399.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 47823.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_confirm_signed_transaction() != 21365.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_routefactory_send_hardware_export() != 13876.toShort()) {
@@ -5454,6 +5608,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_unconfirmedtransaction_fiat_amount() != 6476.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_unconfirmedtransaction_first_seen() != 49184.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_unconfirmedtransaction_id() != 59603.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5461,6 +5618,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_unconfirmedtransaction_last_seen() != 42072.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_unconfirmedtransaction_pending_send() != 24968.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_unconfirmedtransaction_sent_and_received() != 7072.toShort()) {
@@ -5505,7 +5665,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_transactiondetails_confirmation_date_time() != 59432.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_transactiondetails_confirmation_estimate() != 31677.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_transactiondetails_display_amount() != 46360.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_transactiondetails_fee() != 1840.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_fee_fiat_fmt() != 57101.toShort()) {
@@ -5515,6 +5681,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_fee_fmt() != 45494.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_transactiondetails_fee_history() != 27019.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_transactiondetails_fee_rate() != 35108.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_historical_fiat_fmt() != 9571.toShort()) {
@@ -5533,6 +5705,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_is_sent() != 49296.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_transactiondetails_previous_fee() != 10288.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetails_sent_sans_fee_fiat_fmt() != 61624.toShort()) {
@@ -5557,6 +5732,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetailspresentation_details() != 37876.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_transactiondetailspresentation_pending_send() != 26670.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_transactiondetailspresentation_tx_id() != 2428.toShort()) {
@@ -5827,6 +6005,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_coincontrolmanagerreconciler_reconcile_many() != 55187.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_feebumpmanagerreconciler_reconcile() != 19610.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_feebumpmanagerreconciler_reconcile_many() != 64460.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_keyteleportmanagerreconciler_reconcile() != 42843.toShort()) {
@@ -19969,11 +20153,17 @@ public interface RouteFactoryInterface {
 
     fun `send`(`send`: SendRoute): Route
 
-    fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?): Route
+    fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?, `feeBump`: FeeBumpConfirmContext?): Route
 
-    fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt): Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt, `feeBump`: FeeBumpConfirmContext?): Route
 
-    fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction): Route
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */
+    fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction, `feeBump`: FeeBumpConfirmContext?): Route
 
     fun `sendHardwareExport`(`id`: WalletId, `details`: ConfirmDetails): Route
 
@@ -20339,7 +20529,7 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
     }
 
 
-    override fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?): Route {
+    override fun `sendConfirm`(`id`: WalletId, `details`: ConfirmDetails, `payjoinEndpoint`: kotlin.String?, `feeBump`: FeeBumpConfirmContext?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20348,14 +20538,18 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
 
         FfiConverterTypeWalletId.lower(`id`),
         FfiConverterTypeConfirmDetails.lower(`details`),
-        FfiConverterOptionalString.lower(`payjoinEndpoint`),_status)
+        FfiConverterOptionalString.lower(`payjoinEndpoint`),
+        FfiConverterOptionalTypeFeeBumpConfirmContext.lower(`feeBump`),_status)
 }
     }
     )
     }
 
 
-    override fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt): Route {
+
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */override fun `sendConfirmSignedPsbt`(`id`: WalletId, `details`: ConfirmDetails, `psbt`: Psbt, `feeBump`: FeeBumpConfirmContext?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20364,14 +20558,18 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
 
         FfiConverterTypeWalletId.lower(`id`),
         FfiConverterTypeConfirmDetails.lower(`details`),
-        FfiConverterTypePsbt.lower(`psbt`),_status)
+        FfiConverterTypePsbt.lower(`psbt`),
+        FfiConverterOptionalTypeFeeBumpConfirmContext.lower(`feeBump`),_status)
 }
     }
     )
     }
 
 
-    override fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction): Route {
+
+    /**
+     * `fee_bump` comes from the signed draft's saved record
+     */override fun `sendConfirmSignedTransaction`(`id`: WalletId, `details`: ConfirmDetails, `transaction`: BitcoinTransaction, `feeBump`: FeeBumpConfirmContext?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20380,7 +20578,8 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
 
         FfiConverterTypeWalletId.lower(`id`),
         FfiConverterTypeConfirmDetails.lower(`details`),
-        FfiConverterTypeBitcoinTransaction.lower(`transaction`),_status)
+        FfiConverterTypeBitcoinTransaction.lower(`transaction`),
+        FfiConverterOptionalTypeFeeBumpConfirmContext.lower(`feeBump`),_status)
 }
     }
     )
@@ -22677,6 +22876,346 @@ public object FfiConverterTypeRustConnectivityManager: FfiConverter<RustConnecti
     override fun allocationSize(value: RustConnectivityManager) = 8UL
 
     override fun write(value: RustConnectivityManager, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+public interface RustFeeBumpManagerInterface {
+
+    /**
+     * A custom rate with the replacement's total fee at it
+     *
+     * Fails below the rate a node would accept, and above the rate the wallet can pay
+     */
+    suspend fun `customFeeOption`(`feeRate`: FeeRate): FeeRateOptionWithTotalFee
+
+    fun `dispatch`(`action`: FeeBumpManagerAction)
+
+    fun `listenForUpdates`(`reconciler`: FeeBumpManagerReconciler)
+
+    fun `selectedFeeRate`(): FeeRateOptionWithTotalFee?
+
+    /**
+     * The status when the frontend first renders, later changes arrive as reconcile messages
+     */
+    fun `status`(): FeeBumpStatus
+
+    companion object
+}
+
+open class RustFeeBumpManager: Disposable, AutoCloseable, RustFeeBumpManagerInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_cove_fn_free_rustfeebumpmanager(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_cove_fn_clone_rustfeebumpmanager(handle, status)
+        }
+    }
+
+
+    /**
+     * A custom rate with the replacement's total fee at it
+     *
+     * Fails below the rate a node would accept, and above the rate the wallet can pay
+     */
+    @Throws(FeeBumpRateException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `customFeeOption`(`feeRate`: FeeRate) : FeeRateOptionWithTotalFee {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_cove_fn_method_rustfeebumpmanager_custom_fee_option(
+                uniffiHandle,
+
+        FfiConverterTypeFeeRate.lower(`feeRate`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterTypeFeeRateOptionWithTotalFee.lift(it) },
+        // Error FFI converter
+        FeeBumpRateException.ErrorHandler,
+    )
+    }
+
+    override fun `dispatch`(`action`: FeeBumpManagerAction)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustfeebumpmanager_dispatch(
+        it,
+
+        FfiConverterTypeFeeBumpManagerAction.lower(`action`),_status)
+}
+    }
+
+
+
+    override fun `listenForUpdates`(`reconciler`: FeeBumpManagerReconciler)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustfeebumpmanager_listen_for_updates(
+        it,
+
+        FfiConverterTypeFeeBumpManagerReconciler.lower(`reconciler`),_status)
+}
+    }
+
+
+
+    override fun `selectedFeeRate`(): FeeRateOptionWithTotalFee? {
+            return FfiConverterOptionalTypeFeeRateOptionWithTotalFee.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustfeebumpmanager_selected_fee_rate(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * The status when the frontend first renders, later changes arrive as reconcile messages
+     */override fun `status`(): FeeBumpStatus {
+            return FfiConverterTypeFeeBumpStatus.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustfeebumpmanager_status(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+
+
+
+
+
+
+    /**
+     * @suppress
+     */
+    companion object
+
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRustFeeBumpManager: FfiConverter<RustFeeBumpManager, Long> {
+    override fun lower(value: RustFeeBumpManager): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): RustFeeBumpManager {
+        return RustFeeBumpManager(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): RustFeeBumpManager {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: RustFeeBumpManager) = 8UL
+
+    override fun write(value: RustFeeBumpManager, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -25554,6 +26093,11 @@ public object FfiConverterTypeRustTorManager: FfiConverter<RustTorManager, Long>
 public interface RustWalletManagerInterface {
 
     /**
+     * A manager that speeds up the pending transaction `tx_id`, loading its options right away
+     */
+    fun `newFeeBumpManager`(`txId`: TxId): RustFeeBumpManager
+
+    /**
      * Get address at the given index
      */
     suspend fun `addressAt`(`index`: kotlin.UInt): AddressInfo
@@ -25742,6 +26286,15 @@ public interface RustWalletManagerInterface {
      */
     fun `displaySentAndReceivedAmount`(`sentAndReceived`: SentAndReceived): kotlin.String
 
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */
+    fun `feeBumpFiatCost`(`originalFee`: Amount, `newFee`: Amount, `prices`: PriceResponse): FeeBumpFiatCost
+
     fun `selectedFiatCurrency`(): FiatCurrency
 
     /**
@@ -25887,6 +26440,23 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
             UniffiLib.uniffi_cove_fn_clone_rustwalletmanager(handle, status)
         }
     }
+
+
+    /**
+     * A manager that speeds up the pending transaction `tx_id`, loading its options right away
+     */override fun `newFeeBumpManager`(`txId`: TxId): RustFeeBumpManager {
+            return FfiConverterTypeRustFeeBumpManager.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustwalletmanager_new_fee_bump_manager(
+        it,
+
+        FfiConverterTypeTxId.lower(`txId`),_status)
+}
+    }
+    )
+    }
+
 
 
     /**
@@ -26911,6 +27481,29 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
         it,
 
         FfiConverterTypeSentAndReceived.lower(`sentAndReceived`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Fiat values for a fee bump's cost rows, in the user's currency
+     *
+     * Each fee rounds up to the cent on its own, so the additional cost is
+     * the difference of the rounded fees: the current fee plus the additional
+     * cost then equals the new fee to the cent
+     */override fun `feeBumpFiatCost`(`originalFee`: Amount, `newFee`: Amount, `prices`: PriceResponse): FeeBumpFiatCost {
+            return FfiConverterTypeFeeBumpFiatCost.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustwalletmanager_fee_bump_fiat_cost(
+        it,
+
+        FfiConverterTypeAmount.lower(`originalFee`),
+        FfiConverterTypeAmount.lower(`newFee`),
+        FfiConverterTypePriceResponse.lower(`prices`),_status)
 }
     }
     )
@@ -29282,13 +29875,37 @@ public interface TransactionDetailsInterface {
 
     fun `confirmationDateTime`(): kotlin.String?
 
+    /**
+     * When the pending transaction should confirm at its rate, as "Estimated to confirm
+     * within 30 minutes", from the cached network rates
+     *
+     * `None` once it confirms, or with no rate or cached network rates
+     */
+    fun `confirmationEstimate`(): kotlin.String?
+
     fun `displayAmount`(`metadata`: WalletMetadata, `showUnit`: kotlin.Boolean = true): kotlin.String
+
+    /**
+     * The fee it pays, `None` when the wallet can't work it out
+     */
+    fun `fee`(): Amount?
 
     suspend fun `feeFiatFmt`(): kotlin.String
 
     fun `feeFiatFmtCached`(): kotlin.String?
 
     fun `feeFmt`(`unit`: BitcoinUnit): kotlin.String?
+
+    /**
+     * Every fee this payment paid before fee bumps replaced it, oldest first, kept once it
+     * confirms
+     */
+    fun `feeHistory`(): List<PreviousFee>
+
+    /**
+     * The rate it pays, `None` when the wallet can't work it out
+     */
+    fun `feeRate`(): FeeRate?
 
     /**
      * Historical fiat value at time of transaction - async version (fetches from API if not cached)
@@ -29313,6 +29930,11 @@ public interface TransactionDetailsInterface {
     fun `isReceived`(): kotlin.Boolean
 
     fun `isSent`(): kotlin.Boolean
+
+    /**
+     * The fee it paid just before the current one, `None` when it was never fee bumped
+     */
+    fun `previousFee`(): PreviousFee?
 
     suspend fun `sentSansFeeFiatFmt`(): kotlin.String
 
@@ -29577,6 +30199,25 @@ open class TransactionDetails: Disposable, AutoCloseable, TransactionDetailsInte
     }
 
 
+
+    /**
+     * When the pending transaction should confirm at its rate, as "Estimated to confirm
+     * within 30 minutes", from the cached network rates
+     *
+     * `None` once it confirms, or with no rate or cached network rates
+     */override fun `confirmationEstimate`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetails_confirmation_estimate(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
     override fun `displayAmount`(`metadata`: WalletMetadata, `showUnit`: kotlin.Boolean): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -29586,6 +30227,22 @@ open class TransactionDetails: Disposable, AutoCloseable, TransactionDetailsInte
 
         FfiConverterTypeWalletMetadata.lower(`metadata`),
         FfiConverterBoolean.lower(`showUnit`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * The fee it pays, `None` when the wallet can't work it out
+     */override fun `fee`(): Amount? {
+            return FfiConverterOptionalTypeAmount.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetails_fee(
+        it,
+        _status)
 }
     }
     )
@@ -29634,6 +30291,39 @@ open class TransactionDetails: Disposable, AutoCloseable, TransactionDetailsInte
         it,
 
         FfiConverterTypeBitcoinUnit.lower(`unit`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Every fee this payment paid before fee bumps replaced it, oldest first, kept once it
+     * confirms
+     */override fun `feeHistory`(): List<PreviousFee> {
+            return FfiConverterSequenceTypePreviousFee.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetails_fee_history(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * The rate it pays, `None` when the wallet can't work it out
+     */override fun `feeRate`(): FeeRate? {
+            return FfiConverterOptionalTypeFeeRate.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetails_fee_rate(
+        it,
+        _status)
 }
     }
     )
@@ -29730,6 +30420,22 @@ open class TransactionDetails: Disposable, AutoCloseable, TransactionDetailsInte
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_transactiondetails_is_sent(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * The fee it paid just before the current one, `None` when it was never fee bumped
+     */override fun `previousFee`(): PreviousFee? {
+            return FfiConverterOptionalTypePreviousFee.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetails_previous_fee(
         it,
         _status)
 }
@@ -30040,6 +30746,11 @@ public interface TransactionDetailsPresentationInterface {
     fun `details`(): TransactionDetails
 
     /**
+     * How the transaction is doing when it is a pending payment this wallet sent
+     */
+    fun `pendingSend`(): PendingSendStatus?
+
+    /**
      * Returns the transaction identifier
      */
     fun `txId`(): TxId
@@ -30175,6 +30886,22 @@ open class TransactionDetailsPresentation: Disposable, AutoCloseable, Transactio
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_transactiondetailspresentation_details(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * How the transaction is doing when it is a pending payment this wallet sent
+     */override fun `pendingSend`(): PendingSendStatus? {
+            return FfiConverterOptionalTypePendingSendStatus.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_transactiondetailspresentation_pending_send(
         it,
         _status)
 }
@@ -30391,11 +31118,21 @@ public interface UnconfirmedTransactionInterface {
 
     fun `fiatAmount`(): FiatAmount?
 
+    /**
+     * When the wallet first saw it, in unix seconds
+     */
+    fun `firstSeen`(): kotlin.ULong
+
     fun `id`(): TxId
 
     fun `label`(): kotlin.String
 
     fun `lastSeen`(): kotlin.ULong
+
+    /**
+     * How it is doing when this wallet sent it, `None` for a payment it received
+     */
+    fun `pendingSend`(): PendingSendStatus?
 
     fun `sentAndReceived`(): SentAndReceived
 
@@ -30516,6 +31253,22 @@ open class UnconfirmedTransaction: Disposable, AutoCloseable, UnconfirmedTransac
     }
 
 
+
+    /**
+     * When the wallet first saw it, in unix seconds
+     */override fun `firstSeen`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_unconfirmedtransaction_first_seen(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
     override fun `id`(): TxId {
             return FfiConverterTypeTxId.lift(
     callWithHandle {
@@ -30547,6 +31300,22 @@ open class UnconfirmedTransaction: Disposable, AutoCloseable, UnconfirmedTransac
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_unconfirmedtransaction_last_seen(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * How it is doing when this wallet sent it, `None` for a payment it received
+     */override fun `pendingSend`(): PendingSendStatus? {
+            return FfiConverterOptionalTypePendingSendStatus.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_unconfirmedtransaction_pending_send(
         it,
         _status)
 }
@@ -31032,6 +31801,12 @@ public interface UnsignedTransactionRecordInterface {
 
     fun `createdAt`(): kotlin.ULong
 
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */
+    fun `feeBump`(): FeeBumpConfirmContext?
+
     fun `txId`(): TxId
 
     fun `walletId`(): WalletId
@@ -31158,6 +31933,23 @@ open class UnsignedTransactionRecord: Disposable, AutoCloseable, UnsignedTransac
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_unsignedtransactionrecord_created_at(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * What the draft replaces when it is a fee bump, for the confirm route its signed
+     * transaction returns to
+     */override fun `feeBump`(): FeeBumpConfirmContext? {
+            return FfiConverterOptionalTypeFeeBumpConfirmContext.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_unsignedtransactionrecord_fee_bump(
         it,
         _status)
 }
@@ -37010,6 +37802,376 @@ public object FfiConverterTypeDiscoveredNode: FfiConverterRustBuffer<DiscoveredN
 
 
 
+/**
+ * A fee bump's replacement once it was broadcast, which the Sped Up screen shows
+ *
+ * The confirm screen shows it in place rather than pushing another route: a push made as the
+ * broadcast's wallet updates redraw the screens below can be dropped by the navigation stack,
+ * leaving the user on a confirm screen that already sent
+ */
+data class FeeBumpBroadcast (
+    var `txId`: TxId
+    ,
+    var `fee`: Amount
+    ,
+    var `feeRate`: FeeRate
+
+): Disposable{
+
+    /**
+     * When the replacement should confirm, as "Estimated to confirm within 30 minutes", from
+     * the current network rates, `None` while none are cached
+     */ fun `confirmationEstimate`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumpbroadcast_confirmation_estimate(FfiConverterTypeFeeBumpBroadcast.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+    /**
+     * Estimated speed for the replacement, absent until network rates are available
+     */ fun `confirmationSpeed`(): FeeSpeed? {
+            return FfiConverterOptionalTypeFeeSpeed.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumpbroadcast_confirmation_speed(FfiConverterTypeFeeBumpBroadcast.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`txId`,
+        this.`fee`,
+        this.`feeRate`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpBroadcast: FfiConverterRustBuffer<FeeBumpBroadcast> {
+    override fun read(buf: ByteBuffer): FeeBumpBroadcast {
+        return FeeBumpBroadcast(
+            FfiConverterTypeTxId.read(buf),
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterTypeFeeRate.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeeBumpBroadcast) = (
+            FfiConverterTypeTxId.allocationSize(value.`txId`) +
+            FfiConverterTypeAmount.allocationSize(value.`fee`) +
+            FfiConverterTypeFeeRate.allocationSize(value.`feeRate`)
+    )
+
+    override fun write(value: FeeBumpBroadcast, buf: ByteBuffer) {
+            FfiConverterTypeTxId.write(value.`txId`, buf)
+            FfiConverterTypeAmount.write(value.`fee`, buf)
+            FfiConverterTypeFeeRate.write(value.`feeRate`, buf)
+    }
+}
+
+
+
+/**
+ * Shown on the confirm screen when the transaction being signed replaces a pending one
+ *
+ * Saved with a hardware wallet's draft of the replacement, so the confirm screen it returns to
+ * after signing knows from its first frame that it confirms a fee bump
+ */
+data class FeeBumpConfirmContext (
+    /**
+     * The pending transaction the signed one takes the place of
+     */
+    var `replaces`: TxId
+    ,
+    var `previousFee`: Amount
+    ,
+    var `previousFeeRate`: FeeRate
+    ,
+    /**
+     * How much less the recipient receives than the pending transaction paid them, when the
+     * higher fee comes out of the amount sent
+     */
+    var `recipientReceivesLess`: Amount?
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`replaces`,
+        this.`previousFee`,
+        this.`previousFeeRate`,
+        this.`recipientReceivesLess`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpConfirmContext: FfiConverterRustBuffer<FeeBumpConfirmContext> {
+    override fun read(buf: ByteBuffer): FeeBumpConfirmContext {
+        return FeeBumpConfirmContext(
+            FfiConverterTypeTxId.read(buf),
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterTypeFeeRate.read(buf),
+            FfiConverterOptionalTypeAmount.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeeBumpConfirmContext) = (
+            FfiConverterTypeTxId.allocationSize(value.`replaces`) +
+            FfiConverterTypeAmount.allocationSize(value.`previousFee`) +
+            FfiConverterTypeFeeRate.allocationSize(value.`previousFeeRate`) +
+            FfiConverterOptionalTypeAmount.allocationSize(value.`recipientReceivesLess`)
+    )
+
+    override fun write(value: FeeBumpConfirmContext, buf: ByteBuffer) {
+            FfiConverterTypeTxId.write(value.`replaces`, buf)
+            FfiConverterTypeAmount.write(value.`previousFee`, buf)
+            FfiConverterTypeFeeRate.write(value.`previousFeeRate`, buf)
+            FfiConverterOptionalTypeAmount.write(value.`recipientReceivesLess`, buf)
+    }
+}
+
+
+
+/**
+ * A replacement fee the user should confirm before signing, as a new send warns
+ */
+data class FeeBumpFeeWarning (
+    /**
+     * The rate of the replacement it warns about, so accepting it can't approve another rate
+     */
+    var `feeRate`: FeeRate
+    ,
+    var `level`: FeeWarningLevel
+    ,
+    var `title`: kotlin.String
+    ,
+    var `message`: kotlin.String
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`feeRate`,
+        this.`level`,
+        this.`title`,
+        this.`message`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpFeeWarning: FfiConverterRustBuffer<FeeBumpFeeWarning> {
+    override fun read(buf: ByteBuffer): FeeBumpFeeWarning {
+        return FeeBumpFeeWarning(
+            FfiConverterTypeFeeRate.read(buf),
+            FfiConverterTypeFeeWarningLevel.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeeBumpFeeWarning) = (
+            FfiConverterTypeFeeRate.allocationSize(value.`feeRate`) +
+            FfiConverterTypeFeeWarningLevel.allocationSize(value.`level`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`message`)
+    )
+
+    override fun write(value: FeeBumpFeeWarning, buf: ByteBuffer) {
+            FfiConverterTypeFeeRate.write(value.`feeRate`, buf)
+            FfiConverterTypeFeeWarningLevel.write(value.`level`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`message`, buf)
+    }
+}
+
+
+
+/**
+ * A fee bump's cost rows in fiat, formatted for display
+ */
+data class FeeBumpFiatCost (
+    /**
+     * What the transaction being replaced pays
+     */
+    var `currentFee`: kotlin.String
+    ,
+    /**
+     * How much more the replacement pays
+     */
+    var `additionalCost`: kotlin.String
+    ,
+    /**
+     * What the replacement pays
+     */
+    var `newFee`: kotlin.String
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpFiatCost: FfiConverterRustBuffer<FeeBumpFiatCost> {
+    override fun read(buf: ByteBuffer): FeeBumpFiatCost {
+        return FeeBumpFiatCost(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeeBumpFiatCost) = (
+            FfiConverterString.allocationSize(value.`currentFee`) +
+            FfiConverterString.allocationSize(value.`additionalCost`) +
+            FfiConverterString.allocationSize(value.`newFee`)
+    )
+
+    override fun write(value: FeeBumpFiatCost, buf: ByteBuffer) {
+            FfiConverterString.write(value.`currentFee`, buf)
+            FfiConverterString.write(value.`additionalCost`, buf)
+            FfiConverterString.write(value.`newFee`, buf)
+    }
+}
+
+
+
+/**
+ * The rates a replacement can pay
+ */
+data class FeeBumpOptions (
+    /**
+     * What the transaction being replaced pays
+     */
+    var `originalFee`: Amount
+    ,
+    var `originalFeeRate`: FeeRate
+    ,
+    /**
+     * The lowest rate a node accepts the replacement at, a custom rate can't go below it
+     */
+    var `minimumFeeRate`: FeeRate
+    ,
+    /**
+     * Network rates raised to at least [`Self::minimum_fee_rate`], with the replacement's total
+     * fee at each the wallet can pay. When it can pay none of them, the custom row holds the
+     * minimum rate instead
+     */
+    var `feeOptions`: FeeRateOptionsWithTotalFee
+    ,
+    /**
+     * Unadjusted network rates for estimating confirmation times, not for selection
+     */
+    var `networkRates`: FeeRateOptionsWithTotalFee
+    ,
+    /**
+     * Where the higher fee comes from, which the screens explain
+     */
+    var `payment`: FeeBumpPayment
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`originalFee`,
+        this.`originalFeeRate`,
+        this.`minimumFeeRate`,
+        this.`feeOptions`,
+        this.`networkRates`,
+        this.`payment`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpOptions: FfiConverterRustBuffer<FeeBumpOptions> {
+    override fun read(buf: ByteBuffer): FeeBumpOptions {
+        return FeeBumpOptions(
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterTypeFeeRate.read(buf),
+            FfiConverterTypeFeeRate.read(buf),
+            FfiConverterTypeFeeRateOptionsWithTotalFee.read(buf),
+            FfiConverterTypeFeeRateOptionsWithTotalFee.read(buf),
+            FfiConverterTypeFeeBumpPayment.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FeeBumpOptions) = (
+            FfiConverterTypeAmount.allocationSize(value.`originalFee`) +
+            FfiConverterTypeFeeRate.allocationSize(value.`originalFeeRate`) +
+            FfiConverterTypeFeeRate.allocationSize(value.`minimumFeeRate`) +
+            FfiConverterTypeFeeRateOptionsWithTotalFee.allocationSize(value.`feeOptions`) +
+            FfiConverterTypeFeeRateOptionsWithTotalFee.allocationSize(value.`networkRates`) +
+            FfiConverterTypeFeeBumpPayment.allocationSize(value.`payment`)
+    )
+
+    override fun write(value: FeeBumpOptions, buf: ByteBuffer) {
+            FfiConverterTypeAmount.write(value.`originalFee`, buf)
+            FfiConverterTypeFeeRate.write(value.`originalFeeRate`, buf)
+            FfiConverterTypeFeeRate.write(value.`minimumFeeRate`, buf)
+            FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.`feeOptions`, buf)
+            FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.`networkRates`, buf)
+            FfiConverterTypeFeeBumpPayment.write(value.`payment`, buf)
+    }
+}
+
+
+
 data class FeeResponse (
     var `fastestFee`: kotlin.Float
     ,
@@ -38337,6 +39499,62 @@ public object FfiConverterTypePendingWalletSaveResult: FfiConverterRustBuffer<Pe
 
 
 
+/**
+ * A fee an earlier version of a payment paid before a fee bump replaced it
+ */
+data class PreviousFee (
+    var `txId`: TxId
+    ,
+    var `fee`: Amount
+    ,
+    var `feeRate`: FeeRate
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`txId`,
+        this.`fee`,
+        this.`feeRate`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePreviousFee: FfiConverterRustBuffer<PreviousFee> {
+    override fun read(buf: ByteBuffer): PreviousFee {
+        return PreviousFee(
+            FfiConverterTypeTxId.read(buf),
+            FfiConverterTypeAmount.read(buf),
+            FfiConverterTypeFeeRate.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PreviousFee) = (
+            FfiConverterTypeTxId.allocationSize(value.`txId`) +
+            FfiConverterTypeAmount.allocationSize(value.`fee`) +
+            FfiConverterTypeFeeRate.allocationSize(value.`feeRate`)
+    )
+
+    override fun write(value: PreviousFee, buf: ByteBuffer) {
+            FfiConverterTypeTxId.write(value.`txId`, buf)
+            FfiConverterTypeAmount.write(value.`fee`, buf)
+            FfiConverterTypeFeeRate.write(value.`feeRate`, buf)
+    }
+}
+
+
+
 data class ReceiveAddressPresentation (
     var `copyPolicy`: ReceiveAddressCopyPolicy
     ,
@@ -38719,6 +39937,12 @@ data class SendRouteConfirmArgs (
     var `input`: SendConfirmationInput
     ,
     var `payjoinEndpoint`: kotlin.String?
+    ,
+    /**
+     * The pending send the transaction replaces when it is a fee bump, known before the
+     * screen opens so it shows as Speed Up from its first frame
+     */
+    var `feeBump`: FeeBumpConfirmContext?
 
 ): Disposable{
 
@@ -38733,7 +39957,8 @@ data class SendRouteConfirmArgs (
         this.`id`,
         this.`details`,
         this.`input`,
-        this.`payjoinEndpoint`
+        this.`payjoinEndpoint`,
+        this.`feeBump`
     )
     }
 
@@ -38750,6 +39975,7 @@ public object FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer<SendR
             FfiConverterTypeConfirmDetails.read(buf),
             FfiConverterTypeSendConfirmationInput.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeFeeBumpConfirmContext.read(buf),
         )
     }
 
@@ -38757,7 +39983,8 @@ public object FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer<SendR
             FfiConverterTypeWalletId.allocationSize(value.`id`) +
             FfiConverterTypeConfirmDetails.allocationSize(value.`details`) +
             FfiConverterTypeSendConfirmationInput.allocationSize(value.`input`) +
-            FfiConverterOptionalString.allocationSize(value.`payjoinEndpoint`)
+            FfiConverterOptionalString.allocationSize(value.`payjoinEndpoint`) +
+            FfiConverterOptionalTypeFeeBumpConfirmContext.allocationSize(value.`feeBump`)
     )
 
     override fun write(value: SendRouteConfirmArgs, buf: ByteBuffer) {
@@ -38765,6 +39992,7 @@ public object FfiConverterTypeSendRouteConfirmArgs: FfiConverterRustBuffer<SendR
             FfiConverterTypeConfirmDetails.write(value.`details`, buf)
             FfiConverterTypeSendConfirmationInput.write(value.`input`, buf)
             FfiConverterOptionalString.write(value.`payjoinEndpoint`, buf)
+            FfiConverterOptionalTypeFeeBumpConfirmContext.write(value.`feeBump`, buf)
     }
 }
 
@@ -55720,6 +56948,1107 @@ public object FfiConverterTypeDuplicateTrickPin: FfiConverterRustBuffer<Duplicat
 
 
 
+/**
+ * Why a transaction can't be fee bumped
+ */
+
+enum class FeeBumpBlocker {
+
+    CONFIRMED,
+    /**
+     * Another transaction spending the same coins took its place
+     */
+    REPLACED,
+    /**
+     * None of its inputs belong to this wallet, such as a payment it received
+     */
+    NOT_SENT_BY_WALLET,
+    /**
+     * The wallet holds no keys, so it could not sign a replacement
+     */
+    WATCH_ONLY,
+    /**
+     * Some inputs belong to another wallet, as in a payjoin, so this wallet can't sign them
+     */
+    FOREIGN_INPUTS,
+    /**
+     * No input signals BIP 125, so the wallet won't replace it
+     */
+    NOT_REPLACEABLE,
+    /**
+     * It pays more than one address outside the wallet, which the send screens can't show
+     */
+    MULTIPLE_RECIPIENTS,
+    /**
+     * A later pending transaction spends one of its outputs and would be dropped with it
+     */
+    PENDING_DESCENDANT,
+    /**
+     * A previous output it spends is missing from the wallet, so its fee is unknown
+     */
+    UNKNOWN_FEE;
+
+     fun `userMessage`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumpblocker_usermessage(FfiConverterTypeFeeBumpBlocker.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpBlocker: FfiConverterRustBuffer<FeeBumpBlocker> {
+    override fun read(buf: ByteBuffer) = try {
+        FeeBumpBlocker.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FeeBumpBlocker) = 4UL
+
+    override fun write(value: FeeBumpBlocker, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Why a replacement could not be built
+ *
+ * Crosses the FFI as a flat error: the frontend gets the variant and its message
+ */
+sealed class FeeBumpException(message: String): kotlin.Exception(message) {
+
+        class NotFound(message: String) : FeeBumpException(message)
+
+        class InitialScanIncomplete(message: String) : FeeBumpException(message)
+
+        class Blocked(message: String) : FeeBumpException(message)
+
+    /**
+     * The requested rate is under the floor a node needs to accept the replacement
+     */
+        class FeeRateTooLow(message: String) : FeeBumpException(message)
+
+    /**
+     * The wallet has no confirmed coin left to pay the higher fee
+     */
+        class InsufficientFunds(message: String) : FeeBumpException(message)
+
+    /**
+     * Carries the underlying error for logs through `Debug`, while `Display`, which crosses
+     * the FFI, stays generic
+     */
+        class Build(message: String) : FeeBumpException(message)
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<FeeBumpException> {
+        override fun lift(error_buf: RustBuffer.ByValue): FeeBumpException = FfiConverterTypeFeeBumpError.lift(error_buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpError : FfiConverterRustBuffer<FeeBumpException> {
+    override fun read(buf: ByteBuffer): FeeBumpException {
+
+            return when(buf.getInt()) {
+            1 -> FeeBumpException.NotFound(FfiConverterString.read(buf))
+            2 -> FeeBumpException.InitialScanIncomplete(FfiConverterString.read(buf))
+            3 -> FeeBumpException.Blocked(FfiConverterString.read(buf))
+            4 -> FeeBumpException.FeeRateTooLow(FfiConverterString.read(buf))
+            5 -> FeeBumpException.InsufficientFunds(FfiConverterString.read(buf))
+            6 -> FeeBumpException.Build(FfiConverterString.read(buf))
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+
+    }
+
+    override fun allocationSize(value: FeeBumpException): ULong {
+        return 4UL
+    }
+
+    override fun write(value: FeeBumpException, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpException.NotFound -> {
+                buf.putInt(1)
+                Unit
+            }
+            is FeeBumpException.InitialScanIncomplete -> {
+                buf.putInt(2)
+                Unit
+            }
+            is FeeBumpException.Blocked -> {
+                buf.putInt(3)
+                Unit
+            }
+            is FeeBumpException.FeeRateTooLow -> {
+                buf.putInt(4)
+                Unit
+            }
+            is FeeBumpException.InsufficientFunds -> {
+                buf.putInt(5)
+                Unit
+            }
+            is FeeBumpException.Build -> {
+                buf.putInt(6)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+sealed class FeeBumpManagerAction: Disposable  {
+
+    /**
+     * Select a preset, or a custom option from [`RustFeeBumpManager::custom_fee_option`],
+     * which then joins the options as their custom row
+     */
+    data class SelectFeeRate(
+        val v1: org.bitcoinppl.cove_core.types.FeeRateOptionWithTotalFee) : FeeBumpManagerAction()
+
+    {
+
+
+        companion object
+    }
+
+    object Continue : FeeBumpManagerAction()
+
+
+    /**
+     * The screen is showing again, such as after the user came back from the confirm screen,
+     * so continue can build a new replacement
+     */
+    object ScreenAppeared : FeeBumpManagerAction()
+
+
+    /**
+     * The user accepted a [`FeeBumpManagerReconcileMessage::FeeWarning`], so continue again
+     *
+     * Ignored when the warning was for a rate other than the one now selected
+     */
+    data class AcknowledgeFeeWarning(
+        val v1: org.bitcoinppl.cove_core.FeeBumpFeeWarning) : FeeBumpManagerAction()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is FeeBumpManagerAction.SelectFeeRate -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpManagerAction.Continue -> {// Nothing to destroy
+            }
+            is FeeBumpManagerAction.ScreenAppeared -> {// Nothing to destroy
+            }
+            is FeeBumpManagerAction.AcknowledgeFeeWarning -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpManagerAction : FfiConverterRustBuffer<FeeBumpManagerAction>{
+    override fun read(buf: ByteBuffer): FeeBumpManagerAction {
+        return when(buf.getInt()) {
+            1 -> FeeBumpManagerAction.SelectFeeRate(
+                FfiConverterTypeFeeRateOptionWithTotalFee.read(buf),
+                )
+            2 -> FeeBumpManagerAction.Continue
+            3 -> FeeBumpManagerAction.ScreenAppeared
+            4 -> FeeBumpManagerAction.AcknowledgeFeeWarning(
+                FfiConverterTypeFeeBumpFeeWarning.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FeeBumpManagerAction): ULong = when(value) {
+        is FeeBumpManagerAction.SelectFeeRate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeRateOptionWithTotalFee.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpManagerAction.Continue -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpManagerAction.ScreenAppeared -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpManagerAction.AcknowledgeFeeWarning -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeBumpFeeWarning.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: FeeBumpManagerAction, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpManagerAction.SelectFeeRate -> {
+                buf.putInt(1)
+                FfiConverterTypeFeeRateOptionWithTotalFee.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpManagerAction.Continue -> {
+                buf.putInt(2)
+                Unit
+            }
+            is FeeBumpManagerAction.ScreenAppeared -> {
+                buf.putInt(3)
+                Unit
+            }
+            is FeeBumpManagerAction.AcknowledgeFeeWarning -> {
+                buf.putInt(4)
+                FfiConverterTypeFeeBumpFeeWarning.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+sealed class FeeBumpManagerReconcileMessage: Disposable  {
+
+    data class UpdateStatus(
+        val v1: org.bitcoinppl.cove_core.FeeBumpStatus) : FeeBumpManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
+    data class UpdateSelectedFeeRate(
+        val v1: org.bitcoinppl.cove_core.types.FeeRateOptionWithTotalFee) : FeeBumpManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * Building the replacement failed after the user picked a rate, the message is for an alert
+     */
+    data class ContinueFailed(
+        val v1: kotlin.String) : FeeBumpManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * The replacement's fee is high for the amount it sends, continuing needs
+     * [`FeeBumpManagerAction::AcknowledgeFeeWarning`] with this warning
+     */
+    data class FeeWarning(
+        val v1: org.bitcoinppl.cove_core.FeeBumpFeeWarning) : FeeBumpManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * The replacement is built, and the route confirms or exports it
+     *
+     * The screen pushes it itself once it has closed: a sheet still sliding away while a push
+     * animates can leave the navigation stack out of step with the router, after which it shows
+     * no later push
+     */
+    data class ReadyToConfirm(
+        val v1: org.bitcoinppl.cove_core.Route) : FeeBumpManagerReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is FeeBumpManagerReconcileMessage.UpdateStatus -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpManagerReconcileMessage.UpdateSelectedFeeRate -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpManagerReconcileMessage.ContinueFailed -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpManagerReconcileMessage.FeeWarning -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpManagerReconcileMessage.ReadyToConfirm -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpManagerReconcileMessage : FfiConverterRustBuffer<FeeBumpManagerReconcileMessage>{
+    override fun read(buf: ByteBuffer): FeeBumpManagerReconcileMessage {
+        return when(buf.getInt()) {
+            1 -> FeeBumpManagerReconcileMessage.UpdateStatus(
+                FfiConverterTypeFeeBumpStatus.read(buf),
+                )
+            2 -> FeeBumpManagerReconcileMessage.UpdateSelectedFeeRate(
+                FfiConverterTypeFeeRateOptionWithTotalFee.read(buf),
+                )
+            3 -> FeeBumpManagerReconcileMessage.ContinueFailed(
+                FfiConverterString.read(buf),
+                )
+            4 -> FeeBumpManagerReconcileMessage.FeeWarning(
+                FfiConverterTypeFeeBumpFeeWarning.read(buf),
+                )
+            5 -> FeeBumpManagerReconcileMessage.ReadyToConfirm(
+                FfiConverterTypeRoute.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FeeBumpManagerReconcileMessage): ULong = when(value) {
+        is FeeBumpManagerReconcileMessage.UpdateStatus -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeBumpStatus.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpManagerReconcileMessage.UpdateSelectedFeeRate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeRateOptionWithTotalFee.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpManagerReconcileMessage.ContinueFailed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpManagerReconcileMessage.FeeWarning -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeBumpFeeWarning.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpManagerReconcileMessage.ReadyToConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeRoute.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: FeeBumpManagerReconcileMessage, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpManagerReconcileMessage.UpdateStatus -> {
+                buf.putInt(1)
+                FfiConverterTypeFeeBumpStatus.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpManagerReconcileMessage.UpdateSelectedFeeRate -> {
+                buf.putInt(2)
+                FfiConverterTypeFeeRateOptionWithTotalFee.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpManagerReconcileMessage.ContinueFailed -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpManagerReconcileMessage.FeeWarning -> {
+                buf.putInt(4)
+                FfiConverterTypeFeeBumpFeeWarning.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpManagerReconcileMessage.ReadyToConfirm -> {
+                buf.putInt(5)
+                FfiConverterTypeRoute.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Where a replacement's higher fee comes from
+ */
+sealed class FeeBumpPayment: Disposable  {
+
+    /**
+     * The change pays it, so the recipient receives the same amount
+     */
+    object FromChange : FeeBumpPayment()
+
+
+    /**
+     * The amount sent pays it, as a send with no change, such as a Max send, has nothing else
+     * to take it from, so the recipient receives less by the extra fee
+     */
+    data class FromAmount(
+        /**
+         * What the pending transaction pays the recipient
+         */
+        val `originalAmount`: org.bitcoinppl.cove_core.types.Amount,
+        /**
+         * What the pending transaction pays in fees, which the replacement's total exceeds
+         */
+        val `originalFee`: org.bitcoinppl.cove_core.types.Amount) : FeeBumpPayment()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is FeeBumpPayment.FromChange -> {// Nothing to destroy
+            }
+            is FeeBumpPayment.FromAmount -> {
+
+    Disposable.destroy(
+        this.`originalAmount`,
+        this.`originalFee`
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+     fun `amountTaken`(`option`: FeeRateOptionWithTotalFee): Amount? {
+            return FfiConverterOptionalTypeAmount.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumppayment_amounttaken(FfiConverterTypeFeeBumpPayment.lower(this),
+
+        FfiConverterTypeFeeRateOptionWithTotalFee.lower(`option`),_status)
+}
+    )
+    }
+
+
+     fun `recipientAmount`(`option`: FeeRateOptionWithTotalFee): Amount? {
+            return FfiConverterOptionalTypeAmount.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumppayment_recipientamount(FfiConverterTypeFeeBumpPayment.lower(this),
+
+        FfiConverterTypeFeeRateOptionWithTotalFee.lower(`option`),_status)
+}
+    )
+    }
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpPayment : FfiConverterRustBuffer<FeeBumpPayment>{
+    override fun read(buf: ByteBuffer): FeeBumpPayment {
+        return when(buf.getInt()) {
+            1 -> FeeBumpPayment.FromChange
+            2 -> FeeBumpPayment.FromAmount(
+                FfiConverterTypeAmount.read(buf),
+                FfiConverterTypeAmount.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FeeBumpPayment): ULong = when(value) {
+        is FeeBumpPayment.FromChange -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpPayment.FromAmount -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeAmount.allocationSize(value.`originalAmount`)
+                + FfiConverterTypeAmount.allocationSize(value.`originalFee`)
+            )
+        }
+    }
+
+    override fun write(value: FeeBumpPayment, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpPayment.FromChange -> {
+                buf.putInt(1)
+                Unit
+            }
+            is FeeBumpPayment.FromAmount -> {
+                buf.putInt(2)
+                FfiConverterTypeAmount.write(value.`originalAmount`, buf)
+                FfiConverterTypeAmount.write(value.`originalFee`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Why a custom rate can't pay for the replacement
+ */
+sealed class FeeBumpRateException: kotlin.Exception() {
+
+    /**
+     * With a message safe to show the user, which `Display` gives too
+     */
+    class Unavailable(
+
+        val v1: kotlin.String
+        ) : FeeBumpRateException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
+
+
+
+    // The local Rust `Display`/`Debug` implementation.
+    override fun toString(): String {
+        return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumprateerror_uniffi_trait_display(FfiConverterTypeFeeBumpRateError.lower(this),
+        _status)
+}
+    )
+    }
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<FeeBumpRateException> {
+        override fun lift(error_buf: RustBuffer.ByValue): FeeBumpRateException = FfiConverterTypeFeeBumpRateError.lift(error_buf)
+    }
+
+
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpRateError : FfiConverterRustBuffer<FeeBumpRateException> {
+    override fun read(buf: ByteBuffer): FeeBumpRateException {
+
+
+        return when(buf.getInt()) {
+            1 -> FeeBumpRateException.Unavailable(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FeeBumpRateException): ULong {
+        return when(value) {
+            is FeeBumpRateException.Unavailable -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: FeeBumpRateException, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpRateException.Unavailable -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+/**
+ * Whether the transaction can be sped up, and at which rates
+ */
+sealed class FeeBumpStatus: Disposable  {
+
+    /**
+     * Loading, too briefly for a spinner, so a fast load never flashes one
+     */
+    object Loading : FeeBumpStatus()
+
+
+    /**
+     * Still loading after [`LOADING_SPINNER_TIMING`]'s delay, so screens show a spinner
+     */
+    object LoadingWithSpinner : FeeBumpStatus()
+
+
+    data class Ready(
+        val v1: org.bitcoinppl.cove_core.FeeBumpOptions) : FeeBumpStatus()
+
+    {
+
+
+        companion object
+    }
+
+    data class Unavailable(
+        val v1: org.bitcoinppl.cove_core.FeeBumpUnavailable) : FeeBumpStatus()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is FeeBumpStatus.Loading -> {// Nothing to destroy
+            }
+            is FeeBumpStatus.LoadingWithSpinner -> {// Nothing to destroy
+            }
+            is FeeBumpStatus.Ready -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpStatus.Unavailable -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpStatus : FfiConverterRustBuffer<FeeBumpStatus>{
+    override fun read(buf: ByteBuffer): FeeBumpStatus {
+        return when(buf.getInt()) {
+            1 -> FeeBumpStatus.Loading
+            2 -> FeeBumpStatus.LoadingWithSpinner
+            3 -> FeeBumpStatus.Ready(
+                FfiConverterTypeFeeBumpOptions.read(buf),
+                )
+            4 -> FeeBumpStatus.Unavailable(
+                FfiConverterTypeFeeBumpUnavailable.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FeeBumpStatus): ULong = when(value) {
+        is FeeBumpStatus.Loading -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpStatus.LoadingWithSpinner -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpStatus.Ready -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeBumpOptions.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpStatus.Unavailable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeBumpUnavailable.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: FeeBumpStatus, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpStatus.Loading -> {
+                buf.putInt(1)
+                Unit
+            }
+            is FeeBumpStatus.LoadingWithSpinner -> {
+                buf.putInt(2)
+                Unit
+            }
+            is FeeBumpStatus.Ready -> {
+                buf.putInt(3)
+                FfiConverterTypeFeeBumpOptions.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpStatus.Unavailable -> {
+                buf.putInt(4)
+                FfiConverterTypeFeeBumpUnavailable.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Why the transaction can't be sped up
+ */
+sealed class FeeBumpUnavailable: Disposable  {
+
+    data class Blocked(
+        val v1: org.bitcoinppl.cove_core.FeeBumpBlocker) : FeeBumpUnavailable()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * No confirmed coin is left to pay even the lowest replacement rate
+     */
+    data class InsufficientFunds(
+        val `needed`: org.bitcoinppl.cove_core.types.Amount,
+        val `available`: org.bitcoinppl.cove_core.types.Amount) : FeeBumpUnavailable()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * The fee server can't be reached, and the confirm screens need its rates as a new send
+     * does
+     */
+    object FeeRatesUnavailable : FeeBumpUnavailable()
+
+
+    /**
+     * Anything else, with a message safe to show the user
+     */
+    data class Failed(
+        val `message`: kotlin.String) : FeeBumpUnavailable()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is FeeBumpUnavailable.Blocked -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is FeeBumpUnavailable.InsufficientFunds -> {
+
+    Disposable.destroy(
+        this.`needed`,
+        this.`available`
+    )
+
+            }
+            is FeeBumpUnavailable.FeeRatesUnavailable -> {// Nothing to destroy
+            }
+            is FeeBumpUnavailable.Failed -> {
+
+    Disposable.destroy(
+        this.`message`
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+     fun `userMessage`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_feebumpunavailable_usermessage(FfiConverterTypeFeeBumpUnavailable.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpUnavailable : FfiConverterRustBuffer<FeeBumpUnavailable>{
+    override fun read(buf: ByteBuffer): FeeBumpUnavailable {
+        return when(buf.getInt()) {
+            1 -> FeeBumpUnavailable.Blocked(
+                FfiConverterTypeFeeBumpBlocker.read(buf),
+                )
+            2 -> FeeBumpUnavailable.InsufficientFunds(
+                FfiConverterTypeAmount.read(buf),
+                FfiConverterTypeAmount.read(buf),
+                )
+            3 -> FeeBumpUnavailable.FeeRatesUnavailable
+            4 -> FeeBumpUnavailable.Failed(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FeeBumpUnavailable): ULong = when(value) {
+        is FeeBumpUnavailable.Blocked -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFeeBumpBlocker.allocationSize(value.v1)
+            )
+        }
+        is FeeBumpUnavailable.InsufficientFunds -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeAmount.allocationSize(value.`needed`)
+                + FfiConverterTypeAmount.allocationSize(value.`available`)
+            )
+        }
+        is FeeBumpUnavailable.FeeRatesUnavailable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FeeBumpUnavailable.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`message`)
+            )
+        }
+    }
+
+    override fun write(value: FeeBumpUnavailable, buf: ByteBuffer) {
+        when(value) {
+            is FeeBumpUnavailable.Blocked -> {
+                buf.putInt(1)
+                FfiConverterTypeFeeBumpBlocker.write(value.v1, buf)
+                Unit
+            }
+            is FeeBumpUnavailable.InsufficientFunds -> {
+                buf.putInt(2)
+                FfiConverterTypeAmount.write(value.`needed`, buf)
+                FfiConverterTypeAmount.write(value.`available`, buf)
+                Unit
+            }
+            is FeeBumpUnavailable.FeeRatesUnavailable -> {
+                buf.putInt(3)
+                Unit
+            }
+            is FeeBumpUnavailable.Failed -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`message`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * How far a network fee is above normal for the amount it sends
+ */
+
+enum class FeeWarningLevel {
+
+    /**
+     * At least 5% of the amount sent
+     */
+    HIGH,
+    /**
+     * At least 20% of the amount sent
+     */
+    VERY_HIGH;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFeeWarningLevel: FfiConverterRustBuffer<FeeWarningLevel> {
+    override fun read(buf: ByteBuffer) = try {
+        FeeWarningLevel.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FeeWarningLevel) = 4UL
+
+    override fun write(value: FeeWarningLevel, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 sealed class FiatAmountException: kotlin.Exception() {
@@ -63196,6 +65525,210 @@ public object FfiConverterTypePendingOrConfirmed : FfiConverterRustBuffer<Pendin
             is PendingOrConfirmed.Confirmed -> {
                 buf.putInt(2)
                 FfiConverterTypeConfirmedDetails.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * How a pending payment this wallet sent is doing
+ *
+ * A received or confirmed transaction has none. A send the wallet can't bump, such as one
+ * paying several recipients, is never delayed, since nothing could be done about it
+ */
+sealed class PendingSendStatus: Disposable  {
+
+    /**
+     * Pending for under 30 minutes, which needs no mention
+     */
+    data class Recent(
+        val `bumpable`: kotlin.Boolean) : PendingSendStatus()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * Pending for over 30 minutes without being delayed, shown as "Unconfirmed · 32m"
+     */
+    data class Waiting(
+        /**
+         * When the wallet first saw it, in unix seconds
+         */
+        val `since`: kotlin.ULong,
+        val `bumpable`: kotlin.Boolean) : PendingSendStatus()
+
+    {
+
+
+        companion object
+    }
+
+    /**
+     * Pending for over an hour, at a rate below the network's current Medium rate, and the
+     * wallet can bump its fee, so it shows as taking longer than usual
+     */
+    data class Delayed(
+        /**
+         * When the wallet first saw it, in unix seconds
+         */
+        val `since`: kotlin.ULong,
+        /**
+         * The rate it pays
+         */
+        val `feeRate`: org.bitcoinppl.cove_core.types.FeeRate) : PendingSendStatus()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is PendingSendStatus.Recent -> {
+
+    Disposable.destroy(
+        this.`bumpable`
+    )
+
+            }
+            is PendingSendStatus.Waiting -> {
+
+    Disposable.destroy(
+        this.`since`,
+        this.`bumpable`
+    )
+
+            }
+            is PendingSendStatus.Delayed -> {
+
+    Disposable.destroy(
+        this.`since`,
+        this.`feeRate`
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+
+    /**
+     * How long it has been pending, as "1h 32m" or "45m", or `None` while it is recent
+     *
+     * Counts to the current time, so a screen calls it again every minute to keep it current
+     */ fun `elapsedFmt`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_pendingsendstatus_elapsedfmt(FfiConverterTypePendingSendStatus.lower(this),
+        _status)
+}
+    )
+    }
+
+
+     fun `isBumpable`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_pendingsendstatus_isbumpable(FfiConverterTypePendingSendStatus.lower(this),
+        _status)
+}
+    )
+    }
+
+
+     fun `isDelayed`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_pendingsendstatus_isdelayed(FfiConverterTypePendingSendStatus.lower(this),
+        _status)
+}
+    )
+    }
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePendingSendStatus : FfiConverterRustBuffer<PendingSendStatus>{
+    override fun read(buf: ByteBuffer): PendingSendStatus {
+        return when(buf.getInt()) {
+            1 -> PendingSendStatus.Recent(
+                FfiConverterBoolean.read(buf),
+                )
+            2 -> PendingSendStatus.Waiting(
+                FfiConverterULong.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> PendingSendStatus.Delayed(
+                FfiConverterULong.read(buf),
+                FfiConverterTypeFeeRate.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: PendingSendStatus): ULong = when(value) {
+        is PendingSendStatus.Recent -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`bumpable`)
+            )
+        }
+        is PendingSendStatus.Waiting -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`since`)
+                + FfiConverterBoolean.allocationSize(value.`bumpable`)
+            )
+        }
+        is PendingSendStatus.Delayed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`since`)
+                + FfiConverterTypeFeeRate.allocationSize(value.`feeRate`)
+            )
+        }
+    }
+
+    override fun write(value: PendingSendStatus, buf: ByteBuffer) {
+        when(value) {
+            is PendingSendStatus.Recent -> {
+                buf.putInt(1)
+                FfiConverterBoolean.write(value.`bumpable`, buf)
+                Unit
+            }
+            is PendingSendStatus.Waiting -> {
+                buf.putInt(2)
+                FfiConverterULong.write(value.`since`, buf)
+                FfiConverterBoolean.write(value.`bumpable`, buf)
+                Unit
+            }
+            is PendingSendStatus.Delayed -> {
+                buf.putInt(3)
+                FfiConverterULong.write(value.`since`, buf)
+                FfiConverterTypeFeeRate.write(value.`feeRate`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -76649,6 +79182,84 @@ public object FfiConverterTypeCoinControlManagerReconciler: FfiConverterCallback
 
 
 
+public interface FeeBumpManagerReconciler {
+
+    /**
+     * Tells the frontend to reconcile the manager changes
+     */
+    fun `reconcile`(`message`: FeeBumpManagerReconcileMessage)
+
+    fun `reconcileMany`(`messages`: List<FeeBumpManagerReconcileMessage>)
+
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceFeeBumpManagerReconciler {
+    internal object `reconcile`: UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeFeeBumpManagerReconciler.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`reconcile`(
+                    FfiConverterTypeFeeBumpManagerReconcileMessage.lift(`message`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `reconcileMany`: UniffiCallbackInterfaceFeeBumpManagerReconcilerMethod1 {
+        override fun callback(`uniffiHandle`: Long,`messages`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeFeeBumpManagerReconciler.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`reconcileMany`(
+                    FfiConverterSequenceTypeFeeBumpManagerReconcileMessage.lift(`messages`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeFeeBumpManagerReconciler.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeFeeBumpManagerReconciler.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceFeeBumpManagerReconciler.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `reconcile`,
+        `reconcileMany`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_cove_fn_init_callback_vtable_feebumpmanagerreconciler(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeFeeBumpManagerReconciler: FfiConverterCallbackInterface<FeeBumpManagerReconciler>()
+
+
+
+
+
 public interface FfiReconcile {
 
     /**
@@ -77836,6 +80447,70 @@ public object FfiConverterOptionalTypeAmount: FfiConverterRustBuffer<Amount?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFeeRate: FfiConverterRustBuffer<FeeRate?> {
+    override fun read(buf: ByteBuffer): FeeRate? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFeeRate.read(buf)
+    }
+
+    override fun allocationSize(value: FeeRate?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFeeRate.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FeeRate?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFeeRate.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFeeRateOptionWithTotalFee: FfiConverterRustBuffer<FeeRateOptionWithTotalFee?> {
+    override fun read(buf: ByteBuffer): FeeRateOptionWithTotalFee? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFeeRateOptionWithTotalFee.read(buf)
+    }
+
+    override fun allocationSize(value: FeeRateOptionWithTotalFee?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFeeRateOptionWithTotalFee.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FeeRateOptionWithTotalFee?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFeeRateOptionWithTotalFee.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypePsbt: FfiConverterRustBuffer<Psbt?> {
     override fun read(buf: ByteBuffer): Psbt? {
         if (buf.get().toInt() == 0) {
@@ -78284,6 +80959,38 @@ public object FfiConverterOptionalTypeDeriveInfo: FfiConverterRustBuffer<DeriveI
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeFeeBumpConfirmContext: FfiConverterRustBuffer<FeeBumpConfirmContext?> {
+    override fun read(buf: ByteBuffer): FeeBumpConfirmContext? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFeeBumpConfirmContext.read(buf)
+    }
+
+    override fun allocationSize(value: FeeBumpConfirmContext?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFeeBumpConfirmContext.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FeeBumpConfirmContext?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFeeBumpConfirmContext.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeFeeResponse: FfiConverterRustBuffer<FeeResponse?> {
     override fun read(buf: ByteBuffer): FeeResponse? {
         if (buf.get().toInt() == 0) {
@@ -78370,6 +81077,38 @@ public object FfiConverterOptionalTypeFoundAddressOwner: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeFoundAddressOwner.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePreviousFee: FfiConverterRustBuffer<PreviousFee?> {
+    override fun read(buf: ByteBuffer): PreviousFee? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePreviousFee.read(buf)
+    }
+
+    override fun allocationSize(value: PreviousFee?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePreviousFee.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PreviousFee?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePreviousFee.write(value, buf)
         }
     }
 }
@@ -79020,6 +81759,38 @@ public object FfiConverterOptionalTypeOnboardingError: FfiConverterRustBuffer<On
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypePendingSendStatus: FfiConverterRustBuffer<PendingSendStatus?> {
+    override fun read(buf: ByteBuffer): PendingSendStatus? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePendingSendStatus.read(buf)
+    }
+
+    override fun allocationSize(value: PendingSendStatus?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePendingSendStatus.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PendingSendStatus?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePendingSendStatus.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeSendSessionKind: FfiConverterRustBuffer<SendSessionKind?> {
     override fun read(buf: ByteBuffer): SendSessionKind? {
         if (buf.get().toInt() == 0) {
@@ -79298,6 +82069,38 @@ public object FfiConverterOptionalTypeWalletType: FfiConverterRustBuffer<WalletT
         } else {
             buf.put(1)
             FfiConverterTypeWalletType.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFeeSpeed: FfiConverterRustBuffer<FeeSpeed?> {
+    override fun read(buf: ByteBuffer): FeeSpeed? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFeeSpeed.read(buf)
+    }
+
+    override fun allocationSize(value: FeeSpeed?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFeeSpeed.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FeeSpeed?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFeeSpeed.write(value, buf)
         }
     }
 }
@@ -80052,6 +82855,34 @@ public object FfiConverterSequenceTypeOwnedAddress: FfiConverterRustBuffer<List<
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypePreviousFee: FfiConverterRustBuffer<List<PreviousFee>> {
+    override fun read(buf: ByteBuffer): List<PreviousFee> {
+        val len = buf.getInt()
+        return List<PreviousFee>(len) {
+            FfiConverterTypePreviousFee.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PreviousFee>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePreviousFee.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PreviousFee>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePreviousFee.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeTransferDestination: FfiConverterRustBuffer<List<TransferDestination>> {
     override fun read(buf: ByteBuffer): List<TransferDestination> {
         val len = buf.getInt()
@@ -80490,6 +83321,34 @@ public object FfiConverterSequenceTypeCoinControlManagerReconcileMessage: FfiCon
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeCoinControlManagerReconcileMessage.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFeeBumpManagerReconcileMessage: FfiConverterRustBuffer<List<FeeBumpManagerReconcileMessage>> {
+    override fun read(buf: ByteBuffer): List<FeeBumpManagerReconcileMessage> {
+        val len = buf.getInt()
+        return List<FeeBumpManagerReconcileMessage>(len) {
+            FfiConverterTypeFeeBumpManagerReconcileMessage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FeeBumpManagerReconcileMessage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFeeBumpManagerReconcileMessage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FeeBumpManagerReconcileMessage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFeeBumpManagerReconcileMessage.write(it, buf)
         }
     }
 }
@@ -81423,6 +84282,21 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
     UniffiLib.uniffi_cove_fn_func_passkey_request_may_present(
 
         _status)
+}
+    )
+    }
+
+
+        /**
+         * The replacement `tx_id` the wallet broadcast, built from the confirm screen's `details`
+         */ fun `feeBumpBroadcast`(`txId`: TxId, `details`: ConfirmDetails): FeeBumpBroadcast {
+            return FfiConverterTypeFeeBumpBroadcast.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_func_fee_bump_broadcast(
+
+
+        FfiConverterTypeTxId.lower(`txId`),
+        FfiConverterTypeConfirmDetails.lower(`details`),_status)
 }
     )
     }

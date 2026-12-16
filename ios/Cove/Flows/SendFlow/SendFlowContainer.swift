@@ -221,7 +221,8 @@ private struct SendFlowRouteView: View {
                 payjoinEndpoint: confirm.payjoinEndpoint,
                 // every send route shares this manager, which keeps the pick out of the persisted
                 // confirm details and the route
-                recipient: sendFlowManager.transferRecipientPaying(confirm.details.sendingTo())
+                recipient: sendFlowManager.transferRecipientPaying(confirm.details.sendingTo()),
+                feeBump: confirm.feeBump
             )
         case let .hardwareExport(id: id, details: details):
             SendFlowHardwareScreen(id: id, manager: manager, details: details)

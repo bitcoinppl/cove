@@ -402,6 +402,12 @@ enum WalletManagerPreview {
         try await withRustAsync { try await $0.newCoinControlManager() }
     }
 
+    /// A manager that speeds up the pending send `txId`, for the screen that opens it to own
+    func newFeeBumpManager(txId: TxId) throws -> FeeBumpManager {
+        let rust = try withRust { $0.newFeeBumpManager(txId: txId) }
+        return FeeBumpManager(rust, txId: txId)
+    }
+
     func newSendFlowManager() throws -> RustSendFlowManager {
         try withRust { try $0.newSendFlowManager(balance: balance) }
     }
@@ -466,6 +472,10 @@ enum WalletManagerPreview {
 
     func convertAndDisplayFiat(amount: Amount, prices: PriceResponse) -> String {
         withRustOr("") { $0.convertAndDisplayFiat(amount: amount, prices: prices) }
+    }
+
+    func feeBumpFiatCost(originalFee: Amount, newFee: Amount, prices: PriceResponse) -> FeeBumpFiatCost? {
+        withRustOr(nil) { $0.feeBumpFiatCost(originalFee: originalFee, newFee: newFee, prices: prices) }
     }
 
     func broadcastTransaction(_ transaction: BitcoinTransaction) async throws {

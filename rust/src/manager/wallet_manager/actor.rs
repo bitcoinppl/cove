@@ -15,14 +15,19 @@ use crate::{
     },
     node::client::{Error as NodeError, NodeClient},
     receive_address_watcher::ReceiveAddressWatcher,
-    transaction::{ConfirmedTransaction, Transaction, TransactionDetailsPresentation, TxId},
+    transaction::{
+        ConfirmedTransaction, Transaction, TransactionDetailsPresentation, TxId,
+        pending_send::PendingSendContext,
+    },
     transaction_watcher::TransactionWatcher,
     wallet::{
         AddressTypeSwitchMetadata, Wallet, WalletAddressType, balance::Balance,
         metadata::WalletMetadata,
     },
 };
+pub(crate) mod fee_bump;
 mod node;
+mod pending_send;
 mod receive_address;
 mod scan;
 mod transaction_confirmation;
@@ -80,6 +85,9 @@ pub(crate) struct WalletActor {
     targeted_transaction_scans: transaction_confirmation::TargetedTransactionScans,
     receive_address_watcher: Option<Addr<ReceiveAddressWatcher>>,
     receive_address_refresh_timer: Option<AbortableTask<()>>,
+
+    /// When the list rebuilds next because a pending send's status changes with time alone
+    pending_send_refresh_at: Option<u64>,
     scan_actor: Option<Addr<WalletScanActor>>,
     scan_generation: WalletScanGeneration,
     payjoin_actor: Option<Addr<PayjoinActor>>,
@@ -126,6 +134,7 @@ impl Actor for WalletActor {
     async fn started(&mut self, addr: Addr<Self>) -> ActorResult<()> {
         self.addr = addr.downgrade();
         self.spawn_scan_actor();
+        self.watch_cached_medium();
         send!(addr.check_node_connection());
         send!(addr.resume_payjoin_session());
         Produces::ok(())
@@ -432,6 +441,7 @@ impl WalletActor {
             targeted_transaction_scans: Default::default(),
             receive_address_watcher: None,
             receive_address_refresh_timer: None,
+            pending_send_refresh_at: None,
             scan_actor: None,
             scan_generation: WalletScanGeneration::INITIAL,
             payjoin_actor: None,
@@ -489,13 +499,18 @@ impl WalletActor {
 
     #[act_zero_ext::into_actor_result]
     pub async fn transactions(&mut self) -> Vec<Transaction> {
-        let transactions = Transaction::all_from_wallet(&self.wallet.bdk, Some(&self.db.labels));
+        let pending_send = PendingSendContext::current(self.fee_bump_wallet());
+        let transactions =
+            Transaction::all_from_wallet(&self.wallet.bdk, Some(&self.db.labels), &pending_send);
 
         for tx in &transactions {
             if let Transaction::Unconfirmed(unconfirmed) = tx {
                 send!(self.addr.start_transaction_watcher(unconfirmed.txid.0));
             }
         }
+
+        let next_change = pending_send.next_change_at(&transactions);
+        self.schedule_pending_send_refresh(next_change, pending_send.now());
 
         transactions
     }
@@ -1157,7 +1172,30 @@ impl WalletActor {
             return Ok(());
         }
 
-        self.wallet.bdk.apply_update(progressive_scan_update_response(scan_update))?;
+        self.apply_scan_update(progressive_scan_update_response(scan_update))
+    }
+
+    fn apply_scan_update(&mut self, update: FullScanResponse<KeychainKind>) -> Result<()> {
+        // only a transition from a listed payment should carry locks; replaying a scan or
+        // receiving a late broadcast result must not undo a subsequent unlock
+        let replacements = update
+            .tx_update
+            .txs
+            .iter()
+            .filter_map(|tx| {
+                let replaced = self.transactions_replaced_by(tx);
+                replaced.iter().any(|previous| previous.listed).then(|| (tx.clone(), replaced))
+            })
+            .collect::<Vec<_>>();
+
+        self.wallet.bdk.apply_update(update)?;
+
+        for (tx, replaced) in replacements {
+            if self.wallet.bdk.get_tx(tx.compute_txid()).is_some() {
+                self.carry_replacement_metadata(&replaced, &tx);
+            }
+        }
+
         self.wallet.persist()?;
 
         Ok(())
@@ -1205,8 +1243,7 @@ impl WalletActor {
 
         match full_scan_result {
             Ok(full_scan_result) => {
-                self.wallet.bdk.apply_update(full_scan_result)?;
-                self.wallet.persist()?;
+                self.apply_scan_update(full_scan_result)?;
             }
             Err(error) => {
                 self.state = ActorState::FailedFullScan(full_scan_type);
@@ -1252,8 +1289,7 @@ impl WalletActor {
             }
         };
 
-        self.wallet.bdk.apply_update(sync_result)?;
-        self.wallet.persist()?;
+        self.apply_scan_update(sync_result)?;
         if let Err(error) = self.save_last_scan_finished() {
             self.state = ActorState::FailedIncrementalScan;
             self.send_scan_idle_status();
@@ -1684,6 +1720,16 @@ impl SpendPolicy {
             locked_outpoints: locked_outpoints.into_iter().collect(),
             unconfirmed_external_outpoints,
         }
+    }
+
+    /// The same policy with `outpoints` spendable, for inputs a replacement must keep
+    fn allowing(mut self, outpoints: &[OutPoint]) -> Self {
+        for outpoint in outpoints {
+            self.locked_outpoints.remove(outpoint);
+            self.unconfirmed_external_outpoints.remove(outpoint);
+        }
+
+        self
     }
 
     fn apply<Cs>(&self, tx_builder: &mut TxBuilder<'_, Cs>) {
