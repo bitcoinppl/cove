@@ -113,7 +113,7 @@ final class CloudBackupLargeTextFullAppUITests: XCTestCase {
         layout.assertActionFits(robot.button(startingWith: "Verify Now"), "Verify Now").tap()
 
         layout.assertTextFits(app.staticTexts["Backup verified"], "verified result", initialWait: 30)
-        layout.assertTextFits(layout.staticText(endingWith: "wallet(s) verified"), "verified summary")
+        layout.assertTextFits(layout.staticText(endingWith: "3 wallets verified"), "verified summary")
         layout.assertActionFits(robot.button(startingWith: "Verify Again"), "Verify Again")
         layout.assertActionFits(app.buttons[CloudBackupUIIdentifier.action("turnOff")], "Turn Off")
         scenarioState.assertNextActions(

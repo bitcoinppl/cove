@@ -81,10 +81,11 @@ struct QrCodeLabelImportView: View {
                 }
             } catch {
                 scanner.reset()
+                Log.error("Unable to scan label QR code: \(error.localizedDescription)")
                 app.alertState = TaggedItem(
                     .general(
-                        title: "QR Scan Error",
-                        message: "Unable to scan QR code, error: \(error.localizedDescription)"
+                        title: String(localized: "QR Scan Error"),
+                        message: String(localized: "Unable to scan QR code. Please try again.")
                     )
                 )
             }
@@ -156,12 +157,12 @@ private struct QrCodeLabelScanProgress: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(progress.displayText())
+            Text(progress.localizedDisplayText)
                 .font(.subheadline)
                 .fontWeight(.medium)
                 .padding(.top, 8)
 
-            if let detailText = progress.detailText() {
+            if let detailText = progress.localizedDetailText {
                 Text(detailText)
                     .font(.caption)
                     .foregroundStyle(.secondary)

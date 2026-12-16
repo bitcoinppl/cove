@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -54,12 +55,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.performPinKeyPressHaptic
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.CoveColor
 import kotlin.math.roundToInt
 
 @Composable
 fun NumberPadPinView(
-    title: String = "Enter Pin",
+    title: String? = null,
     isPinCorrect: suspend (String) -> Boolean,
     showPin: Boolean = false,
     pinLength: Int = 6,
@@ -67,6 +69,8 @@ fun NumberPadPinView(
     onUnlock: (String) -> Unit = {},
     onWrongPin: (String) -> Unit = {},
 ) {
+    val resolvedTitle = title ?: stringResource(R.string.number_pad_enter_pin)
+    val cancel = stringResource(R.string.scoped_common_cancel)
     var pin by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
     val offsetX = remember { Animatable(0f) }
@@ -141,7 +145,7 @@ fun NumberPadPinView(
                 horizontalArrangement = Arrangement.End,
             ) {
                 Text(
-                    text = "Cancel",
+                    text = cancel,
                     color = Color.White,
                     fontSize = 17.sp,
                     modifier =
@@ -158,7 +162,7 @@ fun NumberPadPinView(
 
         // title
         Text(
-            text = title,
+            text = resolvedTitle,
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = Color.White,
@@ -229,7 +233,7 @@ fun NumberPadPinView(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Cancel",
+                            text = cancel,
                             color = Color.White,
                             fontSize = 17.sp,
                         )
@@ -256,7 +260,7 @@ fun NumberPadPinView(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Backspace,
-                        contentDescription = "Delete",
+                        contentDescription = stringResource(R.string.number_pad_delete),
                         tint = Color.White,
                         modifier = Modifier.size(32.dp),
                     )

@@ -206,12 +206,15 @@ class AppManager private constructor() : FfiReconcile {
         block: suspend FfiApp.() -> T,
     ): T = rustGuard.withHandleSuspend(rust, block)
 
-    fun showInitialScanIncompleteAlert() {
+    fun showInitialScanIncompleteAlert(
+        title: String,
+        message: String,
+    ) {
         alertState =
             TaggedItem(
                 AppAlertState.General(
-                    title = "Initial Scan Incomplete",
-                    message = "Can't send until initial scan completes.",
+                    title = title,
+                    message = message,
                 ),
             )
     }
@@ -562,9 +565,9 @@ class AppManager private constructor() : FfiReconcile {
         }
     }
 
-    fun closeSidebarAndOpenSettings() {
+    fun closeSidebarAndOpenSettings(route: SettingsRoute) {
         closeSidebarThenNavigate {
-            pushRouteWithoutNavigationGeneration(Route.Settings(SettingsRoute.Main))
+            pushRouteWithoutNavigationGeneration(Route.Settings(route))
         }
     }
 
@@ -594,10 +597,10 @@ class AppManager private constructor() : FfiReconcile {
             return
         }
 
-        // a send of another kind than the one open for its wallet replaces that send's screens
         val replacing = (route as? Route.Send)?.let { RouteFactory().routesReplacingOpenSend(router.routes, it) }
         if (replacing != null) {
-            router.setRoute(replacing)
+            // the intermediate loading route releases the draft even for an identical recipient
+            router.resetRoute(listOf(router.default) + replacing)
             return
         }
 
@@ -743,7 +746,6 @@ class AppManager private constructor() : FfiReconcile {
                             TaggedItem(
                                 AppAlertState.WalletDatabaseCorrupted(
                                     walletId = disposition.error.`id`,
-                                    error = disposition.error.`error`,
                                 ),
                             )
                     }
@@ -817,9 +819,9 @@ class AppManager private constructor() : FfiReconcile {
         }
     }
 
-    internal fun deleteCorruptedWallet(id: WalletId, databaseError: String) {
+    internal fun deleteCorruptedWallet(id: WalletId) {
         performCorruptedWalletDeletion(
-            CorruptedWalletDeletionCall.Initial(id, databaseError),
+            CorruptedWalletDeletionCall.Initial(id),
         )
     }
 
@@ -864,14 +866,12 @@ class AppManager private constructor() : FfiReconcile {
                     corruptedWalletDeletionRetry =
                         CorruptedWalletDeletionRetry(
                             walletId = call.walletId,
-                            databaseError = call.databaseError,
                             attemptId = lifecycle.attemptId,
                         )
                     alertState =
                         TaggedItem(
                             AppAlertState.WalletDatabaseCorrupted(
                                 walletId = call.walletId,
-                                error = "Cove could not stop all wallet work. Retry or cancel the deletion.",
                             ),
                         )
                 } else {
@@ -1044,24 +1044,20 @@ internal enum class KeyTeleportSendCompletion {
 
 internal data class CorruptedWalletDeletionRetry(
     val walletId: WalletId,
-    val databaseError: String,
     val attemptId: ShutdownAttemptId,
 )
 
 private sealed interface CorruptedWalletDeletionCall {
     val walletId: WalletId
-    val databaseError: String
 
     data class Initial(
         override val walletId: WalletId,
-        override val databaseError: String,
     ) : CorruptedWalletDeletionCall
 
     data class Retry(
         val retry: CorruptedWalletDeletionRetry,
     ) : CorruptedWalletDeletionCall {
         override val walletId = retry.walletId
-        override val databaseError = retry.databaseError
         val attemptId = retry.attemptId
     }
 }

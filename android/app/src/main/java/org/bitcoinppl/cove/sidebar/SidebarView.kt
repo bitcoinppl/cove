@@ -42,15 +42,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.TorManager
 import org.bitcoinppl.cove.performWalletReorderHaptic
 import org.bitcoinppl.cove.ui.theme.CoveColor
 import org.bitcoinppl.cove.utils.moved
 import org.bitcoinppl.cove.views.AutoSizeText
+import org.bitcoinppl.cove.views.TorConnectionStatusLine
+import org.bitcoinppl.cove_core.SettingsRoute
 import org.bitcoinppl.cove_core.WalletColor
 import org.bitcoinppl.cove_core.WalletMetadata
 import sh.calvin.reorderable.ReorderableItem
@@ -62,6 +66,7 @@ fun SidebarView(
     modifier: Modifier = Modifier,
 ) {
     var localWallets by remember { mutableStateOf(app.wallets) }
+    val torManager = remember { TorManager.getInstance() }
     val hapticFeedback = LocalHapticFeedback.current
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState =
@@ -92,7 +97,7 @@ fun SidebarView(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.cove_logo),
-                contentDescription = "Cove",
+                contentDescription = stringResource(R.string.common_remaining_cove_logo_content_description),
                 modifier =
                     Modifier
                         .size(65.dp)
@@ -106,7 +111,7 @@ fun SidebarView(
             ) {
                 Icon(
                     imageVector = Icons.Default.Nfc,
-                    contentDescription = "NFC Scan",
+                    contentDescription = stringResource(R.string.common_remaining_nfc_scan_content_description),
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -124,7 +129,7 @@ fun SidebarView(
 
         // my wallets header
         Text(
-            text = "My Wallets",
+            text = stringResource(R.string.common_remaining_my_wallets),
             color = Color.White,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
@@ -184,7 +189,7 @@ fun SidebarView(
                 modifier = Modifier.size(24.dp),
             )
             Text(
-                text = "Add Wallet",
+                text = stringResource(R.string.common_remaining_add_wallet),
                 color = Color.White,
                 fontSize = 16.sp,
             )
@@ -198,7 +203,7 @@ fun SidebarView(
                 Modifier
                     .fillMaxWidth()
                     .clickable {
-                        app.closeSidebarAndOpenSettings()
+                        app.closeSidebarAndOpenSettings(SettingsRoute.Main)
                     }.padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -210,11 +215,21 @@ fun SidebarView(
                 modifier = Modifier.size(24.dp),
             )
             Text(
-                text = "Settings",
+                text = stringResource(R.string.title_wallet_settings),
                 color = Color.White,
                 fontSize = 16.sp,
             )
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        TorConnectionStatusLine(
+            status = torManager.status,
+            textColor = Color.White.copy(alpha = 0.7f),
+            testTag = "sidebar.torStatus",
+            onOpenTor = { app.closeSidebarAndOpenSettings(SettingsRoute.Tor) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

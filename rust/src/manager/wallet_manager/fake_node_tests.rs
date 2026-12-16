@@ -14,31 +14,42 @@ use bitcoin::{
     secp256k1::Secp256k1,
 };
 use cove_fake_node::{Gate, RuleHandle};
-use cove_types::BlockSizeLast;
+use cove_types::{
+    BlockSizeLast,
+    confirm::ConfirmDetails,
+    fees::{FeeRateOption, FeeRateOptions, FeeSpeed},
+};
 use rand::RngExt as _;
 
 use super::{
     RustWalletManager, TransactionLockState, WalletLedgerState,
-    WalletManagerReconcileMessage as Msg,
+    WalletManagerReconcileMessage as Msg, payjoin::PayjoinConfig,
 };
 use crate::{
+    app::{App, AppAction},
     database::{Database, test_support::RestoreSignetWallets},
     discovery_scanner::ScannerResponse,
     label_manager::LabelManager,
     manager::{
         deferred_sender::SingleOrMany, import_wallet_manager::import_mnemonic_with_target,
-        wallet_manager::WalletScanStatus,
+        send_flow_manager::RustSendFlowManager, wallet_manager::WalletScanStatus,
     },
     mnemonic::MnemonicExt as _,
     network::Network,
     node::Node,
-    test_support::fake_node::{FakeNode, wait_until},
+    router::{Route, SendRoute},
+    test_support::{
+        fake_node::{FakeNode, wait_until},
+        socks_proxy::{RecordingSocksProxy, TorTest},
+    },
     transaction::{Transaction, TxId, ffi::BitcoinTransaction},
     wallet::{
         Wallet, WalletAddressType,
         metadata::{WalletId, WalletMode, WalletType},
     },
 };
+
+mod fee_bump;
 
 /// A fake node selected for signet, which puts back the node, wallet lists, selections, network
 /// and wallet mode it changed when it drops, since later tests share these settings
@@ -86,8 +97,18 @@ impl Fixture {
 
     /// Opens the wallet's manager as the wallet screen does, and owns the wallet's cleanup
     pub(crate) fn open(&mut self, id: WalletId) -> (RustWalletManager, ScreenUpdates) {
+        self.open_with_payjoin_config(id, PayjoinConfig::default())
+    }
+
+    /// Opens a wallet with its local relays in place before session recovery
+    pub(crate) fn open_with_payjoin_config(
+        &mut self,
+        id: WalletId,
+        config: PayjoinConfig,
+    ) -> (RustWalletManager, ScreenUpdates) {
         self.own(&id);
-        let manager = RustWalletManager::try_new(id).expect("the wallet manager opens");
+        let manager = RustWalletManager::try_new_with_payjoin_config(id, config)
+            .expect("the wallet manager opens");
         let screen = ScreenUpdates::listen(&manager);
 
         (manager, screen)
@@ -122,6 +143,12 @@ pub(crate) struct ScreenUpdates {
 impl ScreenUpdates {
     fn listen(manager: &RustWalletManager) -> Self {
         Self { receiver: manager.reconciler.receiver(), seen: Vec::new() }
+    }
+
+    /// Forgets every message sent so far, including those still queued for the screen
+    fn clear_all(&mut self) {
+        while self.receiver.try_recv().is_ok() {}
+        self.seen.clear();
     }
 
     /// Waits for a message matching `done` among those seen since the screen was last cleared,
@@ -847,6 +874,52 @@ async fn send_opens_only_after_the_initial_scan_completes() {
     manager.clone().new_send_flow_manager(balance).expect("Send opens once the scan completes");
 }
 
+/// A scan that was running when the route changed, such as on the direct route when Tor turned
+/// on, stops instead of finishing on the old route, and the wallet scans again on the new one
+/// rather than being left with an incomplete initial scan
+///
+/// The scan starts on one proxy rather than the direct route, since only the test proxy resolves
+/// a host that isn't on the local network, and a new route stops it the same way
+#[tokio::test(flavor = "current_thread")]
+async fn a_scan_stopped_by_a_route_change_finishes_on_the_new_route() {
+    // holds the global state lock for the whole test, and turns Tor off at the end
+    let tor = TorTest::start().await;
+    let first = RecordingSocksProxy::start();
+    tor.use_proxy(first.proxy_address());
+
+    let mut fx = Fixture::signet();
+    fx.node.select_esplora_behind_proxy();
+
+    let wallet =
+        import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
+
+    let (manager, mut screen) = fx.open(wallet.id.clone());
+    let funded = fx.node.chain().pay(&receive_script(&manager, 0).await, Amount::from_sat(100_000));
+    fx.node.chain().confirm(funded);
+
+    let (scan_gate, scan_rule) = fx.node.on("/scripthash/").hold();
+    manager.start_wallet_scan().await.expect("the scan starts");
+    wait_until("the scan to reach the node", || scan_gate.waiting() > 0).await;
+
+    let proxy = RecordingSocksProxy::start();
+    tor.use_proxy(proxy.proxy_address());
+
+    // the gate stays shut until the new scan reaches the new proxy, so the old scan can't finish
+    wait_until("the wallet to reach the node on the new route", || !proxy.targets().is_empty())
+        .await;
+    drop(scan_rule);
+    scan_gate.open();
+
+    screen
+        .until("the wallet screen to learn the ledger is complete", |message| {
+            matches!(message, Msg::LedgerStateChanged(WalletLedgerState::Complete))
+        })
+        .await;
+
+    let balance = manager.balance().await.expect("the balance reads");
+    assert_eq!(balance.0.confirmed, Amount::from_sat(100_000));
+}
+
 /// Discovery of imported words finds history on the other address types while the wallet's own
 /// initial scan is still running, and choosing one from the Choose Wallet Type sheet loads only
 /// that type's history
@@ -941,4 +1014,359 @@ async fn choosing_a_discovered_address_type_during_the_initial_scan_loads_its_hi
     let balance = manager.balance().await.expect("the balance reads");
     assert_eq!(balance.0.confirmed, Amount::from_sat(30_000));
     assert_eq!(manager.metadata.read().address_type, WalletAddressType::WrappedSegwit);
+}
+
+/// A pasted hardware wallet funded with one confirmed coin, scanned, and a send screen paying
+/// someone else part of it with fee totals loaded, so each build has change
+struct HardwareSend {
+    mnemonic: Mnemonic,
+    manager: Arc<RustWalletManager>,
+    screen: ScreenUpdates,
+    send: Arc<RustSendFlowManager>,
+    recipient: Arc<crate::wallet::Address>,
+}
+
+async fn hardware_send(fx: &mut Fixture) -> HardwareSend {
+    // routes are app-wide, so start from the send screen rather than another test's screens
+    back_to_the_send_screen();
+
+    let mnemonic = fresh_mnemonic();
+    let funding_script = mnemonic
+        .clone()
+        .into_descriptors(None, fx.network, WalletAddressType::NativeSegwit)
+        .external
+        .extended_descriptor
+        .at_derivation_index(0)
+        .unwrap()
+        .script_pubkey();
+
+    let funding = fx.node.chain().pay(&funding_script, Amount::from_sat(100_000));
+    fx.node.chain().confirm(funding);
+
+    let id = paste_hardware_export(&mnemonic, fx.network).id;
+    let (manager, mut screen) = fx.open(id);
+    manager.start_wallet_scan().await.expect("the scan starts");
+    screen.until_scan_settles().await;
+
+    let manager = Arc::new(manager);
+    let balance = manager.balance().await.expect("the balance reads");
+    let send = RustSendFlowManager::with_wallet(manager.clone(), Arc::new(balance));
+    let recipient = fresh_mnemonic()
+        .into_descriptors(None, fx.network, WalletAddressType::NativeSegwit)
+        .external
+        .extended_descriptor
+        .at_derivation_index(0)
+        .unwrap()
+        .script_pubkey();
+
+    let recipient = bitcoin::Address::from_script(&recipient, BitcoinNetwork::Signet).unwrap();
+    let recipient = Arc::new(crate::wallet::Address::new(recipient));
+    {
+        let mut state = send.state.lock();
+        state.fee_rate_options_base = Some(Arc::new(FeeRateOptions {
+            fast: FeeRateOption::new(FeeSpeed::Fast, 10.0),
+            medium: FeeRateOption::new(FeeSpeed::Medium, 5.0),
+            slow: FeeRateOption::new(FeeSpeed::Slow, 2.0),
+        }));
+        state.has_base_fees = true;
+        state.address = Some(recipient.clone());
+        state.amount_sats = Some(30_000);
+        state.unlocked_spendable_sats = Some(100_000);
+    }
+
+    send.get_or_update_fee_rate_options().await;
+    let total_fee = send.state.lock().fee_selection.as_ref().and_then(|fee| fee.selected.total_fee);
+    assert!(total_fee.is_some(), "the selected fee has a total, so Next builds right away");
+
+    HardwareSend { mnemonic, manager, screen, send, recipient }
+}
+
+/// Leaves the hardware screen for the send screen, as Back does
+fn back_to_the_send_screen() {
+    App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+}
+
+/// Waits for Next to open the send's hardware screen and returns the draft it shows
+async fn hardware_screen_draft(hardware: &HardwareSend) -> ConfirmDetails {
+    let mut shown = None;
+    wait_until("Next to open the hardware screen", || {
+        shown = crate::app::test_support::routes().into_iter().find_map(|route| match route {
+            Route::Send(SendRoute::HardwareExport { id, details }) if id == hardware.manager.id => {
+                Some(details)
+            }
+            _ => None,
+        });
+
+        shown.is_some()
+    })
+    .await;
+
+    Arc::unwrap_or_clone(shown.expect("the hardware screen shows a draft"))
+}
+
+fn saved_drafts(manager: &RustWalletManager) -> Vec<TxId> {
+    let drafts = manager.get_unsigned_transactions().expect("the drafts read");
+    drafts.iter().map(|draft| draft.id()).collect()
+}
+
+/// Signs the draft with the hardware wallet's words and broadcasts it as Send does
+async fn sign_and_broadcast(hardware: &HardwareSend, draft: &ConfirmDetails) -> Txid {
+    let signer = hardware
+        .mnemonic
+        .clone()
+        .into_descriptors(None, Network::Signet, WalletAddressType::NativeSegwit)
+        .into_create_params()
+        .network(BitcoinNetwork::Signet)
+        .create_wallet_no_persist()
+        .unwrap();
+
+    let mut psbt = draft.psbt.0.clone();
+    assert!(signer.sign(&mut psbt, Default::default()).unwrap(), "the draft is fully signed");
+    let signed = psbt.extract_tx().unwrap();
+    let txid = signed.compute_txid();
+
+    hardware
+        .manager
+        .broadcast_transaction(Arc::new(BitcoinTransaction(signed)))
+        .await
+        .expect("the signed draft broadcasts");
+
+    txid
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn next_reselects_inputs_when_a_draft_coin_was_locked() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut hardware = hardware_send(&mut fx).await;
+    hardware.send.finalize_and_go_to_next_screen();
+    let first = hardware_screen_draft(&hardware).await;
+    back_to_the_send_screen();
+
+    let coins = hardware.manager.new_coin_control_manager().await.unwrap();
+    let coin = coins.utxos().into_iter().next().unwrap();
+    coins.set_utxo_spendability(coin.outpoint.clone(), false).await.unwrap();
+
+    let script = &first.psbt.0.inputs[0].witness_utxo.as_ref().unwrap().script_pubkey;
+    let funding = fx.node.chain().pay(script, Amount::from_sat(80_000));
+    fx.node.chain().confirm(funding);
+    hardware.screen.clear_all();
+    hardware.manager.force_wallet_scan().await.unwrap();
+    hardware.screen.until_scan_settles().await;
+
+    hardware.send.finalize_and_go_to_next_screen();
+    let rebuilt = hardware_screen_draft(&hardware).await;
+    let inputs = &rebuilt.psbt.0.unsigned_tx.input;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].previous_output.txid, funding);
+    assert_eq!(saved_drafts(&hardware.manager), vec![rebuilt.psbt.tx_id()]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_send_reuses_another_sends_max_draft_without_owning_it() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut hardware = hardware_send(&mut fx).await;
+    let send = &hardware.send;
+    send.select_max_send().await.unwrap();
+
+    let amount = send.send_amount().unwrap();
+    let rate = send.selected_fee_rate().unwrap().fee_rate;
+    let earlier =
+        hardware.manager.confirm_txn(amount, hardware.recipient.clone(), rate).await.unwrap();
+    let id = earlier.psbt.tx_id();
+    hardware.manager.save_unsigned_transaction(Arc::new(earlier)).unwrap();
+
+    send.finalize_and_go_to_next_screen();
+    assert_eq!(hardware_screen_draft(&hardware).await.psbt.tx_id(), id);
+    back_to_the_send_screen();
+
+    // a fresh build now has a different lock time
+    fx.node.chain().mine(1);
+    hardware.screen.clear_all();
+    hardware.manager.force_wallet_scan().await.unwrap();
+    hardware.screen.until_scan_settles().await;
+    let fresh =
+        hardware.manager.confirm_txn(amount, hardware.recipient.clone(), rate).await.unwrap();
+    assert_ne!(fresh.psbt.tx_id(), id);
+
+    send.finalize_and_go_to_next_screen();
+    assert_eq!(hardware_screen_draft(&hardware).await.psbt.tx_id(), id);
+    assert_eq!(saved_drafts(&hardware.manager), vec![id]);
+
+    back_to_the_send_screen();
+    send.state.lock().amount_sats = Some(31_000);
+    send.state.lock().max_selected = None;
+    send.get_or_update_fee_rate_options().await;
+    send.finalize_and_go_to_next_screen();
+    let changed = hardware_screen_draft(&hardware).await;
+    let mut expected = vec![id, changed.psbt.tx_id()];
+    expected.sort();
+    let mut saved = saved_drafts(&hardware.manager);
+    saved.sort();
+    assert_eq!(saved, expected);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_rebuilt_hardware_send_leaves_no_draft_once_broadcast() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut hardware = hardware_send(&mut fx).await;
+    let send = hardware.send.clone();
+
+    // a draft of the same coins from an earlier send the user left without deleting
+    let abandoned = hardware
+        .manager
+        .confirm_txn(
+            cove_types::amount::Amount::from_sat(20_000),
+            hardware.recipient.clone(),
+            crate::transaction::FeeRate::from_sat_per_vb(5.0),
+        )
+        .await
+        .expect("the earlier draft builds");
+
+    hardware.manager.save_unsigned_transaction(Arc::new(abandoned.clone())).unwrap();
+
+    // Next, then Back and Next again with nothing changed, reopens the draft, so a signature
+    // for the transaction already exported still imports
+    send.finalize_and_go_to_next_screen();
+    let first = hardware_screen_draft(&hardware).await;
+    back_to_the_send_screen();
+
+    send.finalize_and_go_to_next_screen();
+    let reopened = hardware_screen_draft(&hardware).await;
+    assert_eq!(reopened.psbt.tx_id(), first.psbt.tx_id(), "the unchanged send reopened its draft");
+
+    let mut expected = vec![abandoned.psbt.tx_id(), first.psbt.tx_id()];
+    expected.sort();
+    let mut saved = saved_drafts(&hardware.manager);
+    saved.sort();
+    assert_eq!(saved, expected, "reopening the draft saved no other");
+
+    // Back, a new amount, and Next: the rebuild takes a new change address, so it is a new
+    // transaction, and it replaces the draft the first Next saved
+    back_to_the_send_screen();
+    send.state.lock().amount_sats = Some(31_000);
+    send.get_or_update_fee_rate_options().await;
+    send.finalize_and_go_to_next_screen();
+    let rebuilt = hardware_screen_draft(&hardware).await;
+    assert_ne!(first.psbt.tx_id(), rebuilt.psbt.tx_id(), "the rebuild is a new transaction");
+
+    let mut expected = vec![abandoned.psbt.tx_id(), rebuilt.psbt.tx_id()];
+    expected.sort();
+    let mut saved = saved_drafts(&hardware.manager);
+    saved.sort();
+    assert_eq!(saved, expected, "the rebuild replaced the first Next's draft");
+
+    // a second tap on Next while the first one works builds nothing more
+    back_to_the_send_screen();
+    send.finalize_and_go_to_next_screen();
+    send.finalize_and_go_to_next_screen();
+    let signed = hardware_screen_draft(&hardware).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    // the second request can also arrive after the first push has finished
+    let export = Route::Send(SendRoute::HardwareExport {
+        id: hardware.manager.id.clone(),
+        details: Arc::new(signed.clone()),
+    });
+
+    App::global().handle_action(AppAction::PushRoute(export));
+    let shown = crate::app::test_support::routes();
+    assert_eq!(shown.len(), 1, "one tap's hardware screen opened, saw {shown:#?}");
+    assert_eq!(saved_drafts(&hardware.manager).len(), 2, "the second tap saved no draft");
+
+    // broadcasting the shown draft settles it and the earlier send's draft of the same coins
+    hardware.screen.clear_all();
+    sign_and_broadcast(&hardware, &signed).await;
+
+    assert_eq!(saved_drafts(&hardware.manager), Vec::new(), "no draft of the sent coins is left");
+    hardware
+        .screen
+        .until("the screen to refresh its drafts", |message| {
+            matches!(message, Msg::UnsignedTransactionsChanged)
+        })
+        .await;
+}
+
+/// Next drains a Max amount again at a newly chosen fee while holding the send's one Next, and a
+/// second tap meanwhile builds nothing more, so one hardware screen opens with one draft
+#[tokio::test(flavor = "current_thread")]
+async fn a_second_next_while_max_drains_again_builds_nothing_more() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let hardware = hardware_send(&mut fx).await;
+    let send = hardware.send.clone();
+
+    send.select_max_send().await.expect("max is selected");
+    {
+        let mut state = send.state.lock();
+        let selection = state.fee_selection.as_mut().expect("a fee is selected");
+        selection.selected = Arc::new(selection.options.slow);
+        assert!(state.max_is_stale(), "Max must drain again at the slow rate");
+    }
+
+    send.finalize_and_go_to_next_screen();
+    send.finalize_and_go_to_next_screen();
+    let shown = hardware_screen_draft(&hardware).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    let routes = crate::app::test_support::routes();
+    assert_eq!(routes.len(), 1, "one tap's hardware screen opened, saw {routes:#?}");
+    assert_eq!(shown.psbt.0.unsigned_tx.output.len(), 1, "Max sends everything, with no change");
+    assert_eq!(saved_drafts(&hardware.manager), vec![shown.psbt.tx_id()]);
+}
+
+/// A draft saved after a send was broadcast that spends its coins, as a fee bump's replacement
+/// is, stays until the send confirms, and the confirmation the watcher sees removes it without
+/// waiting for a full scan
+#[tokio::test(flavor = "current_thread")]
+async fn a_watched_confirmation_settles_drafts_of_its_coins() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let mut hardware = hardware_send(&mut fx).await;
+    let send = hardware.send.clone();
+
+    send.finalize_and_go_to_next_screen();
+    let shown = hardware_screen_draft(&hardware).await;
+
+    // another build of the same coins, held back from the drafts until after the broadcast
+    let replacement = hardware
+        .manager
+        .confirm_txn(
+            cove_types::amount::Amount::from_sat(20_000),
+            hardware.recipient.clone(),
+            crate::transaction::FeeRate::from_sat_per_vb(10.0),
+        )
+        .await
+        .expect("the replacement builds");
+
+    // the refresh that follows a broadcast finishes before the replacement is saved
+    hardware.screen.clear_all();
+    let sent = sign_and_broadcast(&hardware, &shown).await;
+    hardware.screen.until_scan_settles().await;
+    hardware.manager.save_unsigned_transaction(Arc::new(replacement.clone())).unwrap();
+
+    // the watcher polls the send's status; hold that poll so the confirmation lands in it
+    let (status_gate, status_rule) = fx.node.on(&format!("/tx/{sent}/status")).hold();
+    wait_until("the watcher to poll the node", || status_gate.waiting() > 0).await;
+    assert_eq!(saved_drafts(&hardware.manager), vec![replacement.psbt.tx_id()]);
+
+    hardware.screen.clear_all();
+    fx.node.chain().confirm(sent);
+    drop(status_rule);
+    status_gate.open();
+
+    hardware
+        .screen
+        .until("the confirmation to settle the replacement", |message| {
+            matches!(message, Msg::UnsignedTransactionsChanged)
+        })
+        .await;
+
+    assert_eq!(saved_drafts(&hardware.manager), Vec::new());
+    assert!(
+        !hardware.screen.seen.iter().any(|message| matches!(message, Msg::ScanComplete(_))),
+        "the watcher settled it, not a full scan"
+    );
 }

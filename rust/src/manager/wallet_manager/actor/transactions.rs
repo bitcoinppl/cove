@@ -25,7 +25,7 @@ use cove_types::{
 use cove_util::result_ext::ResultExt as _;
 use payjoin::send::v2::{Sender as V2Sender, WithReplyKey};
 use tap::TapFallible as _;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::{
     database::{Database, unsigned_transactions::UnsignedTransactionRecord},
@@ -34,12 +34,18 @@ use crate::{
         WalletManagerFeesError, WalletManagerReconcileMessage,
         actor::{
             PayjoinPhase, SpendPolicy, WalletActor, current_wallet_unspent_outpoints_for_txid,
+            fee_bump::ReplacedTransaction,
         },
         payjoin::{PayjoinActor, PayjoinSessionPersister, build_sender},
     },
     node::{Node, client::NodeClient},
-    transaction::{FeeRate, Transaction, TransactionDetails, TransactionDetailsPresentation, TxId},
-    transfer_labels::label_transfer,
+    transaction::{
+        FeeRate, SentAndReceived, Transaction, TransactionDetails, TransactionDetailsPresentation,
+        TransactionDirection, TxId,
+        fee_bump::check_replacement_descendants,
+        pending_send::{PendingSendContext, PendingSendStatus},
+    },
+    transfer_labels::{TransferBroadcast, label_transfer},
     wallet::Address,
     wallet_secret::WalletSecretExt as _,
 };
@@ -128,6 +134,39 @@ impl WalletActor {
         self.wallet.unreserve_tx_change_addresses(&psbt.unsigned_tx);
 
         Ok(psbt)
+    }
+
+    /// Recheck the wallet before Next reuses an export after a scan or coin lock
+    #[into_actor_result]
+    pub(crate) async fn reopen_draft(
+        &mut self,
+        tx_id: TxId,
+    ) -> Result<Option<ConfirmDetails>, Error> {
+        self.ensure_ledger_ready_for_spend()?;
+        if !self.wallet.uses_persistent_storage() {
+            return Ok(None);
+        }
+
+        let saved = Database::global()
+            .unsigned_transactions()
+            .get_tx(&tx_id)
+            .map_err_str(Error::PendingUnsignedTransactionsLoadError)?;
+
+        let Some(record) = saved.filter(|record| record.wallet_id == self.wallet.id) else {
+            return Ok(None);
+        };
+
+        let locked = self.locked_output_outpoints()?;
+        let inputs = &record.confirm_details.psbt.0.unsigned_tx.input;
+
+        if inputs.iter().any(|input| {
+            locked.contains(&input.previous_output)
+                || self.wallet.bdk.get_utxo(input.previous_output).is_none()
+        }) {
+            return Ok(None);
+        }
+
+        Ok(Some(record.confirm_details))
     }
 
     /// Build a transaction
@@ -239,6 +278,20 @@ impl WalletActor {
     /// Delete saved unsigned transactions that the wallet graph shows can no longer be signed
     /// and broadcast, then tell the UI when any were removed
     pub(crate) fn prune_settled_unsigned_transactions(&mut self) {
+        self.prune_unsigned_transactions(&HashSet::new());
+    }
+
+    /// Delete saved unsigned transactions that the just broadcast transaction settles, as well as
+    /// those the wallet graph settles
+    ///
+    /// This includes conflicting drafts from other sends. Fee bumps created after broadcast
+    /// survive until confirmation
+    fn prune_unsigned_transactions_after_broadcast(&mut self, broadcast: &BdkTransaction) {
+        let spends = broadcast.input.iter().map(|input| input.previous_output).collect();
+        self.prune_unsigned_transactions(&spends);
+    }
+
+    fn prune_unsigned_transactions(&mut self, broadcast_spends: &HashSet<OutPoint>) {
         // in-memory wallets never persist unsigned transactions
         if !self.wallet.uses_persistent_storage() {
             return;
@@ -253,7 +306,8 @@ impl WalletActor {
             }
         };
 
-        let settled = settled_unsigned_transactions(&self.wallet.bdk, records.clone());
+        let settled =
+            settled_unsigned_transactions(&self.wallet.bdk, records.clone(), broadcast_spends);
         if settled.is_empty() {
             return;
         }
@@ -276,7 +330,7 @@ impl WalletActor {
 
             // release only what a deleted record held, since a kept record still owns its change
             self.wallet.unreserve_tx_change_addresses(&record.confirm_details.psbt.0.unsigned_tx);
-            debug!("pruned settled unsigned transaction {}", record.tx_id);
+            info!("pruned settled unsigned transaction {}", record.tx_id);
             pruned.insert(record.tx_id);
         }
 
@@ -775,6 +829,10 @@ impl WalletActor {
         &mut self,
         transaction: BdkTransaction,
     ) -> Produces<Result<(), Error>> {
+        if let Err(blocker) = check_replacement_descendants(&self.wallet.bdk, &transaction) {
+            return Produces::Value(Err(Error::BroadcastError(blocker.user_message())));
+        }
+
         let connection = self.deferred_node_connection();
         let (reply, receiver) = futures::channel::oneshot::channel();
 
@@ -824,10 +882,21 @@ impl WalletActor {
             });
 
         let txid = transaction.compute_txid();
-        self.label_transfer_in_background(transaction.clone());
+
+        // a replacement must be seen after the transactions it replaces, since the wallet keeps
+        // whichever of two double spends it saw last
+        let replaced = self.transactions_replaced_by(&transaction);
+        let seen_at = ReplacedTransaction::seen_at(&replaced, now);
+
+        let broadcast = match self.previous_version_of_payment(&replaced, &transaction) {
+            Some(previous) => TransferBroadcast::FeeBump { previous },
+            None => TransferBroadcast::NewPayment,
+        };
+
+        self.label_transfer_in_background(transaction.clone(), broadcast);
 
         // insert the unconfirmed transaction into the local wallet
-        self.wallet.bdk.apply_unconfirmed_txs([(transaction, now)]);
+        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
 
         // persist the wallet to save the new transaction
         let persisted = match self.wallet.persist() {
@@ -848,7 +917,11 @@ impl WalletActor {
 
         // keep the unsigned record until the wallet state is durable, the next scan prunes it
         if persisted {
-            self.prune_settled_unsigned_transactions();
+            self.prune_unsigned_transactions_after_broadcast(&transaction);
+        }
+
+        if !replaced.is_empty() {
+            self.hand_over_to_replacement(&replaced, &transaction).await;
         }
 
         send!(self.addr.start_transaction_watcher(txid));
@@ -858,14 +931,19 @@ impl WalletActor {
     ///
     /// The ownership lookup reads every wallet store on this network, so it runs on a blocking
     /// thread and only the refresh of this wallet's transaction list comes back to the actor
-    fn label_transfer_in_background(&self, transaction: BdkTransaction) {
+    fn label_transfer_in_background(
+        &self,
+        transaction: BdkTransaction,
+        broadcast: TransferBroadcast,
+    ) {
         let sender = self.wallet.metadata.clone();
 
         self.addr.send_fut_with(|addr| async move {
             let txid = transaction.compute_txid();
-            let labeled =
-                cove_tokio::task::spawn_blocking(move || label_transfer(&sender, &transaction))
-                    .await;
+            let labeled = cove_tokio::task::spawn_blocking(move || {
+                label_transfer(&sender, &transaction, broadcast)
+            })
+            .await;
 
             match labeled {
                 Ok(true) => send!(addr.transaction_labels_changed(txid)),
@@ -921,9 +999,7 @@ impl WalletActor {
                 if let Err(error) = persister.set_pending_fallback() {
                     error!("failed to persist fallback intent before broadcast, aborting: {error}");
                     self.send(WalletManagerReconcileMessage::SendFlowError(
-                        SendFlowErrorAlert::SignAndBroadcast(
-                            "failed to persist recovery state; please restart the app".to_string(),
-                        ),
+                        SendFlowErrorAlert::RecoveryStateNotSaved,
                     ));
                     self.payjoin_phase = PayjoinPhase::Idle;
                     return;
@@ -933,9 +1009,7 @@ impl WalletActor {
             Err(error) => {
                 error!("failed to check for payjoin session before fallback, aborting: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(
-                        "failed to persist recovery state; please restart the app".to_string(),
-                    ),
+                    SendFlowErrorAlert::RecoveryStateNotSaved,
                 ));
                 self.payjoin_phase = PayjoinPhase::Idle;
                 return;
@@ -973,7 +1047,9 @@ impl WalletActor {
         // the actor is shutting down, so nothing refreshes and the labels are read when the
         // wallets next load. A wallet being deleted refuses the label's persistence operation
         let sender = self.wallet.metadata.clone();
-        drop(cove_tokio::task::spawn_blocking(move || label_transfer(&sender, &tx)));
+        drop(cove_tokio::task::spawn_blocking(move || {
+            label_transfer(&sender, &tx, TransferBroadcast::NewPayment)
+        }));
 
         Ok(())
     }
@@ -987,9 +1063,7 @@ impl WalletActor {
         if let Err(error) = persister.set_pending_proposal(&proposal_tx) {
             error!("failed to persist proposal broadcast intent, aborting: {error}");
             self.send(WalletManagerReconcileMessage::SendFlowError(
-                SendFlowErrorAlert::SignAndBroadcast(
-                    "failed to persist recovery state; please restart the app".to_string(),
-                ),
+                SendFlowErrorAlert::RecoveryStateNotSaved,
             ));
             self.payjoin_phase = PayjoinPhase::Idle;
             return;
@@ -1015,7 +1089,7 @@ impl WalletActor {
             });
 
         let txid = tx.compute_txid();
-        self.label_transfer_in_background(tx.clone());
+        self.label_transfer_in_background(tx.clone(), TransferBroadcast::NewPayment);
 
         self.wallet.bdk.apply_unconfirmed_txs([(tx, now)]);
 
@@ -1053,9 +1127,7 @@ impl WalletActor {
             // initiate_payment will reject new sends until the record is gone
             // on restart resume_payjoin_session re-dispatches the stored terminal tx
             // because it is already in the wallet, broadcast is skipped and cleanup is retried
-            self.send(Msg::SendFlowError(SendFlowErrorAlert::SignAndBroadcast(
-                "transaction was broadcast; restart the app to unlock sending".to_string(),
-            )));
+            self.send(Msg::SendFlowError(SendFlowErrorAlert::BroadcastNeedsRestart));
         }
 
         Produces::ok(Ok(()))
@@ -1072,14 +1144,14 @@ impl WalletActor {
             Err(BroadcastTransactionError::BroadcastFailed(error)) => {
                 error!("payjoin broadcast failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::SignAndBroadcast,
                 ));
             }
 
             Err(BroadcastTransactionError::PostBroadcastFailed(error)) => {
                 error!("payjoin broadcast bookkeeping failed: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::BroadcastNeedsRestart,
                 ));
             }
         }
@@ -1291,7 +1363,9 @@ impl WalletActor {
             return Ok(None);
         };
 
-        let sent_and_received = self.wallet.bdk.sent_and_received(&tx.tx_node.tx).into();
+        let sent_and_received: SentAndReceived =
+            self.wallet.bdk.sent_and_received(&tx.tx_node.tx).into();
+
         let labels = self
             .db
             .labels
@@ -1299,7 +1373,27 @@ impl WalletActor {
             .map_err_str(Error::TransactionDetailsError)?
             .into();
 
-        Ok(Some(Transaction::new_with_labels(sent_and_received, tx, labels)))
+        let context = PendingSendContext::current(self.fee_bump_wallet());
+        let pending_send = self.pending_send_status(&context, &tx, sent_and_received.direction);
+
+        Ok(Some(Transaction::new_with_labels(
+            sent_and_received,
+            tx,
+            labels,
+            &context,
+            pending_send,
+        )))
+    }
+
+    /// The status of `tx` when it is a pending payment this wallet sent
+    fn pending_send_status(
+        &self,
+        context: &PendingSendContext,
+        tx: &bdk_wallet::WalletTx<'_>,
+        direction: TransactionDirection,
+    ) -> Option<PendingSendStatus> {
+        let bdk = &self.wallet.bdk;
+        context.status(bdk, tx, direction, |txid| bdk.get_tx(txid).is_some())
     }
 
     pub(crate) fn transaction_details_for_tx_id(
@@ -1328,7 +1422,12 @@ impl WalletActor {
         let details = self.transaction_details_for_tx_id(tx_id)?;
         let current_height = self.current_confirmation_height();
 
-        Ok(TransactionDetailsPresentation::new(details, current_height))
+        let context = PendingSendContext::current(self.fee_bump_wallet());
+        let pending_send = self.wallet.bdk.get_tx(tx_id.0).and_then(|tx| {
+            self.pending_send_status(&context, &tx, details.sent_and_received.direction)
+        });
+
+        Ok(TransactionDetailsPresentation::new(details, current_height, pending_send))
     }
 
     fn current_confirmation_height(&mut self) -> u32 {
@@ -1370,25 +1469,27 @@ async fn broadcast_payjoin_terminal_with_client(
 
 /// Pick the unsigned transaction records that are settled by the wallet's canonical transactions
 ///
-/// A record is settled when the wallet already holds the same transaction, or when a confirmed
-/// transaction spends one of its inputs. Transactions are matched by unsigned txid because
-/// signing legacy and nested segwit inputs changes the regular txid. Unconfirmed conflicts are
-/// kept so a deliberate replacement of a pending transaction is not deleted before it is signed
+/// A record is settled when the wallet already holds the same transaction, when a confirmed
+/// transaction spends one of its inputs, or when the transaction just broadcast does, whose inputs
+/// are `broadcast_spends`. Transactions are matched by unsigned txid because signing legacy and
+/// nested segwit inputs changes the regular txid. Other unconfirmed conflicts are kept so a
+/// deliberate replacement of a pending transaction is not deleted before it is signed
 fn settled_unsigned_transactions(
     wallet: &bdk_wallet::Wallet,
     records: Vec<UnsignedTransactionRecord>,
+    broadcast_spends: &HashSet<OutPoint>,
 ) -> Vec<UnsignedTransactionRecord> {
     if records.is_empty() {
         return records;
     }
 
     let mut wallet_tx_ids = HashSet::new();
-    let mut confirmed_spends = HashSet::new();
+    let mut settling_spends = broadcast_spends.clone();
     for tx in wallet.transactions() {
         wallet_tx_ids.insert(TxId::for_unsigned(&tx.tx_node.tx));
 
         if tx.chain_position.is_confirmed() {
-            confirmed_spends.extend(tx.tx_node.tx.input.iter().map(|input| input.previous_output));
+            settling_spends.extend(tx.tx_node.tx.input.iter().map(|input| input.previous_output));
         }
     }
 
@@ -1403,7 +1504,7 @@ fn settled_unsigned_transactions(
                     .unsigned_tx
                     .input
                     .iter()
-                    .any(|input| confirmed_spends.contains(&input.previous_output))
+                    .any(|input| settling_spends.contains(&input.previous_output))
         })
         .collect()
 }
@@ -1493,7 +1594,7 @@ async fn broadcast_to_node_with_connection(
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use act_zero::{ActorResult, Produces};
+    use act_zero::{ActorResult, AddrLike as _, Produces};
     use bdk_wallet::chain::bitcoin::Psbt;
 
     use crate::{
@@ -1501,18 +1602,24 @@ pub(crate) mod test_support {
         manager::wallet_manager::{
             Error,
             actor::WalletActor,
-            payjoin::{PayjoinConfig, PayjoinSessionPersister},
+            payjoin::{self, PayjoinSessionPersister},
         },
     };
 
     impl WalletActor {
-        /// Points this wallet's Payjoin sessions at a test's own relays and timeout
-        pub(crate) async fn set_payjoin_config_for_test(
-            &mut self,
-            config: PayjoinConfig,
-        ) -> ActorResult<()> {
-            self.payjoin_config = config;
-            Produces::ok(())
+        /// Simulates an exit after the post is durable, without triggering shutdown's fallback
+        pub(crate) async fn interrupt_polling_for_test(&mut self) -> ActorResult<bool> {
+            let persister = PayjoinSessionPersister::new(self.db.clone());
+            if !payjoin::test_support::session_is_polling(&persister) {
+                return Produces::ok(false);
+            }
+
+            let actor = self.payjoin_phase.take_negotiator().expect("the sender is active");
+            let stopped = actor.termination();
+            drop(actor);
+            stopped.await;
+
+            Produces::ok(true)
         }
 
         /// Starts a Payjoin payment through the sender path that `initiate_payment` skips while
@@ -1554,7 +1661,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
 
     use bdk_wallet::{
         SignOptions,
@@ -1575,7 +1682,7 @@ mod tests {
     use act_zero::{Produces, WeakAddr};
 
     use super::{
-        BroadcastTransactionError, WalletActor, WalletManagerError,
+        BroadcastTransactionError, TxId, WalletActor, WalletManagerError,
         broadcast_to_node_with_connection, settled_unsigned_transactions,
     };
     use crate::{
@@ -1584,8 +1691,10 @@ mod tests {
             wallet_data::{WalletDataDb, wallet_data_artifact_paths},
         },
         manager::{
-            deferred_sender::MessageSender,
-            wallet_manager::{WalletScanStatus, WalletSnapshot},
+            deferred_sender::{MessageSender, SingleOrMany},
+            wallet_manager::{
+                SendFlowErrorAlert, WalletManagerReconcileMessage, WalletScanStatus, WalletSnapshot,
+            },
         },
         wallet::{Wallet, metadata::WalletMetadata},
     };
@@ -1675,6 +1784,7 @@ mod tests {
             tx_id: psbt.tx_id(),
             confirm_details,
             created_at: 0,
+            fee_bump: None,
         }
     }
 
@@ -1687,11 +1797,17 @@ mod tests {
 
         // signing fills the legacy scriptSig, so the broadcast txid differs from the record key
         assert_ne!(signed.compute_txid(), psbt.unsigned_tx.compute_txid());
-        assert!(settled_unsigned_transactions(&wallet, vec![record.clone()]).is_empty());
+        assert!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new())
+                .is_empty()
+        );
 
         insert_tx(&mut wallet, signed);
 
-        assert_eq!(settled_unsigned_transactions(&wallet, vec![record.clone()]), vec![record]);
+        assert_eq!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new()),
+            vec![record]
+        );
     }
 
     #[test]
@@ -1704,7 +1820,10 @@ mod tests {
 
         insert_tx(&mut wallet, conflict);
 
-        assert!(settled_unsigned_transactions(&wallet, vec![record.clone()]).is_empty());
+        assert!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new())
+                .is_empty()
+        );
 
         let height = wallet.latest_checkpoint().height() + 1;
         let block_id = BlockId { height, hash: BlockHash::hash(b"conflict block") };
@@ -1715,10 +1834,77 @@ mod tests {
             ConfirmationBlockTime { block_id, confirmation_time: 1 },
         );
 
-        assert_eq!(settled_unsigned_transactions(&wallet, vec![record.clone()]), vec![record]);
+        assert_eq!(
+            settled_unsigned_transactions(&wallet, vec![record.clone()], &HashSet::new()),
+            vec![record]
+        );
     }
 
-    // the send screen shows this text in its broadcast failure alert
+    #[test]
+    fn a_broadcast_settles_other_drafts_of_its_coins() {
+        let (mut wallet, _) = get_funded_wallet_single(get_test_pkh());
+        let earlier_build = unsigned_record(&build_legacy_psbt(&mut wallet, 10_000));
+        let broadcast_psbt = build_legacy_psbt(&mut wallet, 11_000);
+        let broadcast = sign_and_extract(&wallet, &broadcast_psbt);
+        let spends = broadcast.input.iter().map(|input| input.previous_output).collect();
+
+        // a rebuilt send, so the earlier draft is not the broadcast one but spends its coins
+        assert_ne!(earlier_build.tx_id, TxId::for_unsigned(&broadcast));
+        insert_tx(&mut wallet, broadcast);
+
+        // unconfirmed, the broadcast settles the earlier build only when it is the one just sent
+        assert!(
+            settled_unsigned_transactions(&wallet, vec![earlier_build.clone()], &HashSet::new())
+                .is_empty()
+        );
+        assert_eq!(
+            settled_unsigned_transactions(&wallet, vec![earlier_build.clone()], &spends),
+            vec![earlier_build]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_only_offers_a_retry_before_broadcast() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::database::test_support::init_test_database();
+        crate::test_support::init_test_keychain();
+
+        let wallet = Wallet::preview_new_wallet_with_metadata(WalletMetadata::preview_new());
+        let snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
+        let db = WalletDataDb::new_in_memory(wallet.id.clone()).unwrap();
+        let (sender, receiver) = flume::unbounded();
+        let mut actor = WalletActor::new_with_db(
+            wallet,
+            MessageSender::new(sender),
+            Arc::new(RwLock::new(WalletScanStatus::Idle)),
+            snapshot,
+            db,
+        );
+
+        for (failure, expected) in [
+            (
+                BroadcastTransactionError::BroadcastFailed(WalletManagerError::ActorNotFound),
+                SendFlowErrorAlert::SignAndBroadcast,
+            ),
+            (
+                BroadcastTransactionError::PostBroadcastFailed(WalletManagerError::ActorNotFound),
+                SendFlowErrorAlert::BroadcastNeedsRestart,
+            ),
+        ] {
+            actor.handle_payjoin_terminal_broadcast_result(Err(failure)).await.unwrap();
+
+            let SingleOrMany::Single(WalletManagerReconcileMessage::SendFlowError(alert)) =
+                receiver.try_recv().expect("the terminal result must notify the send screen")
+            else {
+                panic!("expected a send error alert")
+            };
+
+            assert_eq!(alert, expected);
+            assert!(receiver.is_empty());
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn broadcast_failure_text_reads_as_a_sentence() {
         let connection = Produces::Value(Err(WalletManagerError::NodeConnectionFailed(

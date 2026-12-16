@@ -491,6 +491,7 @@ paths = [
     "rust/src/node.rs",
     "rust/src/node_connect.rs",
     "rust/src/node/client/electrum.rs",
+    "rust/src/node/client/electrum/**",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
 ]
@@ -582,6 +583,7 @@ paths = [
     "rust/src/node.rs",
     "rust/src/node_connect.rs",
     "rust/src/node/client/electrum.rs",
+    "rust/src/node/client/electrum/**",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
 ]
@@ -592,6 +594,55 @@ coverage = [
 ]
 # 1.4.0: ios BLOCKED, android BLOCKED
 # the rust tests run the scan against an in-process electrum server; the node screen's parsing and submit stay with the agent
+
+[[row]]
+id = "s14-trust-a-custom-nodes-self-signed-certificate"
+section = "14"
+title = "Trust a custom node's self-signed certificate"
+platforms = ["ios", "android"]
+target = "ui"
+paths = [
+    "rust/src/node.rs",
+    "rust/src/node/**",
+    "rust/src/node_connect.rs",
+    "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
+    "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
+]
+coverage = [
+    "ios-ui:ios/CoveUITests/NodeCertificateFullLaunchUITests.swift::testTrustPinsOnlyTheCertificateShown",
+    "android-instrumented:android/app/src/androidTestUiTest/java/org/bitcoinppl/cove/flows/settings/NodeCertificateFullLaunchTest.kt::trustPinsOnlyTheCertificateShown",
+    "ios-ui:ios/CoveUITests/NodeCertificateFullLaunchUITests.swift::testImmediateRefusalShowsConnectionErrorWithoutTrust",
+    "ios-ui:ios/CoveUITests/NodeCertificateFullLaunchUITests.swift::testSelectionStaysLockedUntilCertificatePrompt",
+    "ios-ui:ios/CoveUITests/NodeCertificateFullLaunchUITests.swift::testOlderTrustCheckCannotReplaceNewerSave",
+    "ios-ui:ios/CoveUITests/NodeCertificateFullLaunchUITests.swift::testLeavingAfterCancelDoesNotRetryRejectedNode",
+    "android-instrumented:android/app/src/androidTestUiTest/java/org/bitcoinppl/cove/flows/settings/NodeCertificateFullLaunchTest.kt::checkingCertificateLocksNodeSelection",
+    "android-instrumented:android/app/src/androidTestUiTest/java/org/bitcoinppl/cove/flows/settings/NodeCertificateFullLaunchTest.kt::largeTextCanReachCertificateFingerprint",
+    "rust:rust/src/node_connect.rs::a_late_node_check_cannot_overwrite_a_newer_selection",
+    "rust:rust/src/node_connect.rs::an_unreachable_ssl_node_is_not_offered_a_certificate",
+    "rust:rust/src/node_connect.rs::an_unverifiable_certificate_is_offered_then_pinned_once_trusted",
+    "rust:rust/src/node_connect.rs::a_saved_pinned_node_keeps_its_certificate_when_saved_again",
+    "rust:rust/src/node/client/electrum/transport/tests.rs::a_pinned_certificate_ignores_the_host_name",
+]
+
+[[row]]
+id = "s14-a-changed-node-certificate-is-refused"
+section = "14"
+title = "A changed node certificate is refused"
+platforms = ["ios", "android"]
+target = "ui"
+paths = [
+    "rust/src/node.rs",
+    "rust/src/node/**",
+    "rust/src/node_connect.rs",
+    "ios/Cove/Flows/SettingsFlow/SettingsScreen/NodeSelectionView.swift",
+    "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
+]
+coverage = [
+    "ios-ui:ios/CoveUITests/NodeCertificateFullLaunchUITests.swift::testTrustPinsOnlyTheCertificateShown",
+    "android-instrumented:android/app/src/androidTestUiTest/java/org/bitcoinppl/cove/flows/settings/NodeCertificateFullLaunchTest.kt::trustPinsOnlyTheCertificateShown",
+    "rust:rust/src/node_connect.rs::a_changed_certificate_is_refused_instead_of_offered",
+    "rust:rust/src/node/client/electrum/transport/tests.rs::a_pinned_certificate_rejects_a_server_presenting_another",
+]
 
 [[row]]
 id = "s14-find-and-pick-a-node-on-the-local-network"

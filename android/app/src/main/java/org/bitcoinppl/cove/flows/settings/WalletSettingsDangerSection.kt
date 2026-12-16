@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.R
+import org.bitcoinppl.cove.UiText
 import org.bitcoinppl.cove.ui.theme.CoveColor
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
@@ -78,35 +79,35 @@ internal fun WalletSettingsDangerSection(
  * prompts are open still reaches it
  */
 internal data class WalletDeletionFinalWarning(
-    val message: String,
-    val buttonTitle: String,
+    val message: UiText,
+    val buttonTitle: UiText,
 )
 
 internal class WalletDeletionFlow private constructor(
     private val plan: Plan,
     private val stage: Stage,
 ) {
-    val title: String
+    val title: UiText
         get() =
             when (stage) {
-                Stage.FIRST -> "Are you sure?"
-                Stage.SECOND -> "Confirm Deletion"
-                Stage.FINAL -> "Final Warning"
+                Stage.FIRST -> UiText.resource(R.string.common_remaining_are_you_sure)
+                Stage.SECOND -> UiText.resource(R.string.settings_wallet_delete_second_title)
+                Stage.FINAL -> UiText.resource(R.string.settings_wallet_delete_final_warning_title)
             }
 
-    fun message(finalWarning: WalletDeletionFinalWarning): String =
+    fun message(finalWarning: WalletDeletionFinalWarning): UiText =
         when (stage) {
             Stage.FIRST -> plan.firstMessage
-            Stage.SECOND -> "Are you sure you want to delete '${plan.walletName}'?"
+            Stage.SECOND -> UiText.resource(R.string.settings_wallet_delete_confirm_message, plan.walletName)
             Stage.FINAL -> finalWarning.message
         }
 
-    fun buttonTitle(finalWarning: WalletDeletionFinalWarning): String =
+    fun buttonTitle(finalWarning: WalletDeletionFinalWarning): UiText =
         when (stage) {
             Stage.FINAL -> finalWarning.buttonTitle
             Stage.FIRST,
             Stage.SECOND,
-            -> "Delete"
+            -> UiText.resource(R.string.delete)
         }
 
     fun advance(): WalletDeletionFlow? =
@@ -131,7 +132,7 @@ internal class WalletDeletionFlow private constructor(
     companion object {
         fun start(
             walletName: String,
-            firstMessage: String,
+            firstMessage: UiText,
             requiredConfirmations: UByte,
         ): WalletDeletionFlow =
             WalletDeletionFlow(
@@ -147,7 +148,7 @@ internal class WalletDeletionFlow private constructor(
 
     private data class Plan(
         val walletName: String,
-        val firstMessage: String,
+        val firstMessage: UiText,
         val requiredConfirmations: UByte,
     )
 
@@ -227,7 +228,7 @@ private fun WalletDeletionShutdownBlockedDialog(
         },
         dismissButton = {
             TextButton(onClick = onCancel) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -242,16 +243,16 @@ private fun WalletDeletionConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(flow.title) },
-        text = { Text(flow.message(finalWarning)) },
+        title = { Text(flow.title.asString()) },
+        text = { Text(flow.message(finalWarning).asString()) },
         confirmButton = {
             TextButton(onClick = { onConfirm(flow) }) {
-                Text(flow.buttonTitle(finalWarning), color = MaterialTheme.colorScheme.error)
+                Text(flow.buttonTitle(finalWarning).asString(), color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -264,11 +265,11 @@ private fun WalletDeletionErrorDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Failed to Delete Wallet") },
+        title = { Text(stringResource(R.string.settings_wallet_delete_error_title)) },
         text = { Text(message) },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("OK")
+                Text(stringResource(R.string.action_ok))
             }
         },
     )

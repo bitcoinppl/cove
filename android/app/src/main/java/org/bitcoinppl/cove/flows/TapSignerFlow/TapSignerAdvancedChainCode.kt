@@ -27,10 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.ui.theme.callout
 import org.bitcoinppl.cove_core.TapSignerRoute
 
@@ -70,9 +72,9 @@ fun TapSignerAdvancedChainCode(
                 TextButton(onClick = { manager.popRoute() }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.scoped_common_back),
                     )
-                    Text("Back", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.scoped_common_back), fontWeight = FontWeight.SemiBold)
                 }
             }
         },
@@ -135,7 +137,7 @@ fun TapSignerAdvancedChainCode(
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
             ) {
-                Text("Continue")
+                Text(stringResource(R.string.scoped_common_continue))
             }
         },
     )

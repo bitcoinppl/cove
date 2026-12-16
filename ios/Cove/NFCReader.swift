@@ -77,7 +77,7 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
             queue: .main
         )
 
-        session?.alertMessage = "Hold your iPhone near the NFC tag."
+        session?.alertMessage = String(localized: "Hold your iPhone near the NFC tag.")
         session?.begin()
     }
 
@@ -135,15 +135,14 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
 
     func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
         guard let tag = tags.first else {
-            session.invalidate(errorMessage: "No tag detected.")
+            session.invalidate(errorMessage: String(localized: "No tag detected."))
             return
         }
 
         session.connect(to: tag) { error in
-            if let error {
+            if error != nil {
                 session.invalidate(
-                    errorMessage:
-                    "Connection error: \(error.localizedDescription), please try again"
+                    errorMessage: String(localized: "Unable to connect to NFC tag. Please try again.")
                 )
                 return
             }
@@ -164,13 +163,13 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
             @unknown default:
                 self.isScanning = false
                 Log.error("unsupported tag type: \(tag)")
-                session.invalidate(errorMessage: "Unsupported tag type.")
+                session.invalidate(errorMessage: String(localized: "Unsupported tag type."))
             }
         }
     }
 
     func readBlocks(tag: NFCISO15693Tag, session: NFCTagReaderSession) {
-        readingMessage = "Reading tag, please hold still"
+        readingMessage = String(localized: "Reading tag. Please hold still.")
         session.alertMessage = readingMessage
 
         // saved bytes only resume on the tag they came from, since another tag can start with the
@@ -355,20 +354,20 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
     /// fallback function
     func readNDEF(from tag: some NFCNDEFTag, session: NFCTagReaderSession) {
         Log.debug("reading NDEF message from tag: \(tag)")
-        session.alertMessage = "Reading data please hold still..."
+        session.alertMessage = String(localized: "Reading data. Please hold still.")
 
         tag.readNDEF { message, error in
             if let error, message == nil {
                 Log.error("read error: \(error.localizedDescription)")
                 self.isScanning = false
-                session.invalidate(errorMessage: "Unable to read NFC tag please try again.")
+                session.invalidate(errorMessage: String(localized: "Unable to read NFC tag. Please try again."))
                 return
             }
 
             guard let message else {
                 Log.error("no NDEF message found")
                 self.isScanning = false
-                session.invalidate(errorMessage: "Unable to read NFC tag please try again.")
+                session.invalidate(errorMessage: String(localized: "Unable to read NFC tag. Please try again."))
                 return
             }
 
@@ -468,15 +467,15 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
 
         switch error as? NFCReaderError {
         case .none:
-            session.invalidate(errorMessage: "Unable to read NFC tag, try again")
+            session.invalidate(errorMessage: String(localized: "Unable to read NFC tag. Please try again."))
         case let .some(error):
             switch error.code {
             case .readerTransceiveErrorTagConnectionLost:
                 session.invalidate(
-                    errorMessage: "Tag connection lost, please hold your phone still"
+                    errorMessage: String(localized: "Tag connection lost. Please hold your phone still.")
                 )
             default:
-                session.invalidate(errorMessage: "Unable to read NFC tag, try again")
+                session.invalidate(errorMessage: String(localized: "Unable to read NFC tag. Please try again."))
             }
         }
     }

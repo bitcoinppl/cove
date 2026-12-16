@@ -5,6 +5,8 @@ package org.bitcoinppl.cove.flows.SettingsFlow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove_core.SecurityAlertState
 
@@ -58,7 +60,7 @@ internal fun WipeDataPinRefusedAlert(
 ) {
     AlertDialog(
         onDismissRequest = callbacks.onDismiss,
-        title = { Text("Can't Enable Wipe Data PIN") },
+        title = { Text(stringResource(R.string.settings_security_unverified_wallets_title)) },
         text = { Text(refusal.message) },
         confirmButton = {
             TextButton(onClick = callbacks.onDismiss) {

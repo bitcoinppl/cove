@@ -82,9 +82,7 @@ struct TapSignerConfirmPinView: View {
                     Log.error("TapSigner setup failed")
                     app.sheetState = .none
                     app.alertState = .init(
-                        .tapSignerSetupFailed(
-                            message: "TapSigner setup failed. Please try again."
-                        )
+                        .tapSignerSetupFailed
                     )
                 }
             }
@@ -109,8 +107,8 @@ struct TapSignerConfirmPinView: View {
                     app.sheetState = .none
                     app.alertState = .init(
                         .general(
-                            title: "PIN Changed",
-                            message: "Your TAPSIGNER PIN was changed successfully!"
+                            title: String(localized: "PIN Changed"),
+                            message: String(localized: "Your TAPSIGNER PIN was changed successfully.")
                         )
                     )
                 case let .failure(error):

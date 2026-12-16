@@ -15,14 +15,19 @@ use crate::{
     },
     node::client::{Error as NodeError, NodeClient},
     receive_address_watcher::ReceiveAddressWatcher,
-    transaction::{ConfirmedTransaction, Transaction, TransactionDetailsPresentation, TxId},
+    transaction::{
+        ConfirmedTransaction, Transaction, TransactionDetailsPresentation, TxId,
+        pending_send::PendingSendContext,
+    },
     transaction_watcher::TransactionWatcher,
     wallet::{
         AddressTypeSwitchMetadata, Wallet, WalletAddressType, balance::Balance,
         metadata::WalletMetadata,
     },
 };
+pub(crate) mod fee_bump;
 mod node;
+mod pending_send;
 mod receive_address;
 mod scan;
 mod transaction_confirmation;
@@ -57,8 +62,8 @@ use tracing::{debug, error, warn};
 
 use self::scan::{
     EMPTY_WALLET_SCAN_PROGRESS_DELAY, FullScanType, PreparedProgressiveScan,
-    RETURNING_WALLET_SCAN_PROGRESS_DELAY, ScanProgressStart, ScanRequestOrder, WalletScanActor,
-    WalletScanEvent, WalletScanEventKind, should_update_full_scan_metadata,
+    RETURNING_WALLET_SCAN_PROGRESS_DELAY, RunningScan, ScanProgressStart, ScanRequestOrder,
+    WalletScanActor, WalletScanEvent, WalletScanEventKind, should_update_full_scan_metadata,
 };
 use super::{WalletManagerReconcileMessage, live_metadata::LiveWalletMetadata};
 
@@ -82,6 +87,9 @@ pub(crate) struct WalletActor {
     targeted_transaction_scans: transaction_confirmation::TargetedTransactionScans,
     receive_address_watcher: Option<Addr<ReceiveAddressWatcher>>,
     receive_address_refresh_timer: Option<AbortableTask<()>>,
+
+    /// When the list rebuilds next because a pending send's status changes with time alone
+    pending_send_refresh_at: Option<u64>,
     scan_actor: Option<Addr<WalletScanActor>>,
     scan_generation: WalletScanGeneration,
     payjoin_phase: PayjoinPhase,
@@ -93,6 +101,10 @@ pub(crate) struct WalletActor {
     last_scan_finished: Option<Duration>,
     last_height_fetched: Option<(Duration, usize)>,
     height_refreshes_in_flight: HashMap<node::NodeRefreshKey, node::HeightRefreshInFlight>,
+
+    /// A node failure came while built-in Tor was connecting, so the wallet waits for Tor and
+    /// tries again before telling the user
+    node_failure_awaits_tor: bool,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -162,6 +174,7 @@ impl Actor for WalletActor {
     async fn started(&mut self, addr: Addr<Self>) -> ActorResult<()> {
         self.addr = addr.downgrade();
         self.spawn_scan_actor();
+        self.watch_cached_medium();
         send!(addr.check_node_connection());
         send!(addr.resume_payjoin_session());
         Produces::ok(())
@@ -173,24 +186,26 @@ impl Actor for WalletActor {
 
         // an error occurred, that wasn't a wallet error, send unknown error
         let Some(error) = error.downcast::<Error>().ok().map(|e| *e) else {
-            self.send(WalletManagerReconcileMessage::UnknownError(error_string));
+            warn!("Unknown wallet actor error: {error_string}");
+            self.send(WalletManagerReconcileMessage::UnknownError);
             return false;
         };
 
         match error {
             Error::NodeConnectionFailed(error_string) => {
-                self.send(WalletManagerReconcileMessage::NodeConnectionFailed(error_string));
+                self.report_node_connection_failed(error_string);
             }
 
             Error::SigningError(_) | Error::BroadcastError(_) | Error::PayjoinSessionError(_) => {
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::SignAndBroadcast(error.to_string()),
+                    SendFlowErrorAlert::SignAndBroadcast,
                 ));
             }
 
             Error::GetConfirmDetailsError(_) => {
+                warn!("Unable to get confirm details: {error}");
                 self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::ConfirmDetails(error.to_string()),
+                    SendFlowErrorAlert::ConfirmDetails,
                 ));
             }
 
@@ -455,6 +470,7 @@ impl WalletActor {
             last_scan_finished: None,
             last_height_fetched: None,
             height_refreshes_in_flight: HashMap::default(),
+            node_failure_awaits_tor: false,
             state: ActorState::Initial,
             metadata,
             receive_address: ReceiveAddressSession::default(),
@@ -465,12 +481,19 @@ impl WalletActor {
             targeted_transaction_scans: Default::default(),
             receive_address_watcher: None,
             receive_address_refresh_timer: None,
+            pending_send_refresh_at: None,
             scan_actor: None,
             scan_generation: WalletScanGeneration::INITIAL,
             payjoin_phase: PayjoinPhase::Idle,
             payjoin_config: PayjoinConfig::default(),
             db,
         }
+    }
+
+    /// Sets the relay policy before startup can resume a saved session
+    pub(crate) fn with_payjoin_config(mut self, config: PayjoinConfig) -> Self {
+        self.payjoin_config = config;
+        self
     }
 
     pub async fn balance(&mut self) -> ActorResult<Balance> {
@@ -526,13 +549,18 @@ impl WalletActor {
 
     #[act_zero_ext::into_actor_result]
     pub async fn transactions(&mut self) -> Vec<Transaction> {
-        let transactions = Transaction::all_from_wallet(&self.wallet.bdk, Some(&self.db.labels));
+        let pending_send = PendingSendContext::current(self.fee_bump_wallet());
+        let transactions =
+            Transaction::all_from_wallet(&self.wallet.bdk, Some(&self.db.labels), &pending_send);
 
         for tx in &transactions {
             if let Transaction::Unconfirmed(unconfirmed) = tx {
                 send!(self.addr.start_transaction_watcher(unconfirmed.txid.0));
             }
         }
+
+        let next_change = pending_send.next_change_at(&transactions);
+        self.schedule_pending_send_refresh(next_change, pending_send.now());
 
         transactions
     }
@@ -1194,7 +1222,30 @@ impl WalletActor {
             return Ok(());
         }
 
-        self.wallet.bdk.apply_update(progressive_scan_update_response(scan_update))?;
+        self.apply_scan_update(progressive_scan_update_response(scan_update))
+    }
+
+    fn apply_scan_update(&mut self, update: FullScanResponse<KeychainKind>) -> Result<()> {
+        // only a transition from a listed payment should carry locks; replaying a scan or
+        // receiving a late broadcast result must not undo a subsequent unlock
+        let replacements = update
+            .tx_update
+            .txs
+            .iter()
+            .filter_map(|tx| {
+                let replaced = self.transactions_replaced_by(tx);
+                replaced.iter().any(|previous| previous.listed).then(|| (tx.clone(), replaced))
+            })
+            .collect::<Vec<_>>();
+
+        self.wallet.bdk.apply_update(update)?;
+
+        for (tx, replaced) in replacements {
+            if self.wallet.bdk.get_tx(tx.compute_txid()).is_some() {
+                self.carry_replacement_metadata(&replaced, &tx);
+            }
+        }
+
         self.wallet.persist()?;
 
         Ok(())
@@ -1208,6 +1259,31 @@ impl WalletActor {
         self.send(WalletManagerReconcileMessage::UpdatedTransactions(transactions));
     }
 
+    /// Runs a scan stopped by a route change again on the new route
+    ///
+    /// The restart waits until a route is available, since turning Tor on blocks connections
+    /// briefly, and then reconnects so the node client is rebuilt on the new route
+    fn rescan_after_route_change(&mut self, error: &NodeError, scan: RunningScan) {
+        if !error.is_route_changed() {
+            return;
+        }
+
+        debug!("scan stopped because the route changed, scanning again on the new route");
+        self.addr.send_fut_with(|addr| async move {
+            crate::tor::usable_route().await;
+
+            match scan {
+                RunningScan::Full(FullScanType::Rescan(gap_limit)) => {
+                    send!(addr.perform_rescan_full_scan(gap_limit));
+                }
+
+                RunningScan::Full(FullScanType::Full) | RunningScan::Incremental => {
+                    send!(addr.start_wallet_scan_in_task(true, ScanProgressStart::Immediate, true));
+                }
+            }
+        });
+    }
+
     async fn handle_full_scan_complete(
         &mut self,
         full_scan_result: Result<FullScanResponse<KeychainKind>, NodeError>,
@@ -1217,12 +1293,12 @@ impl WalletActor {
 
         match full_scan_result {
             Ok(full_scan_result) => {
-                self.wallet.bdk.apply_update(full_scan_result)?;
-                self.wallet.persist()?;
+                self.apply_scan_update(full_scan_result)?;
             }
             Err(error) => {
                 self.state = ActorState::FailedFullScan(full_scan_type);
                 self.send_scan_idle_status();
+                self.rescan_after_route_change(&error, RunningScan::Full(full_scan_type));
                 return Err(error.into());
             }
         }
@@ -1258,12 +1334,12 @@ impl WalletActor {
             Err(error) => {
                 self.state = ActorState::FailedIncrementalScan;
                 self.send_scan_idle_status();
+                self.rescan_after_route_change(&error, RunningScan::Incremental);
                 return Err(error.into());
             }
         };
 
-        self.wallet.bdk.apply_update(sync_result)?;
-        self.wallet.persist()?;
+        self.apply_scan_update(sync_result)?;
         if let Err(error) = self.save_last_scan_finished() {
             self.state = ActorState::FailedIncrementalScan;
             self.send_scan_idle_status();
@@ -1696,6 +1772,16 @@ impl SpendPolicy {
         }
     }
 
+    /// The same policy with `outpoints` spendable, for inputs a replacement must keep
+    fn allowing(mut self, outpoints: &[OutPoint]) -> Self {
+        for outpoint in outpoints {
+            self.locked_outpoints.remove(outpoint);
+            self.unconfirmed_external_outpoints.remove(outpoint);
+        }
+
+        self
+    }
+
     fn apply<Cs>(&self, tx_builder: &mut TxBuilder<'_, Cs>) {
         let mut unspendable = self.locked_outpoints.iter().copied().collect::<Vec<_>>();
         unspendable.extend(self.unconfirmed_external_outpoints.iter().copied());
@@ -1785,7 +1871,11 @@ mod tests {
 
     mod fake_node_scan;
 
-    use crate::{database::wallet::WalletMetadataPatch, wallet::metadata::WalletMetadata};
+    use crate::{
+        database::wallet::WalletMetadataPatch,
+        test_support::socks_proxy::{PROXY_ONLY_HOST, TorTest, closed_proxy_address},
+        wallet::metadata::WalletMetadata,
+    };
 
     use super::{
         ActorState, EMPTY_WALLET_SCAN_PROGRESS_DELAY, FullScanType, InitialScanRoute,
@@ -2092,7 +2182,7 @@ mod tests {
     }
 
     fn node_connection_failed(message: &WalletManagerReconcileMessage) -> bool {
-        matches!(message, WalletManagerReconcileMessage::NodeConnectionFailed(_))
+        matches!(message, WalletManagerReconcileMessage::NodeConnectionFailed)
     }
 
     async fn wait_for_wallet_scan_started(receiver: &flume::Receiver<SingleOrMany>) {
@@ -2150,9 +2240,18 @@ mod tests {
     }
 
     fn set_unreachable_bitcoin_esplora_node() {
+        set_unreachable_bitcoin_esplora_node_at("http://127.0.0.1:1");
+    }
+
+    /// A node off the local network, so its connections go through Tor whenever Tor is on
+    fn set_unreachable_tor_routed_esplora_node() {
+        set_unreachable_bitcoin_esplora_node_at(&format!("http://{PROXY_ONLY_HOST}:1"));
+    }
+
+    fn set_unreachable_bitcoin_esplora_node_at(url: &str) {
         let node = Node::new_esplora(
             "unreachable test node".to_string(),
-            "http://127.0.0.1:1".to_string(),
+            url.to_string(),
             CoveNetwork::Bitcoin,
         );
 
@@ -4206,6 +4305,117 @@ mod tests {
 
         assert!(error.to_string().contains("do not match published wallet metadata"));
         assert!(test_keychain().delete_public_descriptor(&metadata.id));
+    }
+
+    // built-in Tor's proxy takes connections before Tor has joined the network, and node clients
+    // give up on them sooner, so the wallet said the node failed while Tor was still connecting
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_node_failure_while_tor_connects_shows_only_if_it_fails_once_tor_is_up() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_tor_routed_esplora_node();
+
+        // nothing listens on the proxy, so every node connection fails at once
+        let proxy = closed_proxy_address();
+        tor.hold_built_in_starting(proxy.clone());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+
+        // the actor checks the node as it starts, which fails while Tor connects
+        let while_connecting = messages_within(&receiver, Duration::from_secs(2)).await;
+
+        // once Tor is up the wallet tries again, and that failure is real
+        tor.finish_built_in_start(proxy);
+        let after_connecting = wait_for_node_connection_failed(&receiver).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            !while_connecting.iter().any(contains_node_connection_failed),
+            "the node failure showed while Tor was still connecting"
+        );
+        assert!(after_connecting, "the node failure never showed once Tor was up");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_node_failure_while_tor_connects_shows_once_tor_fails() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_tor_routed_esplora_node();
+        tor.hold_built_in_starting(closed_proxy_address());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+        let while_connecting = messages_within(&receiver, Duration::from_secs(2)).await;
+
+        tor.fail_built_in_start();
+        let after_failing = wait_for_node_connection_failed(&receiver).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            !while_connecting.iter().any(contains_node_connection_failed),
+            "the node failure showed while Tor was still connecting"
+        );
+        assert!(after_failing, "the node failure never showed once Tor failed");
+    }
+
+    // a node on the local network connects directly, so Tor connecting can't be why it failed
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_local_node_failure_while_tor_connects_shows_at_once() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_bitcoin_esplora_node();
+        tor.hold_built_in_starting(closed_proxy_address());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+        let while_connecting = messages_within(&receiver, Duration::from_secs(5)).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            while_connecting.iter().any(contains_node_connection_failed),
+            "a local node's failure waited for Tor"
+        );
+    }
+
+    async fn messages_within(
+        receiver: &flume::Receiver<SingleOrMany>,
+        duration: Duration,
+    ) -> Vec<SingleOrMany> {
+        let mut messages = Vec::new();
+        let _ = async {
+            while let Ok(batch) = receiver.recv_async().await {
+                messages.push(batch);
+            }
+        }
+        .with_timeout(duration)
+        .await;
+
+        messages
+    }
+
+    async fn wait_for_node_connection_failed(receiver: &flume::Receiver<SingleOrMany>) -> bool {
+        async {
+            while let Ok(batch) = receiver.recv_async().await {
+                if contains_node_connection_failed(&batch) {
+                    return true;
+                }
+            }
+
+            false
+        }
+        .with_timeout(Duration::from_secs(20))
+        .await
+        .unwrap_or(false)
     }
 
     #[tokio::test(flavor = "current_thread")]

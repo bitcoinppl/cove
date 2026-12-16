@@ -17,6 +17,8 @@ pub enum GlobalFlagKey {
     CompletedOnboarding,
     BetaFeaturesEnabled,
     BetaImportExportEnabled,
+    /// Tor has been turned on at least once, so Settings lists it from then on
+    TorHasBeenOn,
 }
 
 #[derive(Debug, Clone, uniffi::Object)]
@@ -195,6 +197,16 @@ impl GlobalFlagTable {
 
     pub(crate) fn is_onboarding_complete(&self) -> bool {
         self.get_bool_config(GlobalFlagKey::CompletedOnboarding)
+    }
+
+    pub(crate) fn has_tor_been_on(&self) -> bool {
+        self.get_bool_config(GlobalFlagKey::TorHasBeenOn)
+    }
+
+    /// Records that Tor has been on; the Tor service publishes the change itself, so this skips
+    /// the app-wide database update
+    pub(crate) fn mark_tor_has_been_on(&self) -> Result<(), Error> {
+        self.set_inner(GlobalFlagKey::TorHasBeenOn, true, false)
     }
 
     pub(crate) fn mark_onboarding_complete(&self) -> Result<(), Error> {

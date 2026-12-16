@@ -138,8 +138,8 @@ private struct CloudOnlyOperationMessage: View {
 
     var body: some View {
         switch operation {
-        case let .failed(error):
-            Text(error)
+        case .failed:
+            Text("Could not load wallets that are only in Cloud Backup.")
                 .font(.caption)
                 .uiTestTruncationProbe()
                 .foregroundStyle(Color.statusError)

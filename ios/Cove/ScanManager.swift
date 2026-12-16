@@ -74,11 +74,11 @@ import SwiftUI
             Log.error(
                 "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
             )
-            app.alertState = TaggedItem(.invalidFormat(message: multiFormatError.description))
+            app.alertState = TaggedItem(.invalidFormat)
 
         default:
             Log.error("Unable to handle scanned code, error: \(error)")
-            app.alertState = TaggedItem(.invalidFileFormat(message: error.localizedDescription))
+            app.alertState = TaggedItem(.invalidFileFormat)
         }
     }
 
@@ -93,20 +93,36 @@ import SwiftUI
                 Log.error(
                     "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
                 )
-                app.alertState = TaggedItem(.invalidFormat(message: multiFormatError.description))
+                app.alertState = TaggedItem(
+                    .invalidFormat
+                )
 
             default:
                 Log.error("Unable to handle scanned code, error: \(error)")
-                app.alertState = TaggedItem(.invalidFileFormat(message: error.localizedDescription))
+                app.alertState = TaggedItem(
+                    .invalidFileFormat
+                )
             }
         }
     }
 
     @MainActor
-    func handleFileOpen(_ url: URL) {
+    func handleOpenURL(_ url: URL) {
+        do {
+            if let request = try AddressWithNetwork.paymentRequest(from: url) {
+                handleAddress(request)
+                return
+            }
+        } catch {
+            app.alertState = TaggedItem(.invalidPaymentRequest)
+            return
+        }
+
         if handleKeyTeleportUrl(url) {
             return
         }
+
+        guard url.isFileURL else { return }
 
         // a document opened in place from Files lives outside the container and is readable only
         // while security-scoped access is held; copies in the app's Inbox need none and return false
@@ -126,7 +142,7 @@ import SwiftUI
             case let FileHandlerError.NotRecognizedFormat(multiFormatError):
                 Log.error("Unrecognized format multi format error: \(multiFormatError)")
                 app.alertState = TaggedItem(
-                    .invalidFileFormat(message: multiFormatError.localizedDescription)
+                    .invalidFileFormat
                 )
 
             case let FileHandlerError.OpenFile(error):
@@ -196,13 +212,13 @@ import SwiftUI
             default:
                 Log.error("Unable to import wallet: \(error)")
                 app.alertState = TaggedItem(
-                    .errorImportingHotWallet(message: error.localizedDescription)
+                    .errorImportingHotWallet
                 )
             }
         } catch {
             Log.error("Unknown error \(error)")
             app.alertState = TaggedItem(
-                .errorImportingHotWallet(message: error.localizedDescription)
+                .errorImportingHotWallet
             )
         }
     }
@@ -232,7 +248,7 @@ import SwiftUI
                     app.alertState = TaggedItem(.importedSuccessfully)
                 } catch {
                     app.alertState = TaggedItem(
-                        .errorImportingHardwareWallet(message: error.localizedDescription)
+                        .errorImportingHardwareWallet
                     )
                 }
             }
@@ -244,7 +260,7 @@ import SwiftUI
             }
         } catch {
             app.alertState = TaggedItem(
-                .errorImportingHardwareWallet(message: error.localizedDescription)
+                .errorImportingHardwareWallet
             )
         }
     }
@@ -307,7 +323,8 @@ import SwiftUI
         let route = RouteFactory().sendConfirmSignedTransaction(
             id: txnRecord.walletId(),
             details: txnRecord.confirmDetails(),
-            transaction: transaction
+            transaction: transaction,
+            feeBump: txnRecord.feeBump()
         )
 
         app.pushRoute(route)
@@ -329,7 +346,8 @@ import SwiftUI
         let route = RouteFactory().sendConfirmSignedPsbt(
             id: txnRecord.walletId(),
             details: txnRecord.confirmDetails(),
-            psbt: psbt
+            psbt: psbt,
+            feeBump: txnRecord.feeBump()
         )
 
         app.pushRoute(route)
@@ -338,9 +356,20 @@ import SwiftUI
     @MainActor
     private func setInvalidLabels() {
         app.alertState = TaggedItem(
-            .invalidFileFormat(
-                message: "Currently BIP329 labels must be imported through the wallet actions"
+            .general(
+                title: String(localized: "Invalid File Format"),
+                message: String(localized: "Currently BIP329 labels must be imported through the wallet actions")
             )
         )
+    }
+}
+
+extension AddressWithNetwork {
+    /// Returns nil for other URL handlers and throws for an invalid payment
+    static func paymentRequest(from url: URL) throws -> AddressWithNetwork? {
+        guard let scheme = url.scheme, ["bitcoin", "cove"].contains(scheme.lowercased()) else { return nil }
+
+        // keep the encoded query intact for the BIP21 parser
+        return try AddressWithNetwork(address: "bitcoin:" + url.absoluteString.dropFirst(scheme.count + 1))
     }
 }

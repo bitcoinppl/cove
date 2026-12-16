@@ -109,6 +109,7 @@ struct BlockExplorerSettingsView: View {
                 input: value
             )
         } catch {
+            Log.error("Unable to preview custom block explorer: \(error.localizedDescription)")
             preview = ""
         }
     }
@@ -134,11 +135,12 @@ struct BlockExplorerSettingsView: View {
             Task { @MainActor in
                 await dismissAllPopups()
                 try? await Task.sleep(for: .milliseconds(250))
-                await MiddlePopup(state: .success("Block explorer saved successfully"))
+                await MiddlePopup(state: .success(String(localized: "Block explorer saved successfully")))
                     .dismissAfter(2)
                     .present()
             }
         } catch {
+            Log.error("Unable to save custom block explorer: \(error.localizedDescription)")
             showInvalidUrlAlert = true
         }
 
@@ -150,6 +152,7 @@ struct BlockExplorerSettingsView: View {
             try config.clearCustomBlockExplorer(network: selectedNetwork)
             reload()
         } catch {
+            Log.error("Unable to reset custom block explorer: \(error.localizedDescription)")
             showUpdateFailedAlert = true
         }
     }
