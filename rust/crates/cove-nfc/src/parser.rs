@@ -61,22 +61,27 @@ pub fn parse_ndef_record(input: &mut Stream<'_>) -> ModalResult<NdefRecord> {
     Ok(NdefRecord { header, type_, id, payload })
 }
 
+const FIXED_MESSAGE_HEADER: [u8; 9] = [226, 67, 0, 1, 0, 0, 4, 0, 3];
+
 /// Parses the NDEF message info header from the input stream.
 ///
 /// # Errors
 /// Returns an error if the input is incomplete or the header is invalid.
 pub fn parse_message_info(input: &mut Stream<'_>) -> ModalResult<MessageInfo> {
-    let _ = literal([226, 67, 0, 1, 0, 0, 4, 0, 3]).parse_next(input)?;
+    let _ = literal(FIXED_MESSAGE_HEADER).parse_next(input)?;
 
     let length_indicator = be_u8.parse_next(input)?;
 
-    let total_payload_length = if length_indicator == 255 {
-        be_u16.parse_next(input)?
+    let (total_payload_length, length_indicator_len) = if length_indicator == 255 {
+        (be_u16.parse_next(input)?, 3u16)
     } else {
-        u16::from(length_indicator)
+        (u16::from(length_indicator), 1u16)
     };
 
-    Ok(MessageInfo::new(total_payload_length))
+    let header_length = FIXED_MESSAGE_HEADER.len() as u16 + length_indicator_len;
+
+    MessageInfo::try_new(total_payload_length, header_length)
+        .ok_or_else(|| ErrMode::Cut(ContextError::new()))
 }
 
 // private
@@ -150,8 +155,13 @@ fn parse_payload(
 ) -> ModalResult<NdefPayload> {
     // URI record (type "U") - used by ColdCard PushTx
     if type_ == b"U" {
+        let uri_length = payload_length
+            .checked_sub(1)
+            .and_then(|len| usize::try_from(len).ok())
+            .ok_or_else(|| ErrMode::Cut(ContextError::new()))?;
+
         let prefix_code = be_u8.parse_next(input)?;
-        let uri_data = take(payload_length as usize - 1).parse_next(input)?;
+        let uri_data = take(uri_length).parse_next(input)?;
 
         let prefix = URI_PREFIXES.get(prefix_code as usize).unwrap_or(&"");
         let uri_suffix = String::from_utf8_lossy(uri_data);
@@ -162,14 +172,21 @@ fn parse_payload(
 
     // text record (type "T")
     if type_ == b"T" {
+        if payload_length == 0 {
+            return Err(ErrMode::Cut(ContextError::new()));
+        }
+
         let (is_utf16, language_code_length): (bool, u8) =
             bits::<_, _, ErrMode<ContextError>, _, _>((take_bool, take_bits(7_u8)))
                 .parse_next(input)?;
 
-        let language_code = take(language_code_length as usize).parse_next(input)?;
+        let remaining_length = payload_length
+            .checked_sub(u32::from(language_code_length) + 1)
+            .and_then(|len| usize::try_from(len).ok())
+            .ok_or_else(|| ErrMode::Cut(ContextError::new()))?;
 
-        let remaining_length = payload_length - u32::from(language_code_length) - 1;
-        let text = take(remaining_length as usize).parse_next(input)?;
+        let language_code = take(usize::from(language_code_length)).parse_next(input)?;
+        let text = take(remaining_length).parse_next(input)?;
 
         let parsed_text = if is_utf16 {
             String::from_utf16_lossy(
@@ -192,9 +209,10 @@ fn parse_payload(
 
         Ok(NdefPayload::Text(parsed_text))
     } else {
-        take(payload_length as usize)
-            .map(|s: &[u8]| NdefPayload::Data(s.to_vec()))
-            .parse_next(input)
+        let payload_length =
+            usize::try_from(payload_length).map_err(|_| ErrMode::Cut(ContextError::new()))?;
+
+        take(payload_length).map(|s: &[u8]| NdefPayload::Data(s.to_vec())).parse_next(input)
     }
 }
 
@@ -515,5 +533,62 @@ mod tests {
         let info = parse_message_info(&mut data_trunc).unwrap();
         let parsed = parse_ndef_records(&mut data_trunc, &info);
         assert!(parsed.is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_uri_payload_and_allows_prefix_only_uri() {
+        // short well-known URI record ("U") with payload_length == 0
+        let mut empty_uri = owned_stream(vec![0xD1, 0x01, 0x00, b'U', 0x01]);
+        assert!(matches!(parse_ndef_record(&mut empty_uri), Err(ErrMode::Cut(_))));
+
+        // minimal valid URI record with payload_length == 1 (prefix code 0x04 = "https://")
+        let mut prefix_only = owned_stream(vec![0xD1, 0x01, 0x01, b'U', 0x04]);
+        let record = parse_ndef_record(&mut prefix_only).unwrap();
+        assert_eq!(record.payload, NdefPayload::Uri("https://".to_string()));
+    }
+
+    #[test]
+    fn rejects_truncated_text_payload_and_allows_empty_text() {
+        // short well-known Text record ("T") with payload_length == 0
+        let mut empty_payload = owned_stream(vec![0xD1, 0x01, 0x00, b'T', 0x00]);
+        assert!(matches!(parse_ndef_record(&mut empty_payload), Err(ErrMode::Cut(_))));
+
+        // status byte claims 5-byte language code, but payload_length is only 2
+        let mut short_payload =
+            owned_stream(vec![0xD1, 0x01, 0x02, b'T', 0x05, b'e', b'n', b'-', b'U', b'S']);
+        assert!(matches!(parse_ndef_record(&mut short_payload), Err(ErrMode::Cut(_))));
+
+        // valid boundary: payload_length == language_code_length + 1 (empty text)
+        let mut empty_text = owned_stream(vec![0xD1, 0x01, 0x03, b'T', 0x02, b'e', b'n']);
+        let record = parse_ndef_record(&mut empty_text).unwrap();
+        assert_eq!(
+            record.payload,
+            NdefPayload::Text(TextPayload {
+                format: TextPayloadFormat::Utf8,
+                language: "en".to_string(),
+                text: String::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_overflowing_message_info_and_accepts_u16_max_boundary() {
+        // 65524 + 12 overflows u16
+        let mut overflow = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 255];
+        overflow.extend_from_slice(&65524u16.to_be_bytes());
+        assert!(matches!(parse_message_info(&mut stream::new(&overflow)), Err(ErrMode::Cut(_))));
+
+        // 65523 + 12 == u16::MAX fits
+        let mut max_valid = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 255];
+        max_valid.extend_from_slice(&65523u16.to_be_bytes());
+        let info = parse_message_info(&mut stream::new(&max_valid)).unwrap();
+        assert_eq!(info.payload_length, 65523);
+        assert_eq!(info.full_message_length, u16::MAX);
+
+        // non-canonical 3-byte encoding for 0 still accounts for the 12-byte header
+        let non_canonical = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 255, 0, 0];
+        let info = parse_message_info(&mut stream::new(&non_canonical)).unwrap();
+        assert_eq!(info.payload_length, 0);
+        assert_eq!(info.full_message_length, 12);
     }
 }

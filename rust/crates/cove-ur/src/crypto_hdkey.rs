@@ -667,4 +667,17 @@ mod tests {
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), UrError::CborDecodeError(_)));
     }
+
+    /// Reject keypath arrays whose declared length would trigger OOM or capacity overflow
+    #[test]
+    fn rejects_unbounded_keypath_array_length() {
+        // #6.303 {6: #6.304 {1: array(2^60)}} and array(2^62)
+        for payload in
+            ["d9012fa106d90130a1019b1000000000000000", "d9012fa106d90130a1019b4000000000000000"]
+        {
+            let cbor = hex::decode(payload).unwrap();
+            let result = CryptoHdkey::from_cbor(&cbor);
+            assert!(matches!(result, Err(UrError::CborDecodeError(_))), "{result:?}");
+        }
+    }
 }
