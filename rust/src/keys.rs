@@ -109,57 +109,32 @@ impl Descriptors {
             chain_code,
         };
 
-        let path = match derive.path.as_slice() {
-            [84, 0, 0] => [84, 0, 0],
-            [84, 1, 0] => [84, 1, 0],
+        let coin_type = match derive.path.as_slice() {
+            [84, 0, 0] => 0,
+            [84, 1, 0] => 1,
             path => return Err(Error::InvalidBip84Path(path.to_vec())),
         };
 
-        Self::try_new_bip84(xpub, path, master_fingerprint)
+        Self::try_new_public(xpub, ScriptType::P2wpkh, coin_type, 0, master_fingerprint)
     }
 
-    pub fn try_new_bip84(
+    /// Build public descriptors from an xpub, script type, coin type, and account
+    ///
+    /// The BIP purpose comes from `script_type` (`44` / `49` / `84` / `86`), so callers no longer
+    /// pass a purpose that can disagree with the constructor name
+    pub fn try_new_public(
         xpub: Xpub,
-        path: [u32; 3],
-        master_fingerprint: Fingerprint,
-    ) -> Result<Self, Error> {
-        Self::try_new_public_standard(xpub, path, master_fingerprint, 84, ScriptType::P2wpkh)
-    }
-
-    pub fn try_new_bip49(
-        xpub: Xpub,
-        path: [u32; 3],
-        master_fingerprint: Fingerprint,
-    ) -> Result<Self, Error> {
-        Self::try_new_public_standard(xpub, path, master_fingerprint, 49, ScriptType::P2shP2wpkh)
-    }
-
-    pub fn try_new_bip44(
-        xpub: Xpub,
-        path: [u32; 3],
-        master_fingerprint: Fingerprint,
-    ) -> Result<Self, Error> {
-        Self::try_new_public_standard(xpub, path, master_fingerprint, 44, ScriptType::P2pkh)
-    }
-
-    fn try_new_public_standard(
-        xpub: Xpub,
-        path: [u32; 3],
-        master_fingerprint: Fingerprint,
-        purpose: u32,
         script_type: ScriptType,
+        coin_type: u32,
+        account: u32,
+        master_fingerprint: Fingerprint,
     ) -> Result<Self, Error> {
-        let derivation_path = match path {
-            [path_purpose, coin_type @ (0 | 1), account] if path_purpose == purpose => {
-                if account >= 1_u32 << 31 {
-                    return Err(Error::InvalidBip84Path(path.to_vec()));
-                }
+        let purpose = script_type.purpose();
+        if !matches!(coin_type, 0 | 1) || account >= 1_u32 << 31 {
+            return Err(Error::InvalidBip84Path(vec![purpose, coin_type, account]));
+        }
 
-                format!("{purpose}h/{coin_type}h/{account}h")
-            }
-            path => return Err(Error::InvalidBip84Path(path.to_vec())),
-        };
-
+        let derivation_path = format!("{purpose}h/{coin_type}h/{account}h");
         let desc_script = format!("[{master_fingerprint}/{derivation_path}]{xpub}/<0;1>/*");
         let desc_string = script_type.wrap_with(&desc_script);
         let desc = pubport::descriptor::Descriptors::try_from_line(&desc_string)
@@ -421,12 +396,14 @@ mod tests {
     }
 
     #[test]
-    fn test_try_new_bip84_supports_multiple_accounts() {
+    fn test_try_new_public_supports_multiple_accounts() {
         let xpub = Xpub::from_str(test_xpub()).unwrap();
         let fingerprint = Fingerprint::from_str("a262308d").unwrap();
 
-        let account_0 = Descriptors::try_new_bip84(xpub, [84, 0, 0], fingerprint);
-        let account_1 = Descriptors::try_new_bip84(xpub, [84, 0, 1], fingerprint);
+        let account_0 =
+            Descriptors::try_new_public(xpub, ScriptType::P2wpkh, 0, 0, fingerprint);
+        let account_1 =
+            Descriptors::try_new_public(xpub, ScriptType::P2wpkh, 0, 1, fingerprint);
 
         assert!(account_0.is_ok());
         assert!(account_1.is_ok());
@@ -438,15 +415,36 @@ mod tests {
     }
 
     #[test]
-    fn test_try_new_bip84_rejects_invalid_account_index() {
+    fn test_try_new_public_rejects_invalid_account_index() {
         let xpub = Xpub::from_str(test_xpub()).unwrap();
         let fingerprint = Fingerprint::from_str("a262308d").unwrap();
 
-        let result = Descriptors::try_new_bip84(xpub, [84, 0, 1_u32 << 31], fingerprint);
+        let result =
+            Descriptors::try_new_public(xpub, ScriptType::P2wpkh, 0, 1_u32 << 31, fingerprint);
 
         assert!(
             matches!(result, Err(Error::InvalidBip84Path(path)) if path == [84, 0, 1_u32 << 31])
         );
+    }
+
+    #[test]
+    fn test_try_new_public_maps_script_type_to_purpose() {
+        let xpub = Xpub::from_str(test_xpub()).unwrap();
+        let fingerprint = Fingerprint::from_str("a262308d").unwrap();
+
+        let cases = [
+            (ScriptType::P2pkh, "pkh(", "44h/0h/0h"),
+            (ScriptType::P2shP2wpkh, "sh(wpkh(", "49h/0h/0h"),
+            (ScriptType::P2wpkh, "wpkh(", "84h/0h/0h"),
+        ];
+
+        for (script_type, prefix, path) in cases {
+            let descriptors =
+                Descriptors::try_new_public(xpub, script_type, 0, 0, fingerprint).unwrap();
+            let external = descriptors.external.extended_descriptor.to_normalized_string();
+            assert!(external.starts_with(prefix), "{external}");
+            assert!(external.contains(path), "{external}");
+        }
     }
 
     #[test]
@@ -456,7 +454,7 @@ mod tests {
         let xpub = test_xpub();
         let fingerprint = "a262308d";
 
-        // build the multipath descriptor like try_new_bip84 does
+        // build the multipath descriptor like try_new_public(P2wpkh) does
         let multipath = format!("wpkh([{fingerprint}/84h/0h/0h]{xpub}/<0;1>/*)");
         let pubport_descs = pubport::descriptor::Descriptors::try_from_line(&multipath).unwrap();
         let bdk_descs: Descriptors = pubport_descs.into();
