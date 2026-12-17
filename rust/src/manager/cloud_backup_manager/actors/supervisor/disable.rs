@@ -262,6 +262,12 @@ impl CloudBackupSupervisor {
             return Produces::ok(());
         }
 
+        // Re-read the keychain at the commit gate. A wallet deletion can remove a secret after
+        // gather_disable_evidence returned Held; without this refresh Turn Off would commit on
+        // stale evidence and delete the cloud copy that still holds it (#1162)
+        let mut evidence = evidence;
+        evidence.local = manager.read_local_wallets_for_disable();
+
         let rechecked = assess(&manager, &evidence);
         if rechecked.grew_since(&review.impact) {
             info!("Cloud Backup changed since the Turn Off review, so it asks again");
