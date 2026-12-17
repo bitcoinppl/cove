@@ -844,6 +844,17 @@ mod tests {
         assert!(matches!(last, Some(ScanResult::Complete { .. })));
     }
 
+    /// A crafted crypto-hdkey QR with an unbounded keypath array length must return an error
+    #[test]
+    fn test_ur_hdkey_unbounded_keypath_rejected() {
+        let cbor = hex::decode("d9012fa106d90130a1019b1000000000000000").unwrap();
+        let ur = foundation_ur::UR::new("crypto-hdkey", &cbor).to_string();
+
+        let scanner = QrScannerFFI::new();
+        let result = scanner.scan(StringOrData::String(ur));
+        assert!(result.is_err(), "malformed keypath array length should be rejected");
+    }
+
     /// A long animated UR still decodes when the camera misses most frames
     #[test]
     fn test_ur_decoder_completes_long_lossy_stream() {

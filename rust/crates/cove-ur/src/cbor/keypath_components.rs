@@ -28,6 +28,9 @@ pub fn encode<C, W: Write>(
     Ok(())
 }
 
+/// Cap initial capacity so untrusted CBOR headers cannot trigger huge preallocations
+const MAX_PREALLOC_COMPONENTS: usize = 256;
+
 /// Decode path components, supporting both formats
 ///
 /// # Errors
@@ -37,17 +40,22 @@ pub fn decode<C>(decoder: &mut Decoder<'_>, _ctx: &mut C) -> Result<Vec<u32>, De
     let array_length =
         decoder.array()?.ok_or_else(|| DecodeError::message("expected definite-length array"))?;
 
-    let array_length_usize =
-        usize::try_from(array_length).map_err(|_| DecodeError::message("array length overflow"))?;
-    let mut components = Vec::with_capacity(array_length_usize);
+    // each CBOR element takes at least one byte, so a valid array cannot exceed remaining input
+    let remaining = decoder.input().len().saturating_sub(decoder.position());
+    let array_length_usize = usize::try_from(array_length)
+        .ok()
+        .filter(|&len| len <= remaining)
+        .ok_or_else(|| DecodeError::message("array length exceeds remaining input"))?;
+
+    let mut components = Vec::with_capacity(array_length_usize.min(MAX_PREALLOC_COMPONENTS));
     let mut element_index = 0;
 
-    while element_index < array_length {
+    while element_index < array_length_usize {
         let path_index = decoder.u32()?;
         element_index += 1;
 
         // last element in array, nothing more to check
-        if element_index >= array_length {
+        if element_index >= array_length_usize {
             components.push(path_index);
             continue;
         }

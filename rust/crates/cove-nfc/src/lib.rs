@@ -88,11 +88,11 @@ impl NfcReader {
     ///
     /// # Errors
     /// Returns an error if parsing fails or if trying to parse an already-parsed message.
-    #[allow(clippy::cast_possible_truncation)]
     pub fn parse(&mut self, data: Vec<u8>) -> Result<ParseResult, NfcReaderError> {
         match &mut self.state {
             ParserState::NotStarted => {
                 let mut stream = parser::stream::new(&data);
+
                 // only a short read is NotEnoughData, a wrong header is a parse failure the
                 // caller cannot fix by reading more blocks
                 let message_info =
@@ -107,11 +107,21 @@ impl NfcReader {
                         }
                     })?;
 
-                let parsed = data.len() - stream.len();
+                let parsed =
+                    u16::try_from(data.len().saturating_sub(stream.len())).map_err(|_| {
+                        NfcReaderError::ParsingError("message header length overflow".to_string())
+                    })?;
+
+                let needed =
+                    message_info.full_message_length.checked_sub(parsed).ok_or_else(|| {
+                        NfcReaderError::ParsingError(
+                            "message length shorter than header".to_string(),
+                        )
+                    })?;
 
                 self.state = ParserState::Parsing(ParsingContext {
                     message_info,
-                    needed: message_info.full_message_length - parsed as u16,
+                    needed,
                     first_block_hash: get_first_block_hash(&data),
                 });
 
@@ -124,7 +134,6 @@ impl NfcReader {
         }
     }
 
-    #[allow(clippy::cast_possible_truncation)]
     fn parse_incomplete(&mut self, data: Vec<u8>) -> Result<ParseResult, NfcReaderError> {
         let ParserState::Parsing(parsing) = &mut self.state else { panic!("not in parsing state") };
 
@@ -155,7 +164,18 @@ impl NfcReader {
                 tracing::warn!("incomplete, need more data, incorrect payload length was provided");
 
                 // add the number of missing bytes to the full message length
-                parsing.message_info.full_message_length += need_more.get() as u16;
+                let need_more = u16::try_from(need_more.get()).map_err(|_| {
+                    NfcReaderError::ParsingError("message length exceeds maximum size".to_string())
+                })?;
+
+                parsing.message_info.full_message_length =
+                    parsing.message_info.full_message_length.checked_add(need_more).ok_or_else(
+                        || {
+                            NfcReaderError::ParsingError(
+                                "message length exceeds maximum size".to_string(),
+                            )
+                        },
+                    )?;
 
                 let result = ParseResult::Incomplete(ParsingMessage {
                     message_info: parsing.message_info,
@@ -175,15 +195,13 @@ impl NfcReader {
     ///
     /// # Errors
     /// Returns an error if the data does not match the expected state for resuming.
-    #[allow(clippy::cast_possible_truncation)]
     pub fn is_resumeable(&mut self, data: &[u8]) -> Result<(), ResumeError> {
         let expected_bytes = BYTES_PER_BLOCK * NUMBER_OF_BLOCKS_PER_CHUNK;
-        let data_len = data.len() as u16;
 
-        if data_len < expected_bytes {
+        if data.len() < usize::from(expected_bytes) {
             return Err(ResumeError::BlockSizeMismatch {
                 expected: expected_bytes,
-                actual: data_len,
+                actual: u16::try_from(data.len()).unwrap_or(u16::MAX),
             });
         }
 
@@ -300,5 +318,31 @@ mod tests {
         }
 
         assert_eq!(chunks_processed, 30);
+    }
+
+    #[test]
+    fn rejects_overflowing_message_header_and_record_lengths() {
+        // message info payload_length 65524 overflows full_message_length
+        let mut overflowing_header = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 255];
+        overflowing_header.extend_from_slice(&65524u16.to_be_bytes());
+        let err = NfcReader::new().parse(overflowing_header);
+        assert!(matches!(err, Err(NfcReaderError::ParsingError(_))), "{err:?}");
+
+        // non-canonical 3-byte length for 0 does not underflow full_message_length - parsed
+        let non_canonical = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 255, 0, 0];
+        let result = NfcReader::new().parse(non_canonical).unwrap();
+        assert!(matches!(result, ParseResult::Incomplete(_)), "{result:?}");
+
+        // non-short NDEF record declaring u32::MAX payload bytes fails cleanly instead of wrapping
+        let mut huge_record = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 8];
+        huge_record.extend_from_slice(&[0xC2, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, b'X', 0x00, 0x00]);
+        let err = NfcReader::new().parse(huge_record);
+        assert!(matches!(err, Err(NfcReaderError::ParsingError(_))), "{err:?}");
+
+        // malformed URI record with payload_length == 0 fails cleanly through NfcReader
+        let mut empty_uri = vec![226, 67, 0, 1, 0, 0, 4, 0, 3, 4];
+        empty_uri.extend_from_slice(&[0xD1, 0x01, 0x00, b'U', 0x00]);
+        let err = NfcReader::new().parse(empty_uri);
+        assert!(matches!(err, Err(NfcReaderError::ParsingError(_))), "{err:?}");
     }
 }

@@ -9,22 +9,14 @@ pub struct MessageInfo {
 }
 
 impl MessageInfo {
+    /// Creates a `MessageInfo` from the payload and parsed header lengths,
+    /// returning `None` if the combined message length overflows `u16`
     #[must_use]
-    pub const fn new(payload_length: u16) -> Self {
-        Self { payload_length, full_message_length: total_with_info(payload_length) }
+    pub const fn try_new(payload_length: u16, header_length: u16) -> Option<Self> {
+        let Some(full_message_length) = payload_length.checked_add(header_length) else {
+            return None;
+        };
+
+        Some(Self { payload_length, full_message_length })
     }
-}
-
-const fn total_with_info(total_payload_length: u16) -> u16 {
-    // [226, 67, 0, 1, 0, 0, 4, 0, 3].len() == 9
-    let fixed_header_length: u16 = 9;
-    let payload_length_indicator_length = if total_payload_length < 255 {
-        1
-    } else {
-        // 1 byte (255) to indicate the length is longer than 255
-        // the length is encoded as a u16 (2 bytes)
-        3
-    };
-
-    total_payload_length + fixed_header_length + payload_length_indicator_length
 }

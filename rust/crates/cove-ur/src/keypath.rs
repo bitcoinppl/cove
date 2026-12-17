@@ -236,4 +236,32 @@ mod tests {
         assert!(result.is_ok(), "Should ignore unknown key 99");
         assert_eq!(result.unwrap().components, vec![0x80000054]);
     }
+
+    #[test]
+    fn rejects_array_length_exceeding_remaining_input() {
+        use minicbor::{Encoder, data::Tag};
+
+        let mut cbor = Vec::new();
+        let mut encoder = Encoder::new(&mut cbor);
+
+        encoder.tag(Tag::new(304)).unwrap();
+        encoder.map(1).unwrap();
+        encoder.u32(1).unwrap();
+        encoder.array(100).unwrap();
+        encoder.u32(84).unwrap();
+
+        let result = CryptoKeypath::from_cbor(&cbor);
+        assert!(matches!(result, Err(UrError::CborDecodeError(_))), "{result:?}");
+    }
+
+    #[test]
+    fn decodes_keypath_longer_than_prealloc_cap() {
+        let components: Vec<u32> = (0..300).collect();
+        let keypath = CryptoKeypath::new(components.clone(), None, None);
+
+        let cbor = keypath.to_cbor().unwrap();
+        let decoded = CryptoKeypath::from_cbor(&cbor).unwrap();
+
+        assert_eq!(decoded.components, components);
+    }
 }

@@ -612,4 +612,13 @@ mod tests {
         assert!(result.is_err());
         assert!(matches!(result.unwrap_err(), UrError::CborDecodeError(_)));
     }
+
+    #[test]
+    fn test_crypto_account_rejects_unbounded_keypath_without_aborting() {
+        // untagged account: {1: 0x37b5eed4, 2: [#6.404 #6.303 {6: #6.304 {1: array(2^60)}}]}
+        let cbor =
+            hex::decode("a2011a37b5eed40281d90194d9012fa106d90130a1019b1000000000000000").unwrap();
+        let result = CryptoAccount::from_cbor(&cbor);
+        assert!(matches!(result, Err(UrError::CborDecodeError(_))), "{result:?}");
+    }
 }
