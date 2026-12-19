@@ -47,10 +47,28 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
 
     // keep-alive: reqwest reuses the connection for many requests
     while let Some(Request { method, path, body }) = read_request(&mut reader).await {
+        let payment =
+            (method == "POST" && path.trim_matches('/') == "tx").then(|| decode_broadcast(&body));
+
+        // record the attempt before a rule can refuse it or the chain can replace it
+        if let Some(Ok(tx)) = &payment {
+            shared.control.record_esplora_attempt(tx.clone());
+        }
+
+        let serve = || match payment {
+            Some(Ok(tx)) => broadcast(&shared.chain, tx),
+            Some(Err(response)) => response,
+            None => route(&shared.chain, &method, &path),
+        };
+
         let verdict = shared.control.intercept(Protocol::Esplora, &path, "").await;
         let response = match verdict {
             Verdict::Fail { status, message } => Response::error(status, &message),
-            Verdict::Serve => route(&shared.chain, &method, &path, &body),
+            Verdict::Serve => serve(),
+            Verdict::ServeThenDisconnect => {
+                let _ = serve();
+                return;
+            }
         };
 
         if write_response(reader.get_mut(), &response).await.is_err() {
@@ -59,7 +77,7 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
     }
 }
 
-fn route(chain: &FakeChain, method: &str, path: &str, body: &[u8]) -> Response {
+fn route(chain: &FakeChain, method: &str, path: &str) -> Response {
     let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
 
     match (method, segments.as_slice()) {
@@ -110,8 +128,6 @@ fn route(chain: &FakeChain, method: &str, path: &str, body: &[u8]) -> Response {
             with_tx(chain, txid, |entry| Response::json(&status_json(chain, entry.location)))
         }
         ("GET", ["tx", txid, "merkle-proof"]) => with_proof(chain, txid),
-
-        ("POST", ["tx"]) => broadcast(chain, body),
 
         ("GET", ["scripthash", hash, "txs"]) => scripthash_txs(chain, hash, Page::First),
         ("GET", ["scripthash", hash, "txs", "chain", last_seen]) => {
@@ -265,13 +281,13 @@ fn tx_json(chain: &FakeChain, entry: &ChainTx) -> Value {
     })
 }
 
-fn broadcast(chain: &FakeChain, body: &[u8]) -> Response {
-    let Ok(text) = std::str::from_utf8(body) else { return Response::error(400, "Invalid body") };
-    let Ok(raw) = hex::decode(text.trim()) else { return Response::error(400, "Invalid hex") };
-    let Ok(tx) = deserialize::<Transaction>(&raw) else {
-        return Response::error(400, "Invalid transaction");
-    };
+fn decode_broadcast(body: &[u8]) -> Result<Transaction, Response> {
+    let text = std::str::from_utf8(body).map_err(|_| Response::error(400, "Invalid body"))?;
+    let raw = hex::decode(text.trim()).map_err(|_| Response::error(400, "Invalid hex"))?;
+    deserialize(&raw).map_err(|_| Response::error(400, "Invalid transaction"))
+}
 
+fn broadcast(chain: &FakeChain, tx: Transaction) -> Response {
     match chain.broadcast(tx) {
         Ok(txid) => Response::text(txid.to_string()),
         Err(error) => Response::error(400, &error.to_string()),

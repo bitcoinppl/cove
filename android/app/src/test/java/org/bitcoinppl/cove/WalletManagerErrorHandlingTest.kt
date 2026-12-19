@@ -1,6 +1,7 @@
 package org.bitcoinppl.cove
 
 import org.bitcoinppl.cove.flows.SendFlow.messageResource
+import org.bitcoinppl.cove.flows.SendFlow.sendFailureResource
 import org.bitcoinppl.cove_core.LabelManagerException
 import org.bitcoinppl.cove_core.SendFlowErrorAlert
 import org.bitcoinppl.cove_core.WalletAddressType
@@ -13,6 +14,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WalletManagerErrorHandlingTest {
+    @Test
+    fun payjoinConflictWarnings() {
+        assertEquals(R.string.send_payjoin_unresolved, SendFlowErrorAlert.PAYJOIN_UNRESOLVED.messageResource())
+        assertEquals(R.string.send_payjoin_inputs_spent, SendFlowErrorAlert.PAYJOIN_INPUTS_SPENT.messageResource())
+        assertEquals(
+            R.string.send_blocked_payjoin_recorded,
+            WalletManagerException.PayjoinRecorded().sendFailureResource(),
+        )
+        assertEquals(
+            R.string.send_blocked_payjoin_unresolved,
+            WalletManagerException.PayjoinUnresolved().sendFailureResource(),
+        )
+        assertEquals(
+            R.string.send_blocked_payjoin_inputs_spent,
+            WalletManagerException.PayjoinInputsSpent().sendFailureResource(),
+        )
+    }
+
     @Test
     fun payjoinCancellationWarningIsDistinctFromRecoveryFailure() {
         assertEquals(

@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use bitcoin::Transaction;
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
@@ -74,12 +75,36 @@ impl Drop for Held<'_> {
     }
 }
 
+/// What a scripted rule does with one request it matched
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum Scripted {
+    /// Answers it as the server would without the rule
+    Serve,
+    /// Processes the request and closes the connection without sending its answer
+    ServeThenDisconnect,
+    /// Neither processes nor answers it
+    Stall,
+    /// Answers with an error, as [`RuleBuilder::fail`] does
+    Fail { status: u16, message: String },
+}
+
+/// Decides each matched request in turn, see [`RuleBuilder::script`]
+#[derive(Clone)]
+struct Script(Arc<dyn Fn(&LoggedRequest) -> Scripted + Send + Sync>);
+
+impl std::fmt::Debug for Script {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Script")
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Behavior {
     Fail { status: u16, message: String },
     Stall,
     Delay(Duration),
     Hold(Gate),
+    Script(Script),
 }
 
 #[derive(Debug)]
@@ -106,23 +131,38 @@ impl RuleHandle {
 #[derive(Debug)]
 pub(crate) enum Verdict {
     Serve,
-    Fail { status: u16, message: String },
+    /// Process the request, then leave it unanswered
+    ServeThenDisconnect,
+    Fail {
+        status: u16,
+        message: String,
+    },
 }
 
 /// Request log and scripted behaviour shared by the fake Esplora and Electrum servers
 #[derive(Debug, Default)]
 pub(crate) struct Control {
     requests: Mutex<Vec<LoggedRequest>>,
+    esplora_attempts: Mutex<Vec<Transaction>>,
     rules: Mutex<Vec<Rule>>,
 }
 
 impl Control {
+    pub(crate) fn record_esplora_attempt(&self, tx: Transaction) {
+        self.esplora_attempts.lock().push(tx);
+    }
+
+    pub(crate) fn esplora_attempts(&self) -> Vec<Transaction> {
+        self.esplora_attempts.lock().clone()
+    }
+
     pub(crate) fn requests(&self) -> Vec<LoggedRequest> {
         self.requests.lock().clone()
     }
 
     pub(crate) fn clear_requests(&self) {
         self.requests.lock().clear();
+        self.esplora_attempts.lock().clear();
     }
 
     pub(crate) fn clear_rules(&self) {
@@ -141,11 +181,9 @@ impl Control {
     ///
     /// A stall never returns, so the connection stays open and silent
     pub(crate) async fn intercept(&self, protocol: Protocol, name: &str, detail: &str) -> Verdict {
-        self.requests.lock().push(LoggedRequest {
-            protocol,
-            name: name.to_string(),
-            detail: detail.to_string(),
-        });
+        let request =
+            LoggedRequest { protocol, name: name.to_string(), detail: detail.to_string() };
+        self.requests.lock().push(request.clone());
 
         let behavior = {
             let rules = self.rules.lock();
@@ -169,6 +207,12 @@ impl Control {
                 Verdict::Serve
             }
             Some(Behavior::Stall) => std::future::pending().await,
+            Some(Behavior::Script(Script(decide))) => match decide(&request) {
+                Scripted::Serve => Verdict::Serve,
+                Scripted::ServeThenDisconnect => Verdict::ServeThenDisconnect,
+                Scripted::Stall => std::future::pending().await,
+                Scripted::Fail { status, message } => Verdict::Fail { status, message },
+            },
         }
     }
 }
@@ -197,6 +241,16 @@ impl RuleBuilder<'_> {
     /// Answers normally after waiting `delay`
     pub fn delay(self, delay: Duration) -> RuleHandle {
         self.control.add_rule(&self.pattern, Behavior::Delay(delay))
+    }
+
+    /// Lets `decide` choose what happens to each matching request after it is logged
+    ///
+    /// Calls can run concurrently and in a different order from the log. They must not block
+    pub fn script(
+        self,
+        decide: impl Fn(&LoggedRequest) -> Scripted + Send + Sync + 'static,
+    ) -> RuleHandle {
+        self.control.add_rule(&self.pattern, Behavior::Script(Script(Arc::new(decide))))
     }
 
     /// Holds the request until the returned gate opens

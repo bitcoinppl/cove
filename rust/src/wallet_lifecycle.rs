@@ -1672,6 +1672,7 @@ impl Drop for PreparedWalletLifecycle {
 
 #[cfg(test)]
 pub(crate) mod test_support {
+    pub(crate) use super::shutdown::{TerminalShutdownFailure, terminal_wallet_shutdown};
     use super::{
         CoordinatorPhase, DestructiveIntent, ShutdownAttemptId, ShutdownDeadlineTier,
         TerminalPayjoinPersistenceAuthority, WalletLifecycleCoordinator, WalletLifecycleFailure,

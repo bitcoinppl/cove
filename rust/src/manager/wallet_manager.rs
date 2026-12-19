@@ -181,6 +181,8 @@ pub enum SendFlowErrorAlert {
     BroadcastNeedsRestart,
     ConfirmDetails,
     PayjoinCancellationNotSaved,
+    PayjoinUnresolved,
+    PayjoinInputsSpent,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -441,6 +443,15 @@ pub enum WalletManagerError {
         address_type: WalletAddressType,
         failures: Vec<AddressTypeSwitchRecoveryFailure>,
     },
+
+    #[error("the original payment may still complete. Do not send it again")]
+    PayjoinUnresolved,
+
+    #[error("another confirmed transaction spent the funds for this payment")]
+    PayjoinInputsSpent,
+
+    #[error("this payment was not sent. Check your transaction history for an earlier payment")]
+    PayjoinRecorded,
 }
 
 /// Repair phase that failed after an address-store rename committed

@@ -195,7 +195,7 @@ struct SendFlowConfirmScreen: View {
             }
         } catch {
             Log.error("Failed to send transaction: \(error)")
-            let message = SendFlowErrorAlert.signAndBroadcast.localizedMessage
+            let message = SendFlowErrorAlert.paymentFailureMessage(error)
             sendState = .error(message)
             presenter.confirmationAlertState = .init(.broadcastError(message))
         }

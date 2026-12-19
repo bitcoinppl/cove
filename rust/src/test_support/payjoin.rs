@@ -195,6 +195,8 @@ impl Drop for SilentRelay {
 pub(crate) enum TestRelayBehavior {
     /// Passes each request on to a real relay and returns its answer
     Forward(Url),
+    /// Deliver the request but withhold the upstream reply from the sender
+    HoldReply(Url),
     /// Answers every request with 502, as a relay that cannot reach the directory does
     Down,
     /// Answers every request with 200 and a body that is not an OHTTP response, so the request
@@ -275,6 +277,11 @@ impl TestRelay {
         self.state.held.load(Ordering::SeqCst)
     }
 
+    /// How the relay answers requests now
+    pub(crate) fn behavior(&self) -> TestRelayBehavior {
+        self.state.behavior.lock().clone()
+    }
+
     /// Changes how the relay answers every later request
     pub(crate) fn set_behavior(&self, behavior: TestRelayBehavior) {
         *self.state.behavior.lock() = behavior;
@@ -307,8 +314,9 @@ async fn relay_request(
     // the path carries the directory's origin, which the real relay forwards to
     let path = uri.path_and_query().map_or("/", |path| path.as_str());
     let behavior = state.behavior.lock().clone();
+    let hold_reply = matches!(behavior, TestRelayBehavior::HoldReply(_));
     let upstream = match behavior {
-        TestRelayBehavior::Forward(upstream) => upstream,
+        TestRelayBehavior::Forward(upstream) | TestRelayBehavior::HoldReply(upstream) => upstream,
         TestRelayBehavior::DirectoryUnavailable(server) => {
             // measure encryption overhead to pad the reply to the BIP 77 envelope size
             let (_, probe) = server.decapsulate(&body).unwrap();
@@ -350,6 +358,11 @@ async fn relay_request(
         Ok(response) => response,
         Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
     };
+
+    if hold_reply {
+        state.held.fetch_add(1, Ordering::SeqCst);
+        return std::future::pending().await;
+    }
 
     let status = response.status();
     match response.bytes().await {
@@ -448,6 +461,30 @@ impl PayjoinReceiver {
         self.coin.0
     }
 
+    /// Spend only the receiver input to an address outside the sender wallet
+    pub(crate) fn spend_coin(
+        &self,
+        chain: &FakeChain,
+        recipient: bitcoin::ScriptBuf,
+    ) -> bitcoin::Txid {
+        let (previous_output, coin) = self.coin.clone();
+        let mut psbt = Psbt::from_unsigned_tx(bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn { previous_output, ..Default::default() }],
+            output: vec![TxOut {
+                value: coin.value - Amount::from_sat(500),
+                script_pubkey: recipient,
+            }],
+        })
+        .unwrap();
+        psbt.inputs[0].witness_utxo = Some(coin);
+        let tx = self.sign(&psbt).unwrap().extract_tx().unwrap();
+        let txid = chain.broadcast(tx).expect("the receiver spends its own coin");
+        chain.confirm(txid);
+        txid
+    }
+
     /// Polls the directory until the sender's Original PSBT arrives
     pub(crate) async fn wait_for_original(&mut self) -> Receiver<UncheckedOriginalPayload> {
         loop {
@@ -518,6 +555,28 @@ impl PayjoinReceiver {
             .process_response(&response, context)
             .save(p)
             .expect("the directory accepts the proposal")
+    }
+
+    /// Rejects the Original PSBT as one it would not broadcast, and posts that well-known
+    /// error to the directory for the sender
+    pub(crate) async fn reject(&self, original: Receiver<UncheckedOriginalPayload>) {
+        let p = &self.persister;
+        let rejection = original
+            .check_broadcast_suitability(None, |_| Ok(false))
+            .save(p)
+            .expect_err("the receiver rejects the Original PSBT")
+            .fatal_state()
+            .expect("the rejection can be sent to the sender");
+
+        let (request, context) = rejection
+            .create_error_request(self.relay.as_str())
+            .expect("the rejection request builds");
+        let response = self.post(request).await;
+
+        rejection
+            .process_error_response(&response, context)
+            .save(p)
+            .expect("the directory accepts the rejection");
     }
 
     fn sign(&self, psbt: &Psbt) -> Result<Psbt, ImplementationError> {

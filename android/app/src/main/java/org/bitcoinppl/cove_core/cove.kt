@@ -69192,7 +69192,9 @@ enum class SendFlowErrorAlert {
     RECOVERY_STATE_NOT_SAVED,
     BROADCAST_NEEDS_RESTART,
     CONFIRM_DETAILS,
-    PAYJOIN_CANCELLATION_NOT_SAVED;
+    PAYJOIN_CANCELLATION_NOT_SAVED,
+    PAYJOIN_UNRESOLVED,
+    PAYJOIN_INPUTS_SPENT;
 
 
 
@@ -77627,6 +77629,24 @@ sealed class WalletManagerException: kotlin.Exception() {
             get() = "addressType=${ `addressType` }, failures=${ `failures` }"
     }
 
+    class PayjoinUnresolved(
+        ) : WalletManagerException() {
+        override val message
+            get() = ""
+    }
+
+    class PayjoinInputsSpent(
+        ) : WalletManagerException() {
+        override val message
+            get() = ""
+    }
+
+    class PayjoinRecorded(
+        ) : WalletManagerException() {
+        override val message
+            get() = ""
+    }
+
 
 
 
@@ -77767,6 +77787,9 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 FfiConverterTypeWalletAddressType.read(buf),
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(buf),
                 )
+            43 -> WalletManagerException.PayjoinUnresolved()
+            44 -> WalletManagerException.PayjoinInputsSpent()
+            45 -> WalletManagerException.PayjoinRecorded()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -77977,6 +78000,18 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 + FfiConverterTypeWalletAddressType.allocationSize(value.`addressType`)
                 + FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.allocationSize(value.`failures`)
             )
+            is WalletManagerException.PayjoinUnresolved -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is WalletManagerException.PayjoinInputsSpent -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is WalletManagerException.PayjoinRecorded -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
         }
     }
 
@@ -78184,6 +78219,18 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 buf.putInt(42)
                 FfiConverterTypeWalletAddressType.write(value.`addressType`, buf)
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(value.`failures`, buf)
+                Unit
+            }
+            is WalletManagerException.PayjoinUnresolved -> {
+                buf.putInt(43)
+                Unit
+            }
+            is WalletManagerException.PayjoinInputsSpent -> {
+                buf.putInt(44)
+                Unit
+            }
+            is WalletManagerException.PayjoinRecorded -> {
+                buf.putInt(45)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
