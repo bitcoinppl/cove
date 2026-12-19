@@ -104,6 +104,10 @@ async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: A
         let outcome = match verdict {
             Verdict::Fail { status, message } => Err(RpcError::new(i64::from(status), message)),
             Verdict::Serve => handle(&shared.chain, &method, &params),
+            Verdict::ServeThenDisconnect => {
+                let _ = handle(&shared.chain, &method, &params);
+                return;
+            }
         };
 
         let reply = match outcome {

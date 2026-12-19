@@ -5,6 +5,29 @@ import XCTest
 /// Generated UniFFI errors default `localizedDescription` to a reflection dump such as
 /// `CoveCore.AuthManagerError.DecoySet(...)`, and `uniffi_error_text.swift` routes it to the Rust text
 final class UniffiErrorTextTests: XCTestCase {
+    func testPayjoinConflictWarnings() {
+        XCTAssertEqual(
+            SendFlowErrorAlert.paymentFailureMessage(WalletManagerError.PayjoinRecorded),
+            "This payment was not sent. Your wallet recorded an earlier payment. Check your transaction history before you pay again."
+        )
+        XCTAssertEqual(
+            SendFlowErrorAlert.paymentFailureMessage(WalletManagerError.PayjoinUnresolved),
+            "This payment was not sent. An earlier payment may still complete. Do not send that earlier payment again. Check your transaction history."
+        )
+        XCTAssertEqual(
+            SendFlowErrorAlert.paymentFailureMessage(WalletManagerError.PayjoinInputsSpent),
+            "This payment was not sent. Another confirmed transaction spent funds for an earlier payment. Check your transaction history."
+        )
+        XCTAssertEqual(
+            SendFlowErrorAlert.payjoinUnresolved.localizedMessage,
+            "The original payment may still complete. Do not send it again. Check your transaction history."
+        )
+        XCTAssertEqual(
+            SendFlowErrorAlert.payjoinInputsSpent.localizedMessage,
+            "Another confirmed transaction spent the funds for this payment. Check your transaction history."
+        )
+    }
+
     func testPayjoinCancellationWarningIsDistinctFromRecoveryFailure() {
         XCTAssertEqual(
             SendFlowErrorAlert.payjoinCancellationNotSaved.localizedMessage,

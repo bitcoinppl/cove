@@ -33,14 +33,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bitcoin::{Network, ScriptBuf};
+use bitcoin::{Network, ScriptBuf, Transaction};
 use tokio::{net::TcpListener, sync::watch};
 
 pub use chain::{
     Balance, BroadcastError, ChainTx, FakeChain, HistoryEntry, MerkleProof, ReplacementError,
     TxLocation,
 };
-pub use control::{Gate, LoggedRequest, Protocol, RuleBuilder, RuleHandle};
+pub use control::{Gate, LoggedRequest, Protocol, RuleBuilder, RuleHandle, Scripted};
 pub use control_api::{ControlServer, RESET_BLOCKS};
 
 use control::Control;
@@ -215,9 +215,16 @@ impl FakeNode {
         self.electrum.stop();
     }
 
-    /// Every request either server received, oldest first
+    /// Every request in log insertion order, independent of concurrent script decisions
     pub fn requests(&self) -> Vec<LoggedRequest> {
         self.shared.control.requests()
+    }
+
+    /// All decoded Esplora broadcast attempts, including refusals, retries and evicted spends
+    ///
+    /// Concurrent attempts can appear in a different order from the request log
+    pub fn esplora_broadcast_attempts(&self) -> Vec<Transaction> {
+        self.shared.control.esplora_attempts()
     }
 
     /// Empties the request log

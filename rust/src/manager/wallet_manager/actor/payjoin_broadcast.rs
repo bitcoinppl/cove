@@ -81,3 +81,17 @@ async fn broadcast(node: Node, tx: Transaction) -> Result<(), Error> {
 
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{ACTIVE, WalletId};
+    use crate::test_support::fake_node::wait_until;
+
+    /// Wait for detached requests to finish before simulating a new app process
+    pub(crate) async fn drain_wallet_requests(id: &WalletId) {
+        wait_until("the previous process to release its node requests", || {
+            !ACTIVE.lock().keys().any(|(wallet, _)| wallet == id)
+        })
+        .await;
+    }
+}

@@ -185,6 +185,11 @@
     <string name="cloud_backup_busy_progress">Completed %1$d of %2$d</string>
     <string name="send_recovery_not_saved">Failed to persist recovery state. Please restart the app.</string>
     <string name="send_payjoin_cancellation_not_saved">Could not save your cancellation. The payment may still complete if you restart the app.</string>
+    <string name="send_blocked_payjoin_recorded">This payment was not sent. Your wallet recorded an earlier payment. Check your transaction history before you pay again.</string>
+    <string name="send_blocked_payjoin_unresolved">This payment was not sent. An earlier payment may still complete. Do not send that earlier payment again. Check your transaction history.</string>
+    <string name="send_blocked_payjoin_inputs_spent">This payment was not sent. Another confirmed transaction spent funds for an earlier payment. Check your transaction history.</string>
+    <string name="send_payjoin_unresolved">The original payment may still complete. Do not send it again. Check your transaction history.</string>
+    <string name="send_payjoin_inputs_spent">Another confirmed transaction spent the funds for this payment. Check your transaction history.</string>
     <string name="send_broadcast_needs_restart">Transaction was broadcast. Restart the app to unlock sending.</string>
     <string name="send_anyway">Send Anyway</string>
     <string name="send_alert_small_amount">Small On-chain Payment</string>

@@ -20,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
@@ -45,11 +46,22 @@ import org.bitcoinppl.cove_core.types.*
 import org.bitcoinppl.cove.Log
 
 @StringRes
+internal fun Exception.sendFailureResource(): Int =
+    when (this) {
+        is WalletManagerException.PayjoinRecorded -> R.string.send_blocked_payjoin_recorded
+        is WalletManagerException.PayjoinUnresolved -> R.string.send_blocked_payjoin_unresolved
+        is WalletManagerException.PayjoinInputsSpent -> R.string.send_blocked_payjoin_inputs_spent
+        else -> R.string.wallet_send_failed_to_send_transaction
+    }
+
+@StringRes
 internal fun SendFlowErrorAlert.messageResource(): Int =
     when (this) {
         SendFlowErrorAlert.SIGN_AND_BROADCAST -> R.string.wallet_send_sign_and_broadcast_failed_message
         SendFlowErrorAlert.RECOVERY_STATE_NOT_SAVED -> R.string.send_recovery_not_saved
         SendFlowErrorAlert.PAYJOIN_CANCELLATION_NOT_SAVED -> R.string.send_payjoin_cancellation_not_saved
+        SendFlowErrorAlert.PAYJOIN_UNRESOLVED -> R.string.send_payjoin_unresolved
+        SendFlowErrorAlert.PAYJOIN_INPUTS_SPENT -> R.string.send_payjoin_inputs_spent
         SendFlowErrorAlert.BROADCAST_NEEDS_RESTART -> R.string.send_broadcast_needs_restart
         SendFlowErrorAlert.CONFIRM_DETAILS -> R.string.wallet_send_confirm_details_failed_message
     }
@@ -272,6 +284,7 @@ private fun SendFlowRouteToScreen(
     val sentSuccessfullyMessage = stringResource(R.string.wallet_send_transaction_sent_successfully)
     val errorTitle = stringResource(R.string.wallet_send_error)
     val failedToSendMessage = stringResource(R.string.wallet_send_failed_to_send_transaction)
+    val context = LocalContext.current
 
     val showTransferDestinations = {
         presenter.sheetState = TaggedItem(SendFlowPresenter.SheetState.TransferDestination)
@@ -636,7 +649,7 @@ private fun SendFlowRouteToScreen(
                             }
                         } catch (e: Exception) {
                             Log.e("SendFlowContainer", "Unable to send transaction", e)
-                            sendState = SendState.Error(failedToSendMessage)
+                            sendState = SendState.Error(context.getString(e.sendFailureResource()))
                             showErrorAlert = true
                         }
                     }

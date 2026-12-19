@@ -9,27 +9,32 @@ use bitcoin::{Amount, FeeRate as BdkFeeRate, Psbt, ScriptBuf, Transaction, Txid}
 use cove_fake_node::Protocol;
 use cove_types::address::AddressWithNetwork;
 use payjoin::receive::v2::{Receiver, UncheckedOriginalPayload};
+use url::Url;
 
 use super::{
     PayjoinStatus, RustWalletManager, WalletManagerAction, WalletManagerError,
     WalletManagerReconcileMessage as Msg,
     fake_node_tests::{Fixture, ScreenUpdates, fresh_mnemonic, receive_script},
     payjoin::{
-        PayjoinConfig, PayjoinIntent, PayjoinSessionId, PayjoinTransactionKind, unix_now_secs,
+        OhttpRelays, PayjoinConfig, PayjoinIntent, PayjoinSessionId, PayjoinTransactionKind,
+        unix_now_secs,
     },
 };
 use crate::{
     manager::import_wallet_manager::import_mnemonic_with_target,
     mnemonic::MnemonicExt as _,
+    network::Network,
     test_support::{
         LoadedHostDeadline,
-        fake_node::wait_until,
+        fake_node::{unreachable_url, wait_until},
         loaded_host_wait,
-        payjoin::{PayjoinReceiver, PayjoinServices, SilentRelay},
+        payjoin::{PayjoinReceiver, PayjoinServices, SilentRelay, TestRelay, TestRelayBehavior},
     },
     wallet::{Address, WalletAddressType, metadata::WalletMode},
     wallet_lifecycle::WalletLifecycleFailure,
 };
+
+mod crash;
 
 /// How long these sessions wait for the receiver, long enough that no test reaches it
 const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -47,6 +52,136 @@ async fn hot_wallet_pays_a_bip77_receiver_with_a_payjoin() {
 #[tokio::test(flavor = "current_thread")]
 async fn reopened_wallet_completes_a_saved_payjoin_through_local_relays() {
     pay_receiver(Launch::ReopenWhilePolling).await;
+}
+
+/// A refusal cannot tell the sender whether the receiver spent its own coin or the Original
+#[tokio::test(flavor = "current_thread")]
+async fn unseen_receiver_spend_keeps_the_committed_proposal() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    let recipient =
+        fresh_receiver_wallet(fx.network).peek_address(bdk_wallet::KeychainKind::External, 0);
+    let chain = fx.node.chain();
+    let spent = payment.receiver.spend_coin(chain, recipient.script_pubkey());
+    assert_eq!(chain.spender_of(&payment.receiver.coin_outpoint()), Some(spent));
+    payment.manager.force_wallet_scan().await.unwrap();
+    payment.screen.until_scan_settles().await;
+    let actor = payment.manager.actor.clone();
+    let transactions = call!(actor.transactions()).await.unwrap();
+    assert!(!transactions.is_empty());
+    assert!(transactions.iter().all(|tx| tx.id().0 != spent));
+
+    payment.receiver.respond(original).await;
+    payment
+        .screen
+        .until("the unresolved payment warning", |m| {
+            matches!(m, Msg::SendFlowError(super::SendFlowErrorAlert::PayjoinUnresolved))
+        })
+        .await;
+    assert_eq!(payment.status().await, PayjoinStatus::Idle);
+    let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
+    let terminal = super::payjoin::TerminalTransaction::committed(saved.clone()).unwrap();
+    assert_eq!(terminal.kind, PayjoinTransactionKind::Proposal);
+    assert_eq!(terminal.session_id, payment.session_id);
+    assert_ne!(terminal.tx.compute_txid(), payment.original_txid());
+    assert_eq!(fx.node.esplora_broadcast_attempts(), vec![terminal.tx.clone()]);
+
+    let result = call!(actor.check_payjoin_send_gate_for_test()).await.unwrap();
+    assert_eq!(result, Err(WalletManagerError::PayjoinUnresolved));
+    wait_until("the committed proposal retry", || fx.node.esplora_broadcast_attempts().len() >= 2)
+        .await;
+    let deadline = LoadedHostDeadline::after(Duration::from_secs(10));
+    while payment.status().await != PayjoinStatus::Idle {
+        assert!(!deadline.has_passed(), "the refused retry finishes");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
+    assert_eq!(fx.node.esplora_broadcast_attempts(), vec![terminal.tx.clone(), terminal.tx]);
+    assert_eq!(
+        chain.broadcasts().iter().map(Transaction::compute_txid).collect::<Vec<_>>(),
+        vec![spent]
+    );
+}
+
+/// A separate confirmed coin makes the second payment spendable even if the first one succeeds
+async fn different_payment(
+    fx: &Fixture,
+    actor: &act_zero::Addr<super::WalletActor>,
+    screen: &mut ScreenUpdates,
+    original: &Psbt,
+) -> Psbt {
+    use std::str::FromStr as _;
+
+    let info = call!(actor.address_at(1)).await.unwrap();
+    let script = bitcoin::Address::from_str(&info.address.to_string())
+        .unwrap()
+        .assume_checked()
+        .script_pubkey();
+    let amount = Amount::from_sat(80_000);
+    let txid = fx.node.chain().pay(&script, amount);
+    fx.node.chain().confirm(txid);
+    call!(actor.wallet_scan_and_notify(true)).await.unwrap();
+    screen.until_scan_settles().await;
+
+    let coin = bitcoin::OutPoint { txid, vout: 0 };
+    let recipient = fresh_receiver_wallet(fx.network)
+        .peek_address(bdk_wallet::KeychainKind::External, 0)
+        .address;
+    let rate = BdkFeeRate::from_sat_per_vb(2).unwrap();
+    let later = call!(actor.build_manual_tx(vec![coin], amount, Address::from(recipient), rate))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(later.unsigned_tx.input.len(), 1);
+    assert_eq!(later.unsigned_tx.input[0].previous_output, coin);
+    assert!(original.unsigned_tx.input.iter().all(|input| input.previous_output != coin));
+    later
+}
+
+async fn assert_new_send_blocked(actor: &act_zero::Addr<super::WalletActor>, later: Psbt) {
+    let result = call!(actor.initiate_payment(later, crate::router::UnsignedPaymentMode::Standard))
+        .await
+        .unwrap();
+    assert_eq!(result, Err(WalletManagerError::PayjoinUnresolved));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_new_coin_cannot_bypass_negotiation_or_a_held_broadcast() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    payment.until_sender_is_polling().await;
+    let actor = payment.manager.actor.clone();
+    let later = different_payment(&fx, &actor, &mut payment.screen, &payment.psbt).await;
+    assert_new_send_blocked(&actor, later.clone()).await;
+    assert_eq!(payment.status().await, payment.negotiating());
+    assert!(fx.node.esplora_broadcast_attempts().is_empty());
+
+    let (gate, rule) = fx.node.on("/tx").hold();
+    payment.receiver.respond(original).await;
+    wait_until("the proposal to reach the node", || gate.waiting() == 1).await;
+    let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
+    let terminal = super::payjoin::TerminalTransaction::committed(saved.clone()).unwrap();
+    assert_eq!(terminal.kind, PayjoinTransactionKind::Proposal);
+    assert_eq!(terminal.session_id, payment.session_id);
+    assert_new_send_blocked(&actor, later).await;
+    assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
+    assert_eq!(gate.waiting(), 1);
+    drop(rule);
+    gate.open();
+
+    assert_eq!(
+        payment.until_completed().await,
+        payment.completed(terminal.tx.compute_txid(), terminal.kind)
+    );
+    assert_eq!(fx.node.esplora_broadcast_attempts(), vec![terminal.tx]);
+    payment.assert_session_cleared().await;
 }
 
 enum Launch {
@@ -277,6 +412,147 @@ async fn cancelling_after_the_broadcast_starts_changes_nothing() {
     );
 }
 
+/// The receiver checks the Original and rejects it with a well-known error: the sender
+/// broadcasts the Original once, reports the session completed with it, and is free to send
+/// again
+#[tokio::test(flavor = "current_thread")]
+async fn a_rejecting_receiver_gets_the_original_once() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+
+    let original = payment.receiver_gets_the_original().await;
+    payment.receiver.reject(original).await;
+
+    let completed = payment.until_completed().await;
+    let original_txid = payment.original_txid();
+    assert_eq!(
+        payment.screen.payjoin_statuses(),
+        vec![
+            payment.negotiating(),
+            payment.broadcasting(original_txid, PayjoinTransactionKind::Fallback),
+            payment.completed(original_txid, PayjoinTransactionKind::Fallback),
+        ],
+        "the rejection ends negotiation with the Original's broadcast"
+    );
+    assert_eq!(completed, payment.completed(original_txid, PayjoinTransactionKind::Fallback));
+
+    let broadcasts = only_broadcast(&fx);
+    assert_eq!(broadcasts[0].compute_txid(), original_txid, "the node got the Original");
+    payment.assert_session_cleared().await;
+    payment.assert_send_gate_open().await;
+}
+
+/// The listed relays return 502, redirect, give a malformed answer or refuse the connection.
+/// The wallet skips the redirect target and sends the Original before the deadline
+#[tokio::test(flavor = "current_thread")]
+async fn every_relay_refusing_the_post_sends_the_original_at_once() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(1).await;
+    let client = services.http_client();
+    let down = TestRelay::start(TestRelayBehavior::Down, client.clone()).await;
+    let garbled = TestRelay::start(TestRelayBehavior::Garbled, client.clone()).await;
+    let unlisted = TestRelay::forwarding_to(&services, 0).await;
+    let redirecting =
+        TestRelay::start(TestRelayBehavior::Redirect(unlisted.url().clone()), client).await;
+    let unreachable = Url::parse(&unreachable_url()).expect("a valid URL");
+
+    let relays =
+        [down.url().clone(), redirecting.url().clone(), garbled.url().clone(), unreachable];
+    let relays = OhttpRelays::loopback_for_test(relays)
+        .expect("loopback relays are allowed in tests")
+        .in_listed_order();
+    let config = PayjoinConfig::new(relays, SESSION_TIMEOUT);
+    let mut payment = PayjoinPayment::start_with(&mut fx, &services, config).await;
+
+    let completed = payment.until_completed().await;
+    let original_txid = payment.original_txid();
+    assert!(
+        unix_now_secs() < payment.expires_at_secs,
+        "the Original went out without waiting for the session's deadline"
+    );
+    assert_eq!(
+        payment.screen.payjoin_statuses(),
+        vec![
+            payment.negotiating(),
+            payment.broadcasting(original_txid, PayjoinTransactionKind::Fallback),
+            payment.completed(original_txid, PayjoinTransactionKind::Fallback),
+        ],
+        "the failed POST ends negotiation with the Original's broadcast"
+    );
+    assert_eq!(completed, payment.completed(original_txid, PayjoinTransactionKind::Fallback));
+
+    assert_eq!(down.requests(), 1, "the relay that answered 502 was tried once");
+    assert_eq!(redirecting.requests(), 1, "the redirecting relay was tried once");
+    assert_eq!(garbled.requests(), 1, "the third relay returned one malformed response");
+    assert_eq!(unlisted.requests(), 0, "the redirect to an unlisted relay was not followed");
+
+    let broadcasts = only_broadcast(&fx);
+    assert_eq!(broadcasts[0].compute_txid(), original_txid, "the node got the Original");
+    payment.assert_session_cleared().await;
+    payment.assert_send_gate_open().await;
+}
+
+/// Every relay goes down after the POST, so each poll fails. The session keeps polling only
+/// the relay that carried its POST, never moves to another, and sends the Original once at the
+/// deadline the screens were told
+#[tokio::test(flavor = "current_thread")]
+async fn every_relay_going_down_while_polling_sends_the_original_at_the_deadline() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let adopted = TestRelay::forwarding_to(&services, 0).await;
+    let other = TestRelay::forwarding_to(&services, 1).await;
+
+    let session_timeout = Duration::from_secs(8);
+    let config = TestRelay::sender_config(&[&adopted, &other], session_timeout);
+    let mut payment = PayjoinPayment::start_with(&mut fx, &services, config).await;
+    let _original = payment.receiver_gets_the_original().await;
+    payment.until_sender_is_polling().await;
+
+    adopted.set_behavior(TestRelayBehavior::Down);
+    other.set_behavior(TestRelayBehavior::Down);
+    let before_outage = adopted.requests();
+    assert!(unix_now_secs() < payment.expires_at_secs, "the outage began before the deadline");
+
+    // timed when the fallback starts, since completing it adds the broadcast and wallet save
+    let original_txid = payment.original_txid();
+    let fallback = payment.broadcasting(original_txid, PayjoinTransactionKind::Fallback);
+    payment.screen.until("the fallback broadcast to start", |m| is_status(m, &fallback)).await;
+    let fell_back_at = unix_now_secs();
+    let deadline = payment.expires_at_secs;
+    assert!(fell_back_at >= deadline, "the wallet waited for the deadline it reported");
+    assert!(
+        fell_back_at <= deadline + 10,
+        "the wallet stopped at its deadline {deadline}, not later: {fell_back_at}"
+    );
+
+    let completed = payment.until_completed().await;
+    assert_eq!(
+        payment.screen.payjoin_statuses(),
+        vec![
+            payment.negotiating(),
+            payment.broadcasting(original_txid, PayjoinTransactionKind::Fallback),
+            payment.completed(original_txid, PayjoinTransactionKind::Fallback),
+        ],
+        "the outage ends negotiation with the Original's broadcast at the deadline"
+    );
+    assert_eq!(completed, payment.completed(original_txid, PayjoinTransactionKind::Fallback));
+
+    assert!(
+        adopted.requests() > before_outage,
+        "the session kept polling the relay that carried its POST during the outage"
+    );
+    assert_eq!(other.requests(), 0, "the session never moved to another relay");
+
+    let broadcasts = only_broadcast(&fx);
+    assert_eq!(broadcasts[0].compute_txid(), original_txid, "the node got the Original");
+    payment.assert_session_cleared().await;
+    payment.assert_send_gate_open().await;
+}
+
 /// A funded hot wallet paying a receiver that has opened a session, with its Payjoin started
 struct PayjoinPayment {
     manager: RustWalletManager,
@@ -311,16 +587,10 @@ impl PayjoinPayment {
         manager.start_wallet_scan().await.expect("the scan starts");
         screen.until_scan_settles().await;
 
-        let receiver_wallet = fresh_mnemonic()
-            .into_descriptors(None, fx.network, WalletAddressType::NativeSegwit)
-            .into_create_params()
-            .network(fx.network.into())
-            .create_wallet_no_persist()
-            .expect("the receiver wallet opens");
         let receiver = PayjoinReceiver::start(
             services,
             fx.node.chain(),
-            receiver_wallet,
+            fresh_receiver_wallet(fx.network),
             Amount::from_sat(50_000),
         )
         .await;
@@ -399,11 +669,20 @@ impl PayjoinPayment {
         .expect("the sender posts its Original PSBT")
     }
 
-    /// Stops the sender once it has saved the directory's answer to its POST
+    /// Waits until the sender has saved the directory's answer to its POST
     ///
     /// The directory hands the receiver the Original as soon as it stores the POST, a moment
     /// before the sender saves that answer, and a relaunch inside that gap falls back by design
     /// because re-posting is not retry-safe
+    async fn until_sender_is_polling(&self) {
+        let deadline = LoadedHostDeadline::after(Duration::from_secs(10));
+
+        while !call!(self.manager.actor.saved_polling_for_test()).await.unwrap() {
+            assert!(!deadline.has_passed(), "the sender saves the POST's answer");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     async fn interrupt_polling(&self) {
         let deadline = LoadedHostDeadline::after(Duration::from_secs(30));
         loop {
@@ -462,6 +741,14 @@ impl PayjoinPayment {
         self.screen.payjoin_statuses().pop().expect("the completed status was seen")
     }
 
+    /// Checks a new payment passes the send gate, which a stored session record would block
+    async fn assert_send_gate_open(&self) {
+        let gate = call!(self.manager.actor.check_payjoin_send_gate_for_test())
+            .await
+            .expect("the wallet actor answers");
+        assert!(gate.is_ok(), "the send gate lets a new payment start: {gate:?}");
+    }
+
     async fn assert_session_cleared(&self) {
         let session = call!(self.manager.actor.payjoin_session_for_test())
             .await
@@ -491,6 +778,16 @@ impl PayjoinPayment {
             kind,
         }
     }
+}
+
+/// A wallet for the receiver's side, which nobody has used
+fn fresh_receiver_wallet(network: Network) -> bdk_wallet::Wallet {
+    fresh_mnemonic()
+        .into_descriptors(None, network, WalletAddressType::NativeSegwit)
+        .into_create_params()
+        .network(network.into())
+        .create_wallet_no_persist()
+        .expect("the receiver wallet opens")
 }
 
 fn is_status(message: &Msg, status: &PayjoinStatus) -> bool {
@@ -574,12 +871,16 @@ async fn cancellation_without_a_durable_fallback_retains_the_original_for_recove
     wait_until("the original POST to reach the relay", || relay.connections() > 0).await;
 
     payment.fail_fallback_save(&fx).await;
+
     // the saved pre-polling session now recovers through its original transaction
-    call!(payment.manager.actor.resume_payjoin_session()).await.unwrap();
+    let later =
+        different_payment(&fx, &payment.manager.actor, &mut payment.screen, &payment.psbt).await;
+    assert_new_send_blocked(&payment.manager.actor, later).await;
     let completed = payment.until_completed().await;
     let txid = payment.original_txid();
     assert_eq!(completed, payment.completed(txid, PayjoinTransactionKind::Fallback));
     assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
+    assert_eq!(fx.node.esplora_broadcast_attempts().len(), 1);
     payment.assert_session_cleared().await;
 }
 
@@ -599,14 +900,10 @@ async fn retry_failed_cancel(launch: Launch) {
     let services = PayjoinServices::start(2).await;
     let mut payment = PayjoinPayment::start(&mut fx, &services).await;
     let original = payment.receiver_gets_the_original().await;
-    let deadline = LoadedHostDeadline::after(Duration::from_secs(10));
-
-    while !call!(payment.manager.actor.saved_polling_for_test()).await.unwrap() {
-        assert!(!deadline.has_passed(), "the sender saves the POST's answer");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    payment.until_sender_is_polling().await;
 
     payment.fail_fallback_save(&fx).await;
+
     payment.receiver.respond(original).await;
     let (gate, rule) = fx.node.on("/tx").hold();
 
@@ -654,4 +951,47 @@ pub(crate) async fn reopen_with_config(
             result => break result.expect("the wallet reopens"),
         }
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_ordinary_close_preserves_fallback_while_polling() {
+    use crate::wallet_lifecycle::test_support::{
+        TerminalShutdownFailure, terminal_wallet_shutdown,
+    };
+
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(1).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    payment.until_sender_is_polling().await;
+    let actor = payment.manager.actor.clone();
+    let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
+    let (_authority, preparation) =
+        crate::wallet_lifecycle::test_support::begin_wallet_deletion(payment.manager.id.clone());
+
+    let deadline = tokio::time::Instant::now() + loaded_host_wait(Duration::from_secs(10));
+    let result = terminal_wallet_shutdown(None, actor.clone(), deadline).await;
+    assert!(matches!(result, Err(TerminalShutdownFailure::Quiesce(_))));
+    drop(preparation);
+
+    assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
+    assert!(!fx.node.requests().iter().any(|r| r.name == "/tx"));
+
+    // the proposal arrives after the failed close and cannot replace the fallback
+    payment.receiver.respond(original).await;
+    let (gate, _rule) = fx.node.on("/tx").hold();
+    call!(actor.resume_after_failed_quiesce()).await.unwrap();
+    let txid = payment.original_txid();
+    let status = payment.status().await;
+    assert_eq!(status, payment.broadcasting(txid, PayjoinTransactionKind::Fallback));
+
+    gate.open();
+    assert_eq!(
+        payment.until_completed().await,
+        payment.completed(txid, PayjoinTransactionKind::Fallback)
+    );
+
+    assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
+    payment.assert_session_cleared().await;
 }

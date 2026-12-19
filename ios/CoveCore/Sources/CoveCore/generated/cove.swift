@@ -48809,6 +48809,8 @@ public enum SendFlowErrorAlert: Equatable, Hashable {
     case broadcastNeedsRestart
     case confirmDetails
     case payjoinCancellationNotSaved
+    case payjoinUnresolved
+    case payjoinInputsSpent
 
 
 
@@ -48840,6 +48842,10 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
 
         case 5: return .payjoinCancellationNotSaved
 
+        case 6: return .payjoinUnresolved
+
+        case 7: return .payjoinInputsSpent
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -48866,6 +48872,14 @@ public struct FfiConverterTypeSendFlowErrorAlert: FfiConverterRustBuffer {
 
         case .payjoinCancellationNotSaved:
             writeInt(&buf, Int32(5))
+
+
+        case .payjoinUnresolved:
+            writeInt(&buf, Int32(6))
+
+
+        case .payjoinInputsSpent:
+            writeInt(&buf, Int32(7))
 
         }
     }
@@ -55177,6 +55191,9 @@ enum WalletManagerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     )
     case AddressTypeSwitchCommittedWithRecoveryPending(addressType: WalletAddressType, failures: [AddressTypeSwitchRecoveryFailure]
     )
+    case PayjoinUnresolved
+    case PayjoinInputsSpent
+    case PayjoinRecorded
 
 
 
@@ -55329,6 +55346,9 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             addressType: try FfiConverterTypeWalletAddressType.read(from: &buf),
             failures: try FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(from: &buf)
             )
+        case 43: return .PayjoinUnresolved
+        case 44: return .PayjoinInputsSpent
+        case 45: return .PayjoinRecorded
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -55543,6 +55563,18 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(42))
             FfiConverterTypeWalletAddressType.write(addressType, into: &buf)
             FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(failures, into: &buf)
+
+
+        case .PayjoinUnresolved:
+            writeInt(&buf, Int32(43))
+
+
+        case .PayjoinInputsSpent:
+            writeInt(&buf, Int32(44))
+
+
+        case .PayjoinRecorded:
+            writeInt(&buf, Int32(45))
 
         }
     }

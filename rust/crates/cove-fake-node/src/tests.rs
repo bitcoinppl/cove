@@ -186,6 +186,17 @@ async fn rebroadcasts_are_accepted_until_the_transaction_confirms() {
 
     let electrum_error = electrum.transaction_broadcast(&tx).unwrap_err().to_string();
     assert!(electrum_error.contains("already in block chain"), "{electrum_error}");
+
+    // the attempt log precedes both script refusals and the node's duplicate check
+    let refused =
+        p2wpkh_spend(&node.chain().tx(funding).unwrap().tx, &key, Amount::from_sat(3_000));
+    node.on("/tx").fail(400, "refused");
+    assert!(esplora.broadcast(&refused).await.unwrap_err().to_string().contains("refused"));
+    assert_eq!(node.esplora_broadcast_attempts(), [tx.clone(), tx.clone(), tx.clone(), refused]);
+    assert_eq!(node.chain().broadcasts(), [tx]);
+
+    node.clear_requests();
+    assert!(node.esplora_broadcast_attempts().is_empty());
 }
 
 #[tokio::test]
