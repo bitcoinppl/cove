@@ -110,6 +110,16 @@ impl QrDensity {
         (39, 495),
         (40, 500),
     ];
+
+    const fn animation_interval_ms(self) -> u32 {
+        match self.bbqr_max_version() {
+            15.. => 250,
+            11..15 => 300,
+            9..11 => 350,
+            7..9 => 400,
+            0..7 => 500,
+        }
+    }
 }
 
 impl Default for QrDensity {
@@ -162,26 +172,14 @@ impl QrDensity {
     /// Lower density (smaller fragments) = slower animation for better scanning
     #[must_use]
     pub const fn ur_animation_interval_ms(&self) -> u32 {
-        match self.ur_fragment_len() {
-            200.. => 250,
-            150..200 => 300,
-            100..150 => 350,
-            50..100 => 400,
-            0..50 => 500,
-        }
+        self.animation_interval_ms()
     }
 
     /// Get the recommended animation interval in milliseconds for BBQR format
     /// Lower density (smaller max version) = slower animation for better scanning
     #[must_use]
     pub const fn bbqr_animation_interval_ms(&self) -> u32 {
-        match self.bbqr_max_version() {
-            15.. => 250,
-            11..15 => 300,
-            9..11 => 350,
-            7..9 => 400,
-            0..7 => 500,
-        }
+        self.animation_interval_ms()
     }
 }
 
@@ -496,6 +494,8 @@ mod tests {
             (250, 250)
         );
 
+        assert_eq!(default.decrease().ur_animation_interval_ms(), 300);
+
         let mut density = (0..5).fold(default, |d, _| d.decrease());
         assert_eq!((density.bbqr_max_version(), density.ur_fragment_len()), (5, 25));
         assert!(!density.can_decrease());
@@ -511,6 +511,7 @@ mod tests {
             assert_eq!(next.bbqr_max_version(), version);
             assert!(next.ur_fragment_len() > density.ur_fragment_len());
             assert!(next.ur_animation_interval_ms() <= density.ur_animation_interval_ms());
+            assert_eq!(next.ur_animation_interval_ms(), next.bbqr_animation_interval_ms());
             assert!(next.can_decrease());
             assert_eq!(next.decrease(), density);
 
