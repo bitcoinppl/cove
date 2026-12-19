@@ -2046,8 +2046,7 @@ mod tests {
                 &persister,
                 |_| false,
             )
-            .err()
-            .expect("sender setup must fail")
+            .expect_err("sender setup must fail")
             .to_string()
         };
 
