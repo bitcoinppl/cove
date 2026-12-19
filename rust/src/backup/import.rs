@@ -928,6 +928,7 @@ fn restore_settings(settings: &super::model::AppSettings) -> Result<(), BackupEr
     }
 
     errors.extend(restore_custom_block_explorers(config, &settings.custom_block_explorers));
+    errors.extend(restore_ohttp_relay_urls(config, &settings.ohttp_relay_urls));
 
     if errors.is_empty() {
         Ok(())
@@ -968,6 +969,37 @@ fn restore_custom_block_explorers(
     }
 
     errors
+}
+
+fn restore_ohttp_relay_urls(
+    config: &GlobalConfigTable,
+    ohttp_relay_urls: &[String],
+) -> Vec<String> {
+    if ohttp_relay_urls.is_empty() {
+        return Vec::new();
+    }
+
+    let valid: Vec<String> = ohttp_relay_urls
+        .iter()
+        .filter(|url| !url.trim().is_empty())
+        .filter_map(|url| match GlobalConfigTable::parse_ohttp_relay_url(url.trim()) {
+            Ok(canonical) => Some(canonical.to_string()),
+            Err(error) => {
+                warn!("skipping invalid ohttp relay url: {error}");
+                None
+            }
+        })
+        .collect();
+
+    if valid.is_empty() {
+        return Vec::new();
+    }
+
+    if let Err(error) = config.set_ohttp_relay_urls(valid) {
+        return vec![format!("ohttp relay urls: {error}")];
+    }
+
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -1116,6 +1148,60 @@ mod tests {
         let _ = crate::database::wallet_data::delete_database(&destination_id);
     }
 
+    #[test]
+    fn disabled_ohttp_relays_stay_inactive_after_restore() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, config) = test_config();
+        let draft =
+            config.normalize_ohttp_relay_urls(vec!["https://disabled.example".into()]).unwrap();
+        assert_eq!(draft, vec!["https://disabled.example/"]);
+
+        let exported = config.ohttp_relay_urls();
+        assert!(exported.is_empty());
+        assert!(restore_ohttp_relay_urls(&config, &exported).is_empty());
+        assert_eq!(config.saved_ohttp_relays().unwrap(), Vec::<url::Url>::new());
+    }
+
+    #[test]
+    fn backup_import_restores_valid_ohttp_relay_urls() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, config) = test_config();
+
+        let errors = restore_ohttp_relay_urls(
+            &config,
+            &["https://relay1.example.com".to_string(), "https://relay2.example.com".to_string()],
+        );
+
+        assert!(errors.is_empty());
+        assert_eq!(
+            config.ohttp_relay_urls(),
+            vec!["https://relay1.example.com/", "https://relay2.example.com/"]
+        );
+    }
+
+    #[test]
+    fn backup_import_skips_invalid_ohttp_relay_urls_without_clearing_existing() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, config) = test_config();
+        config.set_ohttp_relay_urls(vec!["https://existing.example".to_string()]).unwrap();
+
+        let errors = restore_ohttp_relay_urls(&config, &["http://insecure.example".to_string()]);
+        assert!(errors.is_empty());
+        assert_eq!(config.ohttp_relay_urls(), vec!["https://existing.example/"]);
+
+        let errors = restore_ohttp_relay_urls(&config, &["   ".to_string()]);
+        assert!(errors.is_empty());
+        assert_eq!(config.ohttp_relay_urls(), vec!["https://existing.example/"]);
+
+        // mixed batch: valid URLs are kept and invalid ones are skipped
+        let errors = restore_ohttp_relay_urls(
+            &config,
+            &["https://valid.example".to_string(), "http://insecure.example".to_string()],
+        );
+        assert!(errors.is_empty());
+        assert_eq!(config.ohttp_relay_urls(), vec!["https://valid.example/"]);
+    }
+
     fn test_config() -> (tempfile::TempDir, GlobalConfigTable) {
         let tmp = tempfile::tempdir().unwrap();
         let db = Arc::new(redb::Database::create(tmp.path().join("test.redb")).unwrap());
@@ -1220,6 +1306,7 @@ mod tests {
                 color_scheme: None,
                 selected_nodes: Vec::new(),
                 custom_block_explorers: BTreeMap::new(),
+                ohttp_relay_urls: Vec::new(),
             },
         };
         let preparation = ImportPreparationState {
@@ -1345,6 +1432,7 @@ mod tests {
                     color_scheme: None,
                     selected_nodes: Vec::new(),
                     custom_block_explorers: BTreeMap::new(),
+                    ohttp_relay_urls: Vec::new(),
                 },
             };
             let wallets = preflight_wallets(&payload).unwrap();
@@ -1423,6 +1511,7 @@ mod tests {
                 color_scheme: None,
                 selected_nodes: Vec::new(),
                 custom_block_explorers: BTreeMap::new(),
+                ohttp_relay_urls: Vec::new(),
             },
         };
         let wallets = preflight_wallets(&payload).unwrap();

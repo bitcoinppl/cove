@@ -15,20 +15,43 @@ const DEFAULT_SESSION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const DEFAULT_OHTTP_RELAYS: [&str; 3] =
     ["https://relay.payjoin.org", "https://ohttp.achow101.com", "https://pj.bobspacebkk.com"];
 
+/// Built-in relay addresses displayed when custom relays are disabled
+#[uniffi::export]
+pub fn default_ohttp_relays() -> Vec<String> {
+    DEFAULT_OHTTP_RELAYS.into_iter().map(String::from).collect()
+}
+
 /// Settings one Payjoin sender session runs with, owned by the wallet actor
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PayjoinConfig {
-    relays: OhttpRelays,
+    relays: RelaySource,
     session_timeout: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RelaySource {
+    Settings,
+    Fixed(OhttpRelays),
 }
 
 impl PayjoinConfig {
     pub(crate) fn new(relays: OhttpRelays, session_timeout: Duration) -> Self {
-        Self { relays, session_timeout }
+        Self { relays: RelaySource::Fixed(relays), session_timeout }
     }
 
-    pub(crate) fn relays(&self) -> &OhttpRelays {
-        &self.relays
+    pub(crate) fn relays(&self) -> Option<OhttpRelays> {
+        match &self.relays {
+            RelaySource::Settings => {
+                let db = crate::database::Database::global();
+                crate::database::read_health::observe(
+                    "Payjoin relays",
+                    db.global_config.saved_ohttp_relays(),
+                )
+                .map(OhttpRelays::from_settings)
+            }
+
+            RelaySource::Fixed(relays) => Some(relays.clone()),
+        }
     }
 
     pub(crate) fn session_timeout(&self) -> Duration {
@@ -38,7 +61,7 @@ impl PayjoinConfig {
 
 impl Default for PayjoinConfig {
     fn default() -> Self {
-        Self { relays: OhttpRelays::default(), session_timeout: DEFAULT_SESSION_TIMEOUT }
+        Self { relays: RelaySource::Settings, session_timeout: DEFAULT_SESSION_TIMEOUT }
     }
 }
 
@@ -59,8 +82,7 @@ enum RelayOrder {
     /// A fresh random order on every call, so no relay is every session's first choice
     Shuffled,
 
-    /// The listed order, so a test decides which relay a session tries first
-    #[cfg(test)]
+    /// Custom relays are tried in the order the user saved them
     Listed,
 }
 
@@ -78,6 +100,15 @@ pub(crate) enum OhttpRelaysError {
 }
 
 impl OhttpRelays {
+    fn from_settings(urls: Vec<Url>) -> Self {
+        if urls.is_empty() {
+            return Self::default();
+        }
+
+        let relays = Self::new(urls).expect("the settings contain only validated HTTPS URLs");
+        Self { order: RelayOrder::Listed, ..relays }
+    }
+
     /// Validates a relay list, requiring at least one relay and https for each
     pub(crate) fn new(relays: impl IntoIterator<Item = Url>) -> Result<Self, OhttpRelaysError> {
         let relays = relays.into_iter().collect::<Vec<_>>();
@@ -113,7 +144,6 @@ impl OhttpRelays {
         match self.order {
             RelayOrder::Shuffled => relays.shuffle(&mut rand::rng()),
 
-            #[cfg(test)]
             RelayOrder::Listed => {}
         }
 
@@ -185,8 +215,7 @@ mod tests {
     fn default_config_uses_the_built_in_relays_and_ten_minutes() {
         let config = PayjoinConfig::default();
 
-        let mut relays = config
-            .relays()
+        let mut relays = OhttpRelays::from_settings(Vec::new())
             .attempt_order()
             .into_iter()
             .map(|url| url.to_string())
@@ -202,6 +231,37 @@ mod tests {
             ]
         );
         assert_eq!(config.session_timeout(), Duration::from_secs(600));
+    }
+
+    #[test]
+    fn payjoin_reads_saved_relays_for_each_new_session() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        crate::database::test_support::init_test_database();
+        let db = crate::database::Database::global();
+        let config = PayjoinConfig::default();
+        let saved = db.global_config.ohttp_relay_urls();
+        let relay = Url::parse("https://custom.example/").unwrap();
+
+        db.global_config.set_ohttp_relay_urls(vec![relay.to_string()]).unwrap();
+        let custom = config.relays().unwrap().attempt_order();
+        db.global_config.set_ohttp_relay_urls(Vec::new()).unwrap();
+        let defaults = config.relays().unwrap();
+        db.global_config.set_ohttp_relay_urls(saved).unwrap();
+
+        assert_eq!(custom, vec![relay]);
+        assert_eq!(defaults, OhttpRelays::default());
+    }
+
+    #[test]
+    fn custom_relays_keep_the_saved_order_and_exclude_defaults() {
+        let urls = vec![
+            Url::parse("https://second.example/").unwrap(),
+            Url::parse("https://first.example/").unwrap(),
+        ];
+        let relays = OhttpRelays::from_settings(urls.clone());
+
+        assert_eq!(relays.attempt_order(), urls);
+        assert!(!relays.contains(&Url::parse(DEFAULT_OHTTP_RELAYS[0]).unwrap()));
     }
 
     #[test]

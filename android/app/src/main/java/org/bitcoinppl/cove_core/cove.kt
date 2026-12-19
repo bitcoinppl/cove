@@ -1213,6 +1213,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_func_balance_presentation_provisional(
     ): Short
+    external fun uniffi_cove_checksum_func_default_ohttp_relays(
+    ): Short
     external fun uniffi_cove_checksum_func_grouped_plain_words_of(
     ): Short
     external fun uniffi_cove_checksum_func_numberofwordsingroups(
@@ -1449,6 +1451,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode(
     ): Short
+    external fun uniffi_cove_checksum_method_globalconfigtable_normalize_ohttp_relay_urls(
+    ): Short
+    external fun uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls(
+    ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_preview_custom_block_explorer(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_select_wallet(
@@ -1470,6 +1476,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_globalconfigtable_set_custom_block_explorer(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_set_hashed_pin_code(
+    ): Short
+    external fun uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_set_selected_network(
     ): Short
@@ -2616,6 +2624,10 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cove_fn_method_globalconfigtable_is_in_main_mode(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
+    external fun uniffi_cove_fn_method_globalconfigtable_normalize_ohttp_relay_urls(`ptr`: Long,`urls`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_globalconfigtable_ohttp_relay_urls(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_preview_custom_block_explorer(`ptr`: Long,`network`: RustBufferNetwork.ByValue,`input`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_select_wallet(`ptr`: Long,`id`: RustBufferWalletId.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -2638,6 +2650,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_set_hashed_pin_code(`ptr`: Long,`hashedPinCode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_cove_fn_method_globalconfigtable_set_ohttp_relay_urls(`ptr`: Long,`urls`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_set_selected_network(`ptr`: Long,`network`: RustBufferNetwork.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_cove_fn_method_globalconfigtable_set_selected_node(`ptr`: Long,`node`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -4056,6 +4070,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_balance_presentation_provisional(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_func_default_ohttp_relays(uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_grouped_plain_words_of(`mnemonic`: RustBuffer.ByValue,`groups`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_numberofwordsingroups(`me`: RustBuffer.ByValue,`of`: Byte,uniffi_out_err: UniffiRustCallStatus,
@@ -4347,6 +4363,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_balance_presentation_provisional() != 4257.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_default_ohttp_relays() != 25722.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_grouped_plain_words_of() != 56420.toShort()) {
@@ -4703,6 +4722,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode() != 25736.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_normalize_ohttp_relay_urls() != 9723.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls() != 28001.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_preview_custom_block_explorer() != 36136.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -4734,6 +4759,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_set_hashed_pin_code() != 7049.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls() != 57906.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_set_selected_network() != 20578.toShort()) {
@@ -14454,6 +14482,16 @@ public interface GlobalConfigTableInterface {
 
     fun `isInMainMode`(): kotlin.Boolean
 
+    /**
+     * Normalize a draft relay list without activating it
+     */
+    fun `normalizeOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String>
+
+    /**
+     * Custom relay URLs in the order used for Payjoin
+     */
+    fun `ohttpRelayUrls`(): List<kotlin.String>
+
     fun `previewCustomBlockExplorer`(`network`: Network, `input`: kotlin.String): kotlin.String
 
     fun `selectWallet`(`id`: WalletId)
@@ -14478,6 +14516,11 @@ public interface GlobalConfigTableInterface {
     fun `setCustomBlockExplorer`(`network`: Network, `input`: kotlin.String): kotlin.String
 
     fun `setHashedPinCode`(`hashedPinCode`: kotlin.String)
+
+    /**
+     * Store custom HTTPS relays or return to the public relays for an empty list
+     */
+    fun `setOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String>
 
     fun `setSelectedNetwork`(`network`: Network)
 
@@ -14773,6 +14816,40 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
 
 
 
+    /**
+     * Normalize a draft relay list without activating it
+     */
+    @Throws(DatabaseException::class)override fun `normalizeOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(DatabaseException) { _status ->
+    UniffiLib.uniffi_cove_fn_method_globalconfigtable_normalize_ohttp_relay_urls(
+        it,
+
+        FfiConverterSequenceString.lower(`urls`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Custom relay URLs in the order used for Payjoin
+     */override fun `ohttpRelayUrls`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_globalconfigtable_ohttp_relay_urls(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
     @Throws(DatabaseException::class)override fun `previewCustomBlockExplorer`(`network`: Network, `input`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -14930,6 +15007,24 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
 }
     }
 
+
+
+
+    /**
+     * Store custom HTTPS relays or return to the public relays for an empty list
+     */
+    @Throws(DatabaseException::class)override fun `setOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(DatabaseException) { _status ->
+    UniffiLib.uniffi_cove_fn_method_globalconfigtable_set_ohttp_relay_urls(
+        it,
+
+        FfiConverterSequenceString.lower(`urls`),_status)
+}
+    }
+    )
+    }
 
 
 
@@ -58647,6 +58742,12 @@ sealed class GlobalConfigKey {
     object TorSettings : GlobalConfigKey()
 
 
+    object OhttpRelayUrl : GlobalConfigKey()
+
+
+    object OhttpRelayUrls : GlobalConfigKey()
+
+
 
 
 
@@ -58683,6 +58784,8 @@ public object FfiConverterTypeGlobalConfigKey : FfiConverterRustBuffer<GlobalCon
                 )
             15 -> GlobalConfigKey.TrickPinNotice
             16 -> GlobalConfigKey.TorSettings
+            17 -> GlobalConfigKey.OhttpRelayUrl
+            18 -> GlobalConfigKey.OhttpRelayUrls
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -58786,6 +58889,18 @@ public object FfiConverterTypeGlobalConfigKey : FfiConverterRustBuffer<GlobalCon
                 4UL
             )
         }
+        is GlobalConfigKey.OhttpRelayUrl -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is GlobalConfigKey.OhttpRelayUrls -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: GlobalConfigKey, buf: ByteBuffer) {
@@ -58856,6 +58971,14 @@ public object FfiConverterTypeGlobalConfigKey : FfiConverterRustBuffer<GlobalCon
                 buf.putInt(16)
                 Unit
             }
+            is GlobalConfigKey.OhttpRelayUrl -> {
+                buf.putInt(17)
+                Unit
+            }
+            is GlobalConfigKey.OhttpRelayUrls -> {
+                buf.putInt(18)
+                Unit
+            }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
@@ -58891,6 +59014,14 @@ sealed class GlobalConfigTableException: kotlin.Exception() {
     }
 
     class InvalidCustomBlockExplorer(
+
+        val v1: kotlin.String
+        ) : GlobalConfigTableException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
+    class InvalidOhttpRelayUrl(
 
         val v1: kotlin.String
         ) : GlobalConfigTableException() {
@@ -58936,6 +59067,9 @@ public object FfiConverterTypeGlobalConfigTableError : FfiConverterRustBuffer<Gl
             4 -> GlobalConfigTableException.InvalidCustomBlockExplorer(
                 FfiConverterString.read(buf),
                 )
+            5 -> GlobalConfigTableException.InvalidOhttpRelayUrl(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -58961,6 +59095,11 @@ public object FfiConverterTypeGlobalConfigTableError : FfiConverterRustBuffer<Gl
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
             )
+            is GlobalConfigTableException.InvalidOhttpRelayUrl -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
         }
     }
 
@@ -58982,6 +59121,11 @@ public object FfiConverterTypeGlobalConfigTableError : FfiConverterRustBuffer<Gl
             }
             is GlobalConfigTableException.InvalidCustomBlockExplorer -> {
                 buf.putInt(4)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is GlobalConfigTableException.InvalidOhttpRelayUrl -> {
+                buf.putInt(5)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
@@ -70935,6 +71079,9 @@ sealed class SettingsRoute {
     object CloudBackup : SettingsRoute()
 
 
+    object OhttpRelay : SettingsRoute()
+
+
 
 
 
@@ -70966,6 +71113,7 @@ public object FfiConverterTypeSettingsRoute : FfiConverterRustBuffer<SettingsRou
             10 -> SettingsRoute.AllWallets
             11 -> SettingsRoute.About
             12 -> SettingsRoute.CloudBackup
+            13 -> SettingsRoute.OhttpRelay
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -71045,6 +71193,12 @@ public object FfiConverterTypeSettingsRoute : FfiConverterRustBuffer<SettingsRou
                 4UL
             )
         }
+        is SettingsRoute.OhttpRelay -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: SettingsRoute, buf: ByteBuffer) {
@@ -71097,6 +71251,10 @@ public object FfiConverterTypeSettingsRoute : FfiConverterRustBuffer<SettingsRou
             }
             is SettingsRoute.CloudBackup -> {
                 buf.putInt(12)
+                Unit
+            }
+            is SettingsRoute.OhttpRelay -> {
+                buf.putInt(13)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -84870,6 +85028,19 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
             return FfiConverterTypeBalancePresentation.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_func_balance_presentation_provisional(
+
+        _status)
+}
+    )
+    }
+
+
+        /**
+         * Built-in relay addresses displayed when custom relays are disabled
+         */ fun `defaultOhttpRelays`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_func_default_ohttp_relays(
 
         _status)
 }

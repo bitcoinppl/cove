@@ -52,6 +52,8 @@ pub enum GlobalConfigKey {
     CustomBlockExplorer(Network),
     TrickPinNotice,
     TorSettings,
+    OhttpRelayUrl,
+    OhttpRelayUrls,
 }
 
 impl From<GlobalConfigKey> for &'static str {
@@ -85,6 +87,8 @@ impl From<GlobalConfigKey> for &'static str {
             GlobalConfigKey::CustomBlockExplorer(Network::Signet) => "custom_block_explorer_signet",
             GlobalConfigKey::TrickPinNotice => "trick_pin_notice",
             GlobalConfigKey::TorSettings => "tor_settings",
+            GlobalConfigKey::OhttpRelayUrl => "ohttp_relay_url",
+            GlobalConfigKey::OhttpRelayUrls => "ohttp_relay_urls",
         }
     }
 }
@@ -108,6 +112,7 @@ impl std::fmt::Display for GlobalConfigKey {
             Self::OnboardingProgress => write!(f, "onboarding progress"),
             Self::CustomBlockExplorer(network) => write!(f, "{network} block explorer"),
             Self::TorSettings => write!(f, "Tor"),
+            Self::OhttpRelayUrl | Self::OhttpRelayUrls => write!(f, "Payjoin relay"),
         }
     }
 }
@@ -186,6 +191,9 @@ pub enum GlobalConfigTableError {
 
     #[error("invalid custom block explorer: {0}")]
     InvalidCustomBlockExplorer(String),
+
+    #[error("invalid OHTTP relay URL: {0}")]
+    InvalidOhttpRelayUrl(String),
 }
 
 impl From<CustomBlockExplorerError> for GlobalConfigTableError {
@@ -432,6 +440,40 @@ impl GlobalConfigTable {
 
         node
     }
+
+    pub(crate) fn saved_ohttp_relays(&self) -> Result<Vec<url::Url>> {
+        let urls = match self.get(GlobalConfigKey::OhttpRelayUrls)? {
+            Some(json) => serde_json::from_str::<Vec<String>>(&json)
+                .map_err_str(SerdeError::DeserializationError)?,
+
+            None => self.get(GlobalConfigKey::OhttpRelayUrl)?.into_iter().collect(),
+        };
+
+        Self::canonical_relays(urls)
+    }
+
+    fn canonical_relays(urls: Vec<String>) -> Result<Vec<url::Url>> {
+        let mut relays = Vec::with_capacity(urls.len());
+        for url in urls {
+            let relay = Self::parse_ohttp_relay_url(url.trim())?;
+            if !relays.contains(&relay) {
+                relays.push(relay);
+            }
+        }
+
+        Ok(relays)
+    }
+
+    pub(crate) fn parse_ohttp_relay_url(url: &str) -> Result<url::Url, GlobalConfigTableError> {
+        let parsed =
+            url::Url::parse(url).map_err_str(GlobalConfigTableError::InvalidOhttpRelayUrl)?;
+        if parsed.scheme() != "https" {
+            return Err(GlobalConfigTableError::InvalidOhttpRelayUrl(
+                "relay URL must use HTTPS".to_string(),
+            ));
+        }
+        Ok(parsed)
+    }
 }
 
 #[uniffi::export]
@@ -620,6 +662,37 @@ impl GlobalConfigTable {
 
     pub fn clear_custom_block_explorer(&self, network: Network) -> Result<()> {
         self.delete(GlobalConfigKey::CustomBlockExplorer(network))
+    }
+
+    /// Custom relay URLs in the order used for Payjoin
+    pub fn ohttp_relay_urls(&self) -> Vec<String> {
+        read_health::observe("Payjoin relays", self.saved_ohttp_relays())
+            .unwrap_or_default()
+            .into_iter()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Normalize a draft relay list without activating it
+    pub fn normalize_ohttp_relay_urls(&self, mut urls: Vec<String>) -> Result<Vec<String>> {
+        urls.retain(|url| !url.trim().is_empty());
+        Ok(Self::canonical_relays(urls)?.into_iter().map(String::from).collect())
+    }
+
+    /// Store custom HTTPS relays or return to the public relays for an empty list
+    pub fn set_ohttp_relay_urls(&self, urls: Vec<String>) -> Result<Vec<String>> {
+        let canonical = self.normalize_ohttp_relay_urls(urls)?;
+
+        if canonical.is_empty() {
+            self.delete(GlobalConfigKey::OhttpRelayUrl)?;
+            self.delete(GlobalConfigKey::OhttpRelayUrls)?;
+            return Ok(Vec::new());
+        }
+
+        let json = serde_json::to_string(&canonical).map_err_str(SerdeError::SerializationError)?;
+        self.set(GlobalConfigKey::OhttpRelayUrls, json)?;
+
+        Ok(canonical)
     }
 
     /// The selected fiat currency, falling back to the default when none is saved
@@ -1180,6 +1253,114 @@ mod tests {
             table.get(super::GlobalConfigKey::DecoySelectedWalletId).unwrap().as_deref(),
             Some(other.as_str())
         );
+    }
+
+    #[test]
+    fn ohttp_relay_urls_is_empty_when_unset() {
+        let (_tmp, table) = test_table();
+
+        assert_eq!(table.ohttp_relay_urls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn ohttp_relay_urls_stores_and_retrieves_multiple() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+
+        let saved = table
+            .set_ohttp_relay_urls(vec![
+                "https://relay1.example.com".to_string(),
+                "https://relay2.example.com".to_string(),
+            ])
+            .unwrap();
+
+        assert_eq!(saved, vec!["https://relay1.example.com/", "https://relay2.example.com/"]);
+        assert_eq!(
+            table.ohttp_relay_urls(),
+            vec!["https://relay1.example.com/", "https://relay2.example.com/"]
+        );
+    }
+
+    #[test]
+    fn ohttp_relay_urls_rejects_http_url() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+
+        assert_eq!(
+            table.set_ohttp_relay_urls(vec!["http://relay.example.com".to_string()]).unwrap_err(),
+            super::Error::GlobalConfig(super::GlobalConfigTableError::InvalidOhttpRelayUrl(
+                "relay URL must use HTTPS".to_string(),
+            ))
+        );
+        assert_eq!(table.ohttp_relay_urls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn ohttp_relay_urls_rejects_invalid_url() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+
+        assert_eq!(
+            table.set_ohttp_relay_urls(vec!["not a url".to_string()]).unwrap_err(),
+            super::Error::GlobalConfig(super::GlobalConfigTableError::InvalidOhttpRelayUrl(
+                "relative URL without a base".to_string(),
+            ))
+        );
+        assert_eq!(table.ohttp_relay_urls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn ohttp_relay_urls_normalizes_urls() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+
+        let saved = table
+            .set_ohttp_relay_urls(vec![
+                "HTTPS://Relay.Example.com".to_string(),
+                "https://relay.example.com/".to_string(),
+            ])
+            .unwrap();
+
+        assert_eq!(saved, vec!["https://relay.example.com/"]);
+        assert_eq!(table.ohttp_relay_urls(), vec!["https://relay.example.com/"]);
+    }
+
+    #[test]
+    fn ohttp_relay_urls_clears_on_empty_list() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+
+        table.set_ohttp_relay_urls(vec!["https://relay.example.com".to_string()]).unwrap();
+        let cleared = table.set_ohttp_relay_urls(vec![]).unwrap();
+
+        assert_eq!(cleared, Vec::<String>::new());
+        assert_eq!(table.ohttp_relay_urls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn ohttp_relay_urls_migrates_from_old_single_key() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+
+        // set old single URL key directly
+        table
+            .set(super::GlobalConfigKey::OhttpRelayUrl, "https://legacy.example.com".to_string())
+            .unwrap();
+
+        // new getter should return it as a one element list
+        assert_eq!(table.ohttp_relay_urls(), vec!["https://legacy.example.com/"]);
+
+        table.set_ohttp_relay_urls(vec![" ".to_string()]).unwrap();
+        assert_eq!(table.saved_ohttp_relays().unwrap(), Vec::<url::Url>::new());
+    }
+
+    #[test]
+    fn unreadable_relay_settings_are_not_a_request_for_public_relays() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+        table.set(super::GlobalConfigKey::OhttpRelayUrls, "broken".to_string()).unwrap();
+
+        assert!(matches!(table.saved_ohttp_relays(), Err(super::Error::Serialization(_))));
     }
 
     fn test_table() -> (tempfile::TempDir, super::GlobalConfigTable) {

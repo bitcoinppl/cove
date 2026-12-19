@@ -273,6 +273,7 @@ private struct MainSettingsForm: View {
     var body: some View {
         Form {
             MainSettingsGeneralSection()
+            MainSettingsAdvancedSection()
             WalletSettingsSection()
             MainSettingsSecuritySection(
                 canUseBiometrics: canUseBiometrics,

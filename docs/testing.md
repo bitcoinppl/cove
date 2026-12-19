@@ -236,7 +236,9 @@ Wallet actor tests hold the node response during deletion and ordinary close. A 
 
 Payjoin uses a dedicated node connection. It checks that the node is still selected after connecting. Esplora limits request time, and Electrum limits socket I/O and disables automatic broadcast retries. This keeps a retry from starting while a blocking send is still active.
 
-Relays and the session timeout come from `PayjoinConfig`, which the wallet actor receives before startup recovery. The app uses the built-in `https` relays and a ten-minute timeout. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
+Relays and the session timeout come from `PayjoinConfig`, which the wallet actor receives before startup recovery. The app tries custom HTTPS relays in the order saved in Settings > Advanced > PayJoin Relay. With no custom relays, it shuffles the built-in relays. After a relay accepts the POST, the session keeps that relay. Recovery checks that it is still in the configured list. The timeout is ten minutes. Only tests can build a config with plain `http` relays, and only when they listen on a loopback host.
+
+Backup includes only active custom relay URLs. Android keeps disabled choices on the device. Adding to a disabled list does not activate it. Restoring an empty list does not enable disabled relays or replace the current settings.
 
 Before the sender receives an accepted POST response, it can try another relay after a transport failure or a wrong-size reply. An authenticated directory error ends the POST attempts. The sender saves the relay with the accepted POST. All polls use that relay, including after a restart. If the saved relay is missing or no longer configured, the sender broadcasts the original transaction. The local relay tests count requests and check failed and invalid responses, redirects, timeouts and wallet recovery.
 
