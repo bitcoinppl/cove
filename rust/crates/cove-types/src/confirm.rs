@@ -75,7 +75,11 @@ pub enum QrExportFormat {
     Ur,
 }
 
-/// One reversible density setting for both QR export formats
+/// QR code density settings for export
+///
+/// Controls how much data is packed into each QR code frame.
+/// Higher density = larger/more complex QRs, fewer animation frames.
+/// Lower density = smaller/simpler QRs, more animation frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Object)]
 pub struct QrDensity {
     level: usize,
@@ -116,7 +120,6 @@ impl Default for QrDensity {
 
 #[uniffi::export]
 impl QrDensity {
-    /// Start at the default export density
     #[uniffi::constructor]
     #[must_use]
     pub fn new() -> Self {
@@ -135,25 +138,21 @@ impl QrDensity {
         Self { level: self.level.saturating_sub(1) }
     }
 
-    /// Whether both formats can move to a higher density
     #[must_use]
     pub const fn can_increase(&self) -> bool {
         self.level + 1 < Self::LEVELS.len()
     }
 
-    /// Whether both formats can move to a lower density
     #[must_use]
     pub const fn can_decrease(&self) -> bool {
         self.level > 0
     }
 
-    /// Maximum UR fragment length in bytes
     #[must_use]
     pub const fn ur_fragment_len(&self) -> u32 {
         Self::LEVELS[self.level].1
     }
 
-    /// Maximum QR version for `BBQr`
     #[must_use]
     pub const fn bbqr_max_version(&self) -> u8 {
         Self::LEVELS[self.level].0
