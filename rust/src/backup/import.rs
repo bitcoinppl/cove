@@ -983,7 +983,7 @@ fn restore_ohttp_relay_urls(
         .iter()
         .filter(|url| !url.trim().is_empty())
         .filter_map(|url| match GlobalConfigTable::parse_ohttp_relay_url(url.trim()) {
-            Ok(canonical) => Some(canonical),
+            Ok(canonical) => Some(canonical.to_string()),
             Err(error) => {
                 warn!("skipping invalid ohttp relay url: {error}");
                 None
@@ -1000,20 +1000,6 @@ fn restore_ohttp_relay_urls(
     }
 
     Vec::new()
-}
-
-#[allow(dead_code)]
-fn wallet_name_from_backup(backup: &WalletBackup) -> String {
-    if let Some(name) = backup.metadata.get("name").and_then(|v| v.as_str()) {
-        return name.to_string();
-    }
-
-    if let Some(id) = backup.metadata.get("id").and_then(|v| v.as_str()) {
-        return format!("(id: {id})");
-    }
-
-    warn!("wallet backup has no name or id in metadata: {}", backup.metadata);
-    "unknown".to_string()
 }
 
 #[cfg(test)]
@@ -1432,6 +1418,7 @@ mod tests {
                     color_scheme: None,
                     selected_nodes: Vec::new(),
                     custom_block_explorers: BTreeMap::new(),
+                    ohttp_relay_urls: Vec::new(),
                 },
             };
             let wallets = preflight_wallets(&payload).unwrap();
@@ -1510,6 +1497,7 @@ mod tests {
                 color_scheme: None,
                 selected_nodes: Vec::new(),
                 custom_block_explorers: BTreeMap::new(),
+                ohttp_relay_urls: Vec::new(),
             },
         };
         let wallets = preflight_wallets(&payload).unwrap();

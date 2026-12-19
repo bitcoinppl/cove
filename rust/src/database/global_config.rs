@@ -441,7 +441,42 @@ impl GlobalConfigTable {
         node
     }
 
-    pub(crate) fn parse_ohttp_relay_url(url: &str) -> Result<String, GlobalConfigTableError> {
+    fn legacy_ohttp_relay(&self) -> Option<url::Url> {
+        read_health::observe("Payjoin relay", self.get(GlobalConfigKey::OhttpRelayUrl))
+            .flatten()
+            .and_then(|url| Self::parse_ohttp_relay_url(&url).ok())
+    }
+
+    pub(crate) fn saved_ohttp_relays(&self) -> Vec<url::Url> {
+        if let Some(json) =
+            read_health::observe("Payjoin relays", self.get(GlobalConfigKey::OhttpRelayUrls))
+                .flatten()
+        {
+            let urls: Vec<String> = serde_json::from_str(&json)
+                .inspect_err(|error| {
+                    warn!("failed to deserialize ohttp_relay_urls from db: {error}")
+                })
+                .unwrap_or_default();
+
+            return urls
+                .into_iter()
+                .filter_map(|url| {
+                    Self::parse_ohttp_relay_url(&url)
+                        .inspect_err(|error| warn!("skipping invalid stored relay URL: {error}"))
+                        .ok()
+                })
+                .collect();
+        }
+
+        // migrate from old single URL key if present
+        if let Some(url) = self.legacy_ohttp_relay() {
+            return vec![url];
+        }
+
+        Vec::new()
+    }
+
+    pub(crate) fn parse_ohttp_relay_url(url: &str) -> Result<url::Url, GlobalConfigTableError> {
         let parsed =
             url::Url::parse(url).map_err_str(GlobalConfigTableError::InvalidOhttpRelayUrl)?;
         if parsed.scheme() != "https" {
@@ -449,7 +484,7 @@ impl GlobalConfigTable {
                 "relay URL must use HTTPS".to_string(),
             ));
         }
-        Ok(parsed.to_string())
+        Ok(parsed)
     }
 }
 
@@ -642,9 +677,7 @@ impl GlobalConfigTable {
     }
 
     pub fn ohttp_relay_url(&self) -> Option<String> {
-        self.get(GlobalConfigKey::OhttpRelayUrl)
-            .unwrap_or(None)
-            .and_then(|url| Self::parse_ohttp_relay_url(&url).ok())
+        self.legacy_ohttp_relay().map(String::from)
     }
 
     pub fn set_ohttp_relay_url(&self, url: String) -> Result<Option<String>> {
@@ -655,7 +688,7 @@ impl GlobalConfigTable {
             return Ok(None);
         }
 
-        let canonical = Self::parse_ohttp_relay_url(&url)?;
+        let canonical = Self::parse_ohttp_relay_url(&url)?.to_string();
         self.set(GlobalConfigKey::OhttpRelayUrl, canonical.clone())?;
 
         Ok(Some(canonical))
@@ -666,27 +699,7 @@ impl GlobalConfigTable {
     }
 
     pub fn ohttp_relay_urls(&self) -> Vec<String> {
-        if let Some(json) = self.get(GlobalConfigKey::OhttpRelayUrls).unwrap_or(None) {
-            let urls: Vec<String> = serde_json::from_str(&json)
-                .inspect_err(|error| warn!("failed to deserialize ohttp_relay_urls from db: {error}"))
-                .unwrap_or_default();
-
-            return urls
-                .into_iter()
-                .filter_map(|url| {
-                    Self::parse_ohttp_relay_url(&url)
-                        .inspect_err(|error| warn!("skipping invalid stored relay URL: {error}"))
-                        .ok()
-                })
-                .collect();
-        }
-
-        // migrate from old single URL key if present
-        if let Some(url) = self.ohttp_relay_url() {
-            return vec![url];
-        }
-
-        Vec::new()
+        self.saved_ohttp_relays().into_iter().map(String::from).collect()
     }
 
     pub fn set_ohttp_relay_urls(&self, urls: Vec<String>) -> Result<Vec<String>> {
@@ -703,7 +716,7 @@ impl GlobalConfigTable {
                 continue;
             }
 
-            canonical.push(Self::parse_ohttp_relay_url(&url)?);
+            canonical.push(Self::parse_ohttp_relay_url(&url)?.to_string());
         }
 
         if canonical.is_empty() {

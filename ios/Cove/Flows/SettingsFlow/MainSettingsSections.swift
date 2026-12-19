@@ -44,7 +44,7 @@ struct MainSettingsAdvancedSection: View {
     var body: some View {
         Section(header: Text("Advanced")) {
             SettingsRow(
-                title: "PayJoin Relay",
+                title: String(localized: "PayJoin Relay"),
                 route: .ohttpRelay,
                 symbol: "arrow.triangle.2.circlepath"
             )
