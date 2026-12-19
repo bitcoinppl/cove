@@ -806,7 +806,13 @@ impl PayjoinActor {
         };
 
         let persister = self.persister.clone();
-        let candidates = self.config.relays().attempt_order();
+        let Some(relays) = self.config.relays() else {
+            // an unreadable preference must not disclose a request to a public relay
+            self.complete_with_fallback(FallbackReason::Automatic);
+            return Produces::ok(());
+        };
+
+        let candidates = relays.attempt_order();
 
         self.addr.send_fut_with(|addr| async move {
             let client = match routed_client() {
@@ -1185,7 +1191,9 @@ pub(crate) fn resume_session(
             // configured, would send the session through a second relay, so the original
             // transaction goes out instead
             let relay = match record.ohttp_relay.clone() {
-                Some(relay) if config.relays().contains(&relay) => relay,
+                Some(relay) if config.relays().is_some_and(|relays| relays.contains(&relay)) => {
+                    relay
+                }
 
                 Some(relay) => {
                     warn!(

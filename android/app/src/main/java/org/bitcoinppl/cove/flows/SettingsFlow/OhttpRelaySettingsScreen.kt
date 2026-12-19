@@ -37,7 +37,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -50,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,17 +70,12 @@ import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.ui.theme.coveColors
+import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.Database
 import org.bitcoinppl.cove_core.DatabaseException
 import org.bitcoinppl.cove_core.GlobalConfigTableException
-
-private val DEFAULT_RELAYS =
-    listOf(
-        "https://relay.payjoin.org",
-        "https://ohttp.achow101.com",
-        "https://pj.bobspacebkk.com",
-    )
+import org.bitcoinppl.cove_core.defaultOhttpRelays
 
 private const val PREFS_NAME = "ohttp_relay_settings"
 private const val KEY_BACKED_UP_RELAYS = "backed_up_custom_relays"
@@ -110,7 +103,7 @@ fun OhttpRelaySettingsScreen(
     val undoLabel = stringResource(R.string.ohttp_relay_undo)
 
     val initialRelays = remember { config.ohttpRelayUrls() }
-    val initialBackup = remember {
+    val initialDisabled = remember {
         prefs
             .getString(KEY_BACKED_UP_RELAYS, null)
             ?.split("\n")
@@ -119,19 +112,7 @@ fun OhttpRelaySettingsScreen(
     }
 
     var relays by remember { mutableStateOf(initialRelays) }
-    var backedUpRelays by remember {
-        if (initialRelays.isNotEmpty() && initialBackup.isNotEmpty()) {
-            mutableStateOf(emptyList())
-        } else {
-            mutableStateOf(initialBackup)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (initialRelays.isNotEmpty() && initialBackup.isNotEmpty()) {
-            prefs.edit().remove(KEY_BACKED_UP_RELAYS).apply()
-        }
-    }
+    var disabledRelays by remember { mutableStateOf(initialDisabled) }
 
     var showHowItWorksSheet by remember { mutableStateOf(false) }
     var showAddRelaySheet by remember { mutableStateOf(false) }
@@ -152,9 +133,18 @@ fun OhttpRelaySettingsScreen(
             )
     }
 
-    fun save(newRelays: List<String>): Boolean {
+    fun saveDisabled(urls: List<String>) {
+        disabledRelays = urls
+        prefs.edit().putString(KEY_BACKED_UP_RELAYS, urls.joinToString("\n")).apply()
+    }
+
+    fun save(newRelays: List<String>, disabled: Boolean = false): Boolean {
         return try {
-            relays = config.setOhttpRelayUrls(newRelays)
+            if (disabled) {
+                saveDisabled(config.normalizeOhttpRelayUrls(newRelays))
+            } else {
+                relays = config.setOhttpRelayUrls(newRelays)
+            }
             true
         } catch (e: Exception) {
             if (e is DatabaseException.GlobalConfig &&
@@ -172,28 +162,21 @@ fun OhttpRelaySettingsScreen(
         if (relays.isEmpty()) return
         val currentRelays = relays.toList()
         if (save(emptyList())) {
-            prefs.edit().putString(KEY_BACKED_UP_RELAYS, currentRelays.joinToString("\n")).apply()
-            backedUpRelays = currentRelays
+            saveDisabled((currentRelays + disabledRelays).distinct())
         }
     }
 
     fun useCustomInstead() {
-        if (backedUpRelays.isEmpty()) return
-        if (save(backedUpRelays)) {
-            prefs.edit().remove(KEY_BACKED_UP_RELAYS).apply()
-            backedUpRelays = emptyList()
+        if (disabledRelays.isEmpty()) return
+        if (save(disabledRelays)) {
+            saveDisabled(emptyList())
         }
     }
 
-    fun deleteBackedUpRelay(index: Int) {
-        if (index !in backedUpRelays.indices) return
-        val updated = backedUpRelays.toMutableList().also { it.removeAt(index) }
-        backedUpRelays = updated
-        if (updated.isEmpty()) {
-            prefs.edit().remove(KEY_BACKED_UP_RELAYS).apply()
-        } else {
-            prefs.edit().putString(KEY_BACKED_UP_RELAYS, updated.joinToString("\n")).apply()
-        }
+    fun deleteDisabledRelay(index: Int) {
+        if (index !in disabledRelays.indices) return
+        val updated = disabledRelays.toMutableList().also { it.removeAt(index) }
+        saveDisabled(updated)
     }
 
     fun deleteRelay(index: Int) {
@@ -221,19 +204,11 @@ fun OhttpRelaySettingsScreen(
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
 
-        val baseList =
-            if (defaultsActive && backedUpRelays.isNotEmpty()) {
-                backedUpRelays
-            } else {
-                relays
-            }
-
-        val success = save(baseList + trimmed)
-        if (success && backedUpRelays.isNotEmpty()) {
-            prefs.edit().remove(KEY_BACKED_UP_RELAYS).apply()
-            backedUpRelays = emptyList()
+        return if (defaultsActive && disabledRelays.isNotEmpty()) {
+            save(disabledRelays + trimmed, disabled = true)
+        } else {
+            save(relays + trimmed)
         }
-        return success
     }
 
     Scaffold(
@@ -318,7 +293,7 @@ fun OhttpRelaySettingsScreen(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                DEFAULT_RELAYS.forEach { relay ->
+                remember { defaultOhttpRelays() }.forEach { relay ->
                     RelayCard(
                         domain = displayDomain(relay),
                         backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -334,7 +309,7 @@ fun OhttpRelaySettingsScreen(
                 title = stringResource(R.string.ohttp_relay_custom_section),
                 inUse = customActive,
                 trailingAction =
-                    if (defaultsActive && backedUpRelays.isNotEmpty()) {
+                    if (defaultsActive && disabledRelays.isNotEmpty()) {
                         {
                             SwitchModeButton(
                                 text = stringResource(R.string.ohttp_relay_use_custom_instead),
@@ -363,20 +338,20 @@ fun OhttpRelaySettingsScreen(
                         )
                     }
                 }
-            } else if (backedUpRelays.isNotEmpty()) {
+            } else if (disabledRelays.isNotEmpty()) {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    backedUpRelays.forEachIndexed { index, relay ->
+                    disabledRelays.forEachIndexed { index, relay ->
                         RelayCard(
                             domain = displayDomain(relay),
                             backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
                             textColor = mutedColor,
                             iconColor = mutedColor,
                             trailingContent = {
-                                DeleteButton(onClick = { deleteBackedUpRelay(index) }, muted = true)
+                                DeleteButton(onClick = { deleteDisabledRelay(index) }, muted = true)
                             },
                         )
                     }
@@ -389,6 +364,8 @@ fun OhttpRelaySettingsScreen(
                 text =
                     if (customActive) {
                         stringResource(R.string.ohttp_relay_footer_custom)
+                    } else if (disabledRelays.isNotEmpty()) {
+                        stringResource(R.string.ohttp_relay_save_disabled)
                     } else {
                         stringResource(R.string.ohttp_relay_footer_defaults)
                     },
@@ -407,6 +384,7 @@ fun OhttpRelaySettingsScreen(
 
     if (showAddRelaySheet) {
         AddRelaySheet(
+            savesDisabled = defaultsActive && disabledRelays.isNotEmpty(),
             onAdd = { url ->
                 if (addRelay(url)) {
                     keyboardController?.hide()
@@ -635,6 +613,7 @@ private fun HowRelaysWorkSheet(onDismiss: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddRelaySheet(
+    savesDisabled: Boolean,
     onAdd: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -659,6 +638,9 @@ private fun AddRelaySheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
+            if (savesDisabled) {
+                Text(stringResource(R.string.ohttp_relay_save_disabled))
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },

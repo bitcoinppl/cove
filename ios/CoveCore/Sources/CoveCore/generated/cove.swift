@@ -4789,8 +4789,6 @@ public protocol GlobalConfigTableProtocol: AnyObject, Sendable {
 
     func clearCustomBlockExplorer(network: Network) throws
 
-    func clearOhttpRelayUrl() throws
-
     func clearSelectedWallet() throws
 
     func colorScheme()  -> ColorSchemeSelection
@@ -4811,8 +4809,14 @@ public protocol GlobalConfigTableProtocol: AnyObject, Sendable {
 
     func isInMainMode()  -> Bool
 
-    func ohttpRelayUrl()  -> String?
+    /**
+     * Normalize a draft relay list without activating it
+     */
+    func normalizeOhttpRelayUrls(urls: [String]) throws  -> [String]
 
+    /**
+     * Custom relay URLs in the order used for Payjoin
+     */
     func ohttpRelayUrls()  -> [String]
 
     func previewCustomBlockExplorer(network: Network, input: String) throws  -> String
@@ -4840,8 +4844,9 @@ public protocol GlobalConfigTableProtocol: AnyObject, Sendable {
 
     func setHashedPinCode(hashedPinCode: String) throws
 
-    func setOhttpRelayUrl(url: String) throws  -> String?
-
+    /**
+     * Store custom HTTPS relays or return to the public relays for an empty list
+     */
     func setOhttpRelayUrls(urls: [String]) throws  -> [String]
 
     func setSelectedNetwork(network: Network) throws
@@ -4942,14 +4947,6 @@ open func clearCustomBlockExplorer(network: Network)throws   {try rustCallWithEr
 }
 }
 
-open func clearOhttpRelayUrl()throws   {try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_globalconfigtable_clear_ohttp_relay_url(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
-
 open func clearSelectedWallet()throws   {try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
         uniffiCallStatus in
     uniffi_cove_fn_method_globalconfigtable_clear_selected_wallet(
@@ -5041,15 +5038,22 @@ open func isInMainMode() -> Bool  {
 })
 }
 
-open func ohttpRelayUrl() -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    /**
+     * Normalize a draft relay list without activating it
+     */
+open func normalizeOhttpRelayUrls(urls: [String])throws  -> [String]  {
+    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
         uniffiCallStatus in
-    uniffi_cove_fn_method_globalconfigtable_ohttp_relay_url(
-            self.uniffiCloneHandle(),uniffiCallStatus
+    uniffi_cove_fn_method_globalconfigtable_normalize_ohttp_relay_urls(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceString.lower(urls),uniffiCallStatus
     )
 })
 }
 
+    /**
+     * Custom relay URLs in the order used for Payjoin
+     */
 open func ohttpRelayUrls() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
         uniffiCallStatus in
@@ -5169,16 +5173,9 @@ open func setHashedPinCode(hashedPinCode: String)throws   {try rustCallWithError
 }
 }
 
-open func setOhttpRelayUrl(url: String)throws  -> String?  {
-    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_globalconfigtable_set_ohttp_relay_url(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(url),uniffiCallStatus
-    )
-})
-}
-
+    /**
+     * Store custom HTTPS relays or return to the public relays for an empty list
+     */
 open func setOhttpRelayUrls(urls: [String])throws  -> [String]  {
     return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
         uniffiCallStatus in
@@ -62468,6 +62465,16 @@ public func balancePresentationProvisional() -> BalancePresentation  {
     )
 })
 }
+/**
+ * Built-in relay addresses displayed when custom relays are disabled
+ */
+public func defaultOhttpRelays() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_func_default_ohttp_relays(uniffiCallStatus
+    )
+})
+}
 public func groupedPlainWordsOf(mnemonic: String, groups: UInt8)throws  -> [[String]]  {
     return try  FfiConverterSequenceSequenceString.lift(try rustCallWithError(FfiConverterTypeMnemonicParseError_lift) {
         uniffiCallStatus in
@@ -62950,6 +62957,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_func_balance_presentation_provisional() != 4257) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_func_default_ohttp_relays() != 25722) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_func_grouped_plain_words_of() != 56420) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -63274,9 +63284,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_globalconfigtable_clear_custom_block_explorer() != 40308) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_clear_ohttp_relay_url() != 26983) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cove_checksum_method_globalconfigtable_clear_selected_wallet() != 50864) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -63307,10 +63314,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode() != 25736) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_url() != 61876) {
+    if (uniffi_cove_checksum_method_globalconfigtable_normalize_ohttp_relay_urls() != 9723) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls() != 44564) {
+    if (uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls() != 28001) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_globalconfigtable_preview_custom_block_explorer() != 36136) {
@@ -63346,10 +63353,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_globalconfigtable_set_hashed_pin_code() != 7049) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_url() != 7011) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls() != 64715) {
+    if (uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls() != 57906) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_globalconfigtable_set_selected_network() != 20578) {

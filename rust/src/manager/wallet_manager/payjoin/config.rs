@@ -15,6 +15,12 @@ const DEFAULT_SESSION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const DEFAULT_OHTTP_RELAYS: [&str; 3] =
     ["https://relay.payjoin.org", "https://ohttp.achow101.com", "https://pj.bobspacebkk.com"];
 
+/// Built-in relay addresses displayed when custom relays are disabled
+#[uniffi::export]
+pub fn default_ohttp_relays() -> Vec<String> {
+    DEFAULT_OHTTP_RELAYS.into_iter().map(String::from).collect()
+}
+
 /// Settings one Payjoin sender session runs with, owned by the wallet actor
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PayjoinConfig {
@@ -33,14 +39,18 @@ impl PayjoinConfig {
         Self { relays: RelaySource::Fixed(relays), session_timeout }
     }
 
-    pub(crate) fn relays(&self) -> OhttpRelays {
+    pub(crate) fn relays(&self) -> Option<OhttpRelays> {
         match &self.relays {
             RelaySource::Settings => {
-                let urls = crate::database::Database::global().global_config.saved_ohttp_relays();
-                OhttpRelays::from_settings(urls)
+                let db = crate::database::Database::global();
+                crate::database::read_health::observe(
+                    "Payjoin relays",
+                    db.global_config.saved_ohttp_relays(),
+                )
+                .map(OhttpRelays::from_settings)
             }
 
-            RelaySource::Fixed(relays) => relays.clone(),
+            RelaySource::Fixed(relays) => Some(relays.clone()),
         }
     }
 
@@ -221,6 +231,25 @@ mod tests {
             ]
         );
         assert_eq!(config.session_timeout(), Duration::from_secs(600));
+    }
+
+    #[test]
+    fn payjoin_reads_saved_relays_for_each_new_session() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        crate::database::test_support::init_test_database();
+        let db = crate::database::Database::global();
+        let config = PayjoinConfig::default();
+        let saved = db.global_config.ohttp_relay_urls();
+        let relay = Url::parse("https://custom.example/").unwrap();
+
+        db.global_config.set_ohttp_relay_urls(vec![relay.to_string()]).unwrap();
+        let custom = config.relays().unwrap().attempt_order();
+        db.global_config.set_ohttp_relay_urls(Vec::new()).unwrap();
+        let defaults = config.relays().unwrap();
+        db.global_config.set_ohttp_relay_urls(saved).unwrap();
+
+        assert_eq!(custom, vec![relay]);
+        assert_eq!(defaults, OhttpRelays::default());
     }
 
     #[test]

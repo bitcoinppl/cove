@@ -1213,6 +1213,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_func_balance_presentation_provisional(
     ): Short
+    external fun uniffi_cove_checksum_func_default_ohttp_relays(
+    ): Short
     external fun uniffi_cove_checksum_func_grouped_plain_words_of(
     ): Short
     external fun uniffi_cove_checksum_func_numberofwordsingroups(
@@ -1429,8 +1431,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_clear_custom_block_explorer(
     ): Short
-    external fun uniffi_cove_checksum_method_globalconfigtable_clear_ohttp_relay_url(
-    ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_clear_selected_wallet(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_colorscheme(
@@ -1451,7 +1451,7 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode(
     ): Short
-    external fun uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_url(
+    external fun uniffi_cove_checksum_method_globalconfigtable_normalize_ohttp_relay_urls(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls(
     ): Short
@@ -1476,8 +1476,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_globalconfigtable_set_custom_block_explorer(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_set_hashed_pin_code(
-    ): Short
-    external fun uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_url(
     ): Short
     external fun uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls(
     ): Short
@@ -2606,8 +2604,6 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_clear_custom_block_explorer(`ptr`: Long,`network`: RustBufferNetwork.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_cove_fn_method_globalconfigtable_clear_ohttp_relay_url(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
-    ): Unit
     external fun uniffi_cove_fn_method_globalconfigtable_clear_selected_wallet(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_cove_fn_method_globalconfigtable_colorscheme(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -2628,7 +2624,7 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cove_fn_method_globalconfigtable_is_in_main_mode(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_cove_fn_method_globalconfigtable_ohttp_relay_url(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_globalconfigtable_normalize_ohttp_relay_urls(`ptr`: Long,`urls`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_ohttp_relay_urls(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -2654,8 +2650,6 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_set_hashed_pin_code(`ptr`: Long,`hashedPinCode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_cove_fn_method_globalconfigtable_set_ohttp_relay_url(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_set_ohttp_relay_urls(`ptr`: Long,`urls`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_globalconfigtable_set_selected_network(`ptr`: Long,`network`: RustBufferNetwork.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -4076,6 +4070,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_balance_presentation_provisional(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_func_default_ohttp_relays(uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_grouped_plain_words_of(`mnemonic`: RustBuffer.ByValue,`groups`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_numberofwordsingroups(`me`: RustBuffer.ByValue,`of`: Byte,uniffi_out_err: UniffiRustCallStatus,
@@ -4367,6 +4363,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_balance_presentation_provisional() != 4257.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_default_ohttp_relays() != 25722.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_grouped_plain_words_of() != 56420.toShort()) {
@@ -4693,9 +4692,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_globalconfigtable_clear_custom_block_explorer() != 40308.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_clear_ohttp_relay_url() != 26983.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_clear_selected_wallet() != 50864.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -4726,10 +4722,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode() != 25736.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_url() != 61876.toShort()) {
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_normalize_ohttp_relay_urls() != 9723.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls() != 44564.toShort()) {
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_ohttp_relay_urls() != 28001.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_preview_custom_block_explorer() != 36136.toShort()) {
@@ -4765,10 +4761,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_globalconfigtable_set_hashed_pin_code() != 7049.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_url() != 7011.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls() != 64715.toShort()) {
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_set_ohttp_relay_urls() != 57906.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_set_selected_network() != 20578.toShort()) {
@@ -14469,8 +14462,6 @@ public interface GlobalConfigTableInterface {
 
     fun `clearCustomBlockExplorer`(`network`: Network)
 
-    fun `clearOhttpRelayUrl`()
-
     fun `clearSelectedWallet`()
 
     fun `colorScheme`(): ColorSchemeSelection
@@ -14491,8 +14482,14 @@ public interface GlobalConfigTableInterface {
 
     fun `isInMainMode`(): kotlin.Boolean
 
-    fun `ohttpRelayUrl`(): kotlin.String?
+    /**
+     * Normalize a draft relay list without activating it
+     */
+    fun `normalizeOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String>
 
+    /**
+     * Custom relay URLs in the order used for Payjoin
+     */
     fun `ohttpRelayUrls`(): List<kotlin.String>
 
     fun `previewCustomBlockExplorer`(`network`: Network, `input`: kotlin.String): kotlin.String
@@ -14520,8 +14517,9 @@ public interface GlobalConfigTableInterface {
 
     fun `setHashedPinCode`(`hashedPinCode`: kotlin.String)
 
-    fun `setOhttpRelayUrl`(`url`: kotlin.String): kotlin.String?
-
+    /**
+     * Store custom HTTPS relays or return to the public relays for an empty list
+     */
     fun `setOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String>
 
     fun `setSelectedNetwork`(`network`: Network)
@@ -14682,19 +14680,6 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
 
 
 
-    @Throws(DatabaseException::class)override fun `clearOhttpRelayUrl`()
-        =
-    callWithHandle {
-    uniffiRustCallWithError(DatabaseException) { _status ->
-    UniffiLib.uniffi_cove_fn_method_globalconfigtable_clear_ohttp_relay_url(
-        it,
-        _status)
-}
-    }
-
-
-
-
     @Throws(DatabaseException::class)override fun `clearSelectedWallet`()
         =
     callWithHandle {
@@ -14830,20 +14815,28 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
     }
 
 
-    override fun `ohttpRelayUrl`(): kotlin.String? {
-            return FfiConverterOptionalString.lift(
+
+    /**
+     * Normalize a draft relay list without activating it
+     */
+    @Throws(DatabaseException::class)override fun `normalizeOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
     callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_globalconfigtable_ohttp_relay_url(
+    uniffiRustCallWithError(DatabaseException) { _status ->
+    UniffiLib.uniffi_cove_fn_method_globalconfigtable_normalize_ohttp_relay_urls(
         it,
-        _status)
+
+        FfiConverterSequenceString.lower(`urls`),_status)
 }
     }
     )
     }
 
 
-    override fun `ohttpRelayUrls`(): List<kotlin.String> {
+
+    /**
+     * Custom relay URLs in the order used for Payjoin
+     */override fun `ohttpRelayUrls`(): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -15017,21 +15010,9 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
 
 
 
-    @Throws(DatabaseException::class)override fun `setOhttpRelayUrl`(`url`: kotlin.String): kotlin.String? {
-            return FfiConverterOptionalString.lift(
-    callWithHandle {
-    uniffiRustCallWithError(DatabaseException) { _status ->
-    UniffiLib.uniffi_cove_fn_method_globalconfigtable_set_ohttp_relay_url(
-        it,
-
-        FfiConverterString.lower(`url`),_status)
-}
-    }
-    )
-    }
-
-
-
+    /**
+     * Store custom HTTPS relays or return to the public relays for an empty list
+     */
     @Throws(DatabaseException::class)override fun `setOhttpRelayUrls`(`urls`: List<kotlin.String>): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
     callWithHandle {
@@ -85047,6 +85028,19 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
             return FfiConverterTypeBalancePresentation.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_func_balance_presentation_provisional(
+
+        _status)
+}
+    )
+    }
+
+
+        /**
+         * Built-in relay addresses displayed when custom relays are disabled
+         */ fun `defaultOhttpRelays`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_func_default_ohttp_relays(
 
         _status)
 }

@@ -1149,6 +1149,20 @@ mod tests {
     }
 
     #[test]
+    fn disabled_ohttp_relays_stay_inactive_after_restore() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, config) = test_config();
+        let draft =
+            config.normalize_ohttp_relay_urls(vec!["https://disabled.example".into()]).unwrap();
+        assert_eq!(draft, vec!["https://disabled.example/"]);
+
+        let exported = config.ohttp_relay_urls();
+        assert!(exported.is_empty());
+        assert!(restore_ohttp_relay_urls(&config, &exported).is_empty());
+        assert_eq!(config.saved_ohttp_relays().unwrap(), Vec::<url::Url>::new());
+    }
+
+    #[test]
     fn backup_import_restores_valid_ohttp_relay_urls() {
         crate::app::reconcile::test_support::init_noop_updater();
         let (_tmp, config) = test_config();

@@ -16,18 +16,10 @@ struct OhttpRelaySettingsView: View {
         _relays = State(initialValue: config.ohttpRelayUrls())
     }
 
-    private var defaultRelays: [String] {
-        [
-            "https://relay.payjoin.org",
-            "https://ohttp.achow101.com",
-            "https://pj.bobspacebkk.com",
-        ]
-    }
-
     var body: some View {
         Form {
             DescriptionSection()
-            DefaultRelaysSection(relays: defaultRelays)
+            DefaultRelaysSection(relays: defaultOhttpRelays())
             CustomRelaysSection(
                 relays: $relays,
                 newInput: $newInput,
@@ -93,7 +85,7 @@ private struct DescriptionSection: View {
     var body: some View {
         Section {
             Text(
-                "PayJoin uses an OHTTP relay to send transactions privately. By default Cove rotates between three public relays. Adding custom relays replaces the defaults."
+                "PayJoin uses an OHTTP relay to send transactions privately. By default Cove rotates between public relays. Adding custom relays replaces the defaults."
             )
             .font(.footnote)
             .foregroundStyle(.secondary)

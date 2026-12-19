@@ -441,39 +441,27 @@ impl GlobalConfigTable {
         node
     }
 
-    fn legacy_ohttp_relay(&self) -> Option<url::Url> {
-        read_health::observe("Payjoin relay", self.get(GlobalConfigKey::OhttpRelayUrl))
-            .flatten()
-            .and_then(|url| Self::parse_ohttp_relay_url(&url).ok())
+    pub(crate) fn saved_ohttp_relays(&self) -> Result<Vec<url::Url>> {
+        let urls = match self.get(GlobalConfigKey::OhttpRelayUrls)? {
+            Some(json) => serde_json::from_str::<Vec<String>>(&json)
+                .map_err_str(SerdeError::DeserializationError)?,
+
+            None => self.get(GlobalConfigKey::OhttpRelayUrl)?.into_iter().collect(),
+        };
+
+        Self::canonical_relays(urls)
     }
 
-    pub(crate) fn saved_ohttp_relays(&self) -> Vec<url::Url> {
-        if let Some(json) =
-            read_health::observe("Payjoin relays", self.get(GlobalConfigKey::OhttpRelayUrls))
-                .flatten()
-        {
-            let urls: Vec<String> = serde_json::from_str(&json)
-                .inspect_err(|error| {
-                    warn!("failed to deserialize ohttp_relay_urls from db: {error}")
-                })
-                .unwrap_or_default();
-
-            return urls
-                .into_iter()
-                .filter_map(|url| {
-                    Self::parse_ohttp_relay_url(&url)
-                        .inspect_err(|error| warn!("skipping invalid stored relay URL: {error}"))
-                        .ok()
-                })
-                .collect();
+    fn canonical_relays(urls: Vec<String>) -> Result<Vec<url::Url>> {
+        let mut relays = Vec::with_capacity(urls.len());
+        for url in urls {
+            let relay = Self::parse_ohttp_relay_url(url.trim())?;
+            if !relays.contains(&relay) {
+                relays.push(relay);
+            }
         }
 
-        // migrate from old single URL key if present
-        if let Some(url) = self.legacy_ohttp_relay() {
-            return vec![url];
-        }
-
-        Vec::new()
+        Ok(relays)
     }
 
     pub(crate) fn parse_ohttp_relay_url(url: &str) -> Result<url::Url, GlobalConfigTableError> {
@@ -676,50 +664,27 @@ impl GlobalConfigTable {
         self.delete(GlobalConfigKey::CustomBlockExplorer(network))
     }
 
-    pub fn ohttp_relay_url(&self) -> Option<String> {
-        self.legacy_ohttp_relay().map(String::from)
-    }
-
-    pub fn set_ohttp_relay_url(&self, url: String) -> Result<Option<String>> {
-        let url = url.trim().to_string();
-
-        if url.is_empty() {
-            self.clear_ohttp_relay_url()?;
-            return Ok(None);
-        }
-
-        let canonical = Self::parse_ohttp_relay_url(&url)?.to_string();
-        self.set(GlobalConfigKey::OhttpRelayUrl, canonical.clone())?;
-
-        Ok(Some(canonical))
-    }
-
-    pub fn clear_ohttp_relay_url(&self) -> Result<()> {
-        self.delete(GlobalConfigKey::OhttpRelayUrl)
-    }
-
+    /// Custom relay URLs in the order used for Payjoin
     pub fn ohttp_relay_urls(&self) -> Vec<String> {
-        self.saved_ohttp_relays().into_iter().map(String::from).collect()
+        read_health::observe("Payjoin relays", self.saved_ohttp_relays())
+            .unwrap_or_default()
+            .into_iter()
+            .map(String::from)
+            .collect()
     }
 
+    /// Normalize a draft relay list without activating it
+    pub fn normalize_ohttp_relay_urls(&self, mut urls: Vec<String>) -> Result<Vec<String>> {
+        urls.retain(|url| !url.trim().is_empty());
+        Ok(Self::canonical_relays(urls)?.into_iter().map(String::from).collect())
+    }
+
+    /// Store custom HTTPS relays or return to the public relays for an empty list
     pub fn set_ohttp_relay_urls(&self, urls: Vec<String>) -> Result<Vec<String>> {
-        if urls.is_empty() {
-            self.delete(GlobalConfigKey::OhttpRelayUrls)?;
-            self.delete(GlobalConfigKey::OhttpRelayUrl)?;
-            return Ok(Vec::new());
-        }
-
-        let mut canonical = Vec::with_capacity(urls.len());
-        for url in urls {
-            let url = url.trim().to_string();
-            if url.is_empty() {
-                continue;
-            }
-
-            canonical.push(Self::parse_ohttp_relay_url(&url)?.to_string());
-        }
+        let canonical = self.normalize_ohttp_relay_urls(urls)?;
 
         if canonical.is_empty() {
+            self.delete(GlobalConfigKey::OhttpRelayUrl)?;
             self.delete(GlobalConfigKey::OhttpRelayUrls)?;
             return Ok(Vec::new());
         }
@@ -1291,98 +1256,6 @@ mod tests {
     }
 
     #[test]
-    fn ohttp_relay_url_is_none_when_unset() {
-        let (_tmp, table) = test_table();
-
-        assert_eq!(table.ohttp_relay_url(), None);
-    }
-
-    #[test]
-    fn ohttp_relay_url_stores_and_retrieves_https_url() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        let saved = table.set_ohttp_relay_url(" https://relay.example.com ".to_string()).unwrap();
-
-        assert_eq!(saved.as_deref(), Some("https://relay.example.com/"));
-        assert_eq!(table.ohttp_relay_url().as_deref(), Some("https://relay.example.com/"));
-    }
-
-    #[test]
-    fn ohttp_relay_url_rejects_http_url() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        assert_eq!(
-            table.set_ohttp_relay_url("http://relay.example.com".to_string()).unwrap_err(),
-            super::Error::GlobalConfig(super::GlobalConfigTableError::InvalidOhttpRelayUrl(
-                "relay URL must use HTTPS".to_string(),
-            ))
-        );
-        assert_eq!(table.ohttp_relay_url(), None);
-    }
-
-    #[test]
-    fn ohttp_relay_url_rejects_invalid_url() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        assert_eq!(
-            table.set_ohttp_relay_url("not a url".to_string()).unwrap_err(),
-            super::Error::GlobalConfig(super::GlobalConfigTableError::InvalidOhttpRelayUrl(
-                "relative URL without a base".to_string(),
-            ))
-        );
-        assert_eq!(table.ohttp_relay_url(), None);
-    }
-
-    #[test]
-    fn ohttp_relay_url_normalizes_stored_url() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        let saved = table.set_ohttp_relay_url("HTTPS://Relay.Example.com".to_string()).unwrap();
-
-        assert_eq!(saved.as_deref(), Some("https://relay.example.com/"));
-        assert_eq!(table.ohttp_relay_url().as_deref(), Some("https://relay.example.com/"));
-    }
-
-    #[test]
-    fn ohttp_relay_url_clears_on_empty_input() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        table.set_ohttp_relay_url("https://relay.example.com".to_string()).unwrap();
-        let cleared = table.set_ohttp_relay_url("   ".to_string()).unwrap();
-
-        assert_eq!(cleared, None);
-        assert_eq!(table.ohttp_relay_url(), None);
-    }
-
-    #[test]
-    fn ohttp_relay_url_clear_removes_stored_url() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        table.set_ohttp_relay_url("https://relay.example.com".to_string()).unwrap();
-        table.clear_ohttp_relay_url().unwrap();
-
-        assert_eq!(table.ohttp_relay_url(), None);
-    }
-
-    #[test]
-    fn corrupt_stored_ohttp_relay_url_returns_none() {
-        crate::app::reconcile::test_support::init_noop_updater();
-        let (_tmp, table) = test_table();
-
-        use super::GlobalConfigKey;
-
-        table.set(GlobalConfigKey::OhttpRelayUrl, "javascript:alert(1)".to_string()).unwrap();
-
-        assert_eq!(table.ohttp_relay_url(), None);
-    }
-
-    #[test]
     fn ohttp_relay_urls_is_empty_when_unset() {
         let (_tmp, table) = test_table();
 
@@ -1441,8 +1314,12 @@ mod tests {
         crate::app::reconcile::test_support::init_noop_updater();
         let (_tmp, table) = test_table();
 
-        let saved =
-            table.set_ohttp_relay_urls(vec!["HTTPS://Relay.Example.com".to_string()]).unwrap();
+        let saved = table
+            .set_ohttp_relay_urls(vec![
+                "HTTPS://Relay.Example.com".to_string(),
+                "https://relay.example.com/".to_string(),
+            ])
+            .unwrap();
 
         assert_eq!(saved, vec!["https://relay.example.com/"]);
         assert_eq!(table.ohttp_relay_urls(), vec!["https://relay.example.com/"]);
@@ -1466,10 +1343,24 @@ mod tests {
         let (_tmp, table) = test_table();
 
         // set old single URL key directly
-        table.set_ohttp_relay_url("https://legacy.example.com".to_string()).unwrap();
+        table
+            .set(super::GlobalConfigKey::OhttpRelayUrl, "https://legacy.example.com".to_string())
+            .unwrap();
 
         // new getter should return it as a one element list
         assert_eq!(table.ohttp_relay_urls(), vec!["https://legacy.example.com/"]);
+
+        table.set_ohttp_relay_urls(vec![" ".to_string()]).unwrap();
+        assert_eq!(table.saved_ohttp_relays().unwrap(), Vec::<url::Url>::new());
+    }
+
+    #[test]
+    fn unreadable_relay_settings_are_not_a_request_for_public_relays() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+        table.set(super::GlobalConfigKey::OhttpRelayUrls, "broken".to_string()).unwrap();
+
+        assert!(matches!(table.saved_ohttp_relays(), Err(super::Error::Serialization(_))));
     }
 
     fn test_table() -> (tempfile::TempDir, super::GlobalConfigTable) {
