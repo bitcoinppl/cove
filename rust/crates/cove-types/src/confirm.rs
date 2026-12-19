@@ -82,28 +82,49 @@ pub enum QrExportFormat {
 /// Lower density = smaller/simpler QRs, more animation frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Object)]
 pub struct QrDensity {
-    /// UR max fragment length in bytes (50-500, default 200)
-    ur_fragment_len: u32,
-    /// `BBQr` max version (5-40, default 15)
-    bbqr_max_version: u8,
+    level: usize,
 }
 
 impl QrDensity {
-    const UR_MIN: u32 = 25;
-    const UR_MAX: u32 = 500;
-    const UR_DEFAULT: u32 = 200;
-    const UR_STEP: u32 = 50;
-    const UR_FINAL_STEP: u32 = 25;
+    // pair each BBQr version limit with a UR byte limit so neither control stalls at a boundary
+    // a full 340-byte crypto-psbt part uses 680 Bytewords characters plus about 55 for the
+    // path, fountain fields and checksum, within version 15-L's 758 alphanumeric characters
+    const LEVELS: [(u8, u32); 19] = [
+        (5, 25),
+        (7, 75),
+        (9, 125),
+        (11, 175),
+        (13, 250),
+        (15, 340),
+        (17, 400),
+        (19, 410),
+        (21, 420),
+        (23, 430),
+        (25, 440),
+        (27, 450),
+        (29, 460),
+        (31, 470),
+        (33, 480),
+        (35, 485),
+        (37, 490),
+        (39, 495),
+        (40, 500),
+    ];
 
-    const BBQR_MIN: u8 = 5;
-    const BBQR_MAX: u8 = 40;
-    const BBQR_DEFAULT: u8 = 15;
-    const BBQR_STEP: u8 = 2;
+    const fn animation_interval_ms(self) -> u32 {
+        match self.bbqr_max_version() {
+            15.. => 250,
+            11..15 => 300,
+            9..11 => 350,
+            7..9 => 400,
+            0..7 => 500,
+        }
+    }
 }
 
 impl Default for QrDensity {
     fn default() -> Self {
-        Self { ur_fragment_len: Self::UR_DEFAULT, bbqr_max_version: Self::BBQR_DEFAULT }
+        Self { level: 5 }
     }
 }
 
@@ -118,75 +139,47 @@ impl QrDensity {
     /// Increase density (larger QRs, fewer animation frames)
     #[must_use]
     pub fn increase(&self) -> Self {
-        Self {
-            ur_fragment_len: (self.ur_fragment_len + Self::UR_STEP).min(Self::UR_MAX),
-            bbqr_max_version: (self.bbqr_max_version + Self::BBQR_STEP).min(Self::BBQR_MAX),
-        }
+        Self { level: (self.level + 1).min(Self::LEVELS.len() - 1) }
     }
 
     /// Decrease density (smaller QRs, more animation frames)
     #[must_use]
     pub fn decrease(&self) -> Self {
-        // use smaller step for final decrease to reach 25
-        let step = if self.ur_fragment_len <= Self::UR_STEP + Self::UR_FINAL_STEP {
-            Self::UR_FINAL_STEP
-        } else {
-            Self::UR_STEP
-        };
-
-        Self {
-            ur_fragment_len: self.ur_fragment_len.saturating_sub(step).max(Self::UR_MIN),
-            bbqr_max_version: self
-                .bbqr_max_version
-                .saturating_sub(Self::BBQR_STEP)
-                .max(Self::BBQR_MIN),
-        }
+        Self { level: self.level.saturating_sub(1) }
     }
 
     #[must_use]
     pub const fn can_increase(&self) -> bool {
-        self.ur_fragment_len < Self::UR_MAX || self.bbqr_max_version < Self::BBQR_MAX
+        self.level + 1 < Self::LEVELS.len()
     }
 
     #[must_use]
     pub const fn can_decrease(&self) -> bool {
-        self.ur_fragment_len > Self::UR_MIN || self.bbqr_max_version > Self::BBQR_MIN
+        self.level > 0
     }
 
     #[must_use]
     pub const fn ur_fragment_len(&self) -> u32 {
-        self.ur_fragment_len
+        Self::LEVELS[self.level].1
     }
 
     #[must_use]
     pub const fn bbqr_max_version(&self) -> u8 {
-        self.bbqr_max_version
+        Self::LEVELS[self.level].0
     }
 
     /// Get the recommended animation interval in milliseconds for UR format
     /// Lower density (smaller fragments) = slower animation for better scanning
     #[must_use]
     pub const fn ur_animation_interval_ms(&self) -> u32 {
-        match self.ur_fragment_len {
-            200.. => 250,
-            150..200 => 300,
-            100..150 => 350,
-            50..100 => 400,
-            0..50 => 500,
-        }
+        self.animation_interval_ms()
     }
 
     /// Get the recommended animation interval in milliseconds for BBQR format
     /// Lower density (smaller max version) = slower animation for better scanning
     #[must_use]
     pub const fn bbqr_animation_interval_ms(&self) -> u32 {
-        match self.bbqr_max_version {
-            15.. => 250,
-            11..15 => 300,
-            9..11 => 350,
-            7..9 => 400,
-            0..7 => 500,
-        }
+        self.animation_interval_ms()
     }
 }
 
@@ -492,8 +485,95 @@ mod tests {
 
     use super::*;
 
-    fn density(ur_fragment_len: u32) -> QrDensity {
-        QrDensity { ur_fragment_len, ..QrDensity::default() }
+    #[test]
+    fn density_steps_are_reversible_and_stop_at_both_limits() {
+        let default = QrDensity::new();
+        assert_eq!((default.bbqr_max_version(), default.ur_fragment_len()), (15, 340));
+        assert_eq!(
+            (default.bbqr_animation_interval_ms(), default.ur_animation_interval_ms()),
+            (250, 250)
+        );
+
+        assert_eq!(default.decrease().ur_animation_interval_ms(), 300);
+
+        let mut density = (0..5).fold(default, |d, _| d.decrease());
+        assert_eq!((density.bbqr_max_version(), density.ur_fragment_len()), (5, 25));
+        assert!(!density.can_decrease());
+        assert_eq!(density.decrease(), density);
+        assert_eq!(
+            (density.bbqr_animation_interval_ms(), density.ur_animation_interval_ms()),
+            (500, 500)
+        );
+
+        for version in (7..=39).step_by(2).chain([40]) {
+            assert!(density.can_increase());
+            let next = density.increase();
+            assert_eq!(next.bbqr_max_version(), version);
+            assert!(next.ur_fragment_len() > density.ur_fragment_len());
+            assert!(next.ur_animation_interval_ms() <= density.ur_animation_interval_ms());
+            assert_eq!(next.ur_animation_interval_ms(), next.bbqr_animation_interval_ms());
+            assert!(next.can_decrease());
+            assert_eq!(next.decrease(), density);
+
+            if version == 15 {
+                assert_eq!(next, default);
+            }
+
+            density = next;
+        }
+
+        assert_eq!(density.ur_fragment_len(), 500);
+        assert!(!density.can_increase());
+        assert_eq!(density.increase(), density);
+    }
+
+    #[test]
+    fn default_full_frames_fit_version_15_at_low_error_correction() {
+        use bbqr::qr::Version;
+        use bitcoin::{ScriptBuf, WPubkeyHash, hashes::Hash as _};
+
+        // a batch payment large enough that BBQr cannot choose a smaller version at the same count
+        let mut details = confirm_details_preview_new();
+        let psbt = &mut details.psbt.0;
+
+        for n in 0..69u8 {
+            psbt.unsigned_tx.output.push(TxOut {
+                value: bitcoin::Amount::from_sat(1000),
+                script_pubkey: ScriptBuf::new_p2wpkh(&WPubkeyHash::hash(&[n])),
+            });
+
+            psbt.outputs.push(Default::default());
+        }
+
+        let density = QrDensity::new();
+        let bbqr = details.psbt_to_bbqr_with_density(&density).unwrap();
+        let ur = details.psbt_to_ur_with_density(&density).unwrap();
+        assert_eq!(bbqr.len(), 4);
+        assert_eq!(ur.sequence_count(), 7);
+
+        let smaller = details.psbt_to_ur_with_density(&density.decrease()).unwrap();
+        let larger = details.psbt_to_ur_with_density(&density.increase()).unwrap();
+        assert_eq!((smaller.sequence_count(), larger.sequence_count()), (10, 6));
+
+        // the capacity table assumes QR alphanumeric mode, including the header and checksums
+        let assert_v15 = |frame: &str| {
+            assert!(frame.bytes().all(|b| b.is_ascii_uppercase()
+                || b.is_ascii_digit()
+                || b" $%*+-./:".contains(&b)));
+            assert!(frame.len() > Version::V14.data_capacity());
+            assert!(frame.len() <= Version::V15.data_capacity());
+        };
+
+        for frame in &bbqr[..3] {
+            assert_v15(frame);
+        }
+
+        for index in 0..ur.sequence_count() {
+            assert_v15(&ur.frame(index));
+        }
+
+        // a later mixed part has a longer sequence number in both the path and CBOR
+        assert_v15(&ur.frame(ur.sequence_count() + 5 * 250 + 4));
     }
 
     /// What a receiver decodes from three passes of the export's frames, skipping the frames
@@ -532,7 +612,7 @@ mod tests {
     fn psbt_to_ur_exports_untagged_crypto_psbt() {
         let confirm_details = confirm_details_preview_new();
 
-        let fountain = confirm_details.psbt_to_ur_with_density(&density(10_000)).unwrap();
+        let fountain = confirm_details.psbt_to_ur_with_density(&QrDensity::new()).unwrap();
         assert_eq!(fountain.sequence_count(), 1);
 
         let cbor = decode(&fountain, |_| false).expect("the one frame completes the message");
@@ -543,7 +623,7 @@ mod tests {
     fn psbt_to_ur_exports_multi_part_untagged_crypto_psbt() {
         let confirm_details = confirm_details_preview_new();
 
-        let fountain = confirm_details.psbt_to_ur_with_density(&density(25)).unwrap();
+        let fountain = confirm_details.psbt_to_ur_with_density(&QrDensity { level: 0 }).unwrap();
         assert!(fountain.sequence_count() > 3, "got {} parts", fountain.sequence_count());
 
         let cbor = decode(&fountain, |_| false).expect("the plain fragments complete the message");
@@ -553,7 +633,7 @@ mod tests {
     #[test]
     fn psbt_to_ur_completes_for_a_receiver_that_never_reads_one_fragment() {
         let confirm_details = confirm_details_preview_new();
-        let fountain = confirm_details.psbt_to_ur_with_density(&density(25)).unwrap();
+        let fountain = confirm_details.psbt_to_ur_with_density(&QrDensity { level: 0 }).unwrap();
         let count = fountain.sequence_count();
 
         assert!(count > 3, "got {count} parts");
