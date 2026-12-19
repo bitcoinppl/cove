@@ -51,7 +51,6 @@ impl BbqrAnimation {
             1 => Order::Static(parts.pop().ok_or(SplitError::Empty)?),
             2..=10 => Order::Fixed(parts),
             11..=100 => Order::Alternating { second_pass: second_pass(parts.len() as u8), parts },
-
             _ => return Err(SplitError::CannotFit),
         };
 
