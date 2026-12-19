@@ -1611,6 +1611,171 @@ public func FfiConverterTypeAmount_lower(_ value: Amount) -> UInt64 {
 
 
 
+/**
+ * Immutable BBQr parts indexed by display tick, not receiver progress
+ */
+public protocol BbqrAnimationProtocol: AnyObject, Sendable {
+
+    /**
+     * Original BBQr string to display at the given zero-based tick
+     */
+    func frame(index: UInt32)  -> String
+
+    /**
+     * Zero-based display position within a pass, independent of the header index
+     */
+    func passPosition(index: UInt32)  -> UInt32
+
+    /**
+     * Number of distinct parts in each pass
+     */
+    func sequenceCount()  -> UInt32
+
+}
+/**
+ * Immutable BBQr parts indexed by display tick, not receiver progress
+ */
+open class BbqrAnimation: BbqrAnimationProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cove_types_fn_clone_bbqranimation(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cove_types_fn_free_bbqranimation(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Original BBQr string to display at the given zero-based tick
+     */
+open func frame(index: UInt32) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_types_fn_method_bbqranimation_frame(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Zero-based display position within a pass, independent of the header index
+     */
+open func passPosition(index: UInt32) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_types_fn_method_bbqranimation_pass_position(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Number of distinct parts in each pass
+     */
+open func sequenceCount() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_types_fn_method_bbqranimation_sequence_count(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBbqrAnimation: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = BbqrAnimation
+
+    public static func lift(_ handle: UInt64) throws -> BbqrAnimation {
+        return BbqrAnimation(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: BbqrAnimation) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BbqrAnimation {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: BbqrAnimation, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBbqrAnimation_lift(_ handle: UInt64) throws -> BbqrAnimation {
+    return try FfiConverterTypeBbqrAnimation.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBbqrAnimation_lower(_ value: BbqrAnimation) -> UInt64 {
+    return FfiConverterTypeBbqrAnimation.lower(value)
+}
+
+
+
+
+
+
 public protocol ChainPositionProtocol: AnyObject, Sendable {
 
 }
@@ -1740,12 +1905,12 @@ public protocol ConfirmDetailsProtocol: AnyObject, Sendable {
     func psbtBytes()  -> Data
 
     /**
-     * Exports PSBT as `BBQr` encoded QR strings
+     * Exports PSBT as `BBQr` animation
      *
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-    func psbtToBbqr() throws  -> [String]
+    func psbtToBbqr() throws  -> BbqrAnimation
 
     /**
      * Exports PSBT as `BBQr` with specified density
@@ -1753,9 +1918,7 @@ public protocol ConfirmDetailsProtocol: AnyObject, Sendable {
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-    func psbtToBbqrWithDensity(density: QrDensity) throws  -> [String]
-
-    func psbtToBbqrWithMaxVersion(maxVersion: UInt8) throws  -> [String]
+    func psbtToBbqrWithDensity(density: QrDensity) throws  -> BbqrAnimation
 
     func psbtToHex()  -> String
 
@@ -1921,13 +2084,13 @@ open func psbtBytes() -> Data  {
 }
 
     /**
-     * Exports PSBT as `BBQr` encoded QR strings
+     * Exports PSBT as `BBQr` animation
      *
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-open func psbtToBbqr()throws  -> [String]  {
-    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeConfirmDetailsError_lift) {
+open func psbtToBbqr()throws  -> BbqrAnimation  {
+    return try  FfiConverterTypeBbqrAnimation_lift(try rustCallWithError(FfiConverterTypeConfirmDetailsError_lift) {
         uniffiCallStatus in
     uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr(
             self.uniffiCloneHandle(),uniffiCallStatus
@@ -1941,22 +2104,12 @@ open func psbtToBbqr()throws  -> [String]  {
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-open func psbtToBbqrWithDensity(density: QrDensity)throws  -> [String]  {
-    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeConfirmDetailsError_lift) {
+open func psbtToBbqrWithDensity(density: QrDensity)throws  -> BbqrAnimation  {
+    return try  FfiConverterTypeBbqrAnimation_lift(try rustCallWithError(FfiConverterTypeConfirmDetailsError_lift) {
         uniffiCallStatus in
     uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr_with_density(
             self.uniffiCloneHandle(),
         FfiConverterTypeQrDensity_lower(density),uniffiCallStatus
-    )
-})
-}
-
-open func psbtToBbqrWithMaxVersion(maxVersion: UInt8)throws  -> [String]  {
-    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeConfirmDetailsError_lift) {
-        uniffiCallStatus in
-    uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr_with_max_version(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt8.lower(maxVersion),uniffiCallStatus
     )
 })
 }
@@ -6113,31 +6266,6 @@ fileprivate struct FfiConverterOptionTypeUtxoType: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
-    typealias SwiftType = [String]
-
-    public static func write(_ value: [String], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterString.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [String]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterString.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeAddressAndAmount: FfiConverterRustBuffer {
     typealias SwiftType = [AddressAndAmount]
 
@@ -6581,6 +6709,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_types_checksum_method_amount_sats_string_with_unit() != 53544) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_types_checksum_method_bbqranimation_frame() != 28376) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_types_checksum_method_bbqranimation_pass_position() != 29625) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_types_checksum_method_bbqranimation_sequence_count() != 47779) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_types_checksum_method_confirmdetails_fee_percentage() != 7228) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6611,13 +6748,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_types_checksum_method_confirmdetails_psbt_bytes() != 64298) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr() != 2152) {
+    if (uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr() != 14170) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_density() != 44300) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_max_version() != 64005) {
+    if (uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_density() != 1736) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_types_checksum_method_confirmdetails_psbt_to_hex() != 28844) {

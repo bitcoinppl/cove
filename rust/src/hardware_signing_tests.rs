@@ -8,9 +8,9 @@
 use std::{sync::Arc, time::Duration};
 
 use bbqr::{
+    continuous_join::{ContinuousJoinResult, ContinuousJoiner},
     encode::Encoding,
     file_type::FileType,
-    join::Joined,
     qr::Version,
     split::{Split, SplitOptions},
 };
@@ -45,6 +45,7 @@ use crate::{
     wallet_lifecycle::WalletLifecycleFailure,
 };
 use cove_types::{
+    BbqrAnimation,
     confirm::{ConfirmDetails, QrDensity},
     psbt::Psbt,
 };
@@ -139,13 +140,31 @@ fn read_cove_ur_export(fountain: &UrFountain) -> BdkPsbt {
 }
 
 /// What a signer reads from Cove's animated BBQr export, joined by the bbqr crate alone
-fn read_cove_bbqr_export(frames: &[String]) -> BdkPsbt {
-    assert!(frames.len() > 2, "export animates over several frames, got {}", frames.len());
+fn read_cove_bbqr_export(plan: &BbqrAnimation, expected: &BdkPsbt) -> BdkPsbt {
+    let n = plan.sequence_count();
+    assert!(n > 2, "export animates over several frames, got {n}");
 
-    let joined = Joined::try_from_parts(frames.to_vec()).expect("BBQr frames join");
-    assert_eq!(joined.file_type, FileType::Psbt);
+    let read = |ticks: &mut dyn Iterator<Item = u32>| {
+        let mut joiner = ContinuousJoiner::new();
 
-    BdkPsbt::deserialize(&joined.data).expect("PSBT parses")
+        for tick in ticks {
+            if let ContinuousJoinResult::Complete(joined) =
+                joiner.add_part(plan.frame(tick)).unwrap()
+            {
+                assert_eq!(joined.file_type, FileType::Psbt);
+                assert_eq!(joined.data, expected.serialize());
+                return BdkPsbt::deserialize(&joined.data).expect("PSBT parses");
+            }
+        }
+
+        panic!("BBQr frames did not join");
+    };
+
+    let reversed = read(&mut (0..n).rev().flat_map(|tick| [tick, tick]));
+    let period = if n > 10 { 2 } else { n + 1 };
+    let periodic = read(&mut (1..=4 * n).filter(|tick| tick % period != 1));
+    assert_eq!(reversed, periodic);
+    periodic
 }
 
 /// The signer's UR frames: every pure part, then fountain parts a scanner can use to fill gaps
@@ -256,6 +275,7 @@ async fn signed_animated_ur_and_bbqr_from_an_external_signer_finalize_the_saved_
 
     let from_bbqr = read_cove_bbqr_export(
         &fixture.details.psbt_to_bbqr_with_density(&density).expect("BBQr export encodes"),
+        &fixture.details.psbt.0,
     );
 
     assert_eq!(from_ur, fixture.details.psbt.0, "UR export carries the draft PSBT");

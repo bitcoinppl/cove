@@ -73,3 +73,7 @@ tap = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+data-encoding = { workspace = true }
+flate2 = { workspace = true, features = ["zlib-rs"] }

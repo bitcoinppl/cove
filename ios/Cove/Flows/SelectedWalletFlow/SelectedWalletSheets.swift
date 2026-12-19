@@ -42,7 +42,7 @@ private struct LabelQrExportSheet: View {
         QrExportView(
             title: "Export Labels",
             subtitle: "Scan to import labels\ninto another wallet",
-            generateBbqrStrings: { density in
+            generateBbqr: { density in
                 try await manager.exportLabelsForQr(density: density)
             },
             generateUr: nil,
@@ -62,7 +62,7 @@ private struct XpubQrExportSheet: View {
         QrExportView(
             title: "Export Xpub",
             subtitle: "Public descriptor for\nwatch-only wallet",
-            generateBbqrStrings: { density in
+            generateBbqr: { density in
                 try await manager.exportXpubForQr(density: density)
             },
             generateUr: nil,

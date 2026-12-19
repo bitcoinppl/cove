@@ -34,6 +34,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,12 +60,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.QrCodeGenerator
 import org.bitcoinppl.cove.ui.theme.callout
 import org.bitcoinppl.cove.ui.theme.title3
+import org.bitcoinppl.cove_core.types.BbqrAnimation
 import org.bitcoinppl.cove_core.types.ConfirmDetails
 import org.bitcoinppl.cove_core.types.QrDensity
 import org.bitcoinppl.cove_core.types.QrExportFormat
@@ -73,7 +76,7 @@ import org.bitcoinppl.cove.Log
 import org.bitcoinppl.cove.displayMessage
 
 /** The frames an export animates through */
-private sealed interface QrExportFrames {
+private sealed interface QrExportFrames : AutoCloseable {
     /** The frames in one pass, which the frame counter shows */
     val passCount: Int
 
@@ -83,19 +86,16 @@ private sealed interface QrExportFrames {
     /** Where in one pass the frame counter stands on the animation's [tick]th tick */
     fun passPosition(tick: Int): Int
 
-    /** A fixed set shown in a loop, as a BBQr split is */
-    data class Loop(
-        val frames: List<String>,
+    class Bbqr(
+        private val animation: BbqrAnimation,
     ) : QrExportFrames {
-        init {
-            require(frames.isNotEmpty()) { "an animated export needs at least one frame" }
-        }
+        override val passCount = animation.sequenceCount().toInt()
 
-        override val passCount get() = frames.size
+        override fun frame(tick: Int) = animation.frame(tick.toUInt())
 
-        override fun frame(tick: Int) = frames[tick % frames.size]
+        override fun passPosition(tick: Int) = animation.passPosition(tick.toUInt()).toInt()
 
-        override fun passPosition(tick: Int) = tick % frames.size
+        override fun close() = animation.close()
     }
 
     /**
@@ -110,6 +110,8 @@ private sealed interface QrExportFrames {
         override fun frame(tick: Int) = fountain.frame(tick.toUInt())
 
         override fun passPosition(tick: Int) = fountain.passPosition(tick.toUInt()).toInt()
+
+        override fun close() = fountain.close()
     }
 }
 
@@ -121,7 +123,7 @@ private sealed interface QrExportFrames {
 fun QrExportView(
     title: String,
     subtitle: String,
-    generateBbqrStrings: suspend (QrDensity) -> List<String>,
+    generateBbqr: suspend (QrDensity) -> BbqrAnimation,
     generateUr: (suspend (QrDensity) -> UrFountain)? = null,
     onCopy: (suspend () -> String)? = null,
     modifier: Modifier = Modifier,
@@ -142,19 +144,26 @@ fun QrExportView(
         try {
             frames =
                 when (selectedFormat) {
-                    QrExportFormat.BBQR -> QrExportFrames.Loop(generateBbqrStrings(density))
+                    QrExportFormat.BBQR -> QrExportFrames.Bbqr(generateBbqr(density))
                     QrExportFormat.UR ->
                         generateUr?.let { QrExportFrames.Fountain(it(density)) }
-                            ?: QrExportFrames.Loop(generateBbqrStrings(density))
+                            ?: QrExportFrames.Bbqr(generateBbqr(density))
                 }
             error = null
 
-            // restart the animation, so a UR shows its plain fragments in order before any mixed part
+            // start each export with its canonical first pass
             tick = 0
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = e.displayMessage("Unknown error")
             frames = null
         }
+    }
+
+    val activeFrames = frames
+    DisposableEffect(activeFrames) {
+        onDispose { activeFrames?.close() }
     }
 
     // animation interval: dynamic based on density for both formats
@@ -512,7 +521,7 @@ fun QrExportView(
     QrExportView(
         title = stringResource(R.string.wallet_send_scan_this_qr_title),
         subtitle = stringResource(R.string.wallet_send_scan_hardware_wallet_subtitle),
-        generateBbqrStrings = { density -> details.psbtToBbqrWithDensity(density) },
+        generateBbqr = { density -> details.psbtToBbqrWithDensity(density) },
         generateUr = { density -> details.psbtToUrWithDensity(density) },
         onCopy = { details.psbtToHex() },
         modifier = modifier,

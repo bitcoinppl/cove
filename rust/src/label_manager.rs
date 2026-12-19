@@ -20,7 +20,7 @@ use bip329::{
     AddressRecord, InputRecord, Label, Labels, OutputRecord, ParsedLabels, TransactionRecord,
 };
 use bitcoin::OutPoint;
-use cove_types::{TxId, confirm::QrDensity};
+use cove_types::{BbqrAnimation, TxId, confirm::QrDensity};
 
 #[derive(Debug, Clone, uniffi::Object)]
 pub struct LabelManager {
@@ -238,39 +238,18 @@ impl LabelManager {
         .map_err_str(LabelManagerError::Export)?
     }
 
-    /// Export labels as BBQr-encoded QR strings for animated display
+    /// Export labels as a BBQr animation
     pub async fn export_to_bbqr_with_density(
         &self,
         density: &QrDensity,
-    ) -> Result<Vec<String>, LabelManagerError> {
-        use bbqr::{
-            encode::Encoding,
-            file_type::FileType,
-            qr::Version,
-            split::{Split, SplitOptions},
-        };
-
+    ) -> Result<Arc<BbqrAnimation>, LabelManagerError> {
         let labels_jsonl = self.export().await?;
-        let max_version = density.bbqr_max_version();
+        let density = *density;
 
         cove_tokio::task::spawn_blocking(move || {
-            let data = labels_jsonl.as_bytes();
-            let version = Version::try_from(max_version).unwrap_or(Version::V15);
-
-            let split = Split::try_from_data(
-                data,
-                FileType::UnicodeText,
-                SplitOptions {
-                    encoding: Encoding::Zlib,
-                    min_split_number: 1,
-                    max_split_number: 100,
-                    min_version: Version::V01,
-                    max_version: version,
-                },
-            )
-            .map_err_prefix("BBQr encoding failed", LabelManagerError::Export)?;
-
-            Ok(split.parts)
+            BbqrAnimation::from_text(&labels_jsonl, &density)
+                .map(Arc::new)
+                .map_err_prefix("BBQr encoding failed", LabelManagerError::Export)
         })
         .await
         .map_err_str(LabelManagerError::Export)?
@@ -1029,13 +1008,14 @@ mod tests {
             .export_to_bbqr_with_density(&QrDensity::default())
             .await
             .expect("failed to export labels");
-        let header = Header::try_from_str(&parts[0]).expect("failed to parse BBQr header");
+        let header = Header::try_from_str(&parts.frame(0)).expect("failed to parse BBQr header");
 
         assert_eq!(header.file_type, FileType::UnicodeText);
 
         let mut joiner = ContinuousJoiner::new();
         let mut joined = None;
-        for part in parts {
+        for index in 0..parts.sequence_count() {
+            let part = parts.frame(index);
             if let ContinuousJoinResult::Complete(result) =
                 joiner.add_part(part).expect("failed to join BBQr part")
             {

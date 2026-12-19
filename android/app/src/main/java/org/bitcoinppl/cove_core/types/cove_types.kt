@@ -750,6 +750,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_types_checksum_method_amount_sats_string_with_unit(
     ): Short
+    external fun uniffi_cove_types_checksum_method_bbqranimation_frame(
+    ): Short
+    external fun uniffi_cove_types_checksum_method_bbqranimation_pass_position(
+    ): Short
+    external fun uniffi_cove_types_checksum_method_bbqranimation_sequence_count(
+    ): Short
     external fun uniffi_cove_types_checksum_method_confirmdetails_fee_percentage(
     ): Short
     external fun uniffi_cove_types_checksum_method_confirmdetails_fee_rate(
@@ -773,8 +779,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr(
     ): Short
     external fun uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_density(
-    ): Short
-    external fun uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_max_version(
     ): Short
     external fun uniffi_cove_types_checksum_method_confirmdetails_psbt_to_hex(
     ): Short
@@ -1039,6 +1043,16 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_types_fn_method_amount_sats_string_with_unit(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_types_fn_clone_bbqranimation(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_cove_types_fn_free_bbqranimation(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_types_fn_method_bbqranimation_frame(`ptr`: Long,`index`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_types_fn_method_bbqranimation_pass_position(`ptr`: Long,`index`: Int,uniffi_out_err: UniffiRustCallStatus,
+    ): Int
+    external fun uniffi_cove_types_fn_method_bbqranimation_sequence_count(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Int
     external fun uniffi_cove_types_fn_clone_chainposition(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_types_fn_free_chainposition(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1068,11 +1082,9 @@ internal object UniffiLib {
     external fun uniffi_cove_types_fn_method_confirmdetails_psbt_bytes(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
+    ): Long
     external fun uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr_with_density(`ptr`: Long,`density`: Long,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr_with_max_version(`ptr`: Long,`maxVersion`: Byte,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
+    ): Long
     external fun uniffi_cove_types_fn_method_confirmdetails_psbt_to_hex(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_types_fn_method_confirmdetails_psbt_to_ur_with_density(`ptr`: Long,`density`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1567,6 +1579,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_types_checksum_method_amount_sats_string_with_unit() != 53544.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_types_checksum_method_bbqranimation_frame() != 28376.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_types_checksum_method_bbqranimation_pass_position() != 29625.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_types_checksum_method_bbqranimation_sequence_count() != 47779.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_types_checksum_method_confirmdetails_fee_percentage() != 7228.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1597,13 +1618,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_bytes() != 64298.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr() != 2152.toShort()) {
+    if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr() != 14170.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_density() != 44300.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_max_version() != 64005.toShort()) {
+    if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_to_bbqr_with_density() != 1736.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_types_checksum_method_confirmdetails_psbt_to_hex() != 28844.toShort()) {
@@ -4088,6 +4106,317 @@ public object FfiConverterTypeAmount: FfiConverter<Amount, Long> {
 //
 
 
+/**
+ * Immutable BBQr parts indexed by display tick, not receiver progress
+ */
+public interface BbqrAnimationInterface {
+
+    /**
+     * Original BBQr string to display at the given zero-based tick
+     */
+    fun `frame`(`index`: kotlin.UInt): kotlin.String
+
+    /**
+     * Zero-based display position within a pass, independent of the header index
+     */
+    fun `passPosition`(`index`: kotlin.UInt): kotlin.UInt
+
+    /**
+     * Number of distinct parts in each pass
+     */
+    fun `sequenceCount`(): kotlin.UInt
+
+    companion object
+}
+
+/**
+ * Immutable BBQr parts indexed by display tick, not receiver progress
+ */
+open class BbqrAnimation: Disposable, AutoCloseable, BbqrAnimationInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_cove_types_fn_free_bbqranimation(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_cove_types_fn_clone_bbqranimation(handle, status)
+        }
+    }
+
+
+    /**
+     * Original BBQr string to display at the given zero-based tick
+     */override fun `frame`(`index`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_types_fn_method_bbqranimation_frame(
+        it,
+
+        FfiConverterUInt.lower(`index`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Zero-based display position within a pass, independent of the header index
+     */override fun `passPosition`(`index`: kotlin.UInt): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_types_fn_method_bbqranimation_pass_position(
+        it,
+
+        FfiConverterUInt.lower(`index`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Number of distinct parts in each pass
+     */override fun `sequenceCount`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_types_fn_method_bbqranimation_sequence_count(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+
+
+
+
+
+
+    /**
+     * @suppress
+     */
+    companion object
+
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBbqrAnimation: FfiConverter<BbqrAnimation, Long> {
+    override fun lower(value: BbqrAnimation): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): BbqrAnimation {
+        return BbqrAnimation(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): BbqrAnimation {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: BbqrAnimation) = 8UL
+
+    override fun write(value: BbqrAnimation, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
 public interface ChainPositionInterface {
 
     companion object
@@ -4351,12 +4680,12 @@ public interface ConfirmDetailsInterface {
     fun `psbtBytes`(): kotlin.ByteArray
 
     /**
-     * Exports PSBT as `BBQr` encoded QR strings
+     * Exports PSBT as `BBQr` animation
      *
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-    fun `psbtToBbqr`(): List<kotlin.String>
+    fun `psbtToBbqr`(): BbqrAnimation
 
     /**
      * Exports PSBT as `BBQr` with specified density
@@ -4364,9 +4693,7 @@ public interface ConfirmDetailsInterface {
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-    fun `psbtToBbqrWithDensity`(`density`: QrDensity): List<kotlin.String>
-
-    fun `psbtToBbqrWithMaxVersion`(`maxVersion`: kotlin.UByte): List<kotlin.String>
+    fun `psbtToBbqrWithDensity`(`density`: QrDensity): BbqrAnimation
 
     fun `psbtToHex`(): kotlin.String
 
@@ -4623,13 +4950,13 @@ open class ConfirmDetails: Disposable, AutoCloseable, ConfirmDetailsInterface
 
 
     /**
-     * Exports PSBT as `BBQr` encoded QR strings
+     * Exports PSBT as `BBQr` animation
      *
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-    @Throws(ConfirmDetailsException::class)override fun `psbtToBbqr`(): List<kotlin.String> {
-            return FfiConverterSequenceString.lift(
+    @Throws(ConfirmDetailsException::class)override fun `psbtToBbqr`(): BbqrAnimation {
+            return FfiConverterTypeBbqrAnimation.lift(
     callWithHandle {
     uniffiRustCallWithError(ConfirmDetailsException) { _status ->
     UniffiLib.uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr(
@@ -4648,29 +4975,14 @@ open class ConfirmDetails: Disposable, AutoCloseable, ConfirmDetailsInterface
      * # Errors
      * Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
      */
-    @Throws(ConfirmDetailsException::class)override fun `psbtToBbqrWithDensity`(`density`: QrDensity): List<kotlin.String> {
-            return FfiConverterSequenceString.lift(
+    @Throws(ConfirmDetailsException::class)override fun `psbtToBbqrWithDensity`(`density`: QrDensity): BbqrAnimation {
+            return FfiConverterTypeBbqrAnimation.lift(
     callWithHandle {
     uniffiRustCallWithError(ConfirmDetailsException) { _status ->
     UniffiLib.uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr_with_density(
         it,
 
         FfiConverterTypeQrDensity.lower(`density`),_status)
-}
-    }
-    )
-    }
-
-
-
-    @Throws(ConfirmDetailsException::class)override fun `psbtToBbqrWithMaxVersion`(`maxVersion`: kotlin.UByte): List<kotlin.String> {
-            return FfiConverterSequenceString.lift(
-    callWithHandle {
-    uniffiRustCallWithError(ConfirmDetailsException) { _status ->
-    UniffiLib.uniffi_cove_types_fn_method_confirmdetails_psbt_to_bbqr_with_max_version(
-        it,
-
-        FfiConverterUByte.lower(`maxVersion`),_status)
 }
     }
     )
@@ -10885,34 +11197,6 @@ public object FfiConverterOptionalTypeUtxoType: FfiConverterRustBuffer<UtxoType?
         } else {
             buf.put(1)
             FfiConverterTypeUtxoType.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
-    override fun read(buf: ByteBuffer): List<kotlin.String> {
-        val len = buf.getInt()
-        return List<kotlin.String>(len) {
-            FfiConverterString.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<kotlin.String>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterString.write(it, buf)
         }
     }
 }

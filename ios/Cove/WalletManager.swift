@@ -424,7 +424,7 @@ enum WalletManagerPreview {
         _ = try await withRustAsync { try await $0.forceUpdateHeight() }
     }
 
-    func exportLabelsForQr(density: QrDensity) async throws -> [String] {
+    func exportLabelsForQr(density: QrDensity) async throws -> BbqrAnimation {
         try await withRustAsync { try await $0.exportLabelsForQr(density: density) }
     }
 
@@ -432,7 +432,7 @@ enum WalletManagerPreview {
         try await withRustAsync { try await $0.exportLabelsForShare() }
     }
 
-    func exportXpubForQr(density: QrDensity) async throws -> [String] {
+    func exportXpubForQr(density: QrDensity) async throws -> BbqrAnimation {
         try await withRustAsync { try await $0.exportXpubForQr(density: density) }
     }
 
