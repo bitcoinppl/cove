@@ -97,7 +97,10 @@ impl Fixture {
 
     /// Opens the wallet's manager as the wallet screen does, and owns the wallet's cleanup
     pub(crate) fn open(&mut self, id: WalletId) -> (RustWalletManager, ScreenUpdates) {
-        self.open_with_payjoin_config(id, PayjoinConfig::default())
+        self.own(&id);
+        let manager = RustWalletManager::try_new(id).expect("the wallet manager opens");
+        let screen = ScreenUpdates::listen(&manager);
+        (manager, screen)
     }
 
     /// Opens a wallet with its local relays in place before session recovery
@@ -200,6 +203,15 @@ impl ScreenUpdates {
     /// Forgets the messages seen so far, so later waits count only newer ones
     pub(crate) fn clear(&mut self) {
         self.seen.clear();
+    }
+
+    pub(crate) fn unresolved_warnings(&self) -> usize {
+        self.seen
+            .iter()
+            .filter(|m| {
+                matches!(m, Msg::SendFlowError(super::SendFlowErrorAlert::PayjoinUnresolved))
+            })
+            .count()
     }
 
     /// Every Payjoin status the screen was sent since it was last cleared, oldest first

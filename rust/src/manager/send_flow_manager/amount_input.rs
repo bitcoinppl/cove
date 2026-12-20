@@ -8,9 +8,8 @@ use cove_util::format::NumberFormatter as _;
 use tracing::{debug, trace};
 
 use super::{
-    BtcOnChangeHandler, DeferredSender, Error, FeeSelection, FiatOnChangeHandler, FiatOrBtc,
-    Message, Result, RustSendFlowManager, SendFlowError, SetAmountFocusField, btc_on_change,
-    fiat_on_change,
+    BtcOnChangeHandler, DeferredSender, Error, FiatOnChangeHandler, FiatOrBtc, Message, Result,
+    RustSendFlowManager, SendFlowError, SetAmountFocusField, btc_on_change, fiat_on_change,
     state::{MaxSelection, SendFlowManagerState},
     validation::AmountAlert,
 };
@@ -60,9 +59,7 @@ impl RustSendFlowManager {
     ) {
         debug!("selected_fee_rate_changed: {fee_rate:?}");
         let mut sender = self.reconciler.deferred_sender();
-        if let Some(options) = self.fee_rate_options() {
-            self.apply_fee_selection(FeeSelection::new(options, fee_rate), &mut sender);
-        }
+        self.select_rate(fee_rate.fee_rate_options(), &mut sender);
 
         if self.validate_amount_internal(AmountAlert::Silent)
             && self.validate_address_internal(false)
@@ -377,6 +374,9 @@ fn apply_btc_edit(
         if state.amount_sats != Some(amount_sats) {
             state.clear_warning_acknowledgements();
             state.amount_sats = Some(amount_sats);
+            if let Some(selection) = state.invalidate_stale_quote() {
+                sender.queue(Message::UpdateFeeSelection(selection));
+            }
             sender.queue(Message::UpdateAmountSats(amount_sats));
             edit = AmountEdit::Amount;
         }
@@ -466,6 +466,9 @@ fn apply_fiat_edit(
         }
 
         state.amount_sats = Some(amount_sats);
+        if let Some(selection) = state.invalidate_stale_quote() {
+            sender.queue(Message::UpdateFeeSelection(selection));
+        }
         sender.queue(Message::UpdateAmountSats(amount_sats));
         edit = AmountEdit::Amount;
     }
@@ -530,13 +533,16 @@ fn format_entered_amounts(state: &mut SendFlowManagerState, sender: &mut Deferre
 
 fn unset_max_selected(state: &mut SendFlowManagerState, sender: &mut DeferredSender) {
     if state.max_selected.take().is_some() {
+        if let Some(selection) = state.invalidate_stale_quote() {
+            sender.queue(Message::UpdateFeeSelection(selection));
+        }
         sender.queue(Message::UnsetMaxSelected);
     }
 }
 
 /// Sets the amount to send and the text and fiat value shown for it, queueing the updates and
-/// returning whether the amount changed
-fn apply_amount(
+/// returning whether the amount or pricing request changed
+pub(crate) fn apply_amount(
     state: &mut SendFlowManagerState,
     amount: Amount,
     sender: &mut DeferredSender,
@@ -570,6 +576,11 @@ fn apply_amount(
         sender.queue(Message::UpdateAmountFiat(amount_fiat));
     }
 
+    if let Some(selection) = state.invalidate_stale_quote() {
+        sender.queue(Message::UpdateFeeSelection(selection));
+        return true;
+    }
+
     amount_changed
 }
 
@@ -579,6 +590,9 @@ fn clear_amount(state: &mut SendFlowManagerState, sender: &mut DeferredSender) {
     }
 
     state.amount_sats = None;
+    if let Some(selection) = state.invalidate_stale_quote() {
+        sender.queue(Message::UpdateFeeSelection(selection));
+    }
     state.amount_fiat = None;
     sender.queue(Message::UpdateAmountFiat(0.0));
     sender.queue(Message::UpdateAmountSats(0));

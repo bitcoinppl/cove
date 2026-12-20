@@ -4,8 +4,12 @@ use parking_lot::Mutex;
 
 use cove_types::{
     Network, WalletId,
+    address::PayJoinParams,
     amount::Amount,
-    fees::{FeeRate, FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee},
+    fees::{
+        FeeRate, FeeRateOption, FeeRateOptionWithTotalFee, FeeRateOptions,
+        FeeRateOptionsWithTotalFee,
+    },
     unit::BitcoinUnit,
     utxo::UtxoList,
 };
@@ -16,6 +20,7 @@ use crate::{
     app::App,
     database::Database,
     fiat::FiatCurrency,
+    manager::wallet_manager::actor::ManualFeeError,
     manager::wallet_manager::live_metadata::WalletDisplayPreferences,
     transfer_destination::TransferRecipient,
     wallet::{
@@ -47,6 +52,7 @@ pub struct SendFlowManagerState {
     pub(crate) mode: EnterMode,
     /// Last fee update failure, kept so recalculations on every edit log only when it changes
     pub(crate) last_fee_failure: Option<String>,
+    pub(crate) fee_pricing: FeePricing,
     /// The amount, in sats, of an alerting check that found no fee total and runs again once one
     /// lands, see `AmountAlert::ShownOnceFeeLoads`
     pub(crate) amount_check_awaiting_fee: Option<u64>,
@@ -69,7 +75,8 @@ pub struct SendFlowManagerState {
 
     pub fee_selection: Option<FeeSelection>,
 
-    pub payjoin_endpoint: Option<String>,
+    /// The Payjoin endpoint of the payment request the address came from, if it had one
+    pub payjoin: Option<PayJoinParams>,
 }
 
 /// The wallet a send flow spends from, fixed for the flow's lifetime
@@ -177,6 +184,10 @@ impl AmountEntry {
 }
 
 impl CoinControlMode {
+    pub(crate) fn after_fee(&self, fee: Amount) -> Amount {
+        Amount::from_sat(self.max_send().to_sat().saturating_sub(fee.to_sat()))
+    }
+
     pub fn new(utxo_list: impl Into<Arc<UtxoList>>, is_max_selected: bool) -> Self {
         Self { utxo_list: utxo_list.into(), is_max_selected }
     }
@@ -205,8 +216,162 @@ impl State {
     }
 }
 
-/// MARK: SendFlowManagerState
+/// Identifies the payment, selected inputs and rates priced by a fee calculation
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FeeRequest {
+    pub(crate) mode: EnterMode,
+    pub(crate) drain: bool,
+    pub(crate) rates: Option<Arc<FeeRateOptions>>,
+    pub(crate) selected: Option<FeeRateOption>,
+    payjoin: Option<PayJoinParams>,
+    pub(crate) address: Option<Arc<Address>>,
+    pub(crate) amount_sats: Option<u64>,
+}
+
+/// Only the wallet can supply completed estimates for a payment
+#[derive(Debug, Clone)]
+pub(crate) struct FeeQuote {
+    pub(crate) request: FeeRequest,
+    pub(crate) options: Arc<FeeRateOptionsWithTotalFee>,
+    pub(crate) unavailable: Vec<(FeeRateOption, ManualFeeError)>,
+}
+
+impl FeeQuote {
+    fn matches(&self, mut current: FeeRequest) -> bool {
+        // the wallet prices all the presets together, independently of the selected speed
+        current.selected = self.request.selected;
+        self.request == current
+    }
+
+    pub(crate) fn option(&self, rate: FeeRateOption) -> Option<FeeRateOptionWithTotalFee> {
+        let options = &self.options;
+        [options.fast, options.medium, options.slow]
+            .into_iter()
+            .chain(options.custom)
+            .find(|option| option.fee_rate_options() == rate)
+    }
+}
+
+/// A rate refresh has no totals yet. An edit to an already priced payment needs a new quote
+#[derive(Debug, Clone)]
+pub(crate) enum FeePricing {
+    Pending,
+    Repricing { slider: Option<Box<(FeeRequest, Amount)>> },
+    Completed(FeeQuote),
+    Rejected(FeeRequest, SendFlowError),
+}
+
 impl SendFlowManagerState {
+    pub(crate) fn slider_maximum(&self) -> Option<Amount> {
+        let EnterMode::CoinControl(mode) = &self.mode else { return None };
+        if let FeePricing::Repricing { slider: Some(slider) } = &self.fee_pricing {
+            let (priced, maximum) = slider.as_ref();
+            let mut current = self.fee_request();
+            let EnterMode::CoinControl(previous) = &priced.mode else { return None };
+            let EnterMode::CoinControl(now) = &mut current.mode else { return None };
+
+            // only the amount and its Max selection can change during a drag
+            now.is_max_selected = previous.is_max_selected;
+            current.amount_sats = priced.amount_sats;
+            return (current == *priced).then_some(*maximum);
+        }
+
+        Some(mode.after_fee(self.fee_selection.as_ref()?.selected.total_fee?))
+    }
+
+    pub(crate) fn current_quote(&self) -> Option<&FeeQuote> {
+        match &self.fee_pricing {
+            FeePricing::Completed(quote) if quote.matches(self.fee_request()) => Some(quote),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_current_estimate(&self) -> bool {
+        self.unavailable_fee().is_some()
+            || self.current_quote().is_some_and(|quote| {
+                self.fee_selection.as_ref().is_some_and(|selection| {
+                    quote.option(selection.selected.fee_rate_options()).is_some()
+                })
+            })
+    }
+
+    pub(crate) fn invalidate_stale_quote(&mut self) -> Option<FeeSelection> {
+        match &self.fee_pricing {
+            FeePricing::Completed(quote) if !quote.matches(self.fee_request()) => {}
+            FeePricing::Rejected(request, _) if *request != self.fee_request() => {}
+            _ => return None,
+        }
+
+        // retain only the display bound, never a fee that could authorize a payment
+        let slider = match (&self.fee_pricing, &self.fee_selection) {
+            (FeePricing::Completed(quote), Some(selection)) => match &quote.request.mode {
+                EnterMode::CoinControl(mode) => selection.selected.total_fee.map(|fee| {
+                    let mut request = quote.request.clone();
+                    request.selected = Some(selection.selected.fee_rate_options());
+                    Box::new((request, mode.after_fee(fee)))
+                }),
+                EnterMode::SetAmount => None,
+            },
+            _ => None,
+        };
+
+        self.fee_pricing = FeePricing::Repricing { slider };
+        let selection = self.fee_selection.as_mut()?;
+        selection.clear_totals();
+        Some(selection.clone())
+    }
+
+    pub(crate) fn unavailable_fee(&self) -> Option<SendFlowError> {
+        if let FeePricing::Rejected(request, error) = &self.fee_pricing
+            && *request == self.fee_request()
+        {
+            // the wallet address used to estimate fees cannot set the recipient minimum
+            if self.address.is_none() && matches!(error, SendFlowError::SendBelowDustLimit) {
+                return Some(SendFlowError::InvalidAddress(self.entering_address.clone()));
+            }
+
+            return Some(error.clone());
+        }
+
+        let selected = self.fee_selection.as_ref()?.selected.fee_rate_options();
+        let reason =
+            self.current_quote()?.unavailable.iter().find(|(rate, _)| *rate == selected)?.1;
+
+        if self.address.is_none() {
+            return Some(SendFlowError::InvalidAddress(self.entering_address.clone()));
+        }
+
+        Some(match reason {
+            ManualFeeError::BelowDust => SendFlowError::SendBelowDustLimit,
+            ManualFeeError::InsufficientFunds => SendFlowError::InsufficientFunds,
+        })
+    }
+
+    pub(crate) fn reject_fee(&mut self, request: FeeRequest, error: SendFlowError) {
+        if request == self.fee_request() {
+            self.fee_pricing = FeePricing::Rejected(request, error);
+        }
+    }
+
+    pub(crate) fn fee_request(&self) -> FeeRequest {
+        FeeRequest {
+            mode: self.mode.clone(),
+            drain: self.max_selected.is_some(),
+            rates: self.fee_rate_options_base.clone(),
+            selected: self
+                .fee_selection
+                .as_ref()
+                .map(|selection| selection.selected.fee_rate_options())
+                .or_else(|| self.fee_rate_options_base.as_ref().map(|rates| rates.medium)),
+            payjoin: self.payjoin.clone(),
+            address: self.address.clone(),
+            amount_sats: match &self.mode {
+                EnterMode::CoinControl(cc) if cc.is_max_selected => Some(cc.max_send().to_sat()),
+                _ => self.amount_sats,
+            },
+        }
+    }
+
     pub fn new(wallet: SendFlowWallet, mode: AmountEntryMode, balance: Arc<Balance>) -> Self {
         let selected_fiat_currency = Database::global().global_config.selected_fiat_currency();
 
@@ -233,10 +398,11 @@ impl SendFlowManagerState {
             selected_fiat_currency,
             has_base_fees: false,
             last_fee_failure: None,
+            fee_pricing: FeePricing::Pending,
             amount_check_awaiting_fee: None,
             transfer_recipient: None,
             address_generation: 0,
-            payjoin_endpoint: None,
+            payjoin: None,
         }
     }
 
@@ -329,14 +495,14 @@ impl SendFlowManagerState {
     pub(crate) fn set_address(
         &mut self,
         address: Option<Arc<Address>>,
-        payjoin_endpoint: Option<String>,
+        payjoin: Option<PayJoinParams>,
     ) -> RecipientDropped {
         if self.address != address {
             self.clear_warning_acknowledgements();
         }
 
         self.address = address;
-        self.payjoin_endpoint = payjoin_endpoint;
+        self.payjoin = payjoin;
 
         let still_paid = self
             .transfer_recipient
@@ -360,6 +526,19 @@ pub(crate) enum RecipientDropped {
 }
 
 impl FeeSelection {
+    /// Keep the selected speed and custom rate when a request replaces the priced payment
+    pub(crate) fn clear_totals(&mut self) {
+        let options = Arc::make_mut(&mut self.options);
+        options.fast.total_fee = None;
+        options.medium.total_fee = None;
+        options.slow.total_fee = None;
+        if let Some(custom) = &mut options.custom {
+            custom.total_fee = None;
+        }
+
+        Arc::make_mut(&mut self.selected).total_fee = None;
+    }
+
     pub fn new(
         options: impl Into<Arc<FeeRateOptionsWithTotalFee>>,
         selected: impl Into<Arc<FeeRateOptionWithTotalFee>>,

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     manager::import_wallet_manager::import_mnemonic_with_target,
     mnemonic::MnemonicExt as _,
+    router::UnsignedPaymentMode,
     test_support::{
         fake_node::wait_until,
         payjoin::{PayjoinReceiver, PayjoinServices, TestRelay, TestRelayBehavior},
@@ -289,10 +290,12 @@ impl Payment {
                 .expect("the wallet actor answers")
                 .expect("the Max payment builds");
 
-        call!(manager.actor.start_payjoin_payment_for_test(psbt.clone(), intent))
-            .await
-            .expect("the wallet actor answers")
-            .expect("the Payjoin session starts");
+        call!(
+            manager.actor.initiate_payment(psbt.clone(), UnsignedPaymentMode::Payjoin { intent })
+        )
+        .await
+        .expect("the wallet actor answers")
+        .expect("the Payjoin session starts");
 
         Self { manager, receiver, psbt }
     }

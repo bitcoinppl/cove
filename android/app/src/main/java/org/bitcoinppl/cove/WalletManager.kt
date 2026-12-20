@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CancellationException
@@ -17,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bitcoinppl.cove.ui.theme.CoveColor
@@ -117,6 +119,17 @@ class WalletManager :
         session.warnings.addAll(payments.warnings)
         payments = session
         payjoinUpdates.attach(session.attempts)
+        // an empty bootstrap read can predate acceptance by the previous manager
+        val attempts = session.attempts
+        val start = attempts.state
+        if (start is PaymentAttempts.Initiating && start.mode is UnsignedPaymentMode.Payjoin) {
+            mainScope.launch {
+                snapshotFlow { attempts.state }.first { it !== start }
+                if (attempts.detachedPayment != null) loadPayjoinStatus()
+            }
+        } else if (attempts.detachedPayment != null) {
+            loadPayjoinStatus()
+        }
     }
 
     internal fun sendUnsignedPayment(
@@ -245,7 +258,7 @@ class WalletManager :
         private set
 
     private val payjoinUpdates = PayjoinUpdates(paymentAttempts)
-    val payjoinStatus: PayjoinStatus get() = payjoinUpdates.status
+    val payjoinStatus: PayjoinStatus? get() = payjoinUpdates.status
 
     // cached transaction detail presentations (observable for Compose)
     val transactionDetailsPresentations: SnapshotStateMap<TxId, TransactionDetailsPresentation> =
@@ -1080,6 +1093,7 @@ class WalletManager :
     // needs this first read to show it
     private fun loadPayjoinStatus() {
         mainScope.launch {
+            val read = payjoinUpdates.beginRead()
             val status =
                 try {
                     rustGuard.withHandleOrSuspend<RustWalletManager, PayjoinStatus?>(rust, null) { payjoinStatus() }
@@ -1088,7 +1102,7 @@ class WalletManager :
                     null
                 } ?: return@launch
 
-            payjoinUpdates.initial(status)
+            payjoinUpdates.applyRead(read, status)
         }
     }
 

@@ -4,7 +4,7 @@ use act_zero::*;
 use act_zero_ext::into_actor_result;
 use bdk_wallet::chain::bitcoin::Psbt;
 use bitcoin::{
-    FeeRate as BdkFeeRate, Script, Transaction as BdkTransaction, consensus, params::Params,
+    Amount, FeeRate as BdkFeeRate, Script, Transaction as BdkTransaction, consensus, params::Params,
 };
 use cove_util::result_ext::ResultExt as _;
 use eyre::Result;
@@ -36,6 +36,8 @@ use super::actor::WalletActor;
 
 mod config;
 mod status;
+#[cfg(debug_assertions)]
+mod ui_test_relay;
 
 pub(crate) use config::PayjoinConfig;
 pub(crate) use status::{PayjoinDeadline, unix_now_secs};
@@ -614,6 +616,12 @@ async fn http_post(
     req: payjoin::Request,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
+    // verify the final URL even when polling a relay loaded from a saved session
+    #[cfg(debug_assertions)]
+    if let Some(relay) = ui_test_relay::TestRelay::configured() {
+        assert!(relay.permits(&req.url), "refusing nonlocal Payjoin UI test request");
+    }
+
     let response = client
         .post(&req.url)
         .header("Content-Type", req.content_type)
@@ -750,8 +758,6 @@ pub(crate) fn build_sender(
     persister: &PayjoinSessionPersister,
     is_mine: impl Fn(&Script) -> bool,
 ) -> Result<V2Sender<WithReplyKey>> {
-    // TODO: surface payjoin downgrade to the user when the fallback tx is broadcast instead of the proposal
-
     // reject inputs that were already offered to a receiver in a prior session
     let input_outpoints: Vec<bitcoin::OutPoint> =
         signed_psbt.unsigned_tx.input.iter().map(|i| i.previous_output).collect();
@@ -778,9 +784,10 @@ pub(crate) fn build_sender(
         })
         .unwrap_or(BdkFeeRate::BROADCAST_MIN);
 
+    // the receiver must fund added inputs unless the sender approves a contribution
     let send_session = SenderBuilder::from_parts(signed_psbt, &pj_param, &address, Some(amount))
         .always_disable_output_substitution()
-        .build_recommended(fee_rate)
+        .build_with_additional_fee(Amount::ZERO, None, fee_rate, true)
         .map_err(|e| eyre::eyre!("failed to build payjoin sender: {e:?}"))?;
 
     // record after sender construction so a build failure does not burn inputs,
@@ -811,6 +818,12 @@ fn v2_pj_param(endpoint: &str) -> Result<V2PjParam> {
 /// An HTTP client on the current route, so the relay and directory see a Tor exit while Tor is on
 fn routed_client() -> Result<reqwest::Client, String> {
     let route = crate::tor::current_route().map_err(|error| error.to_string())?;
+
+    #[cfg(debug_assertions)]
+    if ui_test_relay::TestRelay::configured().is_some() {
+        assert!(!route.is_tor(), "Payjoin UI tests require a direct loopback route");
+    }
+
     // a redirect would disclose the sender's address to another host
     cove_http::new_client_without_redirects(&route).map_err(|error| format!("{error:?}"))
 }
@@ -1384,6 +1397,16 @@ pub(crate) fn resume_session(
             return SessionResumption::Unresolved;
         }
     };
+
+    // a saved relay outside the test host must not trigger polling or automatic fallback
+    #[cfg(debug_assertions)]
+    if let Some(saved) = &record.ohttp_relay
+        && let Some(test_relay) = ui_test_relay::TestRelay::configured()
+        && !test_relay.relays().contains(saved)
+    {
+        error!("refusing a saved Payjoin relay outside the UI test host");
+        return SessionResumption::Unresolved;
+    }
 
     let original = match StoredPayment::try_from(&record) {
         Ok(StoredPayment::Uncommitted(original)) => Some(original),

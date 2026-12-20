@@ -55,13 +55,22 @@ async fn serve_connection(stream: TcpStream, shared: Arc<Shared>) {
             shared.control.record_esplora_attempt(tx.clone());
         }
 
+        let is_broadcast = payment.is_some();
+        if is_broadcast {
+            shared.control.count_broadcast();
+        }
+
         let serve = || match payment {
             Some(Ok(tx)) => broadcast(&shared.chain, tx),
             Some(Err(response)) => response,
             None => route(&shared.chain, &method, &path),
         };
 
-        let verdict = shared.control.intercept(Protocol::Esplora, &path, "").await;
+        let mut verdict = shared.control.intercept(Protocol::Esplora, &path, "").await;
+        if matches!(verdict, Verdict::Serve) && is_broadcast {
+            verdict = shared.control.broadcast_verdict().await;
+        }
+
         let response = match verdict {
             Verdict::Fail { status, message } => Response::error(status, &message),
             Verdict::Serve => serve(),

@@ -36,6 +36,7 @@ open class CoveApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        disabledRelays = DisabledRelayPreferences(this)
 
         // set root data directory for Android before any FFI calls
         // Android stores app data in filesDir which is app-specific
@@ -282,6 +283,9 @@ open class CoveApplication : Application() {
     }
 
     companion object {
+        internal lateinit var disabledRelays: DisabledRelayPreferences
+            private set
+
         private const val TAG = "CoveApplication"
     }
 }

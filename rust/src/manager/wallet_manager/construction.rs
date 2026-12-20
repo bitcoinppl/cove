@@ -63,7 +63,7 @@ fn start_discovery_scanner(
 impl RustWalletManager {
     #[uniffi::constructor(name = "new")]
     pub fn try_new(id: WalletId) -> Result<Self, Error> {
-        Self::try_new_with_payjoin_config(id, PayjoinConfig::default())
+        Self::try_new_with_payjoin_config(id, PayjoinConfig::for_app())
     }
 }
 
@@ -132,11 +132,13 @@ impl RustWalletManager {
             scan_status.clone(),
             wallet_snapshot.clone(),
             shared_metadata.clone(),
+            config,
         )
         .map_err(|source| WalletManagerDatabaseCorruptionError::new(id.clone(), source))?;
         let label_manager = LabelManager::try_new(id.clone())
             .map_err(|source| WalletManagerDatabaseCorruptionError::new(id.clone(), source))?;
-        let actor = task::spawn_actor(wallet_actor.with_payjoin_config(config));
+
+        let actor = task::spawn_actor(wallet_actor);
 
         let discovery_scanner =
             start_discovery_scanner(metadata, actor.clone(), channel.sender().clone());
@@ -185,6 +187,7 @@ impl RustWalletManager {
             scan_status.clone(),
             wallet_snapshot.clone(),
             shared_metadata.clone(),
+            PayjoinConfig::for_app(),
         )
         .map_err(|source| WalletManagerDatabaseCorruptionError::new(id.clone(), source))?;
         let label_manager = LabelManager::try_new(id.clone())
@@ -241,6 +244,7 @@ impl RustWalletManager {
             scan_status.clone(),
             wallet_snapshot.clone(),
             shared_metadata.clone(),
+            PayjoinConfig::for_app(),
         )
         .map_err(|source| WalletManagerDatabaseCorruptionError::new(id.clone(), source))
         .inspect_err(|error| error!("failed to open new TAPSIGNER wallet data: {error}"))?;

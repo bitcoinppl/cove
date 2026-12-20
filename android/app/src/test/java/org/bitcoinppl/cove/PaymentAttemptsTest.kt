@@ -24,9 +24,206 @@ import org.junit.Test
 import java.util.UUID
 
 class PaymentAttemptsTest {
+    @Test
+    fun onlyFreshAbsenceRetiresAnAcceptedDetachedPayment() {
+        val updates = PayjoinUpdates(PaymentAttempts())
+        val bootstrap = updates.beginRead()
+        detachedPayjoin()
+        updates.attach(payments)
+        val fresh = updates.beginRead()
+        updates.applyRead(bootstrap, PayjoinStatus.NoPendingRecord)
+        assertTrue(payments.state is PaymentAttempts.Active)
+        updates.applyRead(fresh, PayjoinStatus.NoPendingRecord)
+        assertNull(payments.state)
+        assertNull(payments.completionFor(next, "session"))
+        val retry = PaymentAttempts.Initiating(next, standard)
+        assertSame(retry, payments.begin(retry, host))
+    }
+
+    @Test
+    fun readBeforeAcceptanceCannotRetireEarlyProgress() {
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        payments.taskFinished(host.taskId)
+        val updates = PayjoinUpdates(payments)
+        updates.update(PayjoinStatus.Settling("session"))
+        val early = updates.beginRead()
+        payments.accepted(start)
+        updates.applyRead(early, PayjoinStatus.NoPendingRecord)
+        assertTrue(payments.state is PaymentAttempts.Active)
+        updates.applyRead(updates.beginRead(), PayjoinStatus.NoPendingRecord)
+        assertNull(payments.state)
+    }
+
+    @Test
+    fun staleAbsenceCannotRetireARetryFromTheSameConfirmation() {
+        detachedPayjoin()
+        val updates = PayjoinUpdates(payments)
+        val stale = updates.beginRead()
+        payments.reconcile(PayjoinStatus.NoPendingRecord, PayjoinStatus.Settling("session"))
+        detachedPayjoin()
+        val retry = payments.state
+        updates.applyRead(stale, PayjoinStatus.NoPendingRecord)
+        assertSame(retry, payments.state)
+        assertNull(updates.status)
+    }
+
+    @Test
+    fun retainedAndUnreadableRecordsKeepTheDetachedAttemptBlocked() {
+        detachedPayjoin()
+        val updates = PayjoinUpdates(payments)
+        val pending = payments.state
+        for (session in listOf("session", null)) {
+            val status = PayjoinStatus.RecoveryRequired(session)
+            updates.applyRead(updates.beginRead(), status)
+            assertSame(status, updates.status)
+            assertSame(pending, payments.state)
+            assertNull(payments.begin(PaymentAttempts.Initiating(next, standard), host))
+        }
+
+        val stale = updates.beginRead()
+        val settling = PayjoinStatus.Settling("session")
+        updates.update(settling)
+        updates.applyRead(stale, PayjoinStatus.NoPendingRecord)
+        assertSame(settling, updates.status)
+        assertTrue(payments.state is PaymentAttempts.Active)
+        updates.update(PayjoinStatus.NoPendingRecord)
+        assertNull(payments.state)
+        assertNull(payments.completionFor(next, "session"))
+    }
+
+    @Test
+    fun recoveryAfterBroadcastEndsProgressWithoutReportingSuccess() {
+        val updates = PayjoinUpdates(payments)
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        payments.accepted(start)
+        updates.update(PayjoinStatus.Broadcasting("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK))
+        assertTrue(payments.state is PaymentAttempts.Active)
+        updates.update(PayjoinStatus.RecoveryRequired("session"))
+        assertNull(payments.state)
+        assertNull(payments.completionFor(origin, "session"))
+    }
+
+    private fun PayjoinUpdates.broadcast() {
+        update(PayjoinStatus.Broadcasting("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK))
+    }
+
+    @Test
+    fun retryKeepsItsOnlyWarningInEitherCallbackOrder() {
+        for (rejectFirst in listOf(false, true)) {
+            val updates = PayjoinUpdates(payments)
+            val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+            val cause = WalletManagerException.PayjoinCurrentUnresolved().paymentFailure(payjoin)
+            updates.broadcast()
+            if (rejectFirst) payments.rejected(start, cause)
+            updates.update(PayjoinStatus.RecoveryRequired("session"))
+            if (!rejectFirst) payments.rejected(start, cause)
+
+            val failed = payments.state as PaymentAttempts.Failed
+            assertEquals(PaymentFailure.CURRENT_UNRESOLVED, failed.cause)
+            assertEquals(R.string.send_payjoin_unresolved, failed.messageFor(origin))
+            assertNull(payments.completionFor(origin, "session"))
+            assertNull(payments.begin(PaymentAttempts.Initiating(next, standard), host))
+
+            payments.acknowledge(failed)
+            payments.rejected(start, cause)
+            assertNull(payments.state)
+        }
+    }
+
+    @Test
+    fun earlyStopKeepsOwnershipUntilAcceptanceAndCannotClearTheNextCall() {
+        val updates = PayjoinUpdates(payments)
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        updates.broadcast()
+        updates.update(PayjoinStatus.NoPendingRecord)
+        assertSame(start, payments.state)
+        assertTrue(payments.pendingFor(origin))
+        assertNull(payments.begin(PaymentAttempts.Initiating(next, standard), host))
+        assertNull(payments.begin(PaymentAttempts.Broadcasting(origin), host))
+
+        payments.accepted(start)
+        assertNull(payments.state)
+        assertNull(payments.completionFor(origin, "session"))
+
+        val retry = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        payments.rejected(start, warning)
+        payments.accepted(start)
+        assertSame(retry, payments.state)
+    }
+
+    @Test
+    fun stoppedInitiationCannotRestartFromLateProgress() {
+        val updates = PayjoinUpdates(payments)
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        updates.broadcast()
+        updates.update(PayjoinStatus.RecoveryRequired("session"))
+        updates.update(PayjoinStatus.Settling("session"))
+        updates.broadcast()
+        assertSame(start, payments.state)
+        payments.accepted(start)
+        assertNull(payments.state)
+        updates.broadcast()
+        assertNull(payments.state)
+        assertNull(payments.completionFor(origin, "session"))
+    }
+
+    @Test
+    fun completionOvertakesEarlyStopAndBothLateCallbacks() {
+        val updates = PayjoinUpdates(payments)
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        updates.broadcast()
+        updates.update(PayjoinStatus.RecoveryRequired("session"))
+        updates.update(PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK))
+        payments.rejected(start, warning)
+        payments.accepted(start)
+        val sent = payments.completionFor(origin, "session") as PaymentAttempts.UnsignedSent
+        assertTrue(sent.withoutPayjoin)
+        assertSame(sent, payments.state)
+        assertSame(PaymentAttempts.Handled, payments.completionFor(next, "session"))
+    }
+
+    @Test
+    fun earlyStopDoesNotReattachTheOrigin() {
+        val updates = PayjoinUpdates(payments)
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        updates.broadcast()
+        payments.taskFinished(host.taskId)
+        updates.update(PayjoinStatus.RecoveryRequired("session"))
+        assertFalse(payments.pendingFor(origin))
+        assertNull(payments.begin(PaymentAttempts.Initiating(next, standard), host))
+        payments.rejected(start, PaymentFailure.CURRENT_UNRESOLVED)
+        val failed = payments.state as PaymentAttempts.Failed
+        assertEquals(R.string.send_earlier_unresolved, failed.messageFor(next))
+        payments.acknowledge(failed)
+        assertNull(payments.state)
+
+        val retry = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        updates.broadcast()
+        updates.update(PayjoinStatus.NoPendingRecord)
+        payments.taskFinished(host.taskId)
+        updates.update(PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.PROPOSAL))
+        payments.accepted(retry)
+        assertNull(payments.state)
+        assertSame(PaymentAttempts.Handled, payments.completionFor(next, "session"))
+    }
+
+    @Test
+    fun unrelatedStopAndInitialAbsenceDoNotRetireInitiation() {
+        val updates = PayjoinUpdates(payments)
+        val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
+        updates.update(PayjoinStatus.NoPendingRecord)
+        updates.broadcast()
+        updates.update(PayjoinStatus.RecoveryRequired("other"))
+        payments.accepted(start)
+        assertEquals("session", (payments.state as PaymentAttempts.Active).session)
+        updates.broadcast()
+        updates.update(PayjoinStatus.RecoveryRequired("session"))
+        assertNull(payments.state)
+    }
+
     private val payments = PaymentAttempts()
     private val origin = UUID.randomUUID()
-    private val host = PaymentAttempts.Host(Route.Send(SendRoute.SetAmount("wallet", null, null)), 41)
+    private val host = PaymentAttempts.Host(Route.Send(SendRoute.SetAmount("wallet", null)), 41)
     private val next = UUID.randomUUID()
     private val standard = UnsignedPaymentMode.Standard
     private val payjoin = UnsignedPaymentMode.Payjoin(PayjoinIntent("session", "https://example.invalid/receiver"))
@@ -39,7 +236,7 @@ class PaymentAttemptsTest {
         payments.reconcile(completed)
         assertNull(payments.state)
         assertSame(PaymentAttempts.Handled, payments.completionFor(next, "session"))
-        payments.reconcile(PayjoinStatus.Idle)
+        payments.reconcile(PayjoinStatus.NoPendingRecord)
         payments.reconcile(completed)
         assertSame(PaymentAttempts.Handled, payments.completionFor(next, "session"))
         assertNull(payments.begin(PaymentAttempts.Initiating(next, payjoin), host))
@@ -72,7 +269,7 @@ class PaymentAttemptsTest {
     fun restoredCompletionIsSpecificToItsSessionAndCannotReplay() {
         val updates = PayjoinUpdates(payments)
         val completed = PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.PROPOSAL)
-        updates.initial(completed)
+        updates.applyRead(updates.beginRead(), completed)
         assertNull(payments.completionFor(next, "other"))
         val restored = payments.completionFor(next, "session") as PaymentAttempts.Restored
         assertFalse(restored.withoutPayjoin)
@@ -98,7 +295,8 @@ class PaymentAttemptsTest {
         val updates = PayjoinUpdates(PaymentAttempts())
         updates.attach(payments)
         assertTrue(payments.state is PaymentAttempts.Active)
-        updates.initial(PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK))
+        val completion = PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK)
+        updates.applyRead(updates.beginRead(), completion)
         assertNull(payments.state)
         assertNull(payments.completionFor(next))
         val later = PaymentAttempts.Initiating(next, standard)
@@ -109,10 +307,11 @@ class PaymentAttemptsTest {
     fun completionBeforeAttachmentWinsOverLateRead() {
         detachedPayjoin()
         val updates = PayjoinUpdates(PaymentAttempts())
+        val read = updates.beginRead()
         val completed = PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.PROPOSAL)
         updates.update(completed)
         updates.attach(payments)
-        updates.initial(PayjoinStatus.Negotiating("session", 1uL))
+        updates.applyRead(read, PayjoinStatus.Negotiating("session", 1uL))
         assertSame(completed, updates.status)
         assertNull(payments.state)
     }
@@ -121,11 +320,11 @@ class PaymentAttemptsTest {
     fun initialIdleAndUnrelatedSessionEndLeaveTheAttemptPending() {
         detachedPayjoin()
         val updates = PayjoinUpdates(PaymentAttempts())
-        updates.initial(PayjoinStatus.Idle)
+        updates.applyRead(updates.beginRead(), PayjoinStatus.NoPendingRecord)
         updates.attach(payments)
         assertTrue(payments.state is PaymentAttempts.Active)
         updates.update(PayjoinStatus.Negotiating("other", 1uL))
-        updates.update(PayjoinStatus.Idle)
+        updates.update(PayjoinStatus.NoPendingRecord)
         assertNull(payments.begin(PaymentAttempts.Initiating(next, standard), host))
         assertTrue(payments.state is PaymentAttempts.Active)
     }
@@ -135,8 +334,8 @@ class PaymentAttemptsTest {
         detachedPayjoin()
         val updates = PayjoinUpdates(PaymentAttempts())
         updates.update(PayjoinStatus.Negotiating("session", 1uL))
-        updates.update(PayjoinStatus.Idle)
-        updates.update(PayjoinStatus.Idle)
+        updates.update(PayjoinStatus.NoPendingRecord)
+        updates.update(PayjoinStatus.NoPendingRecord)
         updates.attach(payments)
         assertNull(payments.state)
         assertNull(payments.completionFor(next))
@@ -204,7 +403,7 @@ class PaymentAttemptsTest {
         assertNull(payments.begin(PaymentAttempts.Initiating(next, standard), host))
         payments.reconcile(PayjoinStatus.Negotiating("other", 1uL))
         payments.reconcile(PayjoinStatus.Completed("other", TxId(NoHandle), PayjoinTransactionKind.PROPOSAL))
-        payments.reconcile(PayjoinStatus.Idle)
+        payments.reconcile(PayjoinStatus.NoPendingRecord)
         assertSame(start, payments.state)
 
         payments.broadcasted(start, txId)
@@ -335,7 +534,7 @@ class PaymentAttemptsTest {
         updates.update(PayjoinStatus.Negotiating("session", 1uL))
         payments.accepted(start)
         assertTrue(payments.state is PaymentAttempts.Active)
-        updates.update(PayjoinStatus.Idle)
+        updates.update(PayjoinStatus.NoPendingRecord)
         assertNull(payments.state)
 
         val retry = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))

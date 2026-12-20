@@ -40,6 +40,7 @@ use crate::{
     },
 };
 use act_zero::WeakAddr;
+use address_input::PaymentRequestOrigin;
 use alert_state::{
     FeeShare, FeeWarningLevel, SendFlowAlertState, SendFlowWarning, SendFlowWarningKind,
 };
@@ -48,6 +49,7 @@ use backon::{ExponentialBuilder, Retryable};
 use btc_on_change::BtcOnChangeHandler;
 use cove_common::consts::LOW_SEND_WARNING_SATS;
 use cove_types::{
+    address::AddressWithNetwork,
     amount::Amount,
     fees::{FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee},
     unit::BitcoinUnit,
@@ -57,8 +59,8 @@ use error::SendFlowError;
 use fiat_on_change::FiatOnChangeHandler;
 use parking_lot::Mutex;
 use state::{
-    AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, RecipientDropped,
-    SendFlowManagerState, SendFlowWallet, State,
+    AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, SendFlowManagerState,
+    SendFlowWallet, State,
 };
 use tracing::{debug, error, trace, warn};
 use validation::AmountAlert;
@@ -195,19 +197,19 @@ pub enum SendFlowManagerAction {
     NotifyEnteringAddressChanged(String),
 
     // front end lets the one of the values were changed
-    NotifyScanCodeChanged {
-        old: String,
-        new: String,
-    },
     NotifyPricesChanged(Arc<PriceResponse>),
     NotifyFocusFieldChanged {
         old: Option<SetAmountFocusField>,
         new: Option<SetAmountFocusField>,
     },
 
-    // starting with an amount and address from scan
-    NotifyAddressChanged(Arc<Address>),
-    NotifyAmountChanged(Arc<Amount>),
+    /// Pay the address or BIP 21 payment request the send screen opened with, taking its amount
+    /// and Payjoin endpoint
+    SetPaymentRequest(Arc<AddressWithNetwork>),
+
+    /// Pay an address or BIP 21 payment request scanned in the send screen, taking its amount and
+    /// Payjoin endpoint
+    SetScannedPaymentRequest(Arc<AddressWithNetwork>),
 
     // notify coin control custom amount changed
     NotifyCoinControlAmountChanged(Arc<Amount>),
@@ -233,8 +235,8 @@ impl SendFlowManagerAction {
             Self::ChangeEnteringAddress(_)
                 | Self::SelectTransferDestination(_)
                 | Self::NotifyEnteringAddressChanged(_)
-                | Self::NotifyAddressChanged(_)
-                | Self::NotifyScanCodeChanged { .. }
+                | Self::SetPaymentRequest(_)
+                | Self::SetScannedPaymentRequest(_)
                 | Self::ClearAddress
         )
     }
@@ -361,17 +363,9 @@ impl RustSendFlowManager {
         alert: AmountAlert,
         sender: &mut DeferredSender,
     ) -> bool {
-        let Some(amount) = self.state.lock().amount_sats else {
-            Self::report_amount_failure(alert, SendFlowError::InvalidNumber.into(), sender);
-            return false;
-        };
-
-        if amount == 0 {
-            Self::report_amount_failure(alert, SendFlowError::ZeroAmount.into(), sender);
-            return false;
-        }
-
         let (
+            amount,
+            unavailable_fee,
             spendable_balance,
             unavailable_balance_alert,
             is_max_selected,
@@ -379,6 +373,15 @@ impl RustSendFlowManager {
             fee_consumes_coin_control_balance,
         ) = {
             let state = self.state.lock();
+            let Some(amount) = state.amount_sats else {
+                Self::report_amount_failure(alert, SendFlowError::InvalidNumber.into(), sender);
+                return false;
+            };
+
+            if amount == 0 {
+                Self::report_amount_failure(alert, SendFlowError::ZeroAmount.into(), sender);
+                return false;
+            }
 
             let spendable_balance =
                 validation::spendable_balance_limit(state.unlocked_spendable_sats, &state.mode);
@@ -393,6 +396,8 @@ impl RustSendFlowManager {
                 && total_fee_sats.is_some_and(|fee| fee >= spendable_balance_for_validation);
 
             (
+                amount,
+                state.unavailable_fee(),
                 spendable_balance_for_validation,
                 validation::unavailable_spendable_balance_alert(
                     state.unlocked_spendable_sats,
@@ -434,6 +439,15 @@ impl RustSendFlowManager {
             }
 
             validation::SpendableBalanceCheck::MissingFeeTotal => {
+                if let Some(error) = unavailable_fee {
+                    if alert != AmountAlert::Shown {
+                        return false;
+                    }
+
+                    Self::report_amount_failure(alert, error.into(), sender);
+                    return false;
+                }
+
                 self.schedule_fee_rate_update();
 
                 // apply_fee_selection runs the check again once the total lands
@@ -603,7 +617,12 @@ impl RustSendFlowManager {
             Action::NotifyEnteringFiatAmountChanged(text) => self.handle_fiat_field_changed(text),
 
             Action::NotifyEnteringAddressChanged(address) => {
-                self.handle_entering_address_changed(address);
+                // a platform echoing back the text rust set, such as the bare address it shows for
+                // a payment request, is not an edit, and re-parsing it would drop the request's
+                // Payjoin endpoint
+                if self.state.lock().entering_address != address {
+                    self.handle_entering_address_changed(address);
+                }
             }
 
             Action::ChangeSetAmountFocusField(set_amount_focus_field) => {
@@ -629,10 +648,6 @@ impl RustSendFlowManager {
                 });
             }
 
-            Action::NotifyScanCodeChanged { old, new } => {
-                self.handle_scan_code_changed(old, new);
-            }
-
             Action::NotifyPricesChanged(prices) => self.handle_prices_changed(prices),
 
             Action::FinalizeAndGoToNextScreen => self.finalize_and_go_to_next_screen(),
@@ -640,24 +655,19 @@ impl RustSendFlowManager {
                 self.acknowledge_warning_and_finalize(kind);
             }
 
-            Action::NotifyAddressChanged(address) => {
-                self.state.lock().entering_address = address.to_string();
-                if self.replace_address(Some(address), None) == RecipientDropped::Yes {
-                    self.reconciler.send(Message::UpdateTransferRecipient(None));
-                }
+            Action::SetPaymentRequest(request) => {
+                self.handle_payment_request(&request, PaymentRequestOrigin::Opened);
             }
 
-            Action::NotifyAmountChanged(amount) => self.handle_amount_changed(*amount),
+            Action::SetScannedPaymentRequest(request) => {
+                self.handle_payment_request(&request, PaymentRequestOrigin::Scanned);
+            }
 
             Action::NotifyFocusFieldChanged { old, new } => {
                 self.handle_focus_field_changed(old, new);
             }
 
-            Action::ChangeFeeRateOptions(fee_options) => {
-                let selection = self.fee_selection_for_options(fee_options);
-                let mut sender = self.reconciler.deferred_sender();
-                self.apply_fee_selection(selection, &mut sender);
-            }
+            Action::ChangeFeeRateOptions(options) => self.update_custom_rate(options.custom),
 
             Action::ChangeEnteringAddress(string) => {
                 self.reconciler.send(Message::UpdateEnteringAddress(string.clone()));
@@ -688,32 +698,9 @@ impl RustSendFlowManager {
     }
 
     pub fn max_send_minus_fees(&self) -> Option<Amount> {
-        let max_send = match self.state.lock().mode {
-            EnterMode::SetAmount => return None,
-            EnterMode::CoinControl(ref mode) => mode.max_send(),
-        };
-
-        let total_fee_sats = self
-            .selected_fee_rate()
-            .as_ref()
-            .and_then(|f| f.total_fee.map(|fee| fee.as_sats()))
-            .unwrap_or(1000);
-
-        let max_send_without_fees = max_send.as_sats().saturating_sub(total_fee_sats);
-        Some(Amount::from_sat(max_send_without_fees))
-    }
-
-    pub fn max_send_minus_fees_and_small_utxo(&self) -> Option<Amount> {
-        static SMALL_UTXO: u64 = 600;
-        let max_send = self.max_send_minus_fees()?;
-
-        let small_utxo_amount = Amount::from_sat(SMALL_UTXO);
-        if max_send <= small_utxo_amount {
-            return None;
-        }
-
-        let amount = max_send - small_utxo_amount;
-        Some(amount)
+        let state = self.state.lock();
+        let EnterMode::CoinControl(mode) = &state.mode else { return None };
+        Some(mode.after_fee(state.fee_selection.as_ref()?.selected.total_fee?))
     }
 }
 
@@ -808,7 +795,9 @@ impl RustSendFlowManager {
     fn schedule_fee_rate_update(self: &Arc<Self>) {
         let me = self.clone();
         self.fee_check_task.replace(async move {
-            me.get_or_update_fee_rate_options().await;
+            if !me.state.lock().has_current_estimate() {
+                me.get_or_update_fee_rate_options().await;
+            }
         });
     }
 
@@ -850,6 +839,7 @@ mod tests {
     use std::sync::Arc;
 
     use cove_types::{
+        address::AddressWithNetwork,
         fees::{
             FeeRate, FeeRateOption, FeeRateOptionWithTotalFee, FeeRateOptions,
             FeeRateOptionsWithTotalFee, FeeSpeed,
@@ -867,6 +857,16 @@ mod tests {
     };
 
     use super::test_support::{drain_reconcile_messages, show_bitcoin_unit};
+
+    impl super::RustSendFlowManager {
+        fn max_send_minus_fees_and_small_utxo(&self) -> Option<super::Amount> {
+            super::coin_control::soft_maximum(self.max_send_minus_fees()?)
+        }
+
+        pub(crate) fn fee_rate_options(&self) -> Option<Arc<FeeRateOptionsWithTotalFee>> {
+            self.state.lock().fee_selection.as_ref().map(|selection| selection.options.clone())
+        }
+    }
 
     fn manager_for_validation() -> Arc<super::RustSendFlowManager> {
         crate::test_support::ensure_tokio_runtime();
@@ -918,6 +918,24 @@ mod tests {
             Some(super::FeeSelection::new(Arc::new(options), selected.clone()));
 
         selected
+    }
+
+    fn select_priced_custom(
+        manager: &Arc<super::RustSendFlowManager>,
+        rate: FeeRateOptionWithTotalFee,
+    ) {
+        {
+            let mut state = manager.state.lock();
+            let options =
+                state.fee_selection.as_ref().unwrap().options.add_custom_fee_rate(Arc::new(rate));
+            state.fee_pricing = super::state::FeePricing::Completed(super::state::FeeQuote {
+                request: state.fee_request(),
+                options: Arc::new(options),
+                unavailable: Vec::new(),
+            });
+        }
+
+        manager.selected_fee_rate_changed(Arc::new(rate));
     }
 
     fn set_selected_fee_without_total(manager: &super::RustSendFlowManager) {
@@ -1068,6 +1086,7 @@ mod tests {
     fn coin_control_amount_change_preserves_soft_maximum() {
         let manager = manager_for_validation();
         set_coin_control_mode(&manager);
+        set_selected_fee_total(&manager, 1_000);
         let soft_maximum =
             manager.max_send_minus_fees_and_small_utxo().expect("soft maximum is available");
 
@@ -1085,6 +1104,7 @@ mod tests {
     fn coin_control_amount_change_snaps_above_soft_maximum() {
         let manager = manager_for_validation();
         set_coin_control_mode(&manager);
+        set_selected_fee_total(&manager, 1_000);
         let amount =
             manager.max_send_minus_fees_and_small_utxo().expect("soft maximum is available")
                 + super::Amount::ONE_SAT;
@@ -1230,7 +1250,7 @@ mod tests {
         assert!(manager.handle_coin_control_amount_changed(super::Amount::from_sat(600)).is_some());
 
         let selected = fee_rate_option_with_total_fee(FeeSpeed::Custom { duration_mins: 20 }, 200);
-        manager.selected_fee_rate_changed(Arc::new(selected));
+        select_priced_custom(&manager, selected);
 
         let state = manager.state.lock();
         assert_eq!(state.amount_sats, Some(500));
@@ -1276,7 +1296,7 @@ mod tests {
         assert!(manager.handle_coin_control_amount_changed(super::Amount::from_sat(850)).is_some());
 
         let selected = fee_rate_option_with_total_fee(FeeSpeed::Custom { duration_mins: 20 }, 100);
-        manager.selected_fee_rate_changed(Arc::new(selected));
+        select_priced_custom(&manager, selected);
 
         let state = manager.state.lock();
         assert_eq!(state.amount_sats, Some(800));
@@ -1298,7 +1318,7 @@ mod tests {
 
         let selected =
             fee_rate_option_with_total_fee(FeeSpeed::Custom { duration_mins: 20 }, 1_000);
-        manager.selected_fee_rate_changed(Arc::new(selected));
+        select_priced_custom(&manager, selected);
 
         {
             let state = manager.state.lock();
@@ -1332,7 +1352,7 @@ mod tests {
         assert!(manager.handle_coin_control_amount_changed(super::Amount::from_sat(900)).is_some());
 
         let selected = fee_rate_option_with_total_fee(FeeSpeed::Custom { duration_mins: 20 }, 900);
-        manager.selected_fee_rate_changed(Arc::new(selected));
+        select_priced_custom(&manager, selected);
         drain_reconcile_messages(&manager);
 
         manager.finalize_and_go_to_next_screen();
@@ -1347,6 +1367,7 @@ mod tests {
     fn coin_control_amount_change_snaps_to_max_when_fee_adjusted_max_exceeded() {
         let manager = manager_for_validation();
         set_coin_control_mode_with_total(&manager, 1_500);
+        set_selected_fee_total(&manager, 1_000);
 
         assert!(manager.handle_coin_control_amount_changed(super::Amount::from_sat(600)).is_some());
 
@@ -1500,9 +1521,7 @@ mod tests {
             super::SendFlowWarningKind::HighFee
         )));
 
-        manager
-            .clone()
-            .dispatch(super::Action::NotifyAmountChanged(Arc::new(super::Amount::from_sat(2_000))));
+        manager.handle_amount_changed(super::Amount::from_sat(2_000));
 
         assert_eq!(pending_warning_kind(&manager), Some(super::SendFlowWarningKind::SmallAmount));
     }
@@ -1537,9 +1556,9 @@ mod tests {
         let manager = manager_for_validation();
         manager.state.lock().acknowledge_warning(super::SendFlowWarningKind::SmallAmount);
 
-        manager
-            .clone()
-            .dispatch(super::Action::NotifyAddressChanged(Arc::new(Address::preview_new())));
+        let request = AddressWithNetwork::try_new(&Address::preview_new().to_string())
+            .expect("the preview address parses");
+        manager.clone().dispatch(super::Action::SetPaymentRequest(Arc::new(request)));
 
         assert!(
             !manager.state.lock().has_acknowledged_warning(super::SendFlowWarningKind::SmallAmount)
@@ -1694,11 +1713,7 @@ mod tests {
         assert!(matches!(alert, super::SendFlowAlertState::FeeEstimateStillLoading));
     }
 
-    /// Lands a fee selection with a total the way a fee refresh does, returning the alerts it sent
-    fn land_fee_total(
-        manager: &Arc<super::RustSendFlowManager>,
-        total_fee_sats: u64,
-    ) -> Vec<super::SendFlowAlertState> {
+    fn selection_with_total(total_fee_sats: u64) -> super::FeeSelection {
         let selected = fee_rate_option_with_total_fee(custom_fee_speed(), total_fee_sats);
         let options = FeeRateOptionsWithTotalFee {
             fast: fee_rate_option_with_total_fee(FeeSpeed::Fast, total_fee_sats),
@@ -1706,12 +1721,18 @@ mod tests {
             slow: fee_rate_option_with_total_fee(FeeSpeed::Slow, total_fee_sats),
             custom: Some(selected),
         };
-        let selection = super::FeeSelection::new(Arc::new(options), Arc::new(selected));
+        super::FeeSelection::new(Arc::new(options), Arc::new(selected))
+    }
 
-        {
-            let mut sender = manager.reconciler.deferred_sender();
-            manager.apply_fee_selection(selection, &mut sender);
-        }
+    /// Lands a fee selection with a total and returns the alerts it sent
+    fn land_fee_total(
+        manager: &Arc<super::RustSendFlowManager>,
+        total_fee_sats: u64,
+    ) -> Vec<super::SendFlowAlertState> {
+        let selection = selection_with_total(total_fee_sats);
+
+        let request = manager.state.lock().fee_request();
+        manager.apply_calculated_fee(request, selection, Vec::new());
 
         alerts(manager)
     }
@@ -1788,6 +1809,100 @@ mod tests {
                 excess_sats: 100
             })]
         );
+    }
+
+    /// A send flow with 50,000 sats spendable and a fee rate chosen but no fee total yet, paying
+    /// a BIP 21 request for `amount_sats` that `action` delivers
+    fn request_paid_before_the_fee_total_loads(
+        amount_sats: u64,
+        action: fn(Arc<AddressWithNetwork>) -> super::Action,
+    ) -> Arc<super::RustSendFlowManager> {
+        let manager = manager_for_validation();
+        manager.state.lock().unlocked_spendable_sats = Some(50_000);
+        set_selected_fee_without_total(&manager);
+        drain_reconcile_messages(&manager);
+
+        let btc = super::Amount::from_sat(amount_sats).as_btc();
+        let uri = format!("bitcoin:{}?amount={btc}", Address::preview_new());
+        let request = AddressWithNetwork::try_new(&uri).expect("the BIP 21 request parses");
+        manager.clone().dispatch(action(Arc::new(request)));
+        manager
+    }
+
+    #[test]
+    fn scanned_request_checks_the_new_fee_in_both_directions() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let mut observed = vec![];
+        for (old, new) in [(80, 156), (156, 80)] {
+            let manager = manager_for_validation();
+            set_valid_amount_and_address(&manager, 49_900);
+            let initial = manager.state.lock().fee_request();
+            manager.apply_calculated_fee(initial, selection_with_total(old), Vec::new());
+            assert!(alerts(&manager).is_empty());
+            let old_request = manager.state.lock().fee_request();
+            let old_selection = manager.state.lock().fee_selection.clone().unwrap();
+            let uri = "bitcoin:bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm?amount=0.000499";
+            let request = AddressWithNetwork::try_new(uri).unwrap();
+            manager.clone().dispatch(super::Action::SetScannedPaymentRequest(Arc::new(request)));
+            assert_eq!(manager.amount_sats(), 49_900);
+            assert_ne!(manager.state.lock().address, old_request.address);
+            assert_eq!(
+                manager.selected_fee_rate().unwrap().fee_rate,
+                old_selection.selected.fee_rate
+            );
+            manager.apply_calculated_fee(old_request.clone(), old_selection.clone(), Vec::new());
+            assert!(manager.selected_fee_rate().unwrap().total_fee.is_none());
+            let fresh = manager.state.lock().fee_request();
+            let address = manager.state.lock().entering_address.clone();
+            manager.clone().dispatch(super::Action::NotifyEnteringAddressChanged(address));
+            assert_eq!(manager.state.lock().fee_request(), fresh);
+
+            let mut wrong_amount = fresh.clone();
+            wrong_amount.amount_sats = Some(40_000);
+            manager.apply_calculated_fee(wrong_amount, old_selection.clone(), Vec::new());
+            assert!(manager.selected_fee_rate().unwrap().total_fee.is_none());
+            let before = alerts(&manager);
+            manager.apply_calculated_fee(fresh, selection_with_total(new), Vec::new());
+            observed.push((before, alerts(&manager)));
+            manager.apply_calculated_fee(old_request, old_selection, Vec::new());
+            assert_eq!(manager.state.lock().balance_check_fee_sats(), Some(new));
+            assert!(alerts(&manager).is_empty());
+        }
+
+        let short = super::SendFlowAlertState::Error(super::SendFlowError::SpendExceedsBalance {
+            shortfall_sats: 56,
+        });
+        assert_eq!(observed, [(vec![], vec![short]), (vec![], vec![])]);
+    }
+
+    #[test]
+    fn scanned_request_alerts_once_the_fee_total_shows_the_spend_is_over_balance() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager = request_paid_before_the_fee_total_loads(
+            49_900,
+            super::Action::SetScannedPaymentRequest,
+        );
+
+        assert_eq!(manager.amount_sats(), 49_900);
+        assert_eq!(alerts(&manager), vec![]);
+
+        // 49,900 sats fits the 50,000 spendable alone, but not with a 156 sat fee
+        let expected =
+            super::SendFlowAlertState::Error(super::SendFlowError::SpendExceedsBalance {
+                shortfall_sats: 56,
+            });
+        assert_eq!(land_fee_total(&manager, 156), vec![expected]);
+    }
+
+    #[test]
+    fn opened_request_leaves_its_amount_check_to_the_screen() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager =
+            request_paid_before_the_fee_total_loads(49_900, super::Action::SetPaymentRequest);
+
+        assert_eq!(manager.amount_sats(), 49_900);
+        assert_eq!(alerts(&manager), vec![]);
+        assert_eq!(land_fee_total(&manager, 156), vec![]);
     }
 
     #[test]
@@ -1934,7 +2049,7 @@ mod tests {
             FeeRateOption::new(custom_fee_speed(), 0.5),
             super::Amount::from_sat(100),
         );
-        manager.selected_fee_rate_changed(Arc::new(below_minimum));
+        select_priced_custom(&manager, below_minimum);
         drain_reconcile_messages(&manager);
 
         manager.finalize_and_go_to_next_screen();
@@ -2038,6 +2153,736 @@ mod tests {
         panic!("Next kept raising warnings after each one was acknowledged");
     }
 
+    const NATIVE_SCAN: &str = "bitcoin:bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm";
+    const LEGACY_SCAN: &str = "bitcoin:1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn coin_entry_slider_bound_is_not_a_quote_for_max_or_other_inputs() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let base = base_fee_rates(1.0);
+        let manager = manual_rates_fixture(100_000, base, base.medium).await;
+        scan_destination(&manager, NATIVE_SCAN);
+        settle_fee(&manager).await;
+        manager.clone().dispatch(super::Action::NotifyCoinControlAmountChanged(Arc::new(
+            super::Amount::from_sat(50_000),
+        )));
+
+        let bound = manager.ffi_max_send_minus_fees().unwrap();
+        assert_eq!(bound.to_sat(), 99_890);
+        manager.clone().dispatch(super::Action::NotifyCoinControlAmountChanged(bound));
+        assert_eq!(manager.amount_sats(), 99_890);
+        assert!(
+            matches!(&manager.state.lock().mode, super::EnterMode::CoinControl(mode) if !mode.is_max_selected)
+        );
+        assert!(manager.max_send_minus_fees().is_none());
+
+        manager.state.lock().address = None;
+        assert!(manager.ffi_max_send_minus_fees().is_none());
+        scan_destination(&manager, NATIVE_SCAN);
+        assert!(manager.ffi_max_send_minus_fees().is_some());
+        set_coin_control_mode_with_total(&manager, 25_000);
+        assert!(manager.ffi_max_send_minus_fees().is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn older_rate_cannot_turn_a_coin_entry_into_max() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let mut base = base_fee_rates(1.0);
+        base.fast = FeeRateOption::new(FeeSpeed::Fast, 2.0);
+        let manager = manual_rates_fixture(100_000, base, base.fast).await;
+        scan_destination(&manager, NATIVE_SCAN);
+        settle_fee(&manager).await;
+        let enter = |text: &str| {
+            manager.clone().dispatch(super::Action::NotifyCoinControlEnteredAmountChanged {
+                text: text.to_owned(),
+                unit: BitcoinUnit::Sat,
+            })
+        };
+        enter("9920");
+        settle_fee(&manager).await;
+        let fast = manager.state.lock().fee_selection.clone().unwrap();
+        let medium = Arc::new(fast.options.medium);
+        assert_eq!(selected_total_fee_sats(&manager), Some(281));
+
+        enter("99200");
+        let old = manager.state.lock().fee_request();
+        assert_eq!(manager.ffi_max_send_minus_fees().unwrap().to_sat(), 99_719);
+        manager.clone().dispatch(super::Action::SelectFeeRate(medium));
+        assert!(manager.ffi_max_send_minus_fees().is_none());
+        manager.apply_calculated_fee(old, fast, Vec::new());
+        assert_eq!(selected_total_fee_sats(&manager), None);
+        settle_fee(&manager).await;
+        assert_eq!(manager.amount_sats(), 99_200);
+        assert_eq!(selected_total_fee_sats(&manager), Some(141));
+        let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+            panic!("expected the medium rate to leave change")
+        };
+        let mut outputs = output_values(&details);
+        outputs.sort_unstable();
+        assert_eq!(outputs, vec![659, 99_200]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn coin_entry_uses_the_same_change_threshold_at_both_speeds() {
+        for slow in [false, true] {
+            for (entry, expected) in [
+                ("99258", 99_258),
+                ("99259", 99_259),
+                ("99260", 99_890),
+                ("99300", 99_890),
+                ("99565", 99_890),
+                ("99566", 99_890),
+            ] {
+                check_coin_entry(slow, Some(entry), expected).await;
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stale_coin_entry_cannot_promote_an_edit_or_advance_a_changed_amount() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let base = base_fee_rates(1.0);
+        let manager = manual_rates_fixture(100_000, base, base.medium).await;
+        scan_destination(&manager, NATIVE_SCAN);
+        settle_fee(&manager).await;
+        let enter = |text: &str| {
+            manager.clone().dispatch(super::Action::NotifyCoinControlEnteredAmountChanged {
+                text: text.to_owned(),
+                unit: BitcoinUnit::Sat,
+            })
+        };
+        enter("9900");
+        settle_fee(&manager).await;
+        let selection = manager.state.lock().fee_selection.clone().unwrap();
+        enter("99300");
+        let old = manager.state.lock().fee_request();
+        enter("99000");
+        manager.apply_calculated_fee(old, selection, Vec::new());
+        assert_eq!(manager.amount_sats(), 99_000);
+        assert_eq!(selected_total_fee_sats(&manager), None);
+        settle_fee(&manager).await;
+        assert_eq!(manager.amount_sats(), 99_000);
+        drain_reconcile_messages(&manager);
+
+        enter("99300");
+        manager.finalize_and_go_to_next_screen();
+        settle_fee(&manager).await;
+        assert_eq!(manager.amount_sats(), 99_890);
+        assert_eq!(selected_total_fee_sats(&manager), Some(110));
+        assert!(pushed_confirm_details().is_none());
+        let updates = fee_updates(&manager);
+        assert_eq!(updates, vec![None, Some(141), None, Some(110)]);
+        settle_fee(&manager).await;
+        assert!(fee_updates(&manager).is_empty());
+        let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+            panic!("expected a confirmation after the second tap")
+        };
+        assert_eq!(output_values(&details), vec![99_890]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn fallback_dust_does_not_describe_the_recipient() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = manager_for_spending(&[100_000]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        set_base_fee_rates(&manager, 1.0);
+        set_valid_amount_and_address(&manager, 400);
+        let legacy = &LEGACY_SCAN[8..];
+        manager.state.lock().first_address =
+            Some(Arc::new(Address::from_string(legacy, cove_types::Network::Bitcoin).unwrap()));
+
+        let enter = |address: &str| {
+            manager
+                .clone()
+                .dispatch(super::Action::NotifyEnteringAddressChanged(address.to_owned()))
+        };
+
+        enter(&NATIVE_SCAN[8..]);
+        settle_fee(&manager).await;
+        assert_eq!(selected_total_fee_sats(&manager), Some(141));
+
+        for address in ["", "invalid", legacy] {
+            enter(address);
+            settle_fee(&manager).await;
+            assert_eq!(selected_total_fee_sats(&manager), None);
+            let expected = if address == legacy {
+                super::SendFlowError::SendBelowDustLimit
+            } else {
+                super::SendFlowError::InvalidAddress(address.to_owned())
+            };
+
+            drain_reconcile_messages(&manager);
+            assert!(!manager.validate_amount(true));
+            assert_eq!(alerts(&manager), vec![super::SendFlowAlertState::Error(expected.clone())]);
+            manager.finalize_and_go_to_next_screen();
+            assert_eq!(alerts(&manager), vec![super::SendFlowAlertState::Error(expected)]);
+            assert!(pushed_confirm_details().is_none());
+            settle_fee(&manager).await;
+            assert!(fee_updates(&manager).is_empty());
+        }
+
+        enter(&NATIVE_SCAN[8..]);
+        settle_fee(&manager).await;
+        assert_eq!(selected_total_fee_sats(&manager), Some(141));
+        assert!(manager.validate_amount(true));
+    }
+
+    async fn check_coin_entry(wait_for_fee: bool, entry: Option<&str>, expected: u64) {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let base = base_fee_rates(1.0);
+        let manager = manual_rates_fixture(100_000, base, base.medium).await;
+        scan_destination(&manager, NATIVE_SCAN);
+        settle_fee(&manager).await;
+        assert_eq!(manager.amount_sats(), 99_890);
+        let (old_request, old_selection) = {
+            let state = manager.state.lock();
+            (state.fee_request(), state.fee_selection.clone().unwrap())
+        };
+
+        let type_sats = |text: &str| {
+            manager.clone().dispatch(super::Action::NotifyCoinControlEnteredAmountChanged {
+                text: text.to_owned(),
+                unit: BitcoinUnit::Sat,
+            })
+        };
+
+        let first_digits = entry.map_or("9900", |text| &text[..text.len() - 1]);
+        type_sats(first_digits);
+        if wait_for_fee {
+            settle_fee(&manager).await;
+            assert_eq!(manager.max_send_minus_fees_and_small_utxo().unwrap().to_sat(), 99_259);
+        } else {
+            assert!(manager.max_send_minus_fees_and_small_utxo().is_none());
+            assert_eq!(manager.ffi_max_send_minus_fees().unwrap().to_sat(), 99_890);
+            assert_eq!(manager.ffi_max_send_minus_fees_and_small_utxo().unwrap().to_sat(), 99_290);
+        }
+
+        if let Some(text) = entry {
+            type_sats(text);
+        } else {
+            let max = manager.max_send_minus_fees().unwrap();
+            manager.clone().dispatch(super::Action::NotifyCoinControlAmountChanged(Arc::new(max)));
+        }
+
+        if !wait_for_fee {
+            manager.apply_calculated_fee(old_request, old_selection, Vec::new());
+            assert_eq!(selected_total_fee_sats(&manager), None);
+            assert_eq!(manager.amount_sats(), entry.unwrap().parse::<u64>().unwrap());
+        }
+
+        let _ = alerts(&manager);
+        assert!(!manager.validate_amount(false));
+        assert!(!manager.validate_amount(true));
+        assert_eq!(alerts(&manager), vec![super::SendFlowAlertState::FeeEstimateStillLoading]);
+        settle_fee(&manager).await;
+        assert!(manager.validate_amount(true));
+        let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+            panic!("expected confirm")
+        };
+        assert_eq!(details.sending_amount.as_sats(), expected);
+        assert_eq!(manager.amount_sats(), expected);
+        if expected != 99_890 {
+            let mut outputs = output_values(&details);
+            outputs.sort_unstable();
+            assert_eq!(outputs, vec![99_859 - expected, expected]);
+            assert_eq!(details.fee_total.as_sats(), 141);
+        } else {
+            assert_eq!(output_values(&details), vec![99_890]);
+            assert_eq!(details.fee_total.as_sats(), 110);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn coin_entry_before_the_fee_arrives_keeps_the_typed_recipient_amount() {
+        check_coin_entry(false, Some("99000"), 99_000).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn coin_entry_after_the_fee_arrives_keeps_the_typed_recipient_amount() {
+        check_coin_entry(true, Some("99000"), 99_000).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn coin_entry_explicit_max_spends_the_selected_coin() {
+        check_coin_entry(true, None, 99_890).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn coin_entry_with_dust_change_uses_the_real_max() {
+        check_coin_entry(true, Some("99800"), 99_890).await;
+    }
+
+    fn fee_updates(manager: &super::RustSendFlowManager) -> Vec<Option<u64>> {
+        drain_reconcile_messages(manager)
+            .into_iter()
+            .filter_map(|message| match message {
+                super::Message::UpdateFeeSelection(selection) => {
+                    Some(selection.selected.total_fee.map(|fee| fee.to_sat()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn settle_fee(manager: &super::RustSendFlowManager) {
+        crate::test_support::fake_node::wait_until("current wallet fee", || {
+            manager.state.lock().has_current_estimate()
+        })
+        .await;
+        tokio::time::sleep(std::time::Duration::from_millis(480)).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn direct_edit_clears_the_fee_before_a_rejected_estimate() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = manager_for_spending(&[50_000]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        set_base_fee_rates(&manager, 1.0);
+        set_valid_amount_and_address(&manager, 400);
+        let enter = |uri: &str| {
+            manager
+                .clone()
+                .dispatch(super::Action::NotifyEnteringAddressChanged(uri[8..].to_owned()))
+        };
+        enter(NATIVE_SCAN);
+        settle_fee(&manager).await;
+        assert_eq!(selected_total_fee_sats(&manager), Some(141));
+        let (old, selection) = {
+            let state = manager.state.lock();
+            (state.fee_request(), state.fee_selection.clone().unwrap())
+        };
+        drain_reconcile_messages(&manager);
+        enter(NATIVE_SCAN);
+        settle_fee(&manager).await;
+        assert!(fee_updates(&manager).is_empty());
+
+        enter(LEGACY_SCAN);
+        assert_eq!(fee_updates(&manager), vec![None]);
+        manager.apply_calculated_fee(old, selection, Vec::new());
+        settle_fee(&manager).await;
+        assert!(fee_updates(&manager).is_empty());
+        assert!(!manager.validate_amount(true));
+        assert_eq!(
+            alerts(&manager),
+            vec![super::SendFlowAlertState::Error(super::SendFlowError::SendBelowDustLimit)]
+        );
+        enter(NATIVE_SCAN);
+        settle_fee(&manager).await;
+        assert_eq!(fee_updates(&manager), vec![None, Some(141)]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn same_amount_max_reprices_once() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = manager_for_spending(&[60_000, 40_000]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        set_base_fee_rates(&manager, 5.0);
+        set_valid_amount_and_address(&manager, 99_112);
+        manager.get_wallet_balance().await;
+        manager.get_or_update_fee_rate_options().await;
+        assert_eq!(selected_total_fee_sats(&manager), Some(888));
+        drain_reconcile_messages(&manager);
+
+        manager.select_max_send().await.unwrap();
+        assert_eq!(manager.amount_sats(), 99_112);
+        settle_fee(&manager).await;
+        assert_eq!(fee_updates(&manager), vec![None, Some(888)]);
+        manager.select_max_send().await.unwrap();
+        settle_fee(&manager).await;
+        assert!(fee_updates(&manager).is_empty());
+        assert!(manager.validate_amount(true));
+        let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+            panic!("expected confirm")
+        };
+        assert_eq!(output_values(&details), vec![99_112]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn disable_coin_control_reprices_once() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = manager_for_spending(&[24_000, 26_000]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        set_base_fee_rates(&manager, 1.0);
+        set_valid_amount_and_address(&manager, 10_000);
+        let network = manager.state.lock().wallet.network;
+        let coins =
+            act_zero::call!(manager.wallet_manager.actor.list_unspent()).await.unwrap().unwrap();
+        let selected =
+            coins.into_iter().map(|u| super::Utxo::try_from_local(u, network).unwrap()).collect();
+        manager.clone().dispatch(super::Action::SetCoinControlMode(selected));
+        manager.get_or_update_fee_rate_options().await;
+        manager.handle_coin_control_amount_changed(super::Amount::from_sat(10_000));
+        manager.get_or_update_fee_rate_options().await;
+        settle_fee(&manager).await;
+        assert_eq!(selected_total_fee_sats(&manager), Some(209));
+        drain_reconcile_messages(&manager);
+        manager.clone().dispatch(super::Action::DisableCoinControlMode);
+        assert_eq!(selected_total_fee_sats(&manager), None);
+        assert!(!manager.validate_amount(false));
+        settle_fee(&manager).await;
+        assert_eq!(fee_updates(&manager), vec![None, Some(141)]);
+        assert!(manager.validate_amount(true));
+        let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+            panic!("expected confirm")
+        };
+        assert_eq!(details.sending_amount.as_sats(), 10_000);
+        assert_eq!(details.fee_total.as_sats(), 141);
+    }
+
+    async fn late_rate_total(speed: FeeSpeed) {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = manager_for_spending(&[24_000, 26_000]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        set_base_fee_rates(&manager, 1.0);
+        set_valid_amount_and_address(&manager, 10_000);
+        let address = Arc::new(
+            Address::from_string(&NATIVE_SCAN[8..], cove_types::Network::Bitcoin).unwrap(),
+        );
+        manager.state.lock().address = Some(address.clone());
+        manager.get_or_update_fee_rate_options().await;
+        let old = FeeRateOptionWithTotalFee {
+            fee_speed: speed,
+            ..manager.fee_rate_options().unwrap().fast
+        };
+        let old_fee = old.total_fee.unwrap().to_sat();
+        let base = base_fee_rates(1.0);
+        let options =
+            act_zero::call!(manager.wallet_manager.actor.fee_rate_options_with_total_fee(
+                base,
+                None,
+                super::Amount::from_sat(49_840).into(),
+                (*address).clone()
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let fresh_fee = options.fast.total_fee.unwrap().to_sat();
+        assert_eq!((old_fee, fresh_fee), (141, 178));
+        manager.clone().dispatch(super::Action::NotifyEnteringBtcAmountChanged {
+            text: "49840".into(),
+            unit: BitcoinUnit::Sat,
+        });
+        let request = manager.state.lock().fee_request();
+        assert_eq!(request.amount_sats, Some(49_840));
+        let held = super::FeeSelection::new(options, options.medium);
+        if old.is_custom() {
+            let echoed = manager.fee_rate_options().unwrap().add_custom_fee_rate(Arc::new(old));
+            manager.clone().dispatch(super::Action::ChangeFeeRateOptions(Arc::new(echoed)));
+        }
+        manager.clone().dispatch(super::Action::SelectFeeRate(Arc::new(old)));
+        manager.apply_calculated_fee(request, held, Vec::new());
+        let valid = manager.validate_amount(true);
+        assert_eq!(alerts(&manager), vec![super::SendFlowAlertState::FeeEstimateStillLoading]);
+        assert!(!valid);
+        assert_ne!(selected_total_fee_sats(&manager), Some(old_fee));
+        crate::test_support::fake_node::wait_until("selected rate refreshed", || {
+            selected_total_fee_sats(&manager) == Some(fresh_fee)
+        })
+        .await;
+        assert_eq!(manager.selected_fee_rate().unwrap().fee_speed, speed);
+        assert!(!manager.validate_amount(true));
+        assert_eq!(
+            alerts(&manager),
+            vec![super::SendFlowAlertState::Error(super::SendFlowError::SpendExceedsBalance {
+                shortfall_sats: 18
+            })]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn late_preset_selection_reprices_both_inputs() {
+        late_rate_total(FeeSpeed::Fast).await;
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn late_custom_selection_reprices_both_inputs() {
+        late_rate_total(custom_fee_speed()).await;
+    }
+    async fn manual_rates_fixture(
+        coin: u64,
+        base: FeeRateOptions,
+        rate: FeeRateOption,
+    ) -> Arc<super::RustSendFlowManager> {
+        let manager = manager_for_spending(&[coin]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        let network = manager.state.lock().wallet.network;
+        let unspent =
+            act_zero::call!(manager.wallet_manager.actor.list_unspent()).await.unwrap().unwrap();
+        assert_eq!(unspent.len(), 1);
+        assert!(unspent[0].txout.script_pubkey.is_p2wpkh());
+
+        let selected =
+            unspent.into_iter().map(|u| super::Utxo::try_from_local(u, network).unwrap()).collect();
+        let options = FeeRateOptionsWithTotalFee::without_totals(base);
+        {
+            let mut state = manager.state.lock();
+            state.fee_rate_options_base = Some(Arc::new(base));
+            state.fee_selection = Some(super::FeeSelection::new(
+                options,
+                FeeRateOptionWithTotalFee::without_total(rate),
+            ));
+            state.has_base_fees = true;
+        }
+
+        manager.get_first_address().await.unwrap();
+        manager.clone().dispatch(super::Action::SetCoinControlMode(selected));
+        manager
+    }
+
+    async fn check_manual_fast(rate: f32, speed: FeeSpeed, destination: &str, output: u64) {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let mut base = base_fee_rates(1.0);
+        base.fast = FeeRateOption::new(FeeSpeed::Fast, rate);
+        let chosen =
+            if speed == FeeSpeed::Medium { base.medium } else { FeeRateOption::new(speed, rate) };
+        let manager = manual_rates_fixture(1540, base, chosen).await;
+        scan_destination(&manager, destination);
+        manager.get_or_update_fee_rate_options().await;
+        let valid = manager.build_psbt(None, None, FeeRate::from_sat_per_vb(1.0)).await.unwrap();
+        assert_eq!(valid.0.unsigned_tx.output[0].value.to_sat(), output);
+        let fast = manager.build_psbt(None, None, FeeRate::from_sat_per_vb(rate)).await;
+        assert!(matches!(fast, Err(super::SendFlowError::InsufficientFunds)), "{fast:?}");
+        let _ = alerts(&manager);
+        for _ in 0..2 {
+            match next_past_warnings(&manager).await {
+                NextOutcome::Confirm(details) => {
+                    assert_eq!(speed, FeeSpeed::Medium);
+                    assert_eq!(output_values(&details), vec![output]);
+                    assert_eq!(details.fee_total.as_sats(), 1540 - output);
+                    return;
+                }
+                NextOutcome::Alert(alert) => {
+                    assert_ne!(speed, FeeSpeed::Medium);
+                    assert_eq!(
+                        alert,
+                        super::SendFlowAlertState::Error(super::SendFlowError::InsufficientFunds)
+                    );
+                    assert_eq!(selected_total_fee_sats(&manager), None);
+                    assert!(pushed_confirm_details().is_none());
+                }
+            }
+        }
+        assert_eq!(manager.selected_fee_rate().unwrap().fee_speed, speed);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_native_scan_keeps_affordable_rate() {
+        check_manual_fast(15.0, FeeSpeed::Medium, NATIVE_SCAN, 1430).await;
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_legacy_scan_keeps_affordable_rate() {
+        check_manual_fast(23.0, FeeSpeed::Medium, LEGACY_SCAN, 1427).await;
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_unaffordable_preset_reports_insufficient_funds_twice() {
+        check_manual_fast(23.0, FeeSpeed::Fast, LEGACY_SCAN, 1427).await;
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_unaffordable_custom_reports_insufficient_funds_twice() {
+        check_manual_fast(15.0, custom_fee_speed(), NATIVE_SCAN, 1430).await;
+    }
+
+    async fn check_manual_missing(clear: bool) {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let mut base = base_fee_rates(7.22);
+        base.slow = FeeRateOption::new(FeeSpeed::Slow, 1.0);
+        let manager = manual_rates_fixture(1000, base, base.medium).await;
+        if clear {
+            scan_destination(&manager, NATIVE_SCAN);
+            manager.get_or_update_fee_rate_options().await;
+            manager.clone().dispatch(super::Action::ClearAddress);
+        }
+        assert!(manager.state.lock().address.is_none());
+        manager.get_or_update_fee_rate_options().await;
+        assert_eq!(selected_total_fee_sats(&manager), None);
+        tokio::time::sleep(std::time::Duration::from_millis(480)).await;
+        drain_reconcile_messages(&manager);
+        let mut windows = Vec::new();
+        for _ in 0..4 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            windows.push(
+                drain_reconcile_messages(&manager)
+                    .into_iter()
+                    .filter(|msg| matches!(msg, super::Message::UpdateFeeSelection(_)))
+                    .count(),
+            );
+        }
+        assert!(matches!(
+            manager.state.lock().unavailable_fee(),
+            Some(super::SendFlowError::InvalidAddress(_))
+        ));
+        assert_eq!(windows, vec![0; 4]);
+        assert_eq!(manager.fee_rate_options().unwrap().slow.total_fee.unwrap().as_sats(), 110);
+        scan_destination(&manager, NATIVE_SCAN);
+        manager.get_or_update_fee_rate_options().await;
+        assert!(matches!(
+            manager.state.lock().unavailable_fee(),
+            Some(super::SendFlowError::SendBelowDustLimit)
+        ));
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_unavailable_rate_stops_refresh_before_address() {
+        check_manual_missing(false).await;
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_unavailable_rate_stops_refresh_after_address_clear() {
+        check_manual_missing(true).await;
+    }
+
+    fn scan_destination(manager: &Arc<super::RustSendFlowManager>, uri: &str) {
+        let request = AddressWithNetwork::try_new(uri).unwrap();
+        manager.clone().dispatch(super::Action::SetScannedPaymentRequest(Arc::new(request)));
+    }
+
+    async fn scan_with_one_coin(rate: FeeRateOption) -> Arc<super::RustSendFlowManager> {
+        let manager = manager_for_spending(&[1540]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        let network = manager.state.lock().wallet.network;
+        let unspent =
+            act_zero::call!(manager.wallet_manager.actor.list_unspent()).await.unwrap().unwrap();
+        assert_eq!(unspent.len(), 1);
+        assert!(unspent[0].txout.script_pubkey.is_p2wpkh());
+
+        let selected =
+            unspent.into_iter().map(|u| super::Utxo::try_from_local(u, network).unwrap()).collect();
+        let mut base = base_fee_rates(1.0);
+        base.fast = FeeRateOption::new(FeeSpeed::Fast, 10.0);
+        let options = FeeRateOptionsWithTotalFee::without_totals(base);
+        {
+            let mut state = manager.state.lock();
+            state.fee_rate_options_base = Some(Arc::new(base));
+            state.fee_selection = Some(super::FeeSelection::new(
+                options,
+                FeeRateOptionWithTotalFee::without_total(rate),
+            ));
+            state.has_base_fees = true;
+        }
+
+        scan_destination(&manager, NATIVE_SCAN);
+        manager.clone().dispatch(super::Action::SetCoinControlMode(selected));
+        manager.get_or_update_fee_rate_options().await;
+        assert!(selected_total_fee_sats(&manager).is_some());
+
+        scan_destination(&manager, LEGACY_SCAN);
+        manager.get_or_update_fee_rate_options().await;
+        let options = manager.fee_rate_options().unwrap();
+        assert_eq!(options.fast.total_fee, None);
+        assert_eq!(options.medium.total_fee.unwrap().as_sats(), 113);
+        assert_eq!(manager.selected_fee_rate().unwrap().fee_rate_options(), rate);
+        assert!(alerts(&manager).is_empty());
+
+        manager
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_scan_prices_valid_max_even_when_fast_is_below_dust() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        for speed in [FeeSpeed::Medium, custom_fee_speed()] {
+            let manager = scan_with_one_coin(FeeRateOption::new(speed, 1.0)).await;
+            assert_eq!(selected_total_fee_sats(&manager), Some(113));
+            let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+                panic!("expected confirmation")
+            };
+            assert_eq!(output_values(&details), vec![1427]);
+            assert_eq!(details.fee_total.as_sats(), 113);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_scan_rejects_selected_dust_until_rate_changes() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        for speed in [FeeSpeed::Fast, custom_fee_speed()] {
+            let manager = scan_with_one_coin(FeeRateOption::new(speed, 10.0)).await;
+            assert_eq!(selected_total_fee_sats(&manager), None);
+            assert_eq!(manager.amount_sats(), 445);
+            for _ in 0..2 {
+                manager.finalize_and_go_to_next_screen();
+                let result = next_outcome(&manager).await;
+                assert!(
+                    matches!(
+                        result,
+                        NextOutcome::Alert(super::SendFlowAlertState::Error(
+                            super::SendFlowError::SendBelowDustLimit
+                        ))
+                    ),
+                    "{result:?}"
+                );
+                assert!(pushed_confirm_details().is_none());
+            }
+
+            let stale = manager.state.lock().fee_request();
+            let options = manager.fee_rate_options().unwrap();
+            manager.selected_fee_rate_changed(Arc::new(options.medium));
+            manager.state.lock().reject_fee(stale, super::SendFlowError::SendBelowDustLimit);
+            assert!(manager.state.lock().unavailable_fee().is_none());
+            assert_eq!(manager.amount_sats(), 1427);
+            assert!(manager.validate_amount(false));
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_scan_keeps_custom_rate_when_base_fees_refresh() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let custom = FeeRateOption::new(custom_fee_speed(), 10.0);
+        let manager = scan_with_one_coin(custom).await;
+        let stale = manager.state.lock().fee_request();
+        manager.apply_fetched_fee_rates(base_fee_rates(2.0));
+        assert_ne!(manager.state.lock().fee_request(), stale);
+        manager.get_or_update_fee_rate_options().await;
+        assert_eq!(manager.selected_fee_rate().unwrap().fee_rate_options(), custom);
+        assert_eq!(selected_total_fee_sats(&manager), None);
+        assert!(matches!(
+            manager.state.lock().unavailable_fee(),
+            Some(super::SendFlowError::SendBelowDustLimit)
+        ));
+        assert_eq!(manager.fee_rate_options().unwrap().medium.total_fee.unwrap().as_sats(), 225);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn manual_scan_drops_late_results_after_destination_or_coin_changes() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = scan_with_one_coin(FeeRateOption::new(FeeSpeed::Fast, 10.0)).await;
+        let stale = manager.state.lock().fee_request();
+        let selection = manager.state.lock().fee_selection.clone().unwrap();
+        scan_destination(&manager, NATIVE_SCAN);
+        manager.get_or_update_fee_rate_options().await;
+        manager.state.lock().reject_fee(stale.clone(), super::SendFlowError::SendBelowDustLimit);
+        manager.apply_calculated_fee(stale, selection, Vec::new());
+        assert_eq!(selected_total_fee_sats(&manager), Some(1095));
+        assert!(manager.state.lock().unavailable_fee().is_none());
+
+        let old = manager.state.lock().fee_request();
+        {
+            let mut state = manager.state.lock();
+            let super::EnterMode::CoinControl(cc) = &mut state.mode else {
+                panic!("expected Coin Control")
+            };
+            cc.is_max_selected = false;
+            state.reject_fee(old.clone(), super::SendFlowError::SendBelowDustLimit);
+            assert!(state.unavailable_fee().is_none());
+            state.mode = old.mode.clone();
+        }
+
+        let priced = manager.state.lock().fee_selection.clone().unwrap();
+        set_coin_control_mode_with_total(&manager, 1540);
+        {
+            let mut state = manager.state.lock();
+            state.fee_selection.as_mut().unwrap().clear_totals();
+            assert_ne!(state.fee_request(), old);
+            state.reject_fee(old.clone(), super::SendFlowError::SendBelowDustLimit);
+            assert!(state.unavailable_fee().is_none());
+        }
+
+        manager.apply_calculated_fee(old, priced, Vec::new());
+        assert_eq!(selected_total_fee_sats(&manager), None);
+    }
+
     /// The fee server's rates, with every speed at one rate
     fn base_fee_rates(sat_per_vb: f32) -> FeeRateOptions {
         FeeRateOptions {
@@ -2072,6 +2917,121 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn scanned_dust_reports_the_minimum_on_each_next_until_corrected() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let manager = manager_for_spending(&[100_000]);
+        clear_routes();
+        show_bitcoin_unit(&manager, BitcoinUnit::Sat);
+        set_base_fee_rates(&manager, 1.0);
+        set_valid_amount_and_address(&manager, 10_000);
+        manager.get_or_update_fee_rate_options().await;
+        assert!(selected_total_fee_sats(&manager).is_some());
+
+        let uri = "bitcoin:bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm?amount=0.00000293";
+        let request = AddressWithNetwork::try_new(uri).unwrap();
+        manager.clone().dispatch(super::Action::SetScannedPaymentRequest(Arc::new(request)));
+        assert_eq!(manager.amount_sats(), 293);
+
+        let address = manager.state.lock().address.clone().unwrap();
+        assert!(address.script_pubkey().is_p2wpkh());
+        assert_eq!(address.script_pubkey().minimal_non_dust().to_sat(), 294);
+        manager.get_or_update_fee_rate_options().await;
+        assert_eq!(selected_total_fee_sats(&manager), None);
+        assert!(alerts(&manager).is_empty());
+
+        assert!(!manager.validate_amount(false));
+        assert!(alerts(&manager).is_empty());
+        assert!(!manager.validate_amount(true));
+        assert_eq!(
+            alerts(&manager),
+            vec![super::SendFlowAlertState::Error(super::SendFlowError::SendBelowDustLimit)]
+        );
+
+        for _ in 0..2 {
+            manager.finalize_and_go_to_next_screen();
+            let result = next_outcome(&manager).await;
+            assert!(
+                matches!(
+                    result,
+                    NextOutcome::Alert(super::SendFlowAlertState::Error(
+                        super::SendFlowError::SendBelowDustLimit
+                    ))
+                ),
+                "expected a dust warning, got {result:?}"
+            );
+
+            assert!(pushed_confirm_details().is_none());
+        }
+
+        manager.clone().dispatch(super::Action::NotifyEnteringBtcAmountChanged {
+            text: "294".to_string(),
+            unit: BitcoinUnit::Sat,
+        });
+
+        assert_eq!(manager.amount_sats(), 294);
+        manager.get_or_update_fee_rate_options().await;
+        assert!(selected_total_fee_sats(&manager).is_some());
+        assert!(alerts(&manager).is_empty());
+
+        let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
+            panic!("expected confirmation after correction");
+        };
+
+        assert_eq!(details.sending_amount.as_sats(), 294);
+    }
+
+    #[test]
+    fn late_dust_result_cannot_replace_a_pending_fee_after_an_edit() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager = prefilled_amount_awaiting_fee(293);
+        let stale = manager.state.lock().fee_request();
+        {
+            let mut state = manager.state.lock();
+            state.amount_sats = Some(294);
+            state.reject_fee(stale, super::SendFlowError::SendBelowDustLimit);
+        }
+
+        manager.finalize_and_go_to_next_screen();
+        assert_eq!(alerts(&manager), vec![super::SendFlowAlertState::FeeEstimateStillLoading]);
+        assert!(land_fee_total(&manager, 141).is_empty());
+        assert!(manager.validate_amount(false));
+    }
+
+    #[test]
+    fn dust_estimate_is_specific_to_the_fixed_amount_and_destination() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        let manager = prefilled_amount_awaiting_fee(293);
+        {
+            let mut state = manager.state.lock();
+            let request = state.fee_request();
+            state.reject_fee(request, super::SendFlowError::SendBelowDustLimit);
+            assert_eq!(state.unavailable_fee(), Some(super::SendFlowError::SendBelowDustLimit));
+
+            let original = state.address.replace(Arc::new(
+                Address::from_string(
+                    "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm",
+                    cove_types::Network::Bitcoin,
+                )
+                .unwrap(),
+            ));
+            assert!(state.unavailable_fee().is_none());
+            state.address = original;
+            let request = state.max_send_request().unwrap();
+            state.max_selected = Some(super::state::MaxSelection {
+                request,
+                amount: Arc::new(super::Amount::from_sat(293)),
+                fee: super::Amount::from_sat(141),
+            });
+
+            assert!(state.unavailable_fee().is_none());
+            state.max_selected = None;
+        }
+
+        set_coin_control_mode(&manager);
+        assert!(manager.state.lock().unavailable_fee().is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn below_dust_amount_is_blocked_before_confirm_and_the_dust_limit_is_not() {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         let manager = manager_for_spending(&[100_000]);
@@ -2091,9 +3051,7 @@ mod tests {
         let fee = selected_total_fee_sats(&manager).expect("fee total is estimated");
         assert!(fee < dust_limit, "the fee alone must not be what blocks the send");
 
-        manager.clone().dispatch(super::Action::NotifyAmountChanged(Arc::new(
-            super::Amount::from_sat(dust_limit - 1),
-        )));
+        manager.handle_amount_changed(super::Amount::from_sat(dust_limit - 1));
 
         let outcome = next_past_warnings(&manager).await;
         assert!(
@@ -2108,9 +3066,7 @@ mod tests {
 
         assert!(pushed_confirm_details().is_none(), "a below-dust send reached confirm");
 
-        manager.clone().dispatch(super::Action::NotifyAmountChanged(Arc::new(
-            super::Amount::from_sat(dust_limit),
-        )));
+        manager.handle_amount_changed(super::Amount::from_sat(dust_limit));
 
         let NextOutcome::Confirm(details) = next_past_warnings(&manager).await else {
             panic!("an amount at the dust limit must reach confirm");
@@ -2478,7 +3434,12 @@ mod tests {
         assert_eq!(manager.state.lock().amount_sats, Some(99_500));
 
         // the fee update typing schedules runs while Max is still selected, so it prices a drain
-        let drain_fee_sats = wait_for_selected_total_fee(&manager, |_| true).await;
+        // the new drain can clear its price before the next poll, so observe the published total
+        let drain_fee_sats = drain_at_2.fee.to_sat();
+        crate::test_support::fake_node::wait_until("drain estimate published", || {
+            fee_updates(&manager).contains(&Some(drain_fee_sats))
+        })
+        .await;
 
         // the drain lands after the edit, so the typed amount stands and Max is cleared, and a
         // second late drain finds Max cleared

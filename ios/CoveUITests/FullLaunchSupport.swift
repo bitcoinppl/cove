@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Launching, onboarding, querying and waiting helpers the full-launch UI tests share
@@ -211,7 +212,38 @@ extension XCUIApplication {
         XCTAssertTrue(textViews["sendFlow.address"].waitForExistence(timeout: 15), "Send never opened")
     }
 
+    /// Opens Send from the wallet screen and pastes `paymentRequest`, such as a BIP21 URI, into the
+    /// address field from its edit menu
+    ///
+    /// Typing a URI doesn't work: the app parses the address field on every change, so once the
+    /// address is complete it keeps only the address and moves to the amount before the rest of
+    /// the URI arrives. The toolbar's Paste, which reads the pasteboard in code, left the field
+    /// empty for text the test runner wrote, so this pastes with the text view's own Paste
+    func startSend(pasting paymentRequest: String) {
+        openSend()
+        let field = focusAddress()
+
+        // the host reads the pasteboard back, since a read here shows the paste prompt
+        UIPasteboard.general.string = paymentRequest
+        let onPasteboard = try? HardwareSignerControl().simulatorPasteboard(awaiting: paymentRequest)
+        XCTAssertEqual(onPasteboard, paymentRequest, "the simulator pasteboard doesn't hold the text to paste")
+
+        let paste = menuItems["Paste"]
+        field.press(forDuration: 1.2)
+        if !paste.waitForExistence(timeout: 5) {
+            field.tap()
+        }
+
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the address field's edit menu offers no Paste")
+        paste.tap()
+    }
+
     func enterAddress(_ address: String) {
+        focusAddress().typeText(address)
+    }
+
+    @discardableResult
+    private func focusAddress() -> XCUIElement {
         let field = textViews["sendFlow.address"]
         XCTAssertTrue(field.waitForExistence(timeout: 15))
 
@@ -224,7 +256,7 @@ extension XCUIApplication {
 
         waitUntil(field, matches: NSPredicate(format: "hittable == true"), timeout: 5, "the address field is covered")
         field.tap()
-        field.typeText(address)
+        return field
     }
 
     func tapMax() {

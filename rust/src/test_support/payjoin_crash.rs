@@ -186,6 +186,7 @@ impl PayjoinSessionStore for CrashingStore {
 enum StoreFault {
     Read,
     Write,
+    Delete,
 }
 
 /// Fail one read or write without touching the stored payment
@@ -196,6 +197,10 @@ pub(crate) struct FlakyStore {
 }
 
 impl FlakyStore {
+    pub(crate) fn failing_delete_once(db: WalletDataDb) -> Arc<Self> {
+        Arc::new(Self { db, fault: Mutex::new(Some(StoreFault::Delete)) })
+    }
+
     pub(crate) fn failing_read_once(db: WalletDataDb) -> Arc<Self> {
         Arc::new(Self { db, fault: Mutex::new(Some(StoreFault::Read)) })
     }
@@ -242,6 +247,52 @@ impl PayjoinSessionStore for FlakyStore {
     }
 
     fn delete(&self) -> Result<(), WalletDataError> {
+        if self.fault.lock().take_if(|fault| *fault == StoreFault::Delete).is_some() {
+            return Err(WalletDataError::Save("the store refused deletion".into()));
+        }
+
         self.write(|| PayjoinSessionStore::delete(&self.db))
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct HoldAfterMarker(
+    pub WalletDataDb,
+    pub std::sync::mpsc::Sender<crate::wallet_lifecycle::test_support::TerminalPreparation>,
+);
+
+impl PayjoinSessionStore for HoldAfterMarker {
+    fn input_history(&self) -> &WalletDataDb {
+        &self.0
+    }
+
+    fn session(&self) -> Result<Option<PayjoinSenderSession>, WalletDataError> {
+        PayjoinSessionStore::session(&self.0)
+    }
+
+    fn save(&self, session: PayjoinSenderSession) -> Result<(), WalletDataError> {
+        let marker = matches!(
+            session.pending_action,
+            Some(crate::database::wallet_data::PendingAction::BroadcastFallback)
+        );
+        PayjoinSessionStore::save(&self.0, session)?;
+        if marker {
+            let (_, permit) =
+                crate::wallet_lifecycle::test_support::begin_wallet_deletion(self.0.id.clone());
+            assert!(self.1.send(permit).is_ok());
+        }
+        Ok(())
+    }
+
+    fn save_terminal_fallback(
+        &self,
+        session: PayjoinSenderSession,
+        authority: &TerminalPayjoinPersistenceAuthority,
+    ) -> Result<(), WalletDataError> {
+        PayjoinSessionStore::save_terminal_fallback(&self.0, session, authority)
+    }
+
+    fn delete(&self) -> Result<(), WalletDataError> {
+        PayjoinSessionStore::delete(&self.0)
     }
 }

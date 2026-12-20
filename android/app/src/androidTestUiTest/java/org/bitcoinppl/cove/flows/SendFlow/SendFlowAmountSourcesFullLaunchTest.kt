@@ -15,6 +15,7 @@ import org.bitcoinppl.cove.test.FakeNodeBroadcast
 import org.bitcoinppl.cove.test.FakeNodeFundedOutput
 import org.bitcoinppl.cove.test.QrScript
 import org.bitcoinppl.cove.test.fullLaunchDevice
+import org.bitcoinppl.cove.test.pressBackInApp
 import org.bitcoinppl.cove.test.waitFor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -62,6 +63,26 @@ class SendFlowAmountSourcesFullLaunchTest {
     fun restoreDevice() {
         qr.remove()
         send.restoreDevice()
+    }
+
+    @Test
+    fun returningFromConfirmationKeepsTheScannedPayment() {
+        send.launchFundedWallet(listOf(COIN_SATS, COIN_SATS))
+        send.showBalanceAs(BalanceDisplay.SATS)
+        openSendFromScannedPaymentUri()
+        send.waitForAmountText("40,000", "the opening request must supply the first amount")
+
+        val replacement = "tb1qjgx204hxfwuse548jc34fjzg6ffq8pvrqwlex4"
+        device.waitFor(By.res("sendFlow.scanAddress")).click()
+        qr.show(listOf("bitcoin:$replacement?amount=0.0003"))
+        send.waitForAmountText("30,000", "the second scan must replace the first amount")
+        send.wallet.clickNext()
+        device.pressBackInApp()
+        device.waitFor(By.res(SendDisplayRobot.AMOUNT_TAG), timeoutMs = 20_000L)
+        device.waitForIdle()
+        send.waitForAmountText("30,000", "returning from confirmation restored the opening amount")
+        send.wallet.focusAddress()
+        assertEquals(replacement, device.waitFor(By.res("sendFlow.address")).text)
     }
 
     @Test

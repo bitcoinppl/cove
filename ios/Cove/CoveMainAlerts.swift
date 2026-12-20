@@ -23,7 +23,7 @@ private struct AppAlertMessage: View {
 
         if case let .walletDatabaseCorrupted(walletId) = alert, app.corruptedWalletDeletionRetry?.walletId == walletId {
             Text("Cove could not stop all wallet work. Retry or cancel the deletion.")
-        } else if case let .foundAddress(_, _, owner?) = alert {
+        } else if case let .foundAddress(_, owner?) = alert {
             // a system alert shows only the first Text of its message, so the owner line has to join
             // the address in one Text, where a two-line limit would cut the owner line off
             let address = Text(text).font(.system(.caption2, design: .monospaced))
@@ -246,10 +246,9 @@ private struct AddressAlertActions: View {
         case let .addressWrongNetwork(address, _, _), let .noWalletSelected(address):
             CopyAddressActions(address: address, app: app)
 
-        case let .foundAddress(address, amount, owner):
+        case let .foundAddress(request, owner):
             FoundAddressActions(
-                address: address,
-                amount: amount,
+                request: request,
                 walletToOpen: owner?.walletToOpen,
                 app: app
             )
@@ -279,8 +278,7 @@ private struct CopyAddressActions: View {
 }
 
 private struct FoundAddressActions: View {
-    let address: Address
-    let amount: Amount?
+    let request: AddressWithNetwork
     let walletToOpen: WalletId?
     let app: AppManager
 
@@ -298,16 +296,14 @@ private struct FoundAddressActions: View {
         }
 
         Button("Copy Address") {
-            UIPasteboard.general.string = String(address)
+            UIPasteboard.general.string = String(request.address())
         }
 
         if let walletId = Database().globalConfig().selectedWallet() {
             Button("Send To Address") {
-                let route = RouteFactory().sendSetAmount(
-                    id: walletId,
-                    address: address,
-                    amount: amount
-                )
+                // the whole request goes to the send flow, so its amount and Payjoin endpoint
+                // come along
+                let route = RouteFactory().sendSetAmount(id: walletId, request: request)
                 app.pushRoute(route)
                 app.alertState = .none
             }

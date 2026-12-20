@@ -15,6 +15,12 @@ import org.junit.Test
 class WalletManagerErrorHandlingTest {
     @Test
     fun payjoinConflictWarnings() {
+        val recorded = WalletManagerException.PayjoinCurrentRecorded().paymentFailure()
+        assertEquals(R.string.send_payjoin_recorded, recorded.current)
+        val setupUnresolved = WalletManagerException.PayjoinCurrentUnresolved().paymentFailure()
+        val setupConflict = WalletManagerException.PayjoinCurrentInputsSpent().paymentFailure()
+        assertEquals(R.string.send_payjoin_unresolved, setupUnresolved.current)
+        assertEquals(R.string.send_payjoin_inputs_spent, setupConflict.current)
         assertEquals(R.string.send_payjoin_unresolved, SendFlowErrorAlert.PAYJOIN_UNRESOLVED.messageResource())
         assertEquals(R.string.send_payjoin_inputs_spent, SendFlowErrorAlert.PAYJOIN_INPUTS_SPENT.messageResource())
         assertEquals(

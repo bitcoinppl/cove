@@ -21,10 +21,10 @@ extension SendState {
         session: PayjoinSessionId?,
         ended: TaggedItem<PayjoinSessionId>?,
         previousEndID: UUID?,
-        current: PayjoinStatus
+        current: PayjoinStatus?
     ) {
         guard case .sending = self, let ended, ended.id != previousEndID,
-              ended.item == session, case .idle = current else { return }
+              ended.item == session, current?.endsProgress(for: ended.item) == true else { return }
 
         self = .idle
     }
@@ -104,7 +104,7 @@ struct SendFlowConfirmScreen: View {
     /// The wallet's Payjoin status when it is this screen's payment; another payment's
     /// status never changes this screen
     private var ownPayjoinStatus: PayjoinStatus? {
-        guard let payjoinSessionId, manager.payjoinStatus.sessionId == payjoinSessionId
+        guard let payjoinSessionId, manager.payjoinStatus?.sessionId == payjoinSessionId
         else { return nil }
 
         return manager.payjoinStatus
@@ -203,12 +203,12 @@ struct SendFlowConfirmScreen: View {
         manager.dispatch(action: .cancelPayjoin(sessionId))
     }
 
-    private func payjoinStatusChanged(_: PayjoinStatus, _: PayjoinStatus) {
+    private func payjoinStatusChanged(_: PayjoinStatus?, _: PayjoinStatus?) {
         guard let status = ownPayjoinStatus else { return }
 
         switch status {
         // the session id is new to this screen, so a status naming it means this payment started
-        case .negotiating, .broadcasting:
+        case .negotiating, .broadcasting, .settling:
             if case .idle = sendState { sendState = .sending }
 
         // a fallback is a normal send, not an error
@@ -221,7 +221,7 @@ struct SendFlowConfirmScreen: View {
             case .fallback: .init(.sentWithoutPayjoin(id))
             }
 
-        case .idle:
+        case .noPendingRecord, .recoveryRequired:
             break
         }
     }

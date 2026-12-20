@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use crate::{
     app::AppAction,
-    manager::{deferred_dispatch::DeferredDispatch, wallet_manager::DraftSave},
+    manager::{
+        deferred_dispatch::DeferredDispatch,
+        wallet_manager::{DraftSave, payjoin::PayjoinIntent},
+    },
     router::{RouteFactory, UnsignedPaymentMode},
     transaction::{FeeRate, TxId},
     wallet::{Address, metadata::WalletType},
@@ -56,6 +59,23 @@ impl RustSendFlowManager {
             debug!("ignoring Next while the send is still being built");
             return;
         };
+
+        // an immediate Next after an edit must check the new amount and any newly locked coins
+        let reprice = {
+            let state = self.state.lock();
+            matches!(state.fee_pricing, super::state::FeePricing::Repricing { .. })
+                .then(|| state.fee_request())
+        };
+        if let Some(request) = reprice {
+            let me = self.clone();
+            cove_tokio::task::spawn(async move {
+                me.get_or_update_fee_rate_options().await;
+                if me.state.lock().fee_request() == request {
+                    me.finalize_holding(saved_draft);
+                }
+            });
+            return;
+        }
 
         self.finalize_holding(saved_draft);
     }
@@ -216,9 +236,9 @@ impl RustSendFlowManager {
 
         self.reconciler.send(Message::UpdateFocusField(None));
 
-        let (wallet_type, wallet_id) = {
+        let (wallet_type, wallet_id, payjoin) = {
             let state = self.state.lock();
-            (state.wallet.wallet_type, state.wallet.id.clone())
+            (state.wallet.wallet_type, state.wallet.id.clone(), state.payjoin.clone())
         };
 
         let me = self.clone();
@@ -259,12 +279,18 @@ impl RustSendFlowManager {
 
             // update the route send the frontend to the proper next screen
             let next_route = match wallet_type {
-                WalletType::Hot => RouteFactory::new().send_confirm(
-                    wallet_id,
-                    details,
-                    UnsignedPaymentMode::Standard,
-                    None,
-                ),
+                // only a hot wallet signs in the app, so only it can answer a receiver's proposal;
+                // parsing keeps only a BIP 77 v2 endpoint, so a BIP 78 request is paid normally
+                WalletType::Hot => {
+                    let mode = match payjoin {
+                        Some(payjoin) => UnsignedPaymentMode::Payjoin {
+                            intent: PayjoinIntent::new(payjoin.endpoint),
+                        },
+                        None => UnsignedPaymentMode::Standard,
+                    };
+
+                    RouteFactory::new().send_confirm(wallet_id, details, mode, None)
+                }
                 WalletType::Cold | WalletType::XpubOnly => {
                     RouteFactory::new().send_hardware_export(wallet_id, details)
                 }

@@ -628,6 +628,7 @@ class MainActivity : FragmentActivity() {
 
     private fun resetCatastrophicLocalData(clearDriveAccountBinding: Boolean) {
         resetLocalDataForCatastrophicRecovery()
+        CoveApplication.disabledRelays.clear()
         if (clearDriveAccountBinding) {
             clearCloudBackupDriveAccountBinding(this)
         }

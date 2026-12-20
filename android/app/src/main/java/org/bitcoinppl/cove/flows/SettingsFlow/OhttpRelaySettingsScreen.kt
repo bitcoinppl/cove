@@ -2,7 +2,6 @@
 
 package org.bitcoinppl.cove.flows.SettingsFlow
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.bitcoinppl.cove.CoveApplication
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.ui.theme.coveColors
@@ -76,9 +75,6 @@ import org.bitcoinppl.cove_core.Database
 import org.bitcoinppl.cove_core.DatabaseException
 import org.bitcoinppl.cove_core.GlobalConfigTableException
 import org.bitcoinppl.cove_core.defaultOhttpRelays
-
-private const val PREFS_NAME = "ohttp_relay_settings"
-private const val KEY_BACKED_UP_RELAYS = "backed_up_custom_relays"
 
 private fun displayDomain(url: String): String =
     url.removePrefix("https://").removePrefix("http://").trimEnd('/')
@@ -93,8 +89,7 @@ fun OhttpRelaySettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    val prefs = CoveApplication.disabledRelays
     val invalidUrlTitle = stringResource(R.string.ohttp_relay_invalid_url_title)
     val invalidUrlMessage = stringResource(R.string.ohttp_relay_invalid_url_message)
     val updateFailedTitle = stringResource(R.string.ohttp_relay_update_failed_title)
@@ -103,16 +98,9 @@ fun OhttpRelaySettingsScreen(
     val undoLabel = stringResource(R.string.ohttp_relay_undo)
 
     val initialRelays = remember { config.ohttpRelayUrls() }
-    val initialDisabled = remember {
-        prefs
-            .getString(KEY_BACKED_UP_RELAYS, null)
-            ?.split("\n")
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
-    }
 
     var relays by remember { mutableStateOf(initialRelays) }
-    var disabledRelays by remember { mutableStateOf(initialDisabled) }
+    var disabledRelays by remember { mutableStateOf(prefs.urls) }
 
     var showHowItWorksSheet by remember { mutableStateOf(false) }
     var showAddRelaySheet by remember { mutableStateOf(false) }
@@ -135,7 +123,7 @@ fun OhttpRelaySettingsScreen(
 
     fun saveDisabled(urls: List<String>) {
         disabledRelays = urls
-        prefs.edit().putString(KEY_BACKED_UP_RELAYS, urls.joinToString("\n")).apply()
+        prefs.urls = urls
     }
 
     fun save(newRelays: List<String>, disabled: Boolean = false): Boolean {

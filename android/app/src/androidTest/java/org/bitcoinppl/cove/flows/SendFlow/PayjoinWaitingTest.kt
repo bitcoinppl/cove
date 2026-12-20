@@ -121,7 +121,7 @@ class PayjoinWaitingTest {
         val expected = active.v1 as SendRoute.Confirm
         assertTrue(active.isActiveConfirmation(expected))
         assertTrue(!Route.SelectedWallet(manager.id).isActiveConfirmation(expected))
-        assertTrue(!Route.Send(SendRoute.SetAmount(manager.id, null, null)).isActiveConfirmation(expected))
+        assertTrue(!Route.Send(SendRoute.SetAmount(manager.id, null)).isActiveConfirmation(expected))
     }
 
     @Test
@@ -387,7 +387,7 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(
             WalletManagerReconcileMessage.SendFlowException(SendFlowErrorAlert.PAYJOIN_CANCELLATION_NOT_SAVED),
         )
-        manager.reconcileOnUi(PayjoinStatus.Idle)
+        manager.reconcileOnUi(PayjoinStatus.NoPendingRecord)
         assertTrue("previous warning missing before next swipe", device.wait(Until.hasObject(By.text(warning)), 5_000))
         assertEquals(1, device.findObjects(By.text(warning)).size)
         requireNotNull(device.findObject(By.text(context.getString(R.string.wallet_send_ok)))).click()
@@ -494,8 +494,8 @@ class PayjoinWaitingTest {
             assertEquals(error, manager.sendFlowErrorAlert?.item)
         }
         compose.waitForIdle()
-        manager.reconcileOnUi(PayjoinStatus.Idle)
-        compose.runOnIdle { assertEquals(PayjoinStatus.Idle, manager.payjoinStatus) }
+        manager.reconcileOnUi(PayjoinStatus.NoPendingRecord)
+        compose.runOnIdle { assertEquals(PayjoinStatus.NoPendingRecord, manager.payjoinStatus) }
         if (locked) {
             compose.runOnIdle { check(Auth.isLocked) }
             compose.onNodeWithText("Enter Cove PIN").assertIsDisplayed()
@@ -531,7 +531,7 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(
             WalletManagerReconcileMessage.SendFlowException(SendFlowErrorAlert.PAYJOIN_CANCELLATION_NOT_SAVED),
         )
-        manager.reconcileOnUi(PayjoinStatus.Idle)
+        manager.reconcileOnUi(PayjoinStatus.NoPendingRecord)
         compose.onNodeWithText(context.getString(R.string.send_payjoin_cancellation_not_saved)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.wallet_send_ok)).performClick()
         compose.runOnIdle { assertEquals(null, manager.sendFlowErrorAlert) }
@@ -554,7 +554,7 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(
             WalletManagerReconcileMessage.SendFlowException(SendFlowErrorAlert.SIGN_AND_BROADCAST),
         )
-        manager.reconcileOnUi(PayjoinStatus.Idle)
+        manager.reconcileOnUi(PayjoinStatus.NoPendingRecord)
         compose.onNodeWithText(broadcastError).assertIsDisplayed()
     }
 
@@ -581,7 +581,7 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(
             WalletManagerReconcileMessage.SendFlowException(SendFlowErrorAlert.SIGN_AND_BROADCAST),
         )
-        manager.reconcileOnUi(PayjoinStatus.Idle)
+        manager.reconcileOnUi(PayjoinStatus.NoPendingRecord)
         compose.runOnUiThread { routeShown = true }
 
         compose.onNodeWithText(broadcastError).assertIsDisplayed()
@@ -603,7 +603,7 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(
             WalletManagerReconcileMessage.SendFlowException(SendFlowErrorAlert.SIGN_AND_BROADCAST),
         )
-        manager.reconcileOnUi(PayjoinStatus.Idle)
+        manager.reconcileOnUi(PayjoinStatus.NoPendingRecord)
         compose.onNodeWithText(broadcastError).assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithText(broadcastError).assertDoesNotExist()
@@ -628,9 +628,9 @@ class PayjoinWaitingTest {
 
         // recovery can finish before the wallet is first composed
         compose.runOnUiThread {
-            assertEquals(PayjoinStatus.Idle, manager.payjoinStatus)
+            assertEquals(PayjoinStatus.NoPendingRecord, manager.payjoinStatus)
             manager.reconcile(WalletManagerReconcileMessage.SendFlowException(error))
-            assertEquals(PayjoinStatus.Idle, manager.payjoinStatus)
+            assertEquals(PayjoinStatus.NoPendingRecord, manager.payjoinStatus)
             assertEquals(error, manager.sendFlowErrorAlert?.item)
         }
 

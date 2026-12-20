@@ -46,10 +46,11 @@ private const val MILLIS_PER_SECOND = 1_000L
 private const val SECONDS_PER_MINUTE = 60L
 
 /** The Payjoin session a status belongs to, or null when no Payjoin payment is in progress */
-internal val PayjoinStatus.sessionId: PayjoinSessionId?
+internal val PayjoinStatus?.sessionId: PayjoinSessionId?
     get() =
         when (this) {
-            is PayjoinStatus.Idle -> null
+            null, is PayjoinStatus.NoPendingRecord, is PayjoinStatus.RecoveryRequired -> null
+            is PayjoinStatus.Settling -> sessionId
             is PayjoinStatus.Negotiating -> sessionId
             is PayjoinStatus.Broadcasting -> sessionId
             is PayjoinStatus.Completed -> sessionId
@@ -185,11 +186,11 @@ internal fun PayjoinWaitingCard(
  */
 @Composable
 internal fun PayjoinPendingBanner(
-    status: PayjoinStatus,
+    status: PayjoinStatus?,
     onSendWithoutPayjoin: (PayjoinSessionId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (status !is PayjoinStatus.Negotiating && status !is PayjoinStatus.Broadcasting) return
+    if (status.sessionId == null || status is PayjoinStatus.Completed) return
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -205,12 +206,12 @@ internal fun PayjoinPendingBanner(
             when (status) {
                 is PayjoinStatus.Negotiating -> PendingNegotiation(status, onSendWithoutPayjoin)
 
-                is PayjoinStatus.Broadcasting -> {
+                is PayjoinStatus.Settling, is PayjoinStatus.Broadcasting -> {
                     // the broadcasting status names the transaction, so only now can it say fallback
                     val text =
-                        when (status.kind) {
+                        when ((status as? PayjoinStatus.Broadcasting)?.kind) {
                             PayjoinTransactionKind.FALLBACK -> R.string.payjoin_sending_without
-                            PayjoinTransactionKind.PROPOSAL -> R.string.payjoin_sending
+                            null, PayjoinTransactionKind.PROPOSAL -> R.string.payjoin_sending
                         }
 
                     Text(
@@ -221,7 +222,9 @@ internal fun PayjoinPendingBanner(
                     )
                 }
 
-                PayjoinStatus.Idle, is PayjoinStatus.Completed -> {}
+                null, is PayjoinStatus.NoPendingRecord, is PayjoinStatus.RecoveryRequired,
+                is PayjoinStatus.Completed,
+                -> {}
             }
         }
     }

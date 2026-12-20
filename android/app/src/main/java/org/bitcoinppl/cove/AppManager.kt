@@ -431,7 +431,7 @@ class AppManager private constructor() : FfiReconcile {
     /**
      * Apply the committed post-wipe state from Rust before authentication is released
      *
-     * Rust decides what a wiped app looks like; this only clears Android-owned presentation state
+     * Rust decides what a wiped app looks like; this clears Android-owned state
      */
     internal fun applyWipeCompletion(completion: FullWipeCompletion) {
         // replace everything visible first so a cleanup failure below cannot leave pre-wipe state on screen
@@ -446,6 +446,7 @@ class AppManager private constructor() : FfiReconcile {
         selectedFiatCurrency = completion.fiatCurrency
         wallets = completion.wallets
         router.reset(completion.router)
+        CoveApplication.disabledRelays.clear()
 
         // the data is already gone, so a manager cleanup failure must not keep the app locked
         runCatching {

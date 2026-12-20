@@ -5,19 +5,31 @@ use cove_common::consts::LOW_SEND_WARNING_SATS;
 use tracing::{debug, info, trace, warn};
 
 use crate::{
-    fee_client::FEE_CLIENT, manager::wallet_manager::WalletManagerError, transaction::FeeRate,
+    fee_client::FEE_CLIENT,
+    manager::wallet_manager::{WalletManagerError, actor::ManualFeeError},
+    transaction::FeeRate,
     wallet::Address,
 };
 
 use cove_types::{
     amount::Amount,
-    fees::{FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee, FeeSpeed},
+    fees::{
+        FeeRateOption, FeeRateOptionWithTotalFee, FeeRateOptions, FeeRateOptionsWithTotalFee,
+        FeeSpeed,
+    },
 };
 
 use super::{
     DeferredSender, Error, Message, Result, RustSendFlowManager, SendFlowError,
-    remote_fee_rate_options, state::EnterMode, state::FeeSelection,
+    remote_fee_rate_options,
+    state::{EnterMode, FeePricing, FeeQuote, FeeRequest, FeeSelection},
 };
+
+enum FeeUpdate {
+    Calculated(FeeSelection, FeeQuote),
+    Select(FeeRateOption),
+    Refresh(FeeSelection),
+}
 
 fn selected_fee_rate_for_options(
     fee_options: &FeeRateOptionsWithTotalFee,
@@ -63,17 +75,18 @@ impl RustSendFlowManager {
         self.state.lock().fee_selection.as_ref().map(|selection| selection.selected.clone())
     }
 
-    pub(crate) fn fee_rate_options(&self) -> Option<Arc<FeeRateOptionsWithTotalFee>> {
-        self.state.lock().fee_selection.as_ref().map(|selection| selection.options.clone())
-    }
-
-    pub(crate) fn fee_selection_for_options(
-        &self,
-        fee_options: Arc<FeeRateOptionsWithTotalFee>,
-    ) -> FeeSelection {
-        let selected = self.selected_fee_rate();
-        let selected = selected_fee_rate_for_options(&fee_options, selected.as_ref());
-        FeeSelection::new(fee_options, selected)
+    pub(crate) fn update_custom_rate(&self, custom: Option<FeeRateOptionWithTotalFee>) {
+        let mut state = self.state.lock();
+        let custom = custom.filter(FeeRateOptionWithTotalFee::is_custom).map(|option| {
+            let rate = option.fee_rate_options();
+            state
+                .current_quote()
+                .and_then(|quote| quote.option(rate))
+                .unwrap_or_else(|| FeeRateOptionWithTotalFee::without_total(rate))
+        });
+        let Some(selection) = state.fee_selection.as_mut() else { return };
+        Arc::make_mut(&mut selection.options).custom = custom;
+        self.reconciler.send(Message::UpdateFeeSelection(selection.clone()));
     }
 
     pub(crate) async fn get_and_update_base_fee_rate_options(
@@ -120,14 +133,14 @@ impl RustSendFlowManager {
     pub(crate) async fn get_or_update_fee_rate_options(self: &Arc<Self>) {
         trace!("get_or_update_fee_rate_options");
 
-        let mut sender = self.reconciler.deferred_sender();
+        let needs_rates = self.state.lock().fee_rate_options_base.is_none();
+        if needs_rates {
+            self.get_and_update_base_fee_rate_options().await;
+        }
 
-        let (address, amount_sats) = {
-            let state = self.state.lock();
-            let address = state.address.clone();
-            let amount_sats = state.amount_sats;
-            (address, amount_sats)
-        };
+        let request = self.state.lock().fee_request();
+        let address = request.address.clone();
+        let amount_sats = request.amount_sats;
 
         // the address and amount come from user input, and the amount can be a pasted PIN parsed
         // as sats, so only their presence is logged
@@ -139,17 +152,8 @@ impl RustSendFlowManager {
         let wallet_actor = self.wallet_actor();
         let state = self.state.clone();
 
-        let fee_rate_options_base = {
-            let fee_rate_options_base = state.lock().fee_rate_options_base.clone();
-            let fee_rate_options_base = match fee_rate_options_base {
-                Some(fee_rate_options_base) => Some(fee_rate_options_base),
-                None => self.get_and_update_base_fee_rate_options().await,
-            };
-
-            match fee_rate_options_base {
-                Some(fee_rate_options_base) => Arc::unwrap_or_clone(fee_rate_options_base),
-                None => return,
-            }
+        let Some(fee_rate_options_base) = request.rates.as_deref().copied() else {
+            return;
         };
 
         let address = {
@@ -175,48 +179,68 @@ impl RustSendFlowManager {
             }
         };
 
-        let mode = self.state.lock().mode.clone();
+        let mode = &request.mode;
         let address = Arc::unwrap_or_clone(address);
 
-        let amount_sats_for_fee_calc = match &mode {
+        let amount_sats_for_fee_calc = match mode {
             EnterMode::CoinControl(cc) if cc.is_max_selected => cc.max_send().to_sat(),
             _ => amount_sats.unwrap_or(LOW_SEND_WARNING_SATS),
         };
 
         let amount_for_fee_calc = Amount::from_sat(amount_sats_for_fee_calc);
-        let max_selected = self.state.lock().max_selected.clone();
 
-        let new_fee_rate_options = match (max_selected, &mode) {
-            (Some(_), _) => {
+        let custom = request.selected.filter(|option| option.fee_speed.is_custom());
+        let mut unavailable = Vec::new();
+        let new_fee_rate_options = match (request.drain, mode) {
+            (true, _) => {
                 call!(wallet_actor.fee_rate_options_with_total_fee_for_drain(
                     fee_rate_options_base,
                     address.clone()
                 ))
+                .await
             }
-            (None, EnterMode::SetAmount) => {
+            (false, EnterMode::SetAmount) => {
                 call!(wallet_actor.fee_rate_options_with_total_fee(
                     fee_rate_options_base,
+                    custom,
                     amount_for_fee_calc.into(),
                     address.clone()
                 ))
+                .await
             }
-            (None, EnterMode::CoinControl(cc)) => {
+            (false, EnterMode::CoinControl(cc)) => {
                 call!(wallet_actor.fee_rate_options_with_total_fee_for_manual(
                     cc.utxo_list(),
                     fee_rate_options_base,
+                    custom,
                     amount_for_fee_calc.into(),
                     address.clone()
                 ))
+                .await
+                .map(|result| {
+                    result.map(|fees| {
+                        unavailable = fees.unavailable();
+                        fees.into()
+                    })
+                })
             }
-        }
-        .await;
+        };
 
         let mut fee_rate_options = match new_fee_rate_options {
             Ok(Ok(fee_rate_options)) => fee_rate_options,
             // an amount below dust or above the spendable balance is an input state the screen
             // shows, and its message changes with every keystroke, so it is not a failure
             Ok(Err(WalletManagerError::OutputBelowDustLimit)) => {
+                if !request.drain && matches!(mode, EnterMode::SetAmount) {
+                    self.state.lock().reject_fee(request, SendFlowError::SendBelowDustLimit);
+                }
+
                 return debug!("send flow fees unavailable: amount below dust limit");
+            }
+
+            Ok(Err(WalletManagerError::LockedOutputsSelected)) => {
+                self.state.lock().reject_fee(request, SendFlowError::LockedOutputsSelected);
+                return;
             }
 
             Ok(Err(WalletManagerError::InsufficientFunds(_))) => {
@@ -237,15 +261,18 @@ impl RustSendFlowManager {
 
         self.record_fee_failure(None);
 
-        let selected_fee_rate = self.selected_fee_rate();
-        if let Some(updated_options) = self
-            .updated_custom_fee_option(
-                address.clone(),
-                amount_for_fee_calc,
-                fee_rate_options,
-                selected_fee_rate.clone(),
-            )
-            .await
+        let selected_fee_rate =
+            request.selected.map(FeeRateOptionWithTotalFee::without_total).map(Arc::new);
+        if custom.is_some()
+            && fee_rate_options.custom.is_none()
+            && let Some(updated_options) = self
+                .updated_custom_fee_option(
+                    address.clone(),
+                    amount_for_fee_calc,
+                    fee_rate_options,
+                    selected_fee_rate.clone(),
+                )
+                .await
         {
             fee_rate_options = updated_options;
         }
@@ -257,38 +284,82 @@ impl RustSendFlowManager {
         );
 
         let fee_selection = FeeSelection::new(fee_rate_options_with_total_fee, selected);
-        self.apply_fee_selection(fee_selection, &mut sender);
+        self.apply_calculated_fee(request, fee_selection, unavailable);
+    }
+
+    /// A calculation started for an older payment cannot satisfy the new amount check
+    pub(crate) fn apply_calculated_fee(
+        self: &Arc<Self>,
+        request: FeeRequest,
+        selection: FeeSelection,
+        unavailable: Vec<(FeeRateOption, ManualFeeError)>,
+    ) {
+        let _turn = self.address_entry.lock();
+        let mut sender = self.reconciler.deferred_sender();
+        let quote = FeeQuote { request, options: selection.options.clone(), unavailable };
+        self.store_fee_selection(FeeUpdate::Calculated(selection, quote), &mut sender);
     }
 
     /// Stores a fee selection and brings along everything derived from the selected rate
     ///
     /// Every write of the fee selection goes through here, whether the user picked a rate or a
     /// refresh replaced the options, so a selected Max always matches the rate it is sent at
-    pub(crate) fn apply_fee_selection(
-        self: &Arc<Self>,
-        selection: FeeSelection,
-        sender: &mut DeferredSender,
-    ) {
-        let selected = selection.selected.clone();
-        let max_is_stale = {
+    fn apply_fee_selection(self: &Arc<Self>, selection: FeeSelection, sender: &mut DeferredSender) {
+        self.store_fee_selection(FeeUpdate::Refresh(selection), sender);
+    }
+
+    pub(crate) fn select_rate(self: &Arc<Self>, rate: FeeRateOption, sender: &mut DeferredSender) {
+        self.store_fee_selection(FeeUpdate::Select(rate), sender);
+    }
+
+    fn store_fee_selection(self: &Arc<Self>, update: FeeUpdate, sender: &mut DeferredSender) {
+        let (selection, max_is_stale, unavailable) = {
             let mut state = self.state.lock();
+            let selection = match update {
+                FeeUpdate::Calculated(selection, quote) => {
+                    if quote.request != state.fee_request() {
+                        return;
+                    }
+
+                    state.fee_pricing = FeePricing::Completed(quote);
+                    selection
+                }
+                FeeUpdate::Select(rate) => {
+                    let Some(current) = state.fee_selection.as_ref() else { return };
+                    let mut options = current.options.clone();
+
+                    // a fee sheet can outlive an edit, so take only its rate
+                    let priced = state.current_quote().and_then(|quote| quote.option(rate));
+                    let selected =
+                        priced.unwrap_or_else(|| FeeRateOptionWithTotalFee::without_total(rate));
+                    if selected.is_custom() {
+                        Arc::make_mut(&mut options).custom = Some(selected);
+                    }
+
+                    FeeSelection::new(options, selected)
+                }
+                FeeUpdate::Refresh(selection) => {
+                    state.fee_pricing = FeePricing::Pending;
+                    selection
+                }
+            };
             if state.fee_selection.as_ref() != Some(&selection) {
                 state.clear_warning_acknowledgements();
             }
 
             state.fee_selection = Some(selection.clone());
-            state.max_is_stale()
+            (selection, state.max_is_stale(), state.unavailable_fee().is_some())
         };
 
+        let has_total_fee = selection.selected.total_fee.is_some();
         sender.queue(Message::UpdateFeeSelection(selection));
 
         // refreshed rates arrive without totals, and coin-control Max and the fee checks need one
-        let has_total_fee = selected.total_fee.is_some();
-        if !has_total_fee {
+        if !has_total_fee && !unavailable {
             self.schedule_fee_rate_update();
         }
 
-        self.reconcile_coin_control_amount_for_selected_fee();
+        self.reconcile_coin_control_amount_for_selected_fee(sender);
 
         // after coin-control Max fits the new fee, so the held check never alerts on an amount
         // that reconcile just lowered
@@ -306,13 +377,20 @@ impl RustSendFlowManager {
 
     /// Applies rates just fetched from the fee server, keeping the selected speed
     pub(crate) fn apply_fetched_fee_rates(self: &Arc<Self>, base_options: FeeRateOptions) {
-        let fee_options = FeeRateOptionsWithTotalFee::without_totals(base_options);
+        let mut fee_options = FeeRateOptionsWithTotalFee::without_totals(base_options);
+        let manual = self.state.lock().mode.is_coin_control();
         let selected = self
             .selected_fee_rate()
             .and_then(|selected| match selected.fee_speed {
                 FeeSpeed::Fast => Some(Arc::new(fee_options.fast)),
                 FeeSpeed::Medium => Some(Arc::new(fee_options.medium)),
                 FeeSpeed::Slow => Some(Arc::new(fee_options.slow)),
+                FeeSpeed::Custom { .. } if manual => {
+                    let rate =
+                        FeeRateOptionWithTotalFee::without_total(selected.fee_rate_options());
+                    fee_options.custom = Some(rate);
+                    Some(Arc::new(rate))
+                }
                 FeeSpeed::Custom { .. } => {
                     fee_options.get_fee_rate_with(selected.fee_rate.sat_per_vb())
                 }

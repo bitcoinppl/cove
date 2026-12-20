@@ -88,6 +88,37 @@ class DecoySecuritySettingsFullLaunchTest {
     }
 
     @Test
+    fun wipeDataPinRemovesDisabledPayjoinRelays() {
+        launchPastOnboarding()
+        val app = AppManager.getInstance()
+        val auth = AuthManager.getInstance()
+        val relay = "private-relay.example"
+        Database().globalConfig().setOhttpRelayUrls(listOf("https://$relay"))
+        onMain { app.resetRoute(Route.Settings(SettingsRoute.OhttpRelay)) }
+        device.clickText("Use these instead")
+        device.waitFor(By.text("Use Custom"))
+        device.scrollTo(By.text(relay))
+
+        onMain {
+            auth.setPin(MAIN_PIN)
+            auth.setWipeDataPin(DECOY_WIPE_DATA_PIN)
+        }
+        pinsSet = true
+        wallet.waitUntil("the wipe PIN was not enabled") { auth.isWipeDataPinEnabled }
+        onMain { auth.lock(AppLockReason.BACKGROUND) }
+        device.enterPin(DECOY_WIPE_DATA_PIN)
+        wallet.waitUntil("the wipe did not finish") {
+            !auth.isLocked && !auth.isAuthEnabled && app.router.default is Route.NewWallet
+        }
+
+        onMain { app.resetRoute(Route.Settings(SettingsRoute.OhttpRelay)) }
+        device.waitFor(By.text("Default relays"))
+        device.scrollTo(By.text("Custom relays"))
+        assertFalse("the disabled relay survived the wipe", device.hasObject(By.text(relay)))
+        device.scrollTo(By.text("No Custom Relays"))
+    }
+
+    @Test
     fun decoyModeAsksForTheDecoyPinToTurnSettingsOff() {
         launchPastOnboarding()
         setMainAndDecoyPins()

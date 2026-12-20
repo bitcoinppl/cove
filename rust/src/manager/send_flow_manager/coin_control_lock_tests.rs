@@ -270,3 +270,61 @@ async fn coin_control_send_refuses_a_coin_locked_before_an_amount_edit() {
     assert_eq!(psbt_inputs(&psbt), HashSet::from([kept]));
     assert_eq!(paid.to_sat(), edited);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn scanned_request_keeps_custom_rate_across_the_balance_limit() {
+    use super::{Action, test_support::drain_reconcile_messages};
+    use cove_types::{address::AddressWithNetwork, fees::FeeRateOptionWithTotalFee};
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut chain = OfflineChain::new();
+    chain.receive(&[50_000]);
+    let wallet = chain.open();
+    let send = send_flow(&wallet);
+    send.load_wallet_for_test().await;
+    let mut base = base_fee_rates();
+    base.medium = FeeRateOption::new(FeeSpeed::Medium, 2.0);
+    base.slow = FeeRateOption::new(FeeSpeed::Slow, 1.0);
+    {
+        let mut state = send.state.lock();
+        state.fee_rate_options_base = Some(Arc::new(base));
+        state.amount_sats = Some(10_000);
+    }
+    send.get_or_update_fee_rate_options().await;
+    let custom = FeeRateOption::new(FeeSpeed::Custom { duration_mins: 10 }, 20.0);
+    let selected = FeeRateOptionWithTotalFee::new(custom, Amount::from_sat(2_800));
+    send.selected_fee_rate_changed(Arc::new(selected));
+    drain_reconcile_messages(&send);
+    for (amount, short) in [("0.00049", true), ("0.0004", false)] {
+        let uri = format!("bitcoin:{}?amount={amount}", external_recipient());
+        let request = AddressWithNetwork::try_new(&uri).unwrap();
+        send.clone().dispatch(Action::SetScannedPaymentRequest(Arc::new(request)));
+        crate::test_support::fake_node::wait_until("scan fees", || {
+            send.selected_fee_rate().is_some_and(|fee| fee.total_fee.is_some())
+        })
+        .await;
+        let fee = send.selected_fee_rate().unwrap();
+        let alerts: Vec<_> = drain_reconcile_messages(&send)
+            .into_iter()
+            .filter_map(|m| match m {
+                Message::SetAlert(alert) => Some(alert),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fee.fee_rate, selected.fee_rate, "alerts {alerts:?}, selection {fee:?}");
+        let total = fee.total_fee.unwrap().to_sat();
+        assert_eq!(fee.fee_speed, selected.fee_speed);
+        if !short {
+            assert!(alerts.is_empty());
+            let built = send.build_psbt(None, None, selected.fee_rate).await.unwrap();
+            assert_eq!(built.fee().unwrap().to_sat(), total);
+            continue;
+        }
+        assert_eq!(total, 2_190);
+        assert_eq!(
+            alerts,
+            vec![SendFlowAlertState::Error(SendFlowError::SpendExceedsBalance {
+                shortfall_sats: 1_190
+            })]
+        );
+    }
+}
