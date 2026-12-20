@@ -55,6 +55,7 @@ final class SendFlowDisplayPreferencesFullLaunchUITests: XCTestCase {
         let reach = ScreenReachability(app: app)
         reach.assertReachable(app.staticTexts.matching(identifier: "sendFlowConfirm.receive"), "They'll receive", needsHit: false)
         reach.assertReachable(app.staticTexts.matching(identifier: "sendFlowConfirm.total"), "You'll pay", needsHit: false)
+        waitForSwipePromptToGrow(from: normal.labelHeight)
         let largest = captureSwipePrompt("Accessibility XXXL")
 
         // run the gesture even when the text is clipped, to distinguish a broken label from a broken send
@@ -73,6 +74,23 @@ final class SendFlowDisplayPreferencesFullLaunchUITests: XCTestCase {
         let labelHeight: CGFloat
         let clearance: CGFloat
         let visibleText: String
+    }
+
+    /// Waits for the swipe prompt to grow and settle after a live text-size change
+    private func waitForSwipePromptToGrow(from normalHeight: CGFloat) {
+        let track = app.descendants(matching: .any).matching(identifier: "sendFlowConfirm.swipeToSend").firstMatch
+        let label = track.staticTexts["Swipe to Send"]
+        let deadline = Date().addingTimeInterval(10)
+        var previousHeight: CGFloat = 0
+
+        // live size changes arrive asynchronously and the handle/text layout can take more than one frame to settle
+        repeat {
+            let height = label.exists ? label.frame.height : 0
+            if height > normalHeight, abs(height - previousHeight) < 0.5 { return }
+            previousHeight = height
+
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
     }
 
     private func captureSwipePrompt(_ size: String) -> SwipePrompt {
