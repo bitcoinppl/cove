@@ -69,15 +69,9 @@ struct SendFlowDetailsView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
-                if let recipient {
-                    SendFlowDetailsRecipientCard(recipient: recipient)
-                } else {
-                    SendFlowDetailsAddressRow(address: details.sendingTo())
-                }
-            }
-            .padding(.top, 6)
-            .onTapGesture { presentingInputOutputDetails = true }
+            SendFlowDetailsDestination(recipient: recipient, details: details)
+                .padding(.top, 6)
+                .onTapGesture { presentingInputOutputDetails = true }
 
             // above the fee rows its fee help changes
             if let payjoinSwitch {
@@ -114,6 +108,19 @@ struct SendFlowDetailsView: View {
         if total == 3 { presentationSize = .height(300) }
         if total > 3 { presentationSize = .height(400) }
         if total > 5 { presentationSize = .height(500) }
+    }
+}
+
+private struct SendFlowDetailsDestination: View {
+    let recipient: TransferRecipient?
+    let details: ConfirmDetails
+
+    var body: some View {
+        if let recipient {
+            SendFlowDetailsRecipientCard(recipient: recipient)
+        } else {
+            SendFlowDetailsAddressRow(address: details.sendingTo())
+        }
     }
 }
 
