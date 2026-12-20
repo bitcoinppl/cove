@@ -14,7 +14,7 @@ struct PayjoinNegotiation: Equatable {
 extension PayjoinStatus {
     /// The session that owns progress or a completed payment
     var sessionId: PayjoinSessionId? {
-        if case let .completed(sessionId, _, _) = self { return sessionId }
+        if case let .completed(sessionId, _, _, _) = self { return sessionId }
         return progressSession
     }
 

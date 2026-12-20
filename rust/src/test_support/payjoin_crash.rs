@@ -13,7 +13,9 @@ use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::{
-    database::wallet_data::{PayjoinSenderSession, WalletDataDb, WalletDataError},
+    database::wallet_data::{
+        PayjoinSenderSession, ProposalAccounting, WalletDataDb, WalletDataError,
+    },
     manager::wallet_manager::payjoin::{PayjoinSessionStore, TerminalTransaction},
     test_support::fake_node::FakeNode,
     wallet::Wallet,
@@ -170,6 +172,14 @@ impl PayjoinSessionStore for CrashingStore {
             .write(|| PayjoinSessionStore::save_terminal_fallback(&self.db, session, authority))
     }
 
+    fn save_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        amounts: ProposalAccounting,
+    ) -> Result<(), WalletDataError> {
+        self.db.save_payjoin_amounts(txid, amounts)
+    }
+
     fn delete(&self) -> Result<(), WalletDataError> {
         // read from a separate connection before even a refused delete can run
         let session = self.session()?.expect("the first process still owns its session");
@@ -246,6 +256,14 @@ impl PayjoinSessionStore for FlakyStore {
         self.write(|| PayjoinSessionStore::save_terminal_fallback(&self.db, session, authority))
     }
 
+    fn save_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        amounts: ProposalAccounting,
+    ) -> Result<(), WalletDataError> {
+        self.write(|| self.db.save_payjoin_amounts(txid, amounts))
+    }
+
     fn delete(&self) -> Result<(), WalletDataError> {
         if self.fault.lock().take_if(|fault| *fault == StoreFault::Delete).is_some() {
             return Err(WalletDataError::Save("the store refused deletion".into()));
@@ -290,6 +308,14 @@ impl PayjoinSessionStore for HoldAfterMarker {
         authority: &TerminalPayjoinPersistenceAuthority,
     ) -> Result<(), WalletDataError> {
         PayjoinSessionStore::save_terminal_fallback(&self.0, session, authority)
+    }
+
+    fn save_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        amounts: ProposalAccounting,
+    ) -> Result<(), WalletDataError> {
+        self.0.save_payjoin_amounts(txid, amounts)
     }
 
     fn delete(&self) -> Result<(), WalletDataError> {

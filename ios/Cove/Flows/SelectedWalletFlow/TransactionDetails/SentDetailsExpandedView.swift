@@ -46,16 +46,20 @@ struct SentDetailsExpandedView: View {
                 SentPreviousFeeDetails(manager: manager, previousFee: previousFee, unit: metadata.selectedUnit)
             }
 
-            SentNetworkFeeDetails(
-                transactionDetails: transactionDetails,
-                unit: metadata.selectedUnit
-            )
-            SentRecipientAmountDetails(
-                transactionDetails: transactionDetails,
-                unit: metadata.selectedUnit
-            )
+            let fee = transactionDetails.feeFmt(unit: metadata.selectedUnit)
+            let amount = transactionDetails.sentSansFeeFmt(unit: metadata.selectedUnit)
 
-            Divider().padding(.vertical, 18)
+            if let fee {
+                SentNetworkFeeDetails(transactionDetails: transactionDetails, fee: fee)
+            }
+
+            if let amount {
+                SentRecipientAmountDetails(transactionDetails: transactionDetails, amount: amount)
+            }
+
+            if fee != nil || amount != nil {
+                Divider().padding(.vertical, 18)
+            }
 
             SentTotalDetails(
                 transactionDetails: transactionDetails,
@@ -242,7 +246,7 @@ private struct SentHistoricalFiatPrice: View {
 
 private struct SentNetworkFeeDetails: View {
     let transactionDetails: TransactionDetails
-    let unit: BitcoinUnit
+    let fee: String
 
     var body: some View {
         HStack(alignment: .top) {
@@ -254,7 +258,8 @@ private struct SentNetworkFeeDetails: View {
             Spacer()
 
             VStack(alignment: .trailing) {
-                Text(transactionDetails.feeFmt(unit: unit) ?? "")
+                Text(fee)
+                    .accessibilityIdentifier("transactionDetails.networkFee")
                 AsyncView(
                     cachedValue: transactionDetails.feeFiatFmtCached(),
                     operation: transactionDetails.feeFiatFmt
@@ -274,15 +279,15 @@ private struct SentNetworkFeeDetails: View {
 
 private struct SentRecipientAmountDetails: View {
     let transactionDetails: TransactionDetails
-    let unit: BitcoinUnit
+    let amount: String
 
     var body: some View {
         HStack(alignment: .top) {
-            Text("Receipient Receives")
+            Text("Recipient Receives")
             Spacer()
 
             VStack(alignment: .trailing) {
-                Text(transactionDetails.sentSansFeeFmt(unit: unit) ?? "")
+                Text(amount)
                 AsyncView(
                     cachedValue: transactionDetails.sentSansFeeFiatFmtCached(),
                     operation: transactionDetails.sentSansFeeFiatFmt

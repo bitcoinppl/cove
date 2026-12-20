@@ -163,6 +163,7 @@ internal fun TransactionDetailsWidget(
                     },
                 primary = transactionDetails.feeFmt(unit = metadata.selectedUnit),
                 secondary = feeFiatFmt,
+                primaryTag = "transactionDetails.networkFee",
                 showInfoIcon = true,
                 onInfoClick = { /* TODO: show fee info */ },
                 modifier = Modifier.testTag("transactionDetails.networkFee"),
@@ -236,6 +237,7 @@ internal fun DetailsWidget(
     primary: String?,
     secondary: String?,
     isTotal: Boolean = false,
+    primaryTag: String? = null,
     showInfoIcon: Boolean = false,
     onInfoClick: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -280,6 +282,7 @@ internal fun DetailsWidget(
             Column(horizontalAlignment = Alignment.End) {
                 AutoSizeText(
                     primary,
+                    modifier = primaryTag?.let { Modifier.testTag(it) } ?: Modifier,
                     color = primaryColor,
                     maxFontSize = 15.sp,
                     minimumScaleFactor = 0.90f,

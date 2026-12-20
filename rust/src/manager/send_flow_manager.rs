@@ -60,7 +60,7 @@ use fiat_on_change::FiatOnChangeHandler;
 use parking_lot::Mutex;
 use state::{
     AmountEntryMode, CoinControlMode, EnterMode, FeeSelection, SendFlowManagerState,
-    SendFlowWallet, State,
+    SendFlowWallet, State, WarningFee,
 };
 use tracing::{debug, error, trace, warn};
 use validation::AmountAlert;
@@ -491,31 +491,25 @@ impl RustSendFlowManager {
     }
 
     fn pending_send_warning(&self) -> Option<SendFlowAlertState> {
-        let (
-            amount_sats,
-            fee_sats,
-            small_amount_acknowledged,
-            high_fee_acknowledged,
-            very_high_fee_acknowledged,
-        ) = {
-            let state = self.state.lock();
-            let amount_sats = state.amount_sats?;
-            let fee_sats = state
+        Self::warning_for(&self.state.lock())
+    }
+
+    fn warning_for(state: &SendFlowManagerState) -> Option<SendFlowAlertState> {
+        let amount_sats = state.amount_sats?;
+        let fee_sats = match state.warning_fee {
+            WarningFee::Invalidated => return None,
+            WarningFee::Payjoin(maximum) => Some(maximum.as_sats()),
+            WarningFee::Selected => state
                 .fee_selection
                 .as_ref()
-                .and_then(|selection| selection.selected.total_fee)
-                .map(|fee| fee.as_sats());
-
-            (
-                amount_sats,
-                fee_sats,
-                state.has_acknowledged_warning(SendFlowWarningKind::SmallAmount),
-                state.has_acknowledged_warning(SendFlowWarningKind::HighFee),
-                state.has_acknowledged_warning(SendFlowWarningKind::VeryHighFee),
-            )
+                .and_then(|s| s.selected.total_fee)
+                .map(|fee| fee.as_sats()),
         };
 
-        if amount_sats > 0 && amount_sats < LOW_SEND_WARNING_SATS && !small_amount_acknowledged {
+        if amount_sats > 0
+            && amount_sats < LOW_SEND_WARNING_SATS
+            && !state.has_acknowledged_warning(SendFlowWarningKind::SmallAmount)
+        {
             return Some(SendFlowAlertState::Warning(SendFlowWarning::SmallAmount));
         }
 
@@ -523,12 +517,20 @@ impl RustSendFlowManager {
         let percentage = share.display_percent();
 
         match share.warning_level()? {
-            FeeWarningLevel::VeryHigh if very_high_fee_acknowledged => None,
+            FeeWarningLevel::VeryHigh
+                if state.has_acknowledged_warning(SendFlowWarningKind::VeryHighFee) =>
+            {
+                None
+            }
             FeeWarningLevel::VeryHigh => {
                 Some(SendFlowAlertState::Warning(SendFlowWarning::VeryHighFee { percentage }))
             }
 
-            FeeWarningLevel::High if high_fee_acknowledged => None,
+            FeeWarningLevel::High
+                if state.has_acknowledged_warning(SendFlowWarningKind::HighFee) =>
+            {
+                None
+            }
             FeeWarningLevel::High => {
                 Some(SendFlowAlertState::Warning(SendFlowWarning::HighFee { percentage }))
             }
@@ -536,14 +538,22 @@ impl RustSendFlowManager {
     }
 
     fn acknowledge_warning_and_finalize(self: &Arc<Self>, kind: SendFlowWarningKind) {
-        if let Some(SendFlowAlertState::Warning(warning)) = self.pending_send_warning()
-            && warning.kind() == kind
-        {
-            self.state.lock().acknowledge_warning(kind);
-        }
+        let proceed = {
+            let mut state = self.state.lock();
+            if let Some(SendFlowAlertState::Warning(warning)) = Self::warning_for(&state)
+                && warning.kind() == kind
+            {
+                state.acknowledge_warning(kind);
+                true
+            } else {
+                state.warning_fee == WarningFee::Selected
+            }
+        };
 
         self.reconciler.send(Message::ClearAlert);
-        self.finalize_and_go_to_next_screen();
+        if proceed {
+            self.finalize_and_go_to_next_screen();
+        }
     }
 }
 
@@ -1524,6 +1534,37 @@ mod tests {
         manager.handle_amount_changed(super::Amount::from_sat(2_000));
 
         assert_eq!(pending_warning_kind(&manager), Some(super::SendFlowWarningKind::SmallAmount));
+    }
+
+    #[test]
+    fn payjoin_warning_expires_when_the_fee_changes() {
+        use super::{Amount, SendFlowWarningKind::HighFee, WarningFee};
+
+        for fee in [1_269, 1_551] {
+            let manager = manager_for_validation();
+            set_valid_amount_and_address(&manager, 12_000);
+            set_selected_fee_total(&manager, 1_410);
+            let maximum = WarningFee::Payjoin(Amount::from_sat(2_085));
+            manager.state.lock().set_warning_fee(maximum);
+            assert_eq!(pending_warning_kind(&manager), Some(HighFee));
+
+            let selected =
+                fee_rate_option_with_total_fee(FeeSpeed::Custom { duration_mins: 20 }, fee);
+            manager.selected_fee_rate_changed(Arc::new(selected));
+            manager.acknowledge_warning_and_finalize(HighFee);
+
+            let mut state = manager.state.lock();
+            assert_eq!(state.warning_fee, WarningFee::Invalidated);
+            assert!(!state.has_acknowledged_warning(HighFee));
+
+            // a rebuild can change the maximum even when the warning level stays the same
+            state.set_warning_fee(maximum);
+            state.acknowledge_warning(HighFee);
+            state.set_warning_fee(maximum);
+            assert!(state.has_acknowledged_warning(HighFee));
+            state.set_warning_fee(WarningFee::Payjoin(Amount::from_sat(fee + 680)));
+            assert!(!state.has_acknowledged_warning(HighFee));
+        }
     }
 
     #[test]

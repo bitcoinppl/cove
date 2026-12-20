@@ -244,14 +244,14 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(PayjoinStatus.Broadcasting(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK))
         compose.onNodeWithTag(PAYJOIN_WAITING_CARD_TAG).assertDoesNotExist()
 
-        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK))
+        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK, feePaid = null))
         compose.onNodeWithText("Transaction sent successfully, without Payjoin.").assertIsDisplayed()
     }
 
     @Test
     fun detachedCompletionDisablesTheSamePaymentOnANewVisit() {
         val manager = WalletManager.previewNew().also(walletManagers::add)
-        val mode = UnsignedPaymentMode.Payjoin(PayjoinIntent(SESSION_ID, "https://example.invalid/receiver"))
+        val mode = UnsignedPaymentMode.Payjoin(PayjoinIntent(SESSION_ID, "https://example.invalid/receiver", feeContribution = null))
         val payments = manager.paymentAttempts
         val host = PaymentAttempts.Host(confirmationRoute(manager, mode), 1)
         val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(UUID.randomUUID(), mode), host))
@@ -259,7 +259,7 @@ class PayjoinWaitingTest {
         payments.taskFinished(host.taskId)
 
         compose.setContent { PayjoinConfirmRoute(manager, mode = mode, dispatchWalletAction = {}) }
-        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK))
+        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK, feePaid = null))
         compose.onNodeWithTag("sendFlowConfirm.swipeToSend").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText(context.getString(R.string.wallet_send_check_history)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.payjoin_sent_without)).assertDoesNotExist()
@@ -269,7 +269,7 @@ class PayjoinWaitingTest {
     @Test
     fun restoredMatchingSessionStillReportsCompletion() {
         val manager = WalletManager.previewNew().also(walletManagers::add)
-        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK))
+        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK, feePaid = null))
         compose.setContent { PayjoinConfirmRoute(manager, dispatchWalletAction = {}) }
         compose.onNodeWithText(context.getString(R.string.payjoin_sent_without)).assertIsDisplayed()
     }
@@ -287,7 +287,7 @@ class PayjoinWaitingTest {
     @Test
     fun unrelatedRecoveryWarningDoesNotReleaseAPayjoinAttempt() {
         val manager = WalletManager.previewNew().also(walletManagers::add)
-        val mode = UnsignedPaymentMode.Payjoin(PayjoinIntent(SESSION_ID, "https://example.invalid/receiver"))
+        val mode = UnsignedPaymentMode.Payjoin(PayjoinIntent(SESSION_ID, "https://example.invalid/receiver", feeContribution = null))
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val warning = context.getString(R.string.send_recovery_not_saved)
         val payments = manager.paymentAttempts
@@ -626,6 +626,9 @@ class PayjoinWaitingTest {
         var confirming by mutableStateOf(false)
         val restoration = StateRestorationTester(compose)
 
+        // the preview wallet reads its initial status asynchronously
+        compose.waitUntil(timeoutMillis = 10_000) { manager.payjoinStatus != null }
+
         // recovery can finish before the wallet is first composed
         compose.runOnUiThread {
             assertEquals(PayjoinStatus.NoPendingRecord, manager.payjoinStatus)
@@ -700,7 +703,7 @@ class PayjoinWaitingTest {
         manager.reconcileOnUi(PayjoinStatus.Broadcasting(SESSION_ID, previewTxId(), PayjoinTransactionKind.FALLBACK))
         compose.onNodeWithText("Sending without Payjoin…").assertIsDisplayed()
 
-        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.PROPOSAL))
+        manager.reconcileOnUi(PayjoinStatus.Completed(SESSION_ID, previewTxId(), PayjoinTransactionKind.PROPOSAL, feePaid = null))
         compose.onNodeWithTag(PAYJOIN_PENDING_BANNER_TAG).assertDoesNotExist()
 
         manager.reconcileOnUi(PayjoinStatus.Negotiating(OTHER_SESSION_ID, expiresInFiveMinutes()))
@@ -711,7 +714,7 @@ class PayjoinWaitingTest {
     private fun PayjoinConfirmRoute(
         manager: WalletManager,
         sessionId: String = SESSION_ID,
-        mode: UnsignedPaymentMode = UnsignedPaymentMode.Payjoin(PayjoinIntent(sessionId, "https://payjo.in/receiver")),
+        mode: UnsignedPaymentMode = UnsignedPaymentMode.Payjoin(PayjoinIntent(sessionId, "https://payjo.in/receiver", feeContribution = null)),
         dispatchWalletAction: (WalletManagerAction) -> Unit,
     ) {
         val app = AppManager.getInstance()

@@ -1,3 +1,5 @@
+pub(crate) mod accounting;
+use accounting::LabelBackup;
 use std::{
     borrow::Borrow,
     collections::{HashMap, HashSet},
@@ -7,9 +9,7 @@ use std::{
 
 use crate::database::{Record, error::DatabaseError, record::Timestamps};
 use crate::wallet::metadata::WalletId;
-use bip329::{
-    AddressRecord, InputRecord, Label, Labels, OutputRecord, ParsedLabels, TransactionRecord,
-};
+use bip329::{AddressRecord, InputRecord, Label, Labels, OutputRecord, TransactionRecord};
 use bitcoin::{Address, address::NetworkUnchecked};
 use cove_util::result_ext::ResultExt as _;
 use redb::{ReadOnlyTable, ReadableTable as _, TableDefinition};
@@ -35,6 +35,9 @@ pub enum LabelDbError {
     #[error("unsupported label type for saving {0}")]
     UnsupportedLabelType(String),
 }
+
+pub(crate) const ACCOUNTING_TABLE: TableDefinition<TxId, Cbor<accounting::Accounting>> =
+    TableDefinition::new("transaction_accounting.cbor");
 
 pub(crate) const TXN_TABLE: TableDefinition<TxId, SerdeRecord<TransactionRecord>> =
     TableDefinition::new("transaction_labels.cbor");
@@ -62,7 +65,9 @@ impl LabelsTable {
     }
 
     pub fn has_labels(&self) -> Result<bool, Error> {
-        if self.has_meaningful_label(TXN_TABLE, Label::Transaction)? {
+        if self.read_table(ACCOUNTING_TABLE)?.iter()?.next().transpose()?.is_some()
+            || self.has_meaningful_label(TXN_TABLE, Label::Transaction)?
+        {
             return Ok(true);
         }
 
@@ -281,7 +286,11 @@ impl LabelsTable {
 
     // MARK: INSERT
 
-    pub fn insert_imported_labels(&self, parsed: ParsedLabels) -> Result<(), Error> {
+    pub(crate) fn insert_imported_labels(
+        &self,
+        parsed: impl Into<LabelBackup>,
+    ) -> Result<(), Error> {
+        let parsed = parsed.into();
         let timestamps = Timestamps::now();
         let mut records_to_insert = Vec::new();
 
@@ -294,7 +303,7 @@ impl LabelsTable {
             }
         }
 
-        self.insert_records(records_to_insert)
+        self.insert_with_accounting(records_to_insert, parsed.transactions)
     }
 
     /// Imports only the labels for items this wallet has no record of, so a label or output
@@ -302,11 +311,16 @@ impl LabelsTable {
     ///
     /// Each record is checked inside the write that inserts it, so a label or lock the user
     /// saves meanwhile is never overwritten
-    pub fn insert_missing_imported_labels(&self, parsed: ParsedLabels) -> Result<(), Error> {
+    pub(crate) fn insert_missing_imported_labels(
+        &self,
+        parsed: impl Into<LabelBackup>,
+    ) -> Result<(), Error> {
+        let parsed = parsed.into();
         let timestamps = Timestamps::now();
         let _persistence = self.begin_persistence()?;
         let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
 
+        accounting::save(&write_txn, parsed.transactions, accounting::ImportMode::MissingOnly)?;
         for label in parsed.labels.into_vec() {
             if Self::has_record_for(&label, &write_txn)? {
                 continue;
@@ -421,9 +435,18 @@ impl LabelsTable {
         &self,
         records: impl IntoIterator<Item = Record<Label>>,
     ) -> Result<(), Error> {
+        self.insert_with_accounting(records, Default::default())
+    }
+
+    fn insert_with_accounting(
+        &self,
+        records: impl IntoIterator<Item = Record<Label>>,
+        transactions: std::collections::BTreeMap<bitcoin::Txid, accounting::Accounting>,
+    ) -> Result<(), Error> {
         let _persistence = self.begin_persistence()?;
         let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
 
+        accounting::save(&write_txn, transactions, accounting::ImportMode::ReplaceImported)?;
         records.into_iter().try_for_each(|record| {
             self.insert_label_with_write_txn(record.item, record.timestamps, &write_txn)
         })?;

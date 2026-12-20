@@ -38,3 +38,14 @@ For a table metadata change, prefer tests that:
 - cover a fresh database so new installs still create the intended metadata
 
 Manual device tests should install builds over the same app data in the same order users could have experienced. Testing a fresh install of only the current build does not cover redb metadata compatibility.
+
+## Transaction accounting
+
+The existing `wallet_data.json` table retains its `&str` key and
+`SerdeJson<cove::database::wallet_data::WalletData>` value. The new
+`transaction_accounting.cbor` table uses the pinned key `cove::transaction::TxId`
+and value `Cbor<cove::database::wallet_data::label::accounting::Accounting>`.
+Creation copies shares from both historical `payjoin_fees` encodings
+(satoshis or a requested amount and sender fee) into the new table.
+Verified local amounts remain available for transaction details. New writes
+save both records in one transaction. Existing label tables do not change.

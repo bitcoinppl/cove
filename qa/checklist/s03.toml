@@ -8,6 +8,7 @@ paths = [
     "rust/src/manager/coin_control_manager.rs",
     "rust/src/manager/coin_control_manager/**",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/manager/wallet_manager/transaction_locks.rs",
     "ios/Cove/Flows/CoinControlFlow/**",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/CoinControlFlow/**",
@@ -79,6 +80,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/manager/coin_control_manager.rs",
     "rust/src/manager/coin_control_manager/**",
     "ios/Cove/Flows/CoinControlFlow/**",
@@ -100,6 +102,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
     "ios/Cove/Flows/SelectedWalletFlow/MoreInfoPopover.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/WalletMoreOptionsSheet.kt",
@@ -117,6 +120,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
     "ios/Cove/Flows/SelectedWalletFlow/MoreInfoPopover.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/WalletMoreOptionsSheet.kt",
@@ -135,6 +139,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
     "ios/Cove/Flows/SelectedWalletFlow/MoreInfoPopover.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/WalletMoreOptionsSheet.kt",
@@ -152,6 +157,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
     "ios/Cove/Flows/SelectedWalletFlow/MoreInfoPopover.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/WalletMoreOptionsSheet.kt",
@@ -169,6 +175,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
     "ios/Cove/Flows/SelectedWalletFlow/MoreInfoPopover.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/WalletMoreOptionsSheet.kt",
@@ -205,6 +212,7 @@ target = "rust"
 paths = [
     "rust/src/backup/**",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
 ]
 coverage = [
@@ -222,6 +230,7 @@ target = "rust"
 paths = [
     "rust/src/manager/cloud_backup_manager/wallets/**",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "ios/Cove/CloudBackupManager.swift",
     "ios/Cove/Flows/SettingsFlow/CloudBackup*.swift",
     "ios/Cove/Flows/SettingsFlow/MainSettingsCloudBackupSection.swift",
@@ -304,6 +313,7 @@ paths = [
     "rust/src/manager/coin_control_manager.rs",
     "rust/src/manager/coin_control_manager/**",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/manager/wallet_manager/transaction_locks.rs",
     "rust/src/manager/send_flow_manager.rs",
     "rust/src/manager/send_flow_manager/*.rs",
@@ -331,6 +341,7 @@ paths = [
     "rust/src/manager/coin_control_manager.rs",
     "rust/src/manager/coin_control_manager/**",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/manager/wallet_manager/transaction_locks.rs",
     "rust/src/manager/send_flow_manager.rs",
     "rust/src/manager/send_flow_manager/*.rs",
@@ -359,6 +370,7 @@ paths = [
     "rust/src/manager/wallet_manager/actor.rs",
     "rust/src/manager/wallet_manager/actor/transactions.rs",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "ios/Cove/Flows/SelectedWalletFlow/TransactionDetails/**",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/TransactionDetails/**",
 ]

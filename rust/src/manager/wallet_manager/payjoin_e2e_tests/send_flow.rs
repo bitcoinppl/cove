@@ -9,8 +9,9 @@ use bitcoin::Amount;
 use cove_types::{address::AddressWithNetwork, psbt::Psbt};
 
 use super::{
-    Fixture, Msg, PayjoinStatus, PayjoinTransactionKind, RustWalletManager, SESSION_TIMEOUT,
-    ScreenUpdates, fresh_mnemonic, fresh_receiver_wallet, only_broadcast, receive_script,
+    Fixture, Msg, PayjoinFeeHelp, PayjoinStatus, PayjoinTransactionKind, RustWalletManager,
+    SESSION_TIMEOUT, ScreenUpdates, fresh_mnemonic, fresh_receiver_wallet, only_broadcast,
+    receive_script,
 };
 use crate::{
     app::{App, AppAction},
@@ -32,6 +33,9 @@ use crate::{
 async fn a_pj_uri_sent_from_the_send_screen_broadcasts_the_receivers_proposal() {
     let _guard = crate::test_support::global_state_test_lock().lock().await;
     let mut fx = Fixture::signet();
+    let _restore = crate::database::test_support::RestorePayjoinFeeHelp::capture();
+    App::global().handle_action(AppAction::ChangePayjoinFeeHelp(PayjoinFeeHelp::UpToOneInput));
+
     let services = PayjoinServices::start(2).await;
     let mut send = SendFromScreen::open(&mut fx, &services).await;
 
@@ -43,6 +47,17 @@ async fn a_pj_uri_sent_from_the_send_screen_broadcasts_the_receivers_proposal() 
         panic!("a v2 pj URI confirms as a Payjoin, got {mode:?}");
     };
     assert_eq!(intent.endpoint, send.endpoint, "the session pays the URI's endpoint");
+
+    let offer = intent.fee_contribution.as_ref().expect("fee help offers one input");
+    assert!(offer.max().as_sats() > 0);
+
+    // a different payment cannot reuse this confirmation, even with the same fee
+    let mut changed = confirm.details.psbt.0.clone();
+    changed.unsigned_tx.output.swap(0, 1);
+    let result = call!(send.wallet.actor.initiate_payment(changed, mode.clone())).await.unwrap();
+    assert!(matches!(result, Err(super::WalletManagerError::SigningError(_))));
+    assert!(call!(send.wallet.actor.payjoin_session_for_test()).await.unwrap().is_none());
+    assert!(fx.node.esplora_broadcast_attempts().is_empty());
 
     send.pay(&confirm.details.psbt, mode.clone()).await;
     let original = send.receiver.wait_for_original().await;
@@ -69,7 +84,8 @@ async fn a_pj_uri_sent_from_the_send_screen_broadcasts_the_receivers_proposal() 
         .find(|output| output.script_pubkey != confirm.details.sending_to.script_pubkey())
         .unwrap();
     let debit = super::sender_debit(original, &broadcasts[0], Some(&change.script_pubkey));
-    assert_eq!(debit.to_sat(), confirm.details.spending_amount.as_sats());
+    assert_eq!(debit, offer.max_spending_amount().0);
+    assert_eq!(debit, confirm.details.spending_amount.0 + offer.max().0);
     assert!(
         broadcasts[0].input.iter().any(|input| input.previous_output == receiver_coin),
         "the broadcast is the receiver's proposal, spending the receiver's coin"
@@ -217,7 +233,7 @@ async fn payjoin_without_change_joins_at_the_original_spend() {
             .unwrap()
             .unwrap();
     assert_eq!(psbt.unsigned_tx.output.len(), 1);
-    let intent = PayjoinIntent::new(send.endpoint.clone());
+    let intent = PayjoinIntent::new(send.endpoint.clone(), None);
     let mode = UnsignedPaymentMode::Payjoin { intent };
     call!(send.wallet.actor.initiate_payment(psbt.clone(), mode)).await.unwrap().unwrap();
     let original = send.receiver.wait_for_original().await;

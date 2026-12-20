@@ -73,7 +73,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         openDetails(of: replacement.txid)
         expandDetails()
         XCTAssertTrue(app.element("transactionDetails.previousFee").waitForExistence(timeout: 15))
-        let networkFee = app.element("transactionDetails.networkFee")
+        let networkFee = app.networkFeeRow
         XCTAssertTrue(networkFee.label.hasPrefix("New Network Fee"), "unexpected fee row '\(networkFee.label)'")
         XCTAssertTrue(app.element("transactionDetails.speedUpNote").exists)
         XCTAssertFalse(app.element("transactionDetails.feeHistory").exists, "one bump has no fee history to show")
@@ -579,7 +579,7 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
             showDetails.tap()
         }
 
-        XCTAssertTrue(app.element("transactionDetails.networkFee").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.networkFeeRow.waitForExistence(timeout: 15))
     }
 }
 

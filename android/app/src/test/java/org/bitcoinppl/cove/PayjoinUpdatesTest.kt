@@ -22,7 +22,10 @@ class PayjoinUpdatesTest {
     private val host = PaymentAttempts.Host(Route.Send(SendRoute.SetAmount("wallet", null)), 41)
     private val next = UUID.randomUUID()
     private val standard = UnsignedPaymentMode.Standard
-    private val payjoin = UnsignedPaymentMode.Payjoin(PayjoinIntent("session", "https://example.invalid/receiver"))
+    private val payjoin =
+        UnsignedPaymentMode.Payjoin(
+            PayjoinIntent("session", "https://example.invalid/receiver", feeContribution = null),
+        )
 
     private fun detachedPayjoin() {
         val start = requireNotNull(payments.begin(PaymentAttempts.Initiating(origin, payjoin), host))
@@ -134,7 +137,7 @@ class PayjoinUpdatesTest {
         val staleResults = listOf(
             PayjoinStatus.Settling("session"),
             PayjoinStatus.RecoveryRequired(null),
-            PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK),
+            PayjoinStatus.Completed("session", TxId(NoHandle), PayjoinTransactionKind.FALLBACK, feePaid = null),
         )
 
         for (stale in staleResults) {

@@ -47,6 +47,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and build instructions.
 - View receive addresses, transaction details, UTXOs used, and block explorer links
 - Search, sort, filter, lock, unlock, label, and select individual UTXOs for coin control
 - Create, import, and export BIP329 labels for wallets, transactions, and UTXOs
+  - [Transaction accounting in label backups](docs/label-accounting.md)
 - Export transaction CSVs with historical fiat prices for tax reporting
 - Select your preferred fiat currency and Bitcoin unit
 - Connect to your own Electrum or Esplora node

@@ -28,12 +28,12 @@ use bitcoin::{Amount, FeeRate, OutPoint, Psbt, TxOut};
 use cove_fake_node::FakeChain;
 use payjoin::{
     ImplementationError, OhttpKeys, PjUri, Request,
-    persist::{InMemoryPersister, OptionalTransitionOutcome},
+    persist::{InMemoryPersister, OptionalTransitionOutcome, SessionPersister},
     receive::{
         InputPair,
         v2::{
-            Initialized, Monitor, Receiver, ReceiverBuilder, SessionEvent as ReceiverEvent,
-            UncheckedOriginalPayload,
+            Initialized, Monitor, ReceiveSession, Receiver, ReceiverBuilder,
+            SessionEvent as ReceiverEvent, UncheckedOriginalPayload, replay_event_log,
         },
     },
 };
@@ -512,8 +512,28 @@ impl PayjoinReceiver {
         &self,
         original: Receiver<UncheckedOriginalPayload>,
     ) -> Receiver<Monitor> {
+        self.respond_with_credit(original, None).await
+    }
+
+    /// Lets the receiver pay part of its coin back to the sender in a separate output
+    pub(crate) async fn respond_with_credit(
+        &self,
+        original: Receiver<UncheckedOriginalPayload>,
+        credit: Option<TxOut>,
+    ) -> Receiver<Monitor> {
         let p = &self.persister;
         let owns = |script: &bitcoin::Script| self.wallet.is_mine(script.to_owned());
+
+        let credited_outputs = credit.map(|credit| {
+            let mut outputs = original.extract_tx_to_check_broadcast_suitability().output;
+            let change_vout = outputs
+                .iter()
+                .position(|out| owns(&out.script_pubkey))
+                .expect("the original pays this receiver");
+            outputs.push(credit);
+
+            ReceiverEvent::CommittedOutputs { outputs, change_vout }
+        });
 
         let proposal = original
             .check_broadcast_suitability(None, |_| Ok(true))
@@ -527,10 +547,23 @@ impl PayjoinReceiver {
             .expect("the sender's inputs are new")
             .identify_receiver_outputs(&mut |script| Ok(owns(script)))
             .save(p)
-            .expect("the Original PSBT pays the receiver")
-            .commit_outputs()
-            .save(p)
-            .expect("the outputs commit");
+            .expect("the Original PSBT pays the receiver");
+
+        let proposal = match credited_outputs {
+            Some(event) => {
+                // the receiver API shuffles extra outputs, so resume from a fixed output order
+                // before adding the receiver input and signing the proposal
+                p.save_event(event).expect("the credited outputs commit");
+                let (session, _) = replay_event_log(p).expect("the receiver session replays");
+                let ReceiveSession::WantsInputs(proposal) = session else {
+                    panic!("the receiver should be ready to add its input")
+                };
+
+                proposal
+            }
+
+            None => proposal.commit_outputs().save(p).expect("the outputs commit"),
+        };
 
         let (outpoint, txout) = self.coin.clone();
         let input = InputPair::new_p2wpkh(txout, outpoint).expect("the coin is P2WPKH");

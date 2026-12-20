@@ -289,6 +289,29 @@ pub(crate) mod test_support {
         let _ = DATABASE_LOCATION_OVERRIDE.set(root.join("cove.encrypted.db"));
     }
 
+    /// Restores the exact Payjoin choice, including an unset or unrecognized value
+    pub(crate) struct RestorePayjoinFeeHelp(Option<String>);
+
+    impl RestorePayjoinFeeHelp {
+        /// Capture under the global test lock before changing fee help
+        pub(crate) fn capture() -> Self {
+            let config = &Database::global().global_config;
+            Self(config.get(global_config::GlobalConfigKey::PayjoinFeeHelp).unwrap())
+        }
+    }
+
+    impl Drop for RestorePayjoinFeeHelp {
+        fn drop(&mut self) {
+            let config = &Database::global().global_config;
+            let key = global_config::GlobalConfigKey::PayjoinFeeHelp;
+            match self.0.take() {
+                Some(value) => config.set(key, value),
+                None => config.delete(key),
+            }
+            .expect("restore the previous Payjoin fee help choice");
+        }
+    }
+
     /// Restores the selected network and wallet mode when dropped
     ///
     /// Tests that switch networks or modes bind one after the global-state lock guard, so the

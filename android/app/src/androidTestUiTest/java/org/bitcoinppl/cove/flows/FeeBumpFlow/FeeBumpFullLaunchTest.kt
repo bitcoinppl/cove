@@ -136,7 +136,9 @@ class FeeBumpFullLaunchTest {
         expandDetails()
         device.scrollTo(By.res("transactionDetails.previousFee"))
 
-        val networkFee = device.findText(By.res("transactionDetails.networkFee")).orEmpty()
+        val feeTag = "transactionDetails.networkFee"
+        val feeRow = By.res(feeTag).hasDescendant(By.res(feeTag))
+        val networkFee = device.waitForText(feeRow).orEmpty()
         assertTrue("unexpected fee row '$networkFee'", networkFee.startsWith("New Network Fee"))
 
         device.scrollTo(By.res("transactionDetails.speedUpNote"))

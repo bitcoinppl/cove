@@ -135,6 +135,7 @@ class DecoySecuritySettingsFullLaunchTest {
         awaitSwitch(WIPE_TOGGLE_TITLE, checked = true, "turning the wipe data PIN on in decoy mode didn't show it on")
         turnOffWithDecoyPin(WIPE_TOGGLE_TITLE)
 
+        device.scrollTo(By.text(DECOY_TOGGLE_TITLE))
         device.clickSwitchInRowOf(DECOY_TOGGLE_TITLE)
         device.clickText("Yes, Enable Decoy PIN")
         device.waitFor(By.text("Enter Decoy PIN"))

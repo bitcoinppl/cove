@@ -71,8 +71,11 @@ fn save_used_hot_wallet() -> WalletMetadata {
         .save_all_wallets(metadata.network, metadata.wallet_mode, vec![metadata.clone()])
         .unwrap();
 
+    let accounting = serde_json::json!({
+        "type":"tx", "ref":"ab".repeat(32), "protocol":"payjoin", "fee_share":0, "fee":300
+    });
     let labels = format!(
-        "{}\n{{\"type\":\"output\",\"ref\":\"{LOCKED_OUTPUT_REF}\",\"spendable\":false}}",
+        "{}\n{accounting}\n{{\"type\":\"output\",\"ref\":\"{LOCKED_OUTPUT_REF}\",\"spendable\":false}}",
         sample_labels_jsonl()
     );
 
@@ -95,6 +98,14 @@ fn delete_local_wallet(metadata: &WalletMetadata) {
 }
 
 fn assert_labels_and_lock_survive(exported: &str) {
+    let accounting = exported
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|line| line["ref"] == "ab".repeat(32))
+        .unwrap();
+    assert_eq!(accounting["protocol"], "payjoin");
+    assert_eq!(accounting["fee_share"], 0);
+    assert_eq!(accounting["fee"], 300);
     assert!(exported.contains("\"label\":\"last txn received\""), "{exported}");
     assert!(exported.contains(&format!("\"ref\":\"{LOCKED_OUTPUT_REF}\"")), "{exported}");
     assert!(exported.contains("\"spendable\":false"), "{exported}");

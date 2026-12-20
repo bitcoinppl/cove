@@ -64,6 +64,9 @@ struct SendFlowConfirmScreen: View {
     /// Lock this screen took to ask for authentication before sending
     @State private var sendConfirmationLock: SendConfirmationLock? = nil
 
+    /// The per-payment Payjoin switch, off sends a Payjoin payment as a normal transaction
+    @State private var usePayjoin = true
+
     /// The fee bump's replacement once broadcast, which this screen then shows as Sped Up
     @State private var spedUp: FeeBumpBroadcast?
 
@@ -95,10 +98,21 @@ struct SendFlowConfirmScreen: View {
         )
     }
 
-    /// The Payjoin session this screen starts, nil for an ordinary send
-    private var payjoinSessionId: PayjoinSessionId? {
+    /// The Payjoin this payment can use, nil for an ordinary send
+    private var payjoinIntent: PayjoinIntent? {
         guard case let .unsigned(mode: .payjoin(intent: intent)) = input else { return nil }
-        return intent.sessionId
+        return intent
+    }
+
+    /// Turning off negotiation does not cancel a saved broadcast from this confirmation
+    private var paymentMode: UnsignedPaymentMode {
+        guard let payjoinIntent else { return .standard }
+        return usePayjoin ? .payjoin(intent: payjoinIntent) : .standardForPayjoin(sessionId: payjoinIntent.sessionId)
+    }
+
+    /// The session this confirmation owns, including a retry with Payjoin off
+    private var payjoinSessionId: PayjoinSessionId? {
+        payjoinIntent?.sessionId
     }
 
     /// The wallet's Payjoin status when it is this screen's payment; another payment's
@@ -135,6 +149,7 @@ struct SendFlowConfirmScreen: View {
                 sendState: sendState,
                 lockingTask: $lockingTask,
                 walletType: metadata.walletType,
+                payjoin: payjoinIntent.map { SendFlowPayjoinChoice(intent: $0, usePayjoin: $usePayjoin) },
                 payjoinWaiting: ownPayjoinStatus?.negotiation,
                 confirmSend: confirmSend,
                 lockWallet: lockForSendConfirmation,
@@ -212,18 +227,34 @@ struct SendFlowConfirmScreen: View {
             if case .idle = sendState { sendState = .sending }
 
         // a fallback is a normal send, not an error
-        case let .completed(sessionId: _, txid: _, kind: kind):
+        case let .completed(sessionId: _, txid: _, kind: kind, feePaid: feePaid):
             if case .sent = sendState { return }
 
             sendState = .sent
-            confirmationAlertState = switch kind {
-            case .proposal: .init(.sent(id))
-            case .fallback: .init(.sentWithoutPayjoin(id))
-            }
+            confirmationAlertState = .init(payjoinSentAlert(kind: kind, feePaid: feePaid))
 
         case .noPendingRecord, .recoveryRequired:
             break
         }
+    }
+
+    /// The success alert for a completed Payjoin session, which names its fee when the wallet
+    /// could work it out
+    private func payjoinSentAlert(
+        kind: PayjoinTransactionKind,
+        feePaid: PayjoinFeePaid?
+    ) -> SendFlowConfirmAlertState {
+        guard let feePaid else {
+            return switch kind {
+            case .proposal: .sent(id)
+            case .fallback: .sentWithoutPayjoin(id)
+            }
+        }
+
+        return .sentWithPayjoinFee(
+            id,
+            PayjoinSentFee(kind: kind, feePaid: feePaid, format: manager.sendFlowAmountFmt)
+        )
     }
 
     private func sendFlowErrorChanged(
@@ -246,12 +277,13 @@ struct SendFlowConfirmScreen: View {
                 }
                 try await manager.broadcastTransaction(finalizedTransaction)
                 sent(txId: finalizedTransaction.txId())
-            case let .unsigned(mode: mode):
+            case .unsigned:
+                let mode = paymentMode
                 try await manager.initiatePayment(psbt: details.psbt(), mode: mode)
+
                 // for payjoin, stay in .sending until its session completes
-                if case .standard = mode {
-                    sent(txId: details.id())
-                }
+                if case .payjoin = mode { return }
+                sent(txId: details.id())
             }
         } catch WalletManagerError.PayjoinSessionError where payjoinSessionId != nil {
             let warning = SendFlowErrorAlert.recoveryStateNotSaved
@@ -307,6 +339,7 @@ private struct SendFlowConfirmationContent: View {
     let sendState: SendState
     @Binding var lockingTask: Task<Void, Never>?
     let walletType: WalletType
+    let payjoin: SendFlowPayjoinChoice?
     let payjoinWaiting: PayjoinNegotiation?
     let confirmSend: () -> Void
     let lockWallet: () -> Void
@@ -328,6 +361,7 @@ private struct SendFlowConfirmationContent: View {
                     sendState: sendState,
                     lockingTask: $lockingTask,
                     walletType: walletType,
+                    payjoin: payjoin,
                     payjoinWaiting: payjoinWaiting,
                     confirmSend: confirmSend,
                     lockWallet: lockWallet,
@@ -351,6 +385,7 @@ private struct SendFlowConfirmationBody: View {
     let sendState: SendState
     @Binding var lockingTask: Task<Void, Never>?
     let walletType: WalletType
+    let payjoin: SendFlowPayjoinChoice?
     let payjoinWaiting: PayjoinNegotiation?
     let confirmSend: () -> Void
     let lockWallet: () -> Void
@@ -390,6 +425,11 @@ private struct SendFlowConfirmationBody: View {
                     details: details,
                     prices: prices,
                     recipient: recipient,
+                    payjoinSwitch: payjoin.map {
+                        // the payment's mode is fixed once sending starts
+                        SendFlowPayjoinSwitch(isOn: $0.$usePayjoin, isLocked: sendState != .idle)
+                    },
+                    payjoinFeeContribution: payjoin?.feeContribution,
                     feeBump: feeBump
                 )
             }
@@ -409,6 +449,17 @@ private struct SendFlowConfirmationBody: View {
             )
         }
         .padding(.horizontal)
+    }
+}
+
+/// A Payjoin payment's per-payment switch and what it offers while the switch is on
+private struct SendFlowPayjoinChoice {
+    let intent: PayjoinIntent
+    @Binding var usePayjoin: Bool
+
+    /// The fee help the confirm screen shows, nil when the payment offers none or Payjoin is off
+    var feeContribution: PayjoinFeeContribution? {
+        usePayjoin ? intent.feeContribution : nil
     }
 }
 

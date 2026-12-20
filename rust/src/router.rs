@@ -8,7 +8,7 @@ pub const WALLET_SELECTION_LOAD_AND_RESET_DELAY_MS: u32 = 250;
 use crate::{
     app::FfiApp,
     database::{Database, global_config::SelectedWalletTarget},
-    manager::wallet_manager::payjoin::PayjoinIntent,
+    manager::wallet_manager::payjoin::{PayjoinIntent, PayjoinSessionId},
     mnemonic::NumberOfBip39Words,
     psbt::Psbt,
     tap_card::tap_signer_reader::{DeriveInfo, SetupCmdResponse, TapSignerSetupComplete},
@@ -89,6 +89,7 @@ pub enum SettingsRoute {
     About,
     CloudBackup,
     OhttpRelay,
+    Payjoin,
 }
 
 #[derive(Debug, Clone, Default, Hash, From, Eq, PartialEq, uniffi::Enum)]
@@ -196,6 +197,9 @@ pub enum SendConfirmationInput {
 pub enum UnsignedPaymentMode {
     /// Sign and broadcast the payment as built
     Standard,
+
+    /// Skip negotiation but identify a saved broadcast from this confirmation
+    StandardForPayjoin { session_id: PayjoinSessionId },
 
     /// Offer the receiver a Payjoin first, falling back to the payment as built
     Payjoin { intent: PayjoinIntent },

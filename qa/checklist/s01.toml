@@ -131,6 +131,7 @@ platforms = ["ios", "android"]
 target = "rust"
 paths = [
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/label_manager.rs",
     "rust/src/manager/coin_control_manager.rs",
     "rust/src/manager/coin_control_manager/**",
