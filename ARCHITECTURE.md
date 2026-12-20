@@ -130,7 +130,7 @@ The global configuration tracks the latest node choice for each network across s
 
 `cove-types::BbqrAnimation` owns display order for PSBTs, labels and public descriptors. The `bbqr` crate still owns compression, splitting and headers. The apps ask Rust for a frame and the position within one pass at the same tick. The counter shows display position, not the encoded part index or receiver progress. A new export starts at tick zero. Android closes the export object on replacement or dismissal, not the wallet manager.
 
-One part stays static. Two through ten parts repeat in order. For 11–100 parts, every other pass changes order. Even counts swap neighbors. Odd counts swap pairs within each parity lane and rotate a final triple left. Each part has two coprime repeat gaps. A reader that misses one fixed phase of a repeating pattern cannot miss that part forever. Both passes contain each original string once. No receiver changes are needed.
+One part stays static. Exports with 2–12 parts repeat in order so a clean scan can start anywhere without extra displays. For 13–100 parts, every other pass changes order. Even counts swap neighbors. Odd counts swap pairs within each parity lane and rotate a final triple left. Each part has two coprime repeat gaps. A reader that misses one fixed phase of a repeating pattern cannot miss that part forever. Both passes contain each original string once. No receiver changes are needed.
 
 ## UniFFI Bindings
 

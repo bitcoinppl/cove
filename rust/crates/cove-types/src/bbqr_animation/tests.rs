@@ -5,7 +5,7 @@ use crate::confirm::confirm_details_preview_new;
 use bbqr::continuous_join::{ContinuousJoinResult, ContinuousJoiner};
 use bitcoin::{Amount, ScriptBuf, TxOut, WPubkeyHash, hashes::Hash as _};
 use data_encoding::BASE32_NOPAD;
-use std::fmt::Write as _;
+use std::{collections::HashSet, fmt::Write as _};
 
 fn numbered(n: u32) -> BbqrAnimation {
     BbqrAnimation::from_parts((0..n).map(|i| i.to_string()).collect()).unwrap()
@@ -27,7 +27,7 @@ fn passes_are_permutations_with_stable_random_access() {
             second.push(part);
 
             match n {
-                1..=10 => assert_eq!(part, i),
+                1..=12 => assert_eq!(part, i),
                 _ if n.is_multiple_of(2) => assert_eq!(part, i ^ 1),
                 _ => assert!(matches!(part.abs_diff(i), 2 | 4)),
             }
@@ -47,10 +47,34 @@ fn passes_are_permutations_with_stable_random_access() {
 }
 
 #[test]
+fn clean_scan_overhead_from_every_start() {
+    for (sizes, extra) in [(&[10, 11, 12][..], 0), (&[13, 23, 99], 4), (&[14, 40, 48, 100], 1)] {
+        for &n in sizes {
+            let plan = numbered(n);
+            let mut longest = 0;
+
+            for start in 0..2 * n {
+                let mut seen = HashSet::new();
+                let last = (0..2 * n)
+                    .find(|offset| {
+                        seen.insert(plan.frame(start + offset));
+                        seen.len() == n as usize
+                    })
+                    .unwrap();
+
+                longest = longest.max(last + 1);
+            }
+
+            assert_eq!(longest, n + extra, "{n} parts");
+        }
+    }
+}
+
+#[test]
 fn every_start_and_periodic_miss_survives_a_burst_by_four_passes() {
     let mut cases = 0;
 
-    for n in 11..=100usize {
+    for n in 13..=100usize {
         let plan = numbered(n as u32);
         let frames: Vec<usize> =
             (0..6 * n).map(|i| plan.frame(i as u32).parse().unwrap()).collect();
@@ -91,12 +115,12 @@ fn every_start_and_periodic_miss_survives_a_burst_by_four_passes() {
         }
     }
 
-    assert_eq!(cases, 6_643_350);
+    assert_eq!(cases, 6_612_760);
 }
 
 #[test]
 fn small_transfers_keep_the_fixed_order_even_when_a_part_always_drops() {
-    for n in 2..=10 {
+    for n in 2..=12 {
         let plan = numbered(n);
         let received: Vec<_> = (0..4 * n).filter(|i| i % n != 0).map(|i| plan.frame(i)).collect();
         assert_eq!(received.len(), 4 * (n - 1) as usize);
@@ -232,7 +256,7 @@ fn exports_match_the_codec_and_recover_exact_bytes() {
             assert_join(&plan, (0..n).rev().flat_map(|i| [i, i]), kind, bytes);
             assert_join(&plan, n - 1..3 * n, kind, bytes);
 
-            if n > 10 {
+            if n > 12 {
                 alternating += 1;
                 for phase in 0..2 {
                     assert_join(&plan, (n + 3..5 * n + 3).filter(|i| i % 2 != phase), kind, bytes);

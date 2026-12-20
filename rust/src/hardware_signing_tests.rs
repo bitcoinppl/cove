@@ -161,7 +161,7 @@ fn read_cove_bbqr_export(plan: &BbqrAnimation, expected: &BdkPsbt) -> BdkPsbt {
     };
 
     let reversed = read(&mut (0..n).rev().flat_map(|tick| [tick, tick]));
-    let period = if n > 10 { 2 } else { n + 1 };
+    let period = if n > 12 { 2 } else { n + 1 };
     let periodic = read(&mut (1..=4 * n).filter(|tick| tick % period != 1));
     assert_eq!(reversed, periodic);
     periodic
