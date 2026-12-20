@@ -96,6 +96,10 @@ impl WalletActor {
 
     /// The pending transaction `txid` if this wallet can replace it
     fn replaceable_transaction(&self, txid: Txid) -> Result<ReplaceableTransaction, FeeBumpError> {
+        if !self.pending_broadcasts.is_empty() {
+            return Err(FeeBumpError::Build("wallet update after broadcast is pending".into()));
+        }
+
         fee_bump::replaceable_transaction(&self.wallet.bdk, self.fee_bump_wallet(), txid)
     }
 
@@ -242,6 +246,12 @@ impl WalletActor {
 
 // MARK: after a replacement is broadcast
 
+/// A newly selected transaction and all direct conflicts listed before the update
+pub(crate) struct Replacement {
+    tx: Arc<BdkTransaction>,
+    replaced: Vec<ReplacedTransaction>,
+}
+
 /// An unconfirmed wallet transaction that a just-broadcast one double-spends
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReplacedTransaction {
@@ -293,78 +303,163 @@ impl WalletActor {
             .collect()
     }
 
-    /// Apply the same label and lock rules whether a scan or a broadcast finds the replacement
-    pub(crate) fn carry_replacement_metadata(
-        &self,
-        replaced: &[ReplacedTransaction],
-        replacement: &BdkTransaction,
-    ) {
-        // a scan can see the replacement before broadcast returns, followed by a user unlock
-        if !replaced.iter().any(|previous| previous.listed) {
-            return;
+    /// Only a higher-fee version of one eligible payment may reuse its locked inputs
+    pub(crate) fn verified_bump_inputs(&self, tx: &BdkTransaction) -> Option<BTreeSet<OutPoint>> {
+        let bdk = &self.wallet.bdk;
+        let fee = bdk.calculate_fee(tx).ok()?;
+        let context = fee_bump::replaced_payment(bdk, tx, fee)?;
+        let original = self.replaceable_transaction(context.replaces.0).ok()?;
+        let previous = bdk.get_tx(original.txid)?.tx_node.tx;
+        let inputs =
+            previous.input.iter().map(|input| input.previous_output).collect::<BTreeSet<_>>();
+        let proposed = tx.input.iter().map(|input| input.previous_output).collect::<BTreeSet<_>>();
+
+        if !inputs.is_subset(&proposed) || fee < original.minimum_fee(tx.weight()) {
+            return None;
         }
 
-        let txid = replacement.compute_txid();
-        if let Err(error) = self.carry_label_to_replacement(replaced, replacement) {
-            warn!("failed to carry the label of a replaced transaction to {txid}: {error}");
-        }
+        let recipients = |payment: &BdkTransaction| {
+            payment
+                .output
+                .iter()
+                .filter(|output| {
+                    !bdk.derivation_of_spk(output.script_pubkey.clone())
+                        .is_some_and(|(chain, _)| chain == KeychainKind::Internal)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
 
-        if let Err(error) = self.carry_locks_to_replacement(replaced, replacement) {
-            warn!("failed to carry the output locks of a replaced transaction to {txid}: {error}");
+        match original.funding {
+            ReplacementFunding::Change if recipients(&previous) == recipients(tx) => Some(inputs),
+            ReplacementFunding::Amount { .. }
+                if inputs == proposed
+                    && matches!(tx.output.as_slice(), [only] if only.script_pubkey == previous.output[0].script_pubkey && only.value < previous.output[0].value) =>
+            {
+                Some(inputs)
+            }
+            _ => None,
         }
     }
 
-    /// Locks each output of `replacement` that takes the place of a locked output of the latest
-    /// transaction it replaced: one paying the same script, or its change when that change was
-    /// locked
-    ///
-    /// A lock follows the coin rather than the payment, so a double spend paying someone else
-    /// keeps the lock on its change too. BDK gives a replacement a fresh change address, so change
-    /// is matched by keychain rather than by script
+    /// Preview BDK's canonical view without staging an unlocked replacement in the live wallet
+    pub(crate) fn prepare_replacements(
+        &self,
+        update: &bdk_wallet::Update,
+    ) -> eyre::Result<Vec<Replacement>> {
+        let bdk = &self.wallet.bdk;
+        let listed = bdk.transactions().map(|tx| tx.tx_node.txid).collect::<BTreeSet<_>>();
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut chain = bdk.local_chain().clone();
+        if let Some(tip) = &update.chain {
+            let _ = chain.apply_update(tip.clone())?;
+        }
+
+        let mut graph = bdk.tx_graph().clone();
+        let _ = graph.apply_update(update.tx_update.clone());
+        let mut replacements = Vec::new();
+
+        for selected in graph.list_canonical_txs(&chain, chain.tip().block_id(), Default::default())
+        {
+            let tx = selected.tx_node.tx;
+            if listed.contains(&selected.tx_node.txid) || tx.is_coinbase() {
+                continue;
+            }
+
+            let predecessors = graph
+                .direct_conflicts(&tx)
+                .map(|(_, id)| id)
+                .filter(|id| listed.contains(id))
+                .collect::<BTreeSet<_>>();
+            if predecessors.is_empty() {
+                continue;
+            }
+
+            let replaced = predecessors
+                .into_iter()
+                .map(|txid| ReplacedTransaction {
+                    txid,
+                    listed: true,
+                    last_seen: graph
+                        .get_tx_node(txid)
+                        .and_then(|node| node.last_seen)
+                        .unwrap_or_default(),
+                })
+                .collect();
+            replacements.push(Replacement { tx, replaced });
+        }
+
+        if !replacements.is_empty() {
+            self.carry_locks_to_replacement(&replacements, update)?;
+        }
+
+        Ok(replacements)
+    }
+
+    /// Transfer all matching locks in one batch before BDK can save the new graph
     fn carry_locks_to_replacement(
         &self,
-        replaced: &[ReplacedTransaction],
-        replacement: &BdkTransaction,
-    ) -> Result<(), String> {
-        let locked = self.db.labels.locked_output_outpoints().map_err(|error| error.to_string())?;
-        let bdk = &self.wallet.bdk;
-        let graph = bdk.tx_graph();
-        let is_change = |script: &ScriptBuf| {
-            bdk.derivation_of_spk(script.clone())
-                .is_some_and(|(keychain, _)| keychain == KeychainKind::Internal)
-        };
-
-        // a payment sped up more than once leaves several originals, the latest one holds the
-        // locks the user set last, which an older one's mustn't undo
-        let Some(latest) = replaced.iter().max_by_key(|replaced| replaced.last_seen) else {
-            return Ok(());
-        };
-
-        let Some(latest_tx) = graph.get_tx(latest.txid) else { return Ok(()) };
-        let locked_scripts = (0_u32..)
-            .zip(&latest_tx.output)
-            .filter(|(vout, _)| locked.contains(&OutPoint { txid: latest.txid, vout: *vout }))
-            .map(|(_, output)| output.script_pubkey.clone())
-            .collect::<BTreeSet<_>>();
-
-        let change_locked = locked_scripts.iter().any(is_change);
-        let txid = replacement.compute_txid();
-        let outpoints = (0_u32..)
-            .zip(&replacement.output)
-            .filter(|(_, output)| {
-                locked_scripts.contains(&output.script_pubkey)
-                    || (change_locked && is_change(&output.script_pubkey))
-            })
-            .map(|(vout, _)| OutPoint { txid, vout })
-            .collect::<Vec<_>>();
-
-        if outpoints.is_empty() {
+        replacements: &[Replacement],
+        update: &bdk_wallet::Update,
+    ) -> eyre::Result<()> {
+        let locked = self.db.labels.locked_output_outpoints()?;
+        if locked.is_empty() {
             return Ok(());
         }
 
-        LabelManager::new_with_db(self.db.clone())
-            .set_output_spendability_for_outpoints(outpoints, false)
-            .map_err(|error| error.to_string())
+        let bdk = &self.wallet.bdk;
+        let mut index = bdk.spk_index().clone();
+        let _ = index.reveal_to_target_multi(&update.last_active_indices);
+        let is_change = |script: &ScriptBuf| {
+            index
+                .index_of_spk(script.clone())
+                .is_some_and(|(keychain, _)| *keychain == KeychainKind::Internal)
+        };
+        let mut outpoints = Vec::new();
+
+        for Replacement { tx, replaced } in replacements {
+            let mut scripts = BTreeSet::new();
+            for previous in replaced {
+                let txid = previous.txid;
+                let original = bdk
+                    .tx_graph()
+                    .get_tx(txid)
+                    .ok_or_else(|| eyre::eyre!("missing listed transaction {txid}"))?;
+                for (vout, output) in (0_u32..).zip(&original.output) {
+                    if locked.contains(&OutPoint { txid, vout }) {
+                        scripts.insert(output.script_pubkey.clone());
+                    }
+                }
+            }
+
+            let change_locked = scripts.iter().any(is_change);
+            let txid = tx.compute_txid();
+            for (vout, output) in (0_u32..).zip(&tx.output) {
+                if scripts.contains(&output.script_pubkey)
+                    || (change_locked && is_change(&output.script_pubkey))
+                {
+                    outpoints.push(OutPoint { txid, vout });
+                }
+            }
+        }
+
+        if !outpoints.is_empty() {
+            LabelManager::new_with_db(self.db.clone())
+                .set_output_spendability_for_outpoints(outpoints, false)?;
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn carry_replacement_labels(&self, replacements: Vec<Replacement>) {
+        for Replacement { tx, replaced } in replacements {
+            if let Err(error) = self.carry_label_to_replacement(&replaced, &tx) {
+                warn!("failed to carry a label to {}: {error}", tx.compute_txid());
+            }
+        }
     }
 
     /// The latest transaction of the same payment that `replacement` replaced, when it is a fee

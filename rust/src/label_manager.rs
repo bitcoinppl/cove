@@ -6,7 +6,7 @@ use cove_util::result_ext::ResultExt as _;
 
 use crate::{
     database::Database,
-    database::{InsertOrUpdate, Record, record::Timestamps, wallet_data::WalletDataDb},
+    database::{record::Timestamps, wallet_data::WalletDataDb},
     manager::cloud_backup_manager::CLOUD_BACKUP_MANAGER,
     manager::wallet_manager::actor::WalletActor,
     multi_format::Bip329Labels,
@@ -16,7 +16,6 @@ use crate::{
 };
 
 use act_zero::{WeakAddr, send};
-use ahash::AHashMap as HashMap;
 use bip329::{AddressRecord, InputRecord, Label, OutputRecord, TransactionRecord};
 use bitcoin::OutPoint;
 use cove_types::{BbqrAnimation, TxId, confirm::QrDensity};
@@ -134,65 +133,9 @@ impl LabelManager {
         if label.is_empty() {
             return self.delete_labels_for_txn(Arc::new(details.tx_id));
         }
-        let tx_id = details.tx_id;
-        let insert_or_update =
-            self.insert_or_update_transaction_label(&tx_id, label.to_string(), origin)?;
-
-        let input_records_iter = self
-            .create_input_records(
-                &tx_id,
-                label,
-                &details.input_indexes,
-                details.sent_and_received.direction,
-            )
-            .into_iter();
-
-        let output_records_iter = self
-            .create_output_records(
-                &tx_id,
-                label,
-                &details.output_indexes,
-                details.sent_and_received.direction,
-            )
-            .into_iter();
-
-        let address_args = AddressArgs {
-            address: details.address.clone(),
-            change_address: details.change_address.clone(),
-            direction: details.sent_and_received.direction,
-        };
-
-        self.insert_or_update_address_records(label, address_args)?;
-
-        // INSERT
-        // if it's a new transaction, we need to insert input and output labels for each
-        if let InsertOrUpdate::Insert(now) = insert_or_update {
-            let input_labels = input_records_iter.map(Into::into).collect::<Vec<Label>>();
-            let output_labels = output_records_iter.map(Label::from);
-            let timestamps = Timestamps::new(now.into(), now.into());
-
-            self.db
-                .labels
-                .insert_labels_with_timestamps(input_labels, timestamps)
-                .map_err_str(LabelManagerError::SaveInputLabels)?;
-
-            self.db
-                .labels
-                .insert_generated_records(
-                    output_labels.map(|label| Record::with_timestamps(label, timestamps)),
-                )
-                .map_err_str(LabelManagerError::SaveOutputLabels)?;
-
-            self.mark_cloud_backup_dirty();
-            self.notify_transaction_labels_changed(tx_id);
-
-            return Ok(());
-        }
-
-        // UPDATE
-        self.update_labels_for_txn(&tx_id, input_records_iter, output_records_iter)?;
+        self.save_transaction_labels(&details, label, origin)?;
         self.mark_cloud_backup_dirty();
-        self.notify_transaction_labels_changed(tx_id);
+        self.notify_transaction_labels_changed(details.tx_id);
 
         Ok(())
     }
@@ -377,10 +320,11 @@ impl LabelManager {
         // collect txn-generated labels to delete while preserving lock-only output records
         let mut labels_to_delete = vec![Label::from(txn_label.item)];
 
-        // only delete the input record if it hasn't changed since being created with the txn label
         for record in input_records {
             if txn_label_created_at == record.timestamps.created_at
-                && txn_label_created_at == record.timestamps.updated_at
+                && txn_label_text
+                    .as_ref()
+                    .is_some_and(|text| record.item.label == Some(format!("{text} (input)")))
             {
                 labels_to_delete.push(Label::from(record.item));
             }
@@ -401,9 +345,7 @@ impl LabelManager {
         self.db
             .labels
             .delete_generated_labels(labels_to_delete)
-            .map_err_str(LabelManagerError::DeleteLabels)?;
-
-        Ok(true)
+            .map_err_str(LabelManagerError::DeleteLabels)
     }
 
     fn save_imported_labels(
@@ -439,160 +381,35 @@ impl LabelManager {
         Ok(())
     }
 
-    fn update_labels_for_txn(
+    fn save_transaction_labels(
         &self,
-        tx_id: &TxId,
-        new_input_records_iter: impl Iterator<Item = InputRecord>,
-        new_output_records_iter: impl Iterator<Item = OutputRecord>,
-    ) -> Result<(), LabelManagerError> {
-        let mut current_input_records = self
-            .db
-            .labels
-            .txn_input_records_iter(tx_id.as_ref())
-            .map_err_str(LabelManagerError::GetInputRecords)?
-            .map(|record| (record.item.ref_.vout, record))
-            .collect::<HashMap<u32, Record<InputRecord>>>();
-
-        let mut current_output_records = self
-            .db
-            .labels
-            .txn_output_records_iter(tx_id.as_ref())
-            .map_err_str(LabelManagerError::GetOutputRecords)?
-            .map(|record| (record.item.ref_.vout, record))
-            .collect::<HashMap<u32, Record<OutputRecord>>>();
-
-        // records an edit creates are dated from the transaction label, as they would be had the
-        // label written them, so deleting the label still removes them. A label Cove writes on its
-        // own or one imported alone has no input or output records until its first edit
-        let now = jiff::Timestamp::now().as_second() as u64;
-        let created = self
-            .db
-            .labels
-            .get_txn_label_record(tx_id.as_ref())
-            .map_err_str(LabelManagerError::Get)?
-            .map_or(Timestamps::new(now, now), |txn_label| {
-                Timestamps::new(txn_label.timestamps.created_at, now)
-            });
-
-        let input_records = new_input_records_iter.into_iter().map(|record| {
-            let vout = record.ref_.vout;
-            let label: Label = record.into();
-
-            match current_input_records.remove(&vout) {
-                Some(current) => {
-                    let mut timestamps = current.timestamps;
-                    timestamps.updated_at = now;
-                    Record::with_timestamps(label, timestamps)
-                }
-                None => Record::with_timestamps(label, created),
-            }
-        });
-
-        let output_records = new_output_records_iter.into_iter().map(|record| {
-            let vout = record.ref_.vout;
-
-            match current_output_records.remove(&vout) {
-                Some(current) => {
-                    let label: Label = record.into();
-                    let mut timestamps = current.timestamps;
-                    timestamps.updated_at = now;
-                    Record::with_timestamps(label, timestamps)
-                }
-                None => Record::with_timestamps(Label::from(record), created),
-            }
-        });
-
-        self.db
-            .labels
-            .insert_generated_records(input_records)
-            .map_err_str(LabelManagerError::SaveInputLabels)?;
-
-        self.db
-            .labels
-            .insert_generated_records(output_records)
-            .map_err_str(LabelManagerError::SaveOutputLabels)?;
-
-        Ok(())
-    }
-
-    fn insert_or_update_address_records(
-        &self,
+        details: &TransactionDetails,
         label: &str,
-        args: AddressArgs,
-    ) -> Result<Option<()>> {
-        let now = jiff::Timestamp::now().as_second() as u64;
-        let timestamps = Timestamps { created_at: now, updated_at: now };
-
-        // incoming use address
-        let address_record = match args.direction {
-            TransactionDirection::Incoming => {
-                let Some(address) = args.address else { return Ok(None) };
-                Some(AddressRecord {
-                    ref_: address.into_unchecked(),
-                    label: Some(label.to_string()),
-                })
-            }
-            TransactionDirection::Outgoing => {
-                let Some(address) = args.change_address else { return Ok(None) };
-                Some(AddressRecord {
-                    ref_: address.into_unchecked(),
-                    label: Some(label.to_string()),
-                })
-            }
-        };
-
-        let Some(address_record) = address_record else { return Ok(None) };
-
-        let current = self.db.labels.get_address_record(&address_record.ref_).unwrap_or(None);
-
-        let mut timestamps = current.map_or(timestamps, |current| current.timestamps);
-
-        timestamps.updated_at = now;
-
-        self.db
-            .labels
-            .insert_label_with_timestamps(address_record, timestamps)
-            .map_err_str(LabelManagerError::SaveAddressLabels)?;
-
-        Ok(Some(()))
-    }
-
-    fn insert_or_update_transaction_label(
-        &self,
-        tx_id: &TxId,
-        label: String,
         origin: Option<String>,
-    ) -> Result<InsertOrUpdate> {
-        let current = self.db.labels.get_txn_label_record(tx_id.0).unwrap_or(None);
-
-        // update the label
-        if let Some(current) = current {
-            let last_updated_at = current.timestamps.updated_at;
-
-            let mut updated = current.item;
-            let mut timestamps = current.timestamps;
-
-            updated.label = Some(label);
-            timestamps.updated_at = jiff::Timestamp::now().as_second() as u64;
-
-            self.db
-                .labels
-                .insert_label_with_timestamps(updated, timestamps)
-                .map_err_str(LabelManagerError::Save)?;
-
-            return Ok(InsertOrUpdate::Update(last_updated_at.into()));
+    ) -> Result<()> {
+        let tx_id = details.tx_id;
+        let direction = details.sent_and_received.direction;
+        let txn = TransactionRecord { ref_: tx_id.0, label: Some(label.to_owned()), origin };
+        let args = AddressArgs {
+            address: details.address.clone(),
+            change_address: details.change_address.clone(),
+            direction,
+        };
+        let address = match args.direction {
+            TransactionDirection::Incoming => args.address,
+            TransactionDirection::Outgoing => args.change_address,
         }
-
-        // new label,insert new record
-        let now = jiff::Timestamp::now().as_second() as u64;
-        let label = TransactionRecord { ref_: tx_id.0, label: Some(label), origin };
+        .map(|address| AddressRecord {
+            ref_: address.into_unchecked(),
+            label: Some(label.to_owned()),
+        });
+        let inputs = self.create_input_records(&tx_id, label, &details.input_indexes, direction);
+        let outputs = self.create_output_records(&tx_id, label, &details.output_indexes, direction);
 
         self.db
             .labels
-            .insert_label_with_timestamps(label, Timestamps::new(now, now))
-            .map_err_str(LabelManagerError::Save)?;
-
-        Ok(InsertOrUpdate::Insert(now.into()))
+            .save_generated_labels(txn, address, inputs, outputs)
+            .map_err_str(LabelManagerError::Save)
     }
 
     // create input labels for a transaction to match sparrow auto-generated input labels
@@ -660,7 +477,7 @@ fn parse_labels(jsonl: &str) -> Result<LabelBackup, LabelManagerError> {
     })
 }
 
-fn is_auto_output_label(txn_label: Option<&str>, output_label: Option<&str>) -> bool {
+pub(crate) fn is_auto_output_label(txn_label: Option<&str>, output_label: Option<&str>) -> bool {
     let (Some(txn_label), Some(output_label)) = (txn_label, output_label) else {
         return false;
     };
@@ -690,6 +507,8 @@ mod tests {
 
     fn received_details_with_output(vout: u32) -> TransactionDetails {
         let mut details = TransactionDetails::preview_confirmed_received();
+        // these transaction and output tests have no separate address label
+        details.address = None;
         details.output_indexes = vec![vout];
         details
     }
@@ -724,51 +543,7 @@ mod tests {
         details: &TransactionDetails,
         label: &str,
     ) {
-        let tx_id = details.tx_id;
-        let insert_or_update = manager
-            .insert_or_update_transaction_label(&tx_id, label.to_string(), None)
-            .expect("failed to insert transaction label");
-        let input_records = manager.create_input_records(
-            &tx_id,
-            label,
-            &details.input_indexes,
-            details.sent_and_received.direction,
-        );
-        let output_records = manager.create_output_records(
-            &tx_id,
-            label,
-            &details.output_indexes,
-            details.sent_and_received.direction,
-        );
-
-        match insert_or_update {
-            InsertOrUpdate::Insert(now) => {
-                let now = now.into();
-                let timestamps = Timestamps::new(now, now);
-                let input_labels = input_records.into_iter().map(Label::from).collect::<Vec<_>>();
-                let output_labels = output_records.into_iter().map(Label::from);
-
-                manager
-                    .db
-                    .labels
-                    .insert_labels_with_timestamps(input_labels, timestamps)
-                    .expect("failed to insert input labels");
-                manager
-                    .db
-                    .labels
-                    .insert_generated_records(
-                        output_labels.map(|label| Record::with_timestamps(label, timestamps)),
-                    )
-                    .expect("failed to insert output labels");
-            }
-            InsertOrUpdate::Update(_) => manager
-                .update_labels_for_txn(
-                    &tx_id,
-                    input_records.into_iter(),
-                    output_records.into_iter(),
-                )
-                .expect("failed to update labels"),
-        }
+        manager.save_transaction_labels(details, label, None).unwrap();
     }
 
     #[test]
@@ -778,18 +553,16 @@ mod tests {
         let outpoint = bitcoin::OutPoint { txid: details.tx_id.0, vout: 0 };
         insert_or_update_auto_labels(&manager, &details, "first");
 
-        let mut edit = manager.db.labels.get_output_record(outpoint).unwrap().unwrap();
-        edit.item.label = Some("second (received)".into());
-
+        let label =
+            TransactionRecord { ref_: details.tx_id.0, label: Some("second".into()), origin: None };
+        let outputs = manager.create_output_records(
+            &details.tx_id,
+            "second",
+            &[0],
+            TransactionDirection::Incoming,
+        );
         manager.db.labels.set_output_spendability_for_outpoints([outpoint], false).unwrap();
-        manager
-            .db
-            .labels
-            .insert_generated_records([Record::with_timestamps(
-                Label::from(edit.item),
-                edit.timestamps,
-            )])
-            .unwrap();
+        manager.db.labels.save_generated_labels(label, None, vec![], outputs).unwrap();
 
         let saved = manager.db.labels.get_output_record(outpoint).unwrap().unwrap();
         assert_eq!(saved.item.label.as_deref(), Some("second (received)"));
@@ -799,6 +572,63 @@ mod tests {
         manager.db.labels.set_output_spendability_for_outpoints([outpoint], true).unwrap();
         manager.db.labels.delete_generated_labels([Label::from(saved.item)]).unwrap();
         assert_eq!(manager.db.labels.get_output_record(outpoint).unwrap(), None);
+    }
+
+    #[test]
+    fn formal_prepared_edit_preserves_independent_output_text() {
+        let (manager, _tmp) = test_manager();
+        let details = received_details_with_output(0);
+        insert_or_update_auto_labels(&manager, &details, "first");
+        let outpoint = bitcoin::OutPoint { txid: details.tx_id.0, vout: 0 };
+        let labels = &manager.db.labels;
+        let txn =
+            TransactionRecord { ref_: details.tx_id.0, label: Some("second".into()), origin: None };
+        let outputs = manager.create_output_records(
+            &details.tx_id,
+            "second",
+            &[0],
+            TransactionDirection::Incoming,
+        );
+        let mut current = labels.get_output_record(outpoint).unwrap().unwrap();
+        current.item.label = Some("independent".into());
+        labels.insert_label_with_timestamps(current.item.clone(), current.timestamps).unwrap();
+
+        labels.save_generated_labels(txn, None, vec![], outputs).unwrap();
+        assert_eq!(labels.get_output_record(outpoint).unwrap(), Some(current));
+    }
+
+    #[test]
+    fn formal_prepared_deletion_preserves_new_transaction_text() {
+        let (manager, _tmp) = test_manager();
+        let details = received_details_with_output(0);
+        insert_or_update_auto_labels(&manager, &details, "first");
+        let labels = &manager.db.labels;
+        let first = labels.get_txn_label_record(details.tx_id.0).unwrap().unwrap();
+        insert_or_update_auto_labels(&manager, &details, "independent");
+        assert!(!labels.delete_generated_labels([Label::from(first.item)]).unwrap());
+        assert_eq!(
+            manager.transaction_label(Arc::new(details.tx_id)).unwrap().as_deref(),
+            Some("independent")
+        );
+    }
+
+    #[test]
+    fn formal_independent_address_text_survives_a_transaction_edit() {
+        let (manager, _tmp) = test_manager();
+        let details = TransactionDetails::preview_confirmed_received();
+        let address = details.address.clone().unwrap().into_unchecked();
+        insert_or_update_auto_labels(&manager, &details, "first");
+        let labels = &manager.db.labels;
+        let mut current = labels.get_address_record(&address).unwrap().unwrap();
+        current.item.label = Some("independent".into());
+        labels.insert_label_with_timestamps(current.item.clone(), current.timestamps).unwrap();
+
+        insert_or_update_auto_labels(&manager, &details, "second");
+        assert_eq!(labels.get_address_record(&address).unwrap(), Some(current));
+        assert_eq!(
+            manager.transaction_label(Arc::new(details.tx_id)).unwrap().as_deref(),
+            Some("second")
+        );
     }
 
     #[test]

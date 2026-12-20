@@ -668,7 +668,7 @@ async fn deleting_one_of_two_drafts_that_share_change_keeps_it_reserved() {
     let drafts = Database::global().unsigned_transactions();
     let first_record =
         drafts.get_tx(&first.psbt.tx_id()).expect("draft reads").expect("first draft is saved");
-    drafts.delete_tx(&first.psbt.tx_id()).expect("first draft hides");
+    drafts.delete_for_wallet(&id, &first.psbt.tx_id()).expect("first draft hides");
 
     let manager = reopen_manager(&id).await;
     let second = manager

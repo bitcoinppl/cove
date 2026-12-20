@@ -256,8 +256,10 @@ pub(crate) async fn save_hardware_draft(
     // the process-global drafts table outlives earlier tests, and an earlier draft with the
     // same txid would make this save a no-op that leaves the old wallet's record in place
     let drafts = Database::global().unsigned_transactions();
-    if drafts.get_tx(&details.psbt.tx_id()).expect("draft lookup reads").is_some() {
-        drafts.delete_tx(&details.psbt.tx_id()).expect("stale draft deletes");
+    if let Some(old) = drafts.get_tx(&details.psbt.tx_id()).expect("draft lookup reads") {
+        drafts
+            .delete_for_wallet(&old.wallet_id, &details.psbt.tx_id())
+            .expect("stale draft deletes");
     }
 
     manager.save_unsigned_transaction(Arc::new(details.clone())).expect("draft saves");

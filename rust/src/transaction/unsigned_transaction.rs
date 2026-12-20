@@ -54,6 +54,7 @@ impl From<UnsignedTransactionRecord> for UnsignedTransaction {
 impl From<UnsignedTransaction> for UnsignedTransactionRecord {
     fn from(txn: UnsignedTransaction) -> Self {
         Self {
+            draft_id: None,
             wallet_id: txn.wallet_id,
             tx_id: txn.tx_id,
             confirm_details: txn.confirm_details,

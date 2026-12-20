@@ -19,6 +19,12 @@ impl RustSendFlowManager {
         manager
     }
 
+    /// Wait for Next to release its draft guard after dispatching or reporting an error
+    pub(crate) async fn finish_next_for_test(&self) -> Vec<Message> {
+        let _draft = self.saved_draft.lock().await;
+        drain_reconcile_messages(self)
+    }
+
     /// Loads the wallet's balance and first address, as opening the send screen does
     pub(crate) async fn load_wallet_for_test(self: &Arc<Self>) {
         self.get_wallet_balance().await;

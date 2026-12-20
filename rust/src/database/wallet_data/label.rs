@@ -375,39 +375,6 @@ impl LabelsTable {
         Ok(held)
     }
 
-    pub fn insert_labels_with_timestamps(
-        &self,
-        labels: impl IntoIterator<Item = Label>,
-        timestamp: Timestamps,
-    ) -> Result<(), Error> {
-        let _persistence = self.begin_persistence()?;
-        let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
-
-        labels
-            .into_iter()
-            .try_for_each(|l| self.insert_label_with_write_txn(l, timestamp, &write_txn))?;
-
-        write_txn.commit().map_err_str(DatabaseError::DatabaseAccess)?;
-
-        Ok(())
-    }
-
-    pub fn insert_label_with_timestamps(
-        &self,
-        label: impl Into<Label>,
-        timestamps: Timestamps,
-    ) -> Result<(), Error> {
-        let _persistence = self.begin_persistence()?;
-        let label: Label = label.into();
-        let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
-
-        self.insert_label_with_write_txn(label, timestamps, &write_txn)?;
-
-        write_txn.commit().map_err_str(DatabaseError::DatabaseAccess)?;
-
-        Ok(())
-    }
-
     /// Insert a transaction label unless the transaction already has one, returning whether it
     /// inserted
     ///
@@ -437,23 +404,71 @@ impl LabelsTable {
         Ok(inserted)
     }
 
-    /// Generated labels never change locks, including locks committed while preparing this batch
-    pub(crate) fn insert_generated_records(
+    /// Commit an edit and its generated labels against one snapshot of the previous text
+    pub(crate) fn save_generated_labels(
         &self,
-        records: impl IntoIterator<Item = Record<Label>>,
+        mut txn: TransactionRecord,
+        address: Option<AddressRecord>,
+        inputs: Vec<InputRecord>,
+        outputs: Vec<OutputRecord>,
     ) -> Result<(), Error> {
         let _persistence = self.begin_persistence()?;
         let write = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
+        let key = TxId::from(txn.ref_);
+        let previous = write.open_table(TXN_TABLE)?.get(key)?.map(|row| row.value());
+        let old_text = previous.as_ref().and_then(|record| record.item.label.as_deref());
+        let mut timestamps = Timestamps::now();
+        if let Some(old) = &previous {
+            txn.origin.clone_from(&old.item.origin);
+            timestamps.created_at = old.timestamps.created_at;
+        }
 
-        for mut record in records {
-            if let Label::Output(output) = &mut record.item {
-                output.spendable = write
-                    .open_table(OUTPUT_TABLE)?
-                    .get(OutPointKey::from(output.ref_))?
-                    .and_then(|row| row.value().item.spendable);
+        self.insert_label_with_write_txn(Label::from(txn), timestamps, &write)?;
+
+        if let Some(address) = address {
+            let current =
+                write.open_table(ADDRESS_TABLE)?.get(&address.ref_)?.map(|row| row.value());
+            if current
+                .as_ref()
+                .is_none_or(|row| row.item.label.is_none() || row.item.label.as_deref() == old_text)
+            {
+                self.insert_label_with_write_txn(Label::from(address), timestamps, &write)?;
+            }
+        }
+
+        for input in inputs {
+            let current = write
+                .open_table(INPUT_TABLE)?
+                .get(OutPointKey::from(input.ref_))?
+                .map(|row| row.value());
+            if let Some(text) = current.and_then(|row| row.item.label)
+                && !old_text.is_some_and(|label| text == format!("{label} (input)"))
+            {
+                continue;
             }
 
-            self.insert_label_with_write_txn(record.item, record.timestamps, &write)?;
+            self.insert_label_with_write_txn(Label::from(input), timestamps, &write)?;
+        }
+
+        for mut output in outputs {
+            let current = write
+                .open_table(OUTPUT_TABLE)?
+                .get(OutPointKey::from(output.ref_))?
+                .map(|row| row.value());
+            if let Some(row) = current {
+                if row.item.label.is_some()
+                    && !crate::label_manager::is_auto_output_label(
+                        old_text,
+                        row.item.label.as_deref(),
+                    )
+                {
+                    continue;
+                }
+
+                output.spendable = row.item.spendable;
+            }
+
+            self.insert_label_with_write_txn(Label::from(output), timestamps, &write)?;
         }
 
         write.commit().map_err_str(DatabaseError::DatabaseAccess)?;
@@ -464,16 +479,26 @@ impl LabelsTable {
     pub(crate) fn delete_generated_labels(
         &self,
         labels: impl IntoIterator<Item = Label>,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let _persistence = self.begin_persistence()?;
         let write = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
 
         for label in labels {
+            if let Label::Transaction(expected) = &label {
+                let current = write
+                    .open_table(TXN_TABLE)?
+                    .get(TxId::from(expected.ref_))?
+                    .map(|row| row.value().item);
+                if current.as_ref() != Some(expected) {
+                    return Ok(false);
+                }
+            }
+
             self.delete_label_with_write_txn(label, &write)?;
         }
 
         write.commit().map_err_str(DatabaseError::DatabaseAccess)?;
-        Ok(())
+        Ok(true)
     }
 
     pub fn set_output_spendability_for_outpoints(
@@ -609,7 +634,10 @@ impl LabelsTable {
             Label::Input(input) => {
                 let key = OutPointKey::from(&input.ref_);
                 let mut table = write_txn.open_table(INPUT_TABLE)?;
-                table.remove(key)?;
+                let matches = table.get(&key)?.is_some_and(|row| row.value().item == input);
+                if matches {
+                    table.remove(key)?;
+                }
             }
             Label::Output(output) => {
                 let key = OutPointKey::from(&output.ref_);
@@ -631,9 +659,12 @@ impl LabelsTable {
                 }
             }
             Label::Address(address) => {
-                let key = address.ref_;
                 let mut table = write_txn.open_table(ADDRESS_TABLE)?;
-                table.remove(key)?;
+                let matches =
+                    table.get(&address.ref_)?.is_some_and(|row| row.value().item == address);
+                if matches {
+                    table.remove(&address.ref_)?;
+                }
             }
             _ => {
                 tracing::warn!("unsupported label type for deleting {label:?}");
@@ -716,7 +747,33 @@ pub(crate) mod test_support {
 
     use redb::TableDefinition;
 
-    use super::LabelsTable;
+    use super::{DatabaseError, Error, Label, LabelsTable, Timestamps};
+    use cove_util::result_ext::ResultExt as _;
+
+    impl LabelsTable {
+        pub(crate) fn insert_labels_with_timestamps(
+            &self,
+            labels: impl IntoIterator<Item = Label>,
+            timestamp: Timestamps,
+        ) -> Result<(), Error> {
+            let _persistence = self.begin_persistence()?;
+            let write = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
+            for label in labels {
+                self.insert_label_with_write_txn(label, timestamp, &write)?;
+            }
+
+            write.commit().map_err_str(DatabaseError::DatabaseAccess)?;
+            Ok(())
+        }
+
+        pub(crate) fn insert_label_with_timestamps(
+            &self,
+            label: impl Into<Label>,
+            timestamps: Timestamps,
+        ) -> Result<(), Error> {
+            self.insert_labels_with_timestamps([label.into()], timestamps)
+        }
+    }
     use crate::{
         database::wallet_data::{WalletDataDb, WalletDataStorage},
         wallet::metadata::WalletId,

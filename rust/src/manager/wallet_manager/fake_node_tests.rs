@@ -1196,6 +1196,76 @@ async fn next_reselects_inputs_when_a_draft_coin_was_locked() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn formal_a_conflicting_wallet_draft_stops_export() {
+    use crate::manager::send_flow_manager::{
+        SendFlowManagerReconcileMessage, alert_state::SendFlowAlertState, error::SendFlowError,
+    };
+    use crate::transaction::unsigned_transaction::UnsignedTransaction;
+
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let hardware = hardware_send(&mut fx).await;
+    let send = &hardware.send;
+    send.select_max_send().await.unwrap();
+    let amount = send.send_amount().unwrap();
+    let rate = send.selected_fee_rate().unwrap().fee_rate;
+    let details =
+        hardware.manager.confirm_txn(amount, hardware.recipient.clone(), rate).await.unwrap();
+    let tx_id = details.psbt.tx_id();
+    let wallet_id = WalletId::preview_new_random();
+    let table = Database::global().unsigned_transactions();
+    table
+        .save_tx(
+            UnsignedTransaction {
+                wallet_id: wallet_id.clone(),
+                tx_id,
+                confirm_details: details,
+                created_at: 0,
+                fee_bump: None,
+            }
+            .into(),
+        )
+        .unwrap();
+    send.finish_next_for_test().await;
+
+    send.finalize_and_go_to_next_screen();
+    let replies = send.finish_next_for_test().await;
+    assert!(replies.iter().any(|msg| matches!(
+        msg,
+        SendFlowManagerReconcileMessage::SetAlert(SendFlowAlertState::Error(
+            SendFlowError::UnableToSaveUnsignedTransaction
+        ))
+    )));
+    assert!(crate::app::test_support::routes().is_empty());
+    assert!(saved_drafts(&hardware.manager).is_empty());
+    assert_eq!(table.get_tx(&tx_id).unwrap().unwrap().wallet_id, wallet_id);
+    table.delete_for_wallet(&wallet_id, &tx_id).unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn formal_an_old_send_cannot_replace_a_recreated_max_draft() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let hardware = hardware_send(&mut fx).await;
+    let send = &hardware.send;
+    send.select_max_send().await.unwrap();
+    send.finalize_and_go_to_next_screen();
+    let first = hardware_screen_draft(&hardware).await;
+    let id = first.psbt.tx_id();
+    back_to_the_send_screen();
+
+    hardware.manager.delete_unsigned_transaction(Arc::new(id)).unwrap();
+    hardware.manager.save_unsigned_transaction(Arc::new(first)).unwrap();
+    send.state.lock().amount_sats = Some(31_000);
+    send.state.lock().max_selected = None;
+    send.get_or_update_fee_rate_options().await;
+    send.finalize_and_go_to_next_screen();
+    let changed = hardware_screen_draft(&hardware).await;
+    assert_ne!(changed.psbt.tx_id(), id);
+    assert!(saved_drafts(&hardware.manager).contains(&id));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_send_reuses_another_sends_max_draft_without_owning_it() {
     let _guard = crate::test_support::global_state_test_lock().lock().await;
     let mut fx = Fixture::signet();

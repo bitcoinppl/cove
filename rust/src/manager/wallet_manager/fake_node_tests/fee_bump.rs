@@ -721,6 +721,13 @@ async fn locked_change_stays_locked_in_the_replacement() {
         .await
         .expect("the replacement builds");
 
+    // the original spent this input before it was locked, so its verified bump may reuse it
+    let original_input = confirm.psbt().0.unsigned_tx.input[0].previous_output;
+    manager
+        .label_manager()
+        .set_output_spendability_for_outpoints(vec![original_input], false)
+        .unwrap();
+
     let replacement = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
     let state = manager.transaction_lock_state(tx_id(replacement)).await.unwrap();
     assert_eq!(state, TransactionLockState::Locked, "the replacement's change keeps the lock");

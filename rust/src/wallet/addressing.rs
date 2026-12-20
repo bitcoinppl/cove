@@ -463,6 +463,20 @@ impl Wallet {
         unreserve_tx_change_addresses(&mut self.bdk, tx);
     }
 
+    /// A scan can reload BDK after construction but before a send registers its draft
+    pub(crate) fn retain_change_reservations(&mut self, previous: &Wallet) {
+        let internal = KeychainKind::Internal;
+        let index = previous.bdk.spk_index();
+        for (i, script) in index.revealed_keychain_spks(internal) {
+            if index.is_used(internal, i)
+                && self.bdk.spk_index().spk_at_index(internal, i).as_ref() == Some(&script)
+            {
+                self.bdk.reveal_addresses_to(internal, i).for_each(drop);
+                self.bdk.mark_used(internal, i);
+            }
+        }
+    }
+
     /// Reserves the change addresses of this wallet's saved unsigned transactions
     ///
     /// BDK keeps change reservations in memory only, so a wallet loaded from its store has

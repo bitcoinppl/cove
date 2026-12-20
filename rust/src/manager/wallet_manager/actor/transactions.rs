@@ -399,9 +399,13 @@ impl WalletActor {
 
         let mut pruned = HashSet::new();
         for record in settled {
-            if let Err(error) = table.delete_tx(&record.tx_id) {
-                warn!("failed to prune settled unsigned transaction {}: {error}", record.tx_id);
-                continue;
+            match table.delete_draft(&record.wallet_id, &record.tx_id, record.draft_id) {
+                Ok(Some(_)) => {}
+                Ok(None) => continue,
+                Err(error) => {
+                    warn!("failed to prune settled unsigned transaction {}: {error}", record.tx_id);
+                    continue;
+                }
             }
 
             // release only what a deleted record held, since a kept record still owns its change
@@ -1242,12 +1246,18 @@ impl WalletActor {
         let locked =
             self.db.labels.locked_output_outpoints().map_err_str(Error::OutputLabelsError)?;
 
-        // a fee bump keeps the already spent inputs of the original payment
-        for input in &transaction.input {
-            let coin = input.previous_output;
-            if locked.contains(&coin) && self.wallet.bdk.get_utxo(coin).is_some() {
-                return Err(Error::LockedOutputsSelected);
-            }
+        let selected = transaction
+            .input
+            .iter()
+            .map(|input| input.previous_output)
+            .filter(|coin| locked.contains(coin))
+            .collect::<Vec<_>>();
+        if !selected.is_empty()
+            && !self
+                .verified_bump_inputs(transaction)
+                .is_some_and(|original| selected.iter().all(|input| original.contains(input)))
+        {
+            return Err(Error::LockedOutputsSelected);
         }
 
         Ok(())
@@ -1287,9 +1297,7 @@ impl WalletActor {
         &mut self,
         transaction: BdkTransaction,
     ) -> ActorResult<Result<(), Error>> {
-        self.insert_broadcast_transaction(transaction).await;
-
-        Produces::ok(Ok(()))
+        Produces::ok(self.insert_broadcast_transaction(transaction).await)
     }
 
     #[into_actor_result]
@@ -1300,7 +1308,10 @@ impl WalletActor {
     }
 
     /// Insert a broadcast transaction into the local wallet and update the UI
-    async fn insert_broadcast_transaction(&mut self, transaction: BdkTransaction) {
+    async fn insert_broadcast_transaction(
+        &mut self,
+        transaction: BdkTransaction,
+    ) -> Result<(), Error> {
         use WalletManagerReconcileMessage as Msg;
 
         let now =
@@ -1323,7 +1334,7 @@ impl WalletActor {
 
         self.label_transfer_in_background(transaction.clone(), broadcast);
 
-        let persisted = self.persist_broadcast(&transaction, seen_at, &replaced);
+        self.persist_broadcast(&transaction, seen_at)?;
 
         // send updated balance to UI
         let balance = self.wallet.balance();
@@ -1334,34 +1345,27 @@ impl WalletActor {
         self.send(Msg::UpdatedTransactions(transactions));
 
         // keep the unsigned record until the wallet state is durable, the next scan prunes it
-        if persisted {
-            self.prune_unsigned_transactions_after_broadcast(&transaction);
-        }
+        self.prune_unsigned_transactions_after_broadcast(&transaction);
 
         for previous in replaced {
             self.remove_watcher_for_txn(previous.txid).await;
         }
 
         send!(self.addr.start_transaction_watcher(txid));
+        Ok(())
     }
 
-    /// Save inherited locks before committing the replacement to SQLite
+    /// Keep accepted payments for retry if their wallet update could not be committed
     pub(crate) fn persist_broadcast(
         &mut self,
-        transaction: &BdkTransaction,
+        tx: &BdkTransaction,
         seen_at: u64,
-        replaced: &[ReplacedTransaction],
-    ) -> bool {
-        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
-        self.carry_replacement_metadata(replaced, transaction);
-
-        match self.wallet.persist() {
-            Ok(()) => true,
-            Err(error) => {
-                error!("Failed to persist wallet after inserting broadcast tx: {error}");
-                false
-            }
-        }
+    ) -> Result<(), Error> {
+        let mut update = bdk_wallet::Update::default();
+        update.tx_update.txs.push(Arc::new(tx.clone()));
+        update.tx_update.seen_ats.insert((tx.compute_txid(), seen_at));
+        self.pending_broadcasts.push_back(update);
+        self.flush_broadcasts().map_err_str(Error::BroadcastError)
     }
 
     /// Labels a send to another of the user's wallets on both sides
@@ -1636,18 +1640,11 @@ impl WalletActor {
 
         self.label_transfer_in_background(tx.clone(), TransferBroadcast::NewPayment);
 
-        self.wallet.bdk.apply_unconfirmed_txs([(tx.clone(), now)]);
+        let replaced = self.transactions_replaced_by(&tx);
+        let seen_at = ReplacedTransaction::seen_at(&replaced, now);
 
-        // keep the session record until wallet state is durable so startup can recover
-        if let Err(error) = self.wallet.persist() {
-            error!(
-                "failed to persist wallet after payjoin broadcast; retaining session record for recovery: {error}"
-            );
-            return Err(Error::PayjoinSessionError(
-                "transaction was broadcast but wallet state could not be saved; please restart the app"
-                    .to_string(),
-            ));
-        }
+        // keep the recovery marker until locks and the wallet graph are durable
+        self.persist_broadcast(&tx, seen_at).map_err_str(Error::PayjoinSessionError)?;
 
         let PayjoinPhase::Broadcasting(payment) = &self.payjoin_phase else {
             return Err(Error::PayjoinUnresolved);
@@ -2398,6 +2395,7 @@ mod tests {
         };
 
         UnsignedTransactionRecord {
+            draft_id: None,
             wallet_id: WalletId::preview_new_random(),
             tx_id: psbt.tx_id(),
             confirm_details,
