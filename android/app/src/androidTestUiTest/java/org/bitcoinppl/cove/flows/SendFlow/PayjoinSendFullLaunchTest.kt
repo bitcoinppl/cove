@@ -630,7 +630,7 @@ class PayjoinSendFullLaunchTest {
         expandTransactionDetails()
 
         device.scrollTo(By.res(DETAILS_NETWORK_FEE_TAG))
-        val feeValue = By.res(DETAILS_NETWORK_FEE_TAG).text(AMOUNT.toPattern())
+        val feeValue = By.text(AMOUNT.toPattern()).hasParent(By.res(DETAILS_NETWORK_FEE_TAG))
         val feeText = device.waitForText(feeValue).orEmpty()
 
         return singleAmount(feeText, "transaction details' network fee")
