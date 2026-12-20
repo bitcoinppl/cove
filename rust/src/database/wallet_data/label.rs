@@ -59,6 +59,13 @@ pub struct LabelsTable {
     db: Arc<redb::Database>,
 }
 
+/// A transaction toggle unlocks only when every current output is locked
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SpendabilityChange {
+    Toggle,
+    Set(bool),
+}
+
 impl LabelsTable {
     pub fn new(id: WalletId, db: Arc<redb::Database>) -> Self {
         Self { id, db }
@@ -292,18 +299,26 @@ impl LabelsTable {
     ) -> Result<(), Error> {
         let parsed = parsed.into();
         let timestamps = Timestamps::now();
-        let mut records_to_insert = Vec::new();
+        let _persistence = self.begin_persistence()?;
+        let write = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
 
+        accounting::save(&write, parsed.transactions, accounting::ImportMode::ReplaceImported)?;
         for label in parsed.labels.into_vec() {
-            match self.prepare_imported_label(label)? {
-                ImportedLabelAction::Insert(label) => {
-                    records_to_insert.push(Record::with_timestamps(label, timestamps));
-                }
-                ImportedLabelAction::Ignore => {}
+            let current = match &label {
+                Label::Output(output) => write
+                    .open_table(OUTPUT_TABLE)?
+                    .get(OutPointKey::from(output.ref_))?
+                    .map(|row| row.value()),
+                _ => None,
+            };
+
+            if let ImportedLabelAction::Insert(label) = imported_label_action(label, current) {
+                self.insert_label_with_write_txn(label, timestamps, &write)?;
             }
         }
 
-        self.insert_with_accounting(records_to_insert, parsed.transactions)
+        write.commit().map_err_str(DatabaseError::DatabaseAccess)?;
+        Ok(())
     }
 
     /// Imports only the labels for items this wallet has no record of, so a label or output
@@ -358,15 +373,6 @@ impl LabelsTable {
         };
 
         Ok(held)
-    }
-
-    fn prepare_imported_label(&self, label: Label) -> Result<ImportedLabelAction, Error> {
-        let current_output = match &label {
-            Label::Output(output) => self.get_output_record(output.ref_)?,
-            _ => None,
-        };
-
-        Ok(imported_label_action(label, current_output))
     }
 
     pub fn insert_labels_with_timestamps(
@@ -431,48 +437,42 @@ impl LabelsTable {
         Ok(inserted)
     }
 
-    pub fn insert_records(
+    /// Generated labels never change locks, including locks committed while preparing this batch
+    pub(crate) fn insert_generated_records(
         &self,
         records: impl IntoIterator<Item = Record<Label>>,
-    ) -> Result<(), Error> {
-        self.insert_with_accounting(records, Default::default())
-    }
-
-    fn insert_with_accounting(
-        &self,
-        records: impl IntoIterator<Item = Record<Label>>,
-        transactions: std::collections::BTreeMap<bitcoin::Txid, accounting::Accounting>,
     ) -> Result<(), Error> {
         let _persistence = self.begin_persistence()?;
-        let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
+        let write = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
 
-        accounting::save(&write_txn, transactions, accounting::ImportMode::ReplaceImported)?;
-        records.into_iter().try_for_each(|record| {
-            self.insert_label_with_write_txn(record.item, record.timestamps, &write_txn)
-        })?;
+        for mut record in records {
+            if let Label::Output(output) = &mut record.item {
+                output.spendable = write
+                    .open_table(OUTPUT_TABLE)?
+                    .get(OutPointKey::from(output.ref_))?
+                    .and_then(|row| row.value().item.spendable);
+            }
 
-        write_txn.commit().map_err_str(DatabaseError::DatabaseAccess)?;
+            self.insert_label_with_write_txn(record.item, record.timestamps, &write)?;
+        }
 
+        write.commit().map_err_str(DatabaseError::DatabaseAccess)?;
         Ok(())
     }
 
-    pub fn delete_labels_and_insert_records(
+    /// Remove generated labels while keeping the current lock on each output
+    pub(crate) fn delete_generated_labels(
         &self,
         labels: impl IntoIterator<Item = Label>,
-        records: impl IntoIterator<Item = Record<Label>>,
     ) -> Result<(), Error> {
         let _persistence = self.begin_persistence()?;
-        let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
+        let write = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
 
-        labels
-            .into_iter()
-            .try_for_each(|label| self.delete_label_with_write_txn(label, &write_txn))?;
-        records.into_iter().try_for_each(|record| {
-            self.insert_label_with_write_txn(record.item, record.timestamps, &write_txn)
-        })?;
+        for label in labels {
+            self.delete_label_with_write_txn(label, &write)?;
+        }
 
-        write_txn.commit().map_err_str(DatabaseError::DatabaseAccess)?;
-
+        write.commit().map_err_str(DatabaseError::DatabaseAccess)?;
         Ok(())
     }
 
@@ -481,14 +481,40 @@ impl LabelsTable {
         outpoints: impl IntoIterator<Item = bitcoin::OutPoint>,
         spendable: bool,
     ) -> Result<(), Error> {
+        let outpoints = outpoints.into_iter().collect::<Vec<_>>();
+        self.change_spendability(&outpoints, SpendabilityChange::Set(spendable))?;
+        Ok(())
+    }
+
+    /// Determine and commit the target spendability under the same redb writer
+    pub(crate) fn change_spendability(
+        &self,
+        outpoints: &[bitcoin::OutPoint],
+        change: SpendabilityChange,
+    ) -> Result<bool, Error> {
         let _persistence = self.begin_persistence()?;
         let write_txn = self.db.begin_write().map_err_str(DatabaseError::DatabaseAccess)?;
         let now = jiff::Timestamp::now().as_second().cast_unsigned();
 
-        {
+        let spendable = {
             let mut table = write_txn.open_table(OUTPUT_TABLE)?;
+            let spendable = match change {
+                SpendabilityChange::Set(spendable) => spendable,
+                SpendabilityChange::Toggle => {
+                    let mut all_locked = true;
+                    for outpoint in outpoints {
+                        let row = table.get(OutPointKey::from(outpoint))?;
+                        if row.is_none_or(|row| row.value().item.spendable()) {
+                            all_locked = false;
+                            break;
+                        }
+                    }
 
-            outpoints.into_iter().try_for_each(|outpoint| -> Result<(), Error> {
+                    all_locked
+                }
+            };
+
+            outpoints.iter().copied().try_for_each(|outpoint| -> Result<(), Error> {
                 let key = OutPointKey::from(outpoint);
                 let Some(mut current) = table.get(key.clone())?.map(|record| record.value()) else {
                     if spendable {
@@ -509,11 +535,12 @@ impl LabelsTable {
 
                 Ok(())
             })?;
-        }
+
+            spendable
+        };
 
         write_txn.commit().map_err_str(DatabaseError::DatabaseAccess)?;
-
-        Ok(())
+        Ok(spendable)
     }
 
     fn begin_persistence(
@@ -587,7 +614,21 @@ impl LabelsTable {
             Label::Output(output) => {
                 let key = OutPointKey::from(&output.ref_);
                 let mut table = write_txn.open_table(OUTPUT_TABLE)?;
-                table.remove(key)?;
+                let Some(mut current) = table.get(&key)?.map(|row| row.value()) else {
+                    return Ok(());
+                };
+
+                if current.item.label != output.label {
+                    return Ok(());
+                }
+
+                if current.item.spendable() {
+                    table.remove(key)?;
+                } else {
+                    current.item.label = None;
+                    current.timestamps.updated_at = Timestamps::now().updated_at;
+                    table.insert(key, current)?;
+                }
             }
             Label::Address(address) => {
                 let key = address.ref_;

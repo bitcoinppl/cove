@@ -681,7 +681,7 @@ async fn deleting_one_of_two_drafts_that_share_change_keeps_it_reserved() {
         .expect("second draft builds");
 
     manager.save_unsigned_transaction(Arc::new(second.clone())).expect("second draft saves");
-    drafts.save_tx(first.psbt.tx_id(), first_record).expect("first draft returns");
+    drafts.save_tx(first_record).expect("first draft returns");
     assert_eq!(change_script(&second, &recipient), shared_change, "the drafts share change");
     close_manager(manager).await;
 

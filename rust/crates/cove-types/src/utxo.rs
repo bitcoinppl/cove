@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     hash::{Hash as _, Hasher as _},
     sync::Arc,
 };
@@ -137,7 +138,10 @@ impl UtxoType {
 
 impl UtxoList {
     #[must_use]
-    pub fn new(utxos: Vec<Utxo>) -> Self {
+    pub fn new(mut utxos: Vec<Utxo>) -> Self {
+        let mut seen = HashSet::with_capacity(utxos.len());
+        utxos.retain(|utxo| seen.insert(bitcoin::OutPoint::from(utxo.outpoint.as_ref())));
+
         let total: u64 = utxos.iter().map(|utxo| utxo.amount.as_ref().as_sats()).sum();
         let total = Amount::from_sat(total);
         Self { total, utxos }
@@ -258,4 +262,22 @@ pub mod ffi_preview {
 #[must_use]
 pub fn _ffi_preview_new_utxo_list(output_count: u8, change_count: u8) -> Vec<Utxo> {
     ffi_preview::preview_new_utxo_list(output_count, change_count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Amount, UtxoList, ffi_preview::preview_new_utxo_list};
+
+    #[test]
+    fn formal_coin_control_total_counts_each_outpoint_once() {
+        let mut coins = preview_new_utxo_list(1, 1);
+        coins[0].amount = Amount::from_sat(15_000).into();
+        coins[1].amount = Amount::from_sat(20_000).into();
+        let mut repeated = coins[0].clone();
+        repeated.label = Some("edited".into());
+
+        let list = UtxoList::new(vec![coins[0].clone(), coins[1].clone(), repeated]);
+        assert_eq!(list.total, Amount::from_sat(35_000));
+        assert_eq!(list.utxos, coins);
+    }
 }

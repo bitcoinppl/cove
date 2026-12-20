@@ -1,4 +1,4 @@
-use super::DeterministicRandomDraw;
+use super::{Candidates, DeterministicRandomDraw};
 use bdk_wallet::{
     WeightedUtxo,
     bitcoin::{Amount, FeeRate, Script, key::rand::RngCore},
@@ -33,9 +33,11 @@ impl CoinSelectionAlgorithm for CoveDefaultCoinSelection {
         drain_script: &Script,
         rand: &mut R,
     ) -> Result<CoinSelectionResult, InsufficientFunds> {
+        let candidates = Candidates::new(required_utxos, optional_utxos);
+
         self.0.coin_select(
-            required_utxos,
-            optional_utxos,
+            candidates.required,
+            candidates.optional,
             fee_rate,
             target_amount,
             drain_script,

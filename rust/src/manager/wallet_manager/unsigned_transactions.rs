@@ -15,15 +15,7 @@ use cove_types::confirm::ConfirmDetails;
 
 use super::{Error, Message, RustWalletManager, unsigned_transactions_for_wallet};
 
-/// What saving a draft did
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DraftSave {
-    /// Stored the transaction as a new draft, or nothing for a wallet that keeps no drafts
-    New,
-
-    /// Found the same transaction already saved, such as by an earlier send of the same coins
-    Existing,
-}
+pub(crate) use crate::database::unsigned_transactions::DraftSave;
 
 impl RustWalletManager {
     /// Saves a draft for a hardware wallet to sign, telling a send whether the draft is its own
@@ -49,36 +41,27 @@ impl RustWalletManager {
 
         let db = db.unsigned_transactions();
 
-        let existing = db.get_tx(&tx_id).map_err(|error| {
-            error!("failed to check for an existing unsigned transaction: {error}");
-            Error::SaveUnsignedTransactionError(error)
-        })?;
+        let saved = db
+            .save_tx(
+                UnsignedTransaction {
+                    wallet_id,
+                    tx_id,
+                    confirm_details,
+                    created_at: jiff::Timestamp::now().as_second() as u64,
+                    fee_bump,
+                }
+                .into(),
+            )
+            .map_err(|error| {
+                error!("failed to save unsigned transaction: {error}");
+                Error::SaveUnsignedTransactionError(error)
+            })?;
 
-        if existing.is_some() {
-            warn!("tx {} already exists", tx_id.0.to_raw_hash().to_string());
-            return Ok(DraftSave::Existing);
+        if saved == DraftSave::New {
+            self.reconciler.send(Message::UnsignedTransactionsChanged);
         }
 
-        // save the tx to the database
-        db.save_tx(
-            tx_id,
-            UnsignedTransaction {
-                wallet_id,
-                tx_id,
-                confirm_details,
-                created_at: jiff::Timestamp::now().as_second() as u64,
-                fee_bump,
-            }
-            .into(),
-        )
-        .map_err(|error| {
-            error!("failed to save unsigned transaction: {error}");
-            Error::SaveUnsignedTransactionError(error)
-        })?;
-
-        self.reconciler.send(Message::UnsignedTransactionsChanged);
-
-        Ok(DraftSave::New)
+        Ok(saved)
     }
 
     /// Reopens a saved send only while its inputs remain available

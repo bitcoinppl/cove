@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-use act_zero::call;
-use bitcoin::OutPoint;
-use cove_util::result_ext::ResultExt as _;
-
+use crate::database::wallet_data::label::SpendabilityChange;
 use crate::transaction::TxId;
+use act_zero::call;
 
 use super::{Error, RustWalletManager, TransactionLockState};
 
@@ -31,25 +29,9 @@ impl RustWalletManager {
     ) -> Result<TransactionLockState, Error> {
         self.ensure_active()?;
         let tx_id = Arc::unwrap_or_clone(tx_id);
-        let state = call!(self.actor.transaction_lock_state(tx_id))
+        call!(self.actor.change_transaction_lock(tx_id, SpendabilityChange::Toggle))
             .await
-            .map_err(|_| Error::ActorNotFound)??;
-        let outpoints = call!(self.actor.current_wallet_unspent_outpoints_for_txn(tx_id))
-            .await
-            .map_err(|_| Error::ActorNotFound)?;
-        let Some((outpoints, spendable)) = transaction_lock_toggle_update(state, outpoints) else {
-            return Ok(TransactionLockState::None);
-        };
-
-        self.label_manager
-            .set_output_spendability_for_outpoints(outpoints, spendable)
-            .map_err_str(Error::OutputLabelsError)?;
-
-        let state = call!(self.actor.transaction_lock_state(tx_id))
-            .await
-            .map_err(|_| Error::ActorNotFound)??;
-
-        Ok(state)
+            .map_err(|_| Error::ActorNotFound)?
     }
 
     #[uniffi::method]
@@ -59,51 +41,10 @@ impl RustWalletManager {
     ) -> Result<TransactionLockState, Error> {
         self.ensure_active()?;
         let tx_id = Arc::unwrap_or_clone(tx_id);
-        let outpoints = call!(self.actor.current_wallet_unspent_outpoints_for_txn(tx_id))
+        call!(self.actor.change_transaction_lock(tx_id, SpendabilityChange::Set(true)))
             .await
-            .map_err(|_| Error::ActorNotFound)?;
-        let Some((outpoints, spendable)) = transaction_unlock_update(outpoints) else {
-            return Ok(TransactionLockState::None);
-        };
-
-        self.label_manager
-            .set_output_spendability_for_outpoints(outpoints, spendable)
-            .map_err_str(Error::OutputLabelsError)?;
-
-        let state = call!(self.actor.transaction_lock_state(tx_id))
-            .await
-            .map_err(|_| Error::ActorNotFound)??;
-
-        Ok(state)
+            .map_err(|_| Error::ActorNotFound)?
     }
-}
-
-fn spendability_for_transaction_lock_toggle(state: TransactionLockState) -> Option<bool> {
-    match state {
-        TransactionLockState::None => None,
-        TransactionLockState::Locked => Some(true),
-        TransactionLockState::Unlocked | TransactionLockState::Mixed => Some(false),
-    }
-}
-
-fn transaction_lock_toggle_update(
-    state: TransactionLockState,
-    outpoints: Vec<OutPoint>,
-) -> Option<(Vec<OutPoint>, bool)> {
-    let spendable = spendability_for_transaction_lock_toggle(state)?;
-    if outpoints.is_empty() {
-        return None;
-    }
-
-    Some((outpoints, spendable))
-}
-
-fn transaction_unlock_update(outpoints: Vec<OutPoint>) -> Option<(Vec<OutPoint>, bool)> {
-    if outpoints.is_empty() {
-        return None;
-    }
-
-    Some((outpoints, true))
 }
 
 #[cfg(test)]
@@ -111,12 +52,9 @@ mod tests {
     use std::{collections::HashSet, sync::Arc};
 
     use act_zero::call;
-    use bitcoin::{OutPoint, Txid, hashes::Hash as _};
+    use bitcoin::{OutPoint, Txid};
 
-    use super::{
-        TransactionLockState, spendability_for_transaction_lock_toggle,
-        transaction_lock_toggle_update, transaction_unlock_update,
-    };
+    use super::TransactionLockState;
     use crate::{
         manager::{
             coin_control_manager::CoinControlManagerAction,
@@ -128,60 +66,6 @@ mod tests {
         },
         transaction::{Amount, FeeRate, TxId},
     };
-
-    fn outpoint(vout: u32) -> OutPoint {
-        OutPoint { txid: Txid::from_byte_array([1; 32]), vout }
-    }
-
-    #[test]
-    fn transaction_lock_toggle_decides_target_spendability_from_state() {
-        assert_eq!(spendability_for_transaction_lock_toggle(TransactionLockState::None), None);
-        assert_eq!(
-            spendability_for_transaction_lock_toggle(TransactionLockState::Unlocked),
-            Some(false)
-        );
-        assert_eq!(
-            spendability_for_transaction_lock_toggle(TransactionLockState::Mixed),
-            Some(false)
-        );
-        assert_eq!(
-            spendability_for_transaction_lock_toggle(TransactionLockState::Locked),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn transaction_lock_toggle_uses_current_outpoints_for_bulk_label_update() {
-        let outpoints = vec![outpoint(0), outpoint(2)];
-
-        assert_eq!(
-            transaction_lock_toggle_update(TransactionLockState::Unlocked, outpoints.clone()),
-            Some((outpoints.clone(), false))
-        );
-        assert_eq!(
-            transaction_lock_toggle_update(TransactionLockState::Mixed, outpoints.clone()),
-            Some((outpoints.clone(), false))
-        );
-        assert_eq!(
-            transaction_lock_toggle_update(TransactionLockState::Locked, outpoints.clone()),
-            Some((outpoints, true))
-        );
-    }
-
-    #[test]
-    fn transaction_lock_toggle_noops_without_current_outpoints() {
-        assert_eq!(transaction_lock_toggle_update(TransactionLockState::None, vec![]), None);
-        assert_eq!(transaction_lock_toggle_update(TransactionLockState::Unlocked, vec![]), None);
-        assert_eq!(transaction_lock_toggle_update(TransactionLockState::Locked, vec![]), None);
-    }
-
-    #[test]
-    fn transaction_unlock_update_marks_current_outpoints_spendable() {
-        let outpoints = vec![outpoint(0), outpoint(2)];
-
-        assert_eq!(transaction_unlock_update(outpoints.clone()), Some((outpoints, true)));
-        assert_eq!(transaction_unlock_update(vec![]), None);
-    }
 
     fn fee_rate() -> FeeRate {
         FeeRate::from_sat_per_vb(2.0)
@@ -229,6 +113,41 @@ mod tests {
             unspent: [outputs[1], outputs[2]],
             separate,
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_two_pending_toggles_cancel_each_other() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let mut chain = OfflineChain::new();
+        let coins = chain.receive(&[20_000, 30_000]);
+        let wallet = chain.open();
+        let manager = &wallet.manager;
+        let txid = coins[0].txid;
+
+        // submit both actor requests before either caller continues from its first await
+        let mut first = std::pin::pin!(toggle(manager, txid));
+        let mut second = std::pin::pin!(toggle(manager, txid));
+        assert!(futures::poll!(&mut first).is_pending());
+        assert!(futures::poll!(&mut second).is_pending());
+
+        assert_eq!(first.await, TransactionLockState::Locked);
+        assert_eq!(second.await, TransactionLockState::Unlocked);
+        assert!(coins.iter().all(|coin| !wallet.is_locked(*coin)));
+
+        wallet.lock(&coins[..1]);
+        let unlocked = manager.unlock_transaction_outputs(Arc::new(txid.into())).await.unwrap();
+        assert_eq!(unlocked, TransactionLockState::Unlocked);
+        assert!(coins.iter().all(|coin| !wallet.is_locked(*coin)));
+
+        let missing = Arc::new(TxId::preview_new());
+        assert_eq!(
+            manager.unlock_transaction_outputs(missing.clone()).await.unwrap(),
+            TransactionLockState::None
+        );
+        assert_eq!(
+            manager.toggle_transaction_lock_state(missing).await.unwrap(),
+            TransactionLockState::None
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

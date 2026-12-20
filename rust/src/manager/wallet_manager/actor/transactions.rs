@@ -297,6 +297,12 @@ impl WalletActor {
         debug!("build_manual_tx: {} utxos", utxos.len());
 
         let fee_rate = fee_rate.into();
+
+        // BDK adds each outpoint once, so Max must price that same set
+        let mut utxos = utxos;
+        let mut seen = HashSet::with_capacity(utxos.len());
+        utxos.retain(|outpoint| seen.insert(*outpoint));
+
         let send_amount = self.get_max_send_for_utxos(total_amount, &address, fee_rate, &utxos)?;
 
         let mut tx_builder = self.wallet.bdk.build_tx();
@@ -723,6 +729,10 @@ impl WalletActor {
         };
 
         if let Err(error) = self.payjoin_send_gate(requested).await {
+            return Produces::ok(Err(error));
+        }
+
+        if let Err(error) = self.check_payment_locks(&psbt.unsigned_tx) {
             return Produces::ok(Err(error));
         }
 
@@ -1220,7 +1230,27 @@ impl WalletActor {
             return Produces::ok(Err(error));
         }
 
+        if let Err(error) = self.check_payment_locks(&transaction) {
+            return Produces::ok(Err(error));
+        }
+
         Ok(self.start_broadcast_transaction(transaction))
+    }
+
+    /// Recheck new spends at admission, before signing or dispatch of an external signature
+    fn check_payment_locks(&self, transaction: &BdkTransaction) -> Result<(), Error> {
+        let locked =
+            self.db.labels.locked_output_outpoints().map_err_str(Error::OutputLabelsError)?;
+
+        // a fee bump keeps the already spent inputs of the original payment
+        for input in &transaction.input {
+            let coin = input.previous_output;
+            if locked.contains(&coin) && self.wallet.bdk.get_utxo(coin).is_some() {
+                return Err(Error::LockedOutputsSelected);
+            }
+        }
+
+        Ok(())
     }
 
     fn start_broadcast_transaction(
@@ -1293,17 +1323,7 @@ impl WalletActor {
 
         self.label_transfer_in_background(transaction.clone(), broadcast);
 
-        // insert the unconfirmed transaction into the local wallet
-        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
-
-        // persist the wallet to save the new transaction
-        let persisted = match self.wallet.persist() {
-            Ok(()) => true,
-            Err(error) => {
-                error!("Failed to persist wallet after inserting broadcast tx: {error}");
-                false
-            }
-        };
+        let persisted = self.persist_broadcast(&transaction, seen_at, &replaced);
 
         // send updated balance to UI
         let balance = self.wallet.balance();
@@ -1318,11 +1338,30 @@ impl WalletActor {
             self.prune_unsigned_transactions_after_broadcast(&transaction);
         }
 
-        if !replaced.is_empty() {
-            self.hand_over_to_replacement(&replaced, &transaction).await;
+        for previous in replaced {
+            self.remove_watcher_for_txn(previous.txid).await;
         }
 
         send!(self.addr.start_transaction_watcher(txid));
+    }
+
+    /// Save inherited locks before committing the replacement to SQLite
+    pub(crate) fn persist_broadcast(
+        &mut self,
+        transaction: &BdkTransaction,
+        seen_at: u64,
+        replaced: &[ReplacedTransaction],
+    ) -> bool {
+        self.wallet.bdk.apply_unconfirmed_txs([(transaction.clone(), seen_at)]);
+        self.carry_replacement_metadata(replaced, transaction);
+
+        match self.wallet.persist() {
+            Ok(()) => true,
+            Err(error) => {
+                error!("Failed to persist wallet after inserting broadcast tx: {error}");
+                false
+            }
+        }
     }
 
     /// Labels a send to another of the user's wallets on both sides

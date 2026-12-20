@@ -132,15 +132,15 @@ impl RustSendFlowManager {
             return;
         }
 
+        let utxo_list = Arc::new(UtxoList::from(utxos));
         match self.state.lock().mode.clone() {
             // already in coin control mode with the same coins, so the amount typed for them stays
-            EnterMode::CoinControl(cc) if cc.utxo_list.has_same_coins(&utxos) => {
+            EnterMode::CoinControl(cc) if cc.utxo_list.has_same_coins(&utxo_list.utxos) => {
                 return;
             }
             _ => {}
         }
 
-        let utxo_list = Arc::new(UtxoList::from(utxos));
         self.update_state(|state, sender| {
             state.clear_warning_acknowledgements();
             state.mode = EnterMode::coin_control_max(utxo_list.clone());

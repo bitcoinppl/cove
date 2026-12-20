@@ -5,9 +5,10 @@ use crate::{
             WalletAddressTypePatch, WalletInternalMetadataPatch, WalletMetadataPatch,
             WalletUserMetadataPatch,
         },
-        wallet_data::{WalletDataDb, WalletDataError},
+        wallet_data::{WalletDataDb, WalletDataError, label::SpendabilityChange},
     },
     historical_price_service::HistoricalPriceService,
+    label_manager::LabelManager,
     manager::cloud_backup_manager::CLOUD_BACKUP_MANAGER,
     manager::wallet_manager::{
         Error, SendFlowErrorAlert, TransactionLockState, WalletLedgerState, WalletManagerAction,
@@ -1095,11 +1096,25 @@ impl WalletActor {
         Produces::ok(self.transaction_details_presentation_for_tx_id(tx_id)?)
     }
 
-    pub async fn current_wallet_unspent_outpoints_for_txn(
+    #[into_actor_result]
+    pub(crate) async fn change_transaction_lock(
         &mut self,
         tx_id: TxId,
-    ) -> ActorResult<Vec<OutPoint>> {
-        Produces::ok(self.current_wallet_unspent_outpoints_for_txid(tx_id.0))
+        change: SpendabilityChange,
+    ) -> Result<TransactionLockState, Error> {
+        let outpoints = self.current_wallet_unspent_outpoints_for_txid(tx_id.0);
+        if outpoints.is_empty() {
+            return Ok(TransactionLockState::None);
+        }
+
+        let spendable = self
+            .db
+            .labels
+            .change_spendability(&outpoints, change)
+            .map_err_str(Error::OutputLabelsError)?;
+        LabelManager::new_with_db(self.db.clone()).mark_cloud_backup_dirty();
+
+        Ok(if spendable { TransactionLockState::Unlocked } else { TransactionLockState::Locked })
     }
 
     #[into_actor_result]
@@ -1541,7 +1556,9 @@ impl WalletActor {
         self.apply_scan_update(progressive_scan_update_response(scan_update))
     }
 
-    fn apply_scan_update(&mut self, update: FullScanResponse<KeychainKind>) -> Result<()> {
+    fn apply_scan_update(&mut self, update: impl Into<bdk_wallet::Update>) -> Result<()> {
+        let update = update.into();
+
         // only a transition from a listed payment should carry locks; replaying a scan or
         // receiving a late broadcast result must not undo a subsequent unlock
         let replacements = update
@@ -1550,7 +1567,7 @@ impl WalletActor {
             .iter()
             .filter_map(|tx| {
                 let replaced = self.transactions_replaced_by(tx);
-                replaced.iter().any(|previous| previous.listed).then(|| (tx.clone(), replaced))
+                (!replaced.is_empty()).then(|| (tx.clone(), replaced))
             })
             .collect::<Vec<_>>();
 
@@ -3311,6 +3328,151 @@ mod tests {
             .expect_err("manual locked output selection is rejected");
 
         assert!(matches!(error, super::Error::LockedOutputsSelected));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_psbt_conservation_for_change_dust_and_drain() {
+        use cove_types::{fees::FeeRate, psbt::Psbt};
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let address = Address::preview_new();
+
+        let check = |raw: bitcoin::Psbt, outputs| {
+            let psbt = Psbt::from(raw);
+            let tx = &psbt.unsigned_tx;
+            assert_eq!(tx.input.len(), 1);
+            assert_eq!(tx.input[0].previous_output, fixture.unlocked);
+            assert_eq!(tx.output.len(), outputs);
+            assert_eq!(psbt.utxos()[0].1.value.to_sat(), 80_000);
+            let total: u128 = tx.output.iter().map(|out| u128::from(out.value.to_sat())).sum();
+            let fee = psbt.fee().unwrap().as_sats();
+            assert!(fee > 0);
+            assert_eq!(total + u128::from(fee), 80_000);
+            assert_eq!(Psbt::decode(&psbt.0.serialize()).unwrap(), psbt);
+            let bytes = bitcoin::consensus::serialize(tx);
+            assert_eq!(bitcoin::consensus::deserialize::<BdkTransaction>(&bytes).unwrap(), *tx);
+            fee
+        };
+
+        for rate in [1.0, 1.004, 2.5, 25.0, 100.0] {
+            let rate = FeeRate::from_sat_per_vb(rate);
+            let drain = actor.build_ephemeral_drain_tx(address.clone(), rate).await;
+            let drain_fee = check(actor_value(drain).await.unwrap(), 1);
+
+            for (sats, outputs) in [(40_000, 2), (80_000 - drain_fee - 1, 1)] {
+                let result =
+                    actor.build_ephemeral_tx(Amount::from_sat(sats), address.clone(), rate).await;
+                let psbt = actor_value(result).await.unwrap();
+                assert_eq!(psbt.unsigned_tx.output[0].value.to_sat(), sats);
+                let fee = check(psbt, outputs);
+                if outputs == 1 {
+                    assert_eq!(fee, drain_fee + 1);
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_manual_max_counts_repeated_outpoints_once() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let mut expected = None;
+
+        for copies in [1, 2, 3] {
+            let result = actor
+                .build_manual_ephemeral_tx(
+                    vec![fixture.unlocked; copies],
+                    Amount::from_sat(80_000),
+                    Address::preview_new(),
+                    one_sat_vbyte_fee_rate(),
+                )
+                .await;
+
+            let psbt = actor_value(result).await.unwrap();
+            assert_eq!(psbt.unsigned_tx.input.len(), 1);
+            assert_eq!(psbt.unsigned_tx.input[0].previous_output, fixture.unlocked);
+            let amount = psbt.unsigned_tx.output[0].value;
+            assert_eq!(amount + psbt.fee().unwrap(), Amount::from_sat(80_000));
+            assert_eq!(amount, *expected.get_or_insert(amount));
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_replacement_lock_is_durable_at_the_graph_commit() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let script = actor.wallet.bdk.get_utxo(fixture.unlocked).unwrap().txout.script_pubkey;
+        let mut payment = BdkTransaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn { previous_output: fixture.unlocked, ..Default::default() }],
+            output: vec![TxOut { value: Amount::from_sat(75_000), script_pubkey: script }],
+        };
+
+        assert!(actor.persist_broadcast(&payment, 1, &[]));
+        lock_output(&actor, OutPoint { txid: payment.compute_txid(), vout: 0 });
+        payment.output[0].value = Amount::from_sat(70_000);
+        let replacement = OutPoint { txid: payment.compute_txid(), vout: 0 };
+
+        let replaced = actor.transactions_replaced_by(&payment);
+        assert!(actor.persist_broadcast(&payment, 2, &replaced));
+
+        // stop at the graph commit, where a restart no longer sees a listed predecessor
+        assert!(actor.wallet.bdk.get_utxo(replacement).is_some());
+        assert!(actor.transactions_replaced_by(&payment).iter().all(|old| !old.listed));
+        assert!(actor.db.labels.locked_output_outpoints().unwrap().contains(&replacement));
+
+        // disconnect the confirmation while the replacement remains in the mempool
+        let tip = actor.wallet.bdk.local_chain().tip();
+        let block = BlockId { height: 2, hash: BlockHash::from_byte_array([3; 32]) };
+        let mut confirmed = bdk_wallet::Update {
+            chain: Some(tip.clone().push(block).unwrap()),
+            ..Default::default()
+        };
+        let anchor = ConfirmationBlockTime { block_id: block, confirmation_time: 3 };
+        confirmed.tx_update.anchors.insert((anchor, replacement.txid));
+
+        actor.apply_scan_update(confirmed).unwrap();
+        assert!(actor.wallet.bdk.get_tx(replacement.txid).unwrap().chain_position.is_confirmed());
+
+        let fork = BlockId { height: 2, hash: BlockHash::from_byte_array([4; 32]) };
+        let mut disconnected =
+            bdk_wallet::Update { chain: Some(tip.push(fork).unwrap()), ..Default::default() };
+
+        disconnected.tx_update.seen_ats.insert((replacement.txid, 4));
+        disconnected.tx_update.txs.push(Arc::new(payment));
+        actor.apply_scan_update(disconnected).unwrap();
+        let current = actor.wallet.bdk.get_tx(replacement.txid).unwrap();
+        assert!(matches!(current.chain_position, ChainPosition::Unconfirmed { .. }));
+        assert_eq!(
+            actor.lock_state_for_outpoints(&[replacement]).unwrap(),
+            TransactionLockState::Locked
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_lock_after_build_stops_payment_before_signing() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::init_test_keychain();
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let result = actor
+            .build_tx(Amount::from_sat(40_000), Address::preview_new(), one_sat_vbyte_fee_rate())
+            .await;
+        let psbt = actor_value(result).await.unwrap();
+        assert_eq!(spent_outpoints(&psbt), HashSet::from([fixture.unlocked]));
+        lock_output(&actor, fixture.unlocked);
+
+        let result = actor.initiate_payment(psbt.clone(), UnsignedPaymentMode::Standard).await;
+        let error = actor_value(result).await.unwrap_err();
+        assert!(matches!(error, super::Error::LockedOutputsSelected), "{error:?}");
+
+        let signed = actor.broadcast_transaction(psbt.unsigned_tx).await;
+        assert!(matches!(signed, Ok(Produces::Value(Err(super::Error::LockedOutputsSelected)))));
     }
 
     #[tokio::test(flavor = "current_thread")]

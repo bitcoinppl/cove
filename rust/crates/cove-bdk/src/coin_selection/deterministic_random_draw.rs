@@ -17,23 +17,21 @@ impl CoinSelectionAlgorithm for DeterministicRandomDraw {
     fn coin_select<R: RngCore>(
         &self,
         required_utxos: Vec<WeightedUtxo>,
-        mut optional_utxos: Vec<WeightedUtxo>,
+        optional_utxos: Vec<WeightedUtxo>,
         fee_rate: FeeRate,
         target_amount: Amount,
         drain_script: &Script,
         _rand: &mut R,
     ) -> Result<CoinSelectionResult, InsufficientFunds> {
-        // We put the required UTXOs first and then the randomize optional UTXOs to take as needed
-        let utxos = {
-            self.shuffle_slice(&mut optional_utxos);
+        let mut candidates = super::Candidates::new(required_utxos, optional_utxos);
+        self.shuffle_slice(&mut candidates.optional);
 
-            required_utxos
-                .into_iter()
-                .map(|utxo| (true, utxo))
-                .chain(optional_utxos.into_iter().map(|utxo| (false, utxo)))
-        };
+        let utxos = candidates
+            .required
+            .into_iter()
+            .map(|utxo| (true, utxo))
+            .chain(candidates.optional.into_iter().map(|utxo| (false, utxo)));
 
-        // select required UTXOs and then random optional UTXOs.
         select_sorted_utxos(utxos, fee_rate, target_amount, drain_script)
     }
 }

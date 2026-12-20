@@ -168,12 +168,7 @@ impl LabelManager {
         // if it's a new transaction, we need to insert input and output labels for each
         if let InsertOrUpdate::Insert(now) = insert_or_update {
             let input_labels = input_records_iter.map(Into::into).collect::<Vec<Label>>();
-            let output_labels = self
-                .preserve_output_spendability(output_records_iter)
-                .map_err_str(LabelManagerError::GetOutputRecords)?
-                .into_iter()
-                .map(Into::into)
-                .collect::<Vec<Label>>();
+            let output_labels = output_records_iter.map(Label::from);
             let timestamps = Timestamps::new(now.into(), now.into());
 
             self.db
@@ -183,7 +178,9 @@ impl LabelManager {
 
             self.db
                 .labels
-                .insert_labels_with_timestamps(output_labels, timestamps)
+                .insert_generated_records(
+                    output_labels.map(|label| Record::with_timestamps(label, timestamps)),
+                )
                 .map_err_str(LabelManagerError::SaveOutputLabels)?;
 
             self.mark_cloud_backup_dirty();
@@ -379,7 +376,6 @@ impl LabelManager {
 
         // collect txn-generated labels to delete while preserving lock-only output records
         let mut labels_to_delete = vec![Label::from(txn_label.item)];
-        let mut lock_only_records = Vec::new();
 
         // only delete the input record if it hasn't changed since being created with the txn label
         for record in input_records {
@@ -399,26 +395,12 @@ impl LabelManager {
                 continue;
             }
 
-            if record.item.spendable != Some(false) {
-                labels_to_delete.push(Label::from(record.item));
-
-                // unlocked outputs do not need a replacement record
-                continue;
-            }
-
-            labels_to_delete.push(Label::from(record.item.clone()));
-
-            let mut item = record.item;
-            item.label = None;
-
-            let mut timestamps = record.timestamps;
-            timestamps.updated_at = jiff::Timestamp::now().as_second() as u64;
-            lock_only_records.push(Record::with_timestamps(Label::from(item), timestamps));
+            labels_to_delete.push(Label::from(record.item));
         }
 
         self.db
             .labels
-            .delete_labels_and_insert_records(labels_to_delete, lock_only_records)
+            .delete_generated_labels(labels_to_delete)
             .map_err_str(LabelManagerError::DeleteLabels)?;
 
         Ok(true)
@@ -506,12 +488,11 @@ impl LabelManager {
             }
         });
 
-        let output_records = new_output_records_iter.into_iter().map(|mut record| {
+        let output_records = new_output_records_iter.into_iter().map(|record| {
             let vout = record.ref_.vout;
 
             match current_output_records.remove(&vout) {
                 Some(current) => {
-                    record.spendable = current.item.spendable;
                     let label: Label = record.into();
                     let mut timestamps = current.timestamps;
                     timestamps.updated_at = now;
@@ -523,12 +504,12 @@ impl LabelManager {
 
         self.db
             .labels
-            .insert_records(input_records)
+            .insert_generated_records(input_records)
             .map_err_str(LabelManagerError::SaveInputLabels)?;
 
         self.db
             .labels
-            .insert_records(output_records)
+            .insert_generated_records(output_records)
             .map_err_str(LabelManagerError::SaveOutputLabels)?;
 
         Ok(())
@@ -612,21 +593,6 @@ impl LabelManager {
             .map_err_str(LabelManagerError::Save)?;
 
         Ok(InsertOrUpdate::Insert(now.into()))
-    }
-
-    fn preserve_output_spendability(
-        &self,
-        records: impl Iterator<Item = OutputRecord>,
-    ) -> std::result::Result<Vec<OutputRecord>, crate::database::wallet_data::label::Error> {
-        records
-            .map(|mut record| {
-                if let Some(current) = self.db.labels.get_output_record(record.ref_)? {
-                    record.spendable = current.item.spendable;
-                }
-
-                Ok(record)
-            })
-            .collect()
     }
 
     // create input labels for a transaction to match sparrow auto-generated input labels
@@ -780,12 +746,7 @@ mod tests {
                 let now = now.into();
                 let timestamps = Timestamps::new(now, now);
                 let input_labels = input_records.into_iter().map(Label::from).collect::<Vec<_>>();
-                let output_labels = manager
-                    .preserve_output_spendability(output_records.into_iter())
-                    .expect("failed to preserve output spendability")
-                    .into_iter()
-                    .map(Label::from)
-                    .collect::<Vec<_>>();
+                let output_labels = output_records.into_iter().map(Label::from);
 
                 manager
                     .db
@@ -795,7 +756,9 @@ mod tests {
                 manager
                     .db
                     .labels
-                    .insert_labels_with_timestamps(output_labels, timestamps)
+                    .insert_generated_records(
+                        output_labels.map(|label| Record::with_timestamps(label, timestamps)),
+                    )
                     .expect("failed to insert output labels");
             }
             InsertOrUpdate::Update(_) => manager
@@ -806,6 +769,36 @@ mod tests {
                 )
                 .expect("failed to update labels"),
         }
+    }
+
+    #[test]
+    fn formal_edit_keeps_a_lock_written_after_reading_the_old_label() {
+        let (manager, _tmp) = test_manager();
+        let details = received_details_with_output(0);
+        let outpoint = bitcoin::OutPoint { txid: details.tx_id.0, vout: 0 };
+        insert_or_update_auto_labels(&manager, &details, "first");
+
+        let mut edit = manager.db.labels.get_output_record(outpoint).unwrap().unwrap();
+        edit.item.label = Some("second (received)".into());
+
+        manager.db.labels.set_output_spendability_for_outpoints([outpoint], false).unwrap();
+        manager
+            .db
+            .labels
+            .insert_generated_records([Record::with_timestamps(
+                Label::from(edit.item),
+                edit.timestamps,
+            )])
+            .unwrap();
+
+        let saved = manager.db.labels.get_output_record(outpoint).unwrap().unwrap();
+        assert_eq!(saved.item.label.as_deref(), Some("second (received)"));
+        assert_eq!(saved.item.spendable, Some(false));
+
+        // a deletion prepared while locked must not recreate the lock after an unlock
+        manager.db.labels.set_output_spendability_for_outpoints([outpoint], true).unwrap();
+        manager.db.labels.delete_generated_labels([Label::from(saved.item)]).unwrap();
+        assert_eq!(manager.db.labels.get_output_record(outpoint).unwrap(), None);
     }
 
     #[test]

@@ -293,32 +293,17 @@ impl WalletActor {
             .collect()
     }
 
-    /// Stops watching the transactions `replacement` replaced, and gives it their label and
-    /// output locks
-    ///
-    /// Labels are keyed by txid and locks by outpoint, so without this a sped up payment would
-    /// lose its label and its locked change would become spendable
-    pub(crate) async fn hand_over_to_replacement(
-        &mut self,
-        replaced: &[ReplacedTransaction],
-        replacement: &BdkTransaction,
-    ) {
-        for replaced in replaced {
-            self.remove_watcher_for_txn(replaced.txid).await;
-        }
-
-        // a scan may already have handed over the metadata before broadcast returned
-        if replaced.iter().any(|previous| previous.listed) {
-            self.carry_replacement_metadata(replaced, replacement);
-        }
-    }
-
     /// Apply the same label and lock rules whether a scan or a broadcast finds the replacement
     pub(crate) fn carry_replacement_metadata(
         &self,
         replaced: &[ReplacedTransaction],
         replacement: &BdkTransaction,
     ) {
+        // a scan can see the replacement before broadcast returns, followed by a user unlock
+        if !replaced.iter().any(|previous| previous.listed) {
+            return;
+        }
+
         let txid = replacement.compute_txid();
         if let Err(error) = self.carry_label_to_replacement(replaced, replacement) {
             warn!("failed to carry the label of a replaced transaction to {txid}: {error}");

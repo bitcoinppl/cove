@@ -266,8 +266,7 @@ impl WalletActor {
         }
 
         let scan_result: SyncResponse = scan_result?;
-        self.wallet.bdk.apply_update(scan_result)?;
-        self.wallet.persist()?;
+        self.apply_scan_update(scan_result)?;
         self.update_visible_receive_address_payment_status(None);
 
         // a confirmation can settle drafts that spend the same coins, which no full scan may run
