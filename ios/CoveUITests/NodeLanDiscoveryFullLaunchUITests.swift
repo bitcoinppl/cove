@@ -87,7 +87,7 @@ final class NodeLanDiscoveryFullLaunchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Search Again"].waitForExistence(timeout: 5), "Stop didn't stop the search")
         XCTAssertTrue(found.exists, "stopping dropped the server found")
         XCTAssertFalse(app.staticTexts["Searching this network…"].exists, "a stopped search is still shown as searching")
-        XCTAssertFalse(app.staticTexts["No Electrum servers found on this network"].exists, "a stopped search says it found nothing")
+        XCTAssertFalse(app.staticTexts["No Electrum servers found"].exists, "a stopped search says it found nothing")
     }
 
     /// Only one choice is checked at a time: a preset tapped while a found server is still being
@@ -136,7 +136,7 @@ final class NodeLanDiscoveryFullLaunchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'A VPN is blocking this network'")).firstMatch.waitForExistence(timeout: 10))
 
         app.tapButton(named: "Search Again")
-        XCTAssertTrue(app.staticTexts["No Electrum servers found on this network"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No Electrum servers found"].waitForExistence(timeout: 10))
 
         // iOS never says whether local network access was denied, so an empty search points to
         // Settings, which only the person can change it in

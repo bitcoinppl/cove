@@ -478,7 +478,8 @@ private struct NodeSelectionLanSection: View {
         switch search {
         case .idle, .stopped: nil
         case .searching: "Searching this network…"
-        case let .finished(found): found.isEmpty ? "No Electrum servers found on this network" : nil
+        // an empty search shows LanSearchEmptyState instead
+        case .finished: nil
         case .failed(.NoLocalNetwork): "Connect to Wi-Fi to find nodes on your network"
         case .failed(.LocalNetworkBlocked):
             "A VPN is blocking this network. Allow local network access in your VPN, or turn it off, to search."
@@ -496,24 +497,26 @@ private struct NodeSelectionLanSection: View {
 
     var body: some View {
         Section {
-            ForEach(search.foundServers, id: \.node.url) { found in
-                DiscoveredNodeRow(
-                    found: found,
-                    isSelected: found.node.url == selectedUrl,
-                    select: { onSelect(found) }
-                )
-            }
+            if foundNothing {
+                LanSearchEmptyState(searchAgain: onSearch)
+            } else {
+                ForEach(search.foundServers, id: \.node.url) { found in
+                    DiscoveredNodeRow(
+                        found: found,
+                        isSelected: found.node.url == selectedUrl,
+                        select: { onSelect(found) }
+                    )
+                }
 
-            if let message {
-                LanSearchStatusRow(message: message, isSearching: isSearching)
-            }
+                if let message {
+                    LanSearchStatusRow(message: message, isSearching: isSearching)
+                }
 
-            Button(buttonTitle, action: isSearching ? onStop : onSearch)
-                .font(.subheadline)
+                Button(buttonTitle, action: isSearching ? onStop : onSearch)
+                    .font(.subheadline)
+            }
         } header: {
             Text("On This Network")
-        } footer: {
-            if foundNothing { LocalNetworkAccessHelp() }
         }
     }
 }
@@ -537,13 +540,39 @@ private struct LanSearchStatusRow: View {
 /// iOS doesn't say whether Local Network access was granted, and can refuse the first search's
 /// connections while it asks, so this covers both cases. A denied prompt never comes back, so
 /// only Settings can undo it
-private struct LocalNetworkAccessHelp: View {
+private struct LanSearchEmptyState: View {
+    let searchAgain: () -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("If you just allowed local network access, search again.")
-            Text("If you didn't, turn on Local Network for Cove in Settings.")
-            Button("Open Settings", action: openSettings)
+        VStack(spacing: 6) {
+            Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
+
+            Text("No Electrum servers found")
+                .font(.headline)
+
+            Text("Make sure Local Network is on for Cove, then search again.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            // non-default styles keep each button's tap to itself inside a list row
+            HStack(spacing: 10) {
+                Button("Search Again", action: searchAgain)
+                    .buttonStyle(.borderedProminent)
+
+                Button("Open Settings", action: openSettings)
+                    .buttonStyle(.bordered)
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonBorderShape(.capsule)
+            .padding(.top, 10)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
     }
 
     private func openSettings() {
