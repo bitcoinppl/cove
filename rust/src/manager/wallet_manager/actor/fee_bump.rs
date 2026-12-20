@@ -3,7 +3,10 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use act_zero_ext::into_actor_result;
-use bdk_wallet::{KeychainKind, TxOrdering, chain::ChainPosition, chain::bitcoin::Psbt};
+use bdk_wallet::{
+    KeychainKind, TxOrdering,
+    chain::{ChainPosition, ConfirmationBlockTime, Indexer as _, bitcoin::Psbt, tx_graph},
+};
 use bitcoin::{
     FeeRate as BdkFeeRate, OutPoint, ScriptBuf, Transaction as BdkTransaction, Txid, Weight,
 };
@@ -359,7 +362,7 @@ impl WalletActor {
         }
 
         let mut graph = bdk.tx_graph().clone();
-        let _ = graph.apply_update(update.tx_update.clone());
+        let changes = graph.apply_update(update.tx_update.clone());
         let mut replacements = Vec::new();
 
         for selected in graph.list_canonical_txs(&chain, chain.tip().block_id(), Default::default())
@@ -393,7 +396,7 @@ impl WalletActor {
         }
 
         if !replacements.is_empty() {
-            self.carry_locks_to_replacement(&replacements, update)?;
+            self.carry_locks_to_replacement(&replacements, update, &changes)?;
         }
 
         Ok(replacements)
@@ -404,6 +407,7 @@ impl WalletActor {
         &self,
         replacements: &[Replacement],
         update: &bdk_wallet::Update,
+        changes: &tx_graph::ChangeSet<ConfirmationBlockTime>,
     ) -> eyre::Result<()> {
         let locked = self.db.labels.locked_output_outpoints()?;
         if locked.is_empty() {
@@ -413,6 +417,16 @@ impl WalletActor {
         let bdk = &self.wallet.bdk;
         let mut index = bdk.spk_index().clone();
         let _ = index.reveal_to_target_multi(&update.last_active_indices);
+
+        // mirror IndexedTxGraph::apply_update since each output can extend the lookahead
+        for tx in &changes.txs {
+            let _ = index.index_tx(tx);
+        }
+
+        for (&outpoint, output) in &changes.txouts {
+            let _ = index.index_txout(outpoint, output);
+        }
+
         let is_change = |script: &ScriptBuf| {
             index
                 .index_of_spk(script.clone())

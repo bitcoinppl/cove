@@ -116,7 +116,7 @@ toggle. A label operation has no authority to change that bit.
   recall an admitted network request or a signed Payjoin Original.
 * **Pending conflict.** A synced spend can remove a locked input from
   BDK's unspent set. This used to admit a stale payment. The
-  [exception](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L307)
+  [exception](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L310)
   requires a canonical replaceable wallet payment, all its inputs, a
   sufficient fee increase and matching recipients. A single-output Max
   bump must keep the script and input set. Only the original's inputs
@@ -127,8 +127,8 @@ The model checks admission of a new payment. A competing pending spend
 can hide its input. Fee bump eligibility and independent text are checked
 in Rust. The [two-caller test](../../rust/src/manager/wallet_manager/transaction_locks.rs#L130)
 holds the actor at a barrier until both toggles are queued. Adjacent tests
-cover mixed and spent outputs. The [conflict test](../../rust/src/manager/wallet_manager/actor.rs#L3556)
-and [payment test](../../rust/src/manager/wallet_manager/actor.rs#L3656)
+cover mixed and spent outputs. The [conflict test](../../rust/src/manager/wallet_manager/actor.rs#L3604)
+and [payment test](../../rust/src/manager/wallet_manager/actor.rs#L3704)
 check rejection before a node request.
 
 ### Draft ownership
@@ -166,11 +166,11 @@ and 5 mean reuse and ownership conflict. It assumes unique insertion IDs.
 
 **Change reservation.** A draft reserves change. Different drafts may
 spend the same inputs. The [build](../../rust/src/manager/wallet_manager/send_transactions.rs#L31)
-and registration are separate. A [scan reload](../../rust/src/manager/wallet_manager/actor.rs#L1722)
+and registration are separate. A [scan reload](../../rust/src/manager/wallet_manager/actor.rs#L1724)
 between them used to release the new change address. It now
 [retains live reservations](../../rust/src/wallet/addressing.rs#L467)
 on the same internal scripts. A restart restores saved drafts only. The
-[regression](../../rust/src/manager/wallet_manager/actor.rs#L3429)
+[regression](../../rust/src/manager/wallet_manager/actor.rs#L3431)
 builds, persists and reloads before asking for the next change address.
 
 [Reopening](../../rust/src/manager/wallet_manager/actor/transactions.rs#L211)
@@ -253,13 +253,31 @@ locks when a replacement combined two payments.
 [regular broadcasts](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1359)
 and [Payjoin](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1634)
 use the [same commit path](../../rust/src/manager/wallet_manager/actor.rs#L1577).
-The actor [previews the update](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L346)
+The actor [previews the update](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L349)
 on copies of the BDK graph and chain. It compares the newly selected
 transactions with the previous canonical wallet list. For each direct
 conflict, matching scripts inherit locks. Locked internal change can
-move to a new internal script. The [batch](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L403)
+move to a new internal script. The [batch](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L406)
 includes every listed predecessor. An unlisted historical version cannot
-undo a subsequent unlock. Labels transfer separately after persistence.
+undo a subsequent unlock.
+
+**Change beyond the lookahead.** Revealing only the last active indices
+missed change when a targeted sync supplied no indices. The first output
+could extend the range of known scripts to include a second output.
+The preview now follows BDK's `Wallet::apply_update` and
+`IndexedTxGraph::apply_update`. After revealing the reported indices, it
+indexes the graph's added transactions, then its added individual outputs.
+The [lookahead test](../../rust/src/manager/wallet_manager/actor.rs#L3565)
+checks that both change outputs inherit the lock.
+
+**Lost label after restart.** A stop after SQLite committed used to skip
+the label copy. On restart the replacement was already listed, so a retry
+did not copy the label. The actor now applies the update in memory to get
+the transaction details, copies the label, then persists the graph.
+The [redb writer](../../rust/src/database/wallet_data/label.rs#L408)
+preserves the lock when it generates output labels. Label errors are
+logged and allow the graph commit. Chain models lock transfer only.
+The Rust tests check script discovery and label text.
 
 **Failed transfer.** Logging a lock error and continuing used to permit
 an unlocked commit. CopyBefore demonstrates the crash. A failed redb read
@@ -270,12 +288,13 @@ The queue is in memory. After a process exit a scan or Payjoin replay
 must rediscover the transaction. Redb can commit first and leave a lock
 on a future outpoint. Reapplying that lock is safe.
 
-[Commit interruption](../../rust/src/manager/wallet_manager/actor.rs#L3449)
+[Commit interruption](../../rust/src/manager/wallet_manager/actor.rs#L3451)
 stops just after the SQLite commit, closes the actor, clears the redb
-connection cache and reopens both stores. Other tests cover
-[two predecessors](../../rust/src/manager/wallet_manager/actor.rs#L3575),
-[a fork without another transaction body](../../rust/src/manager/wallet_manager/actor.rs#L3595)
-and [failed transfer with retry](../../rust/src/manager/wallet_manager/actor.rs#L3627).
+connection cache and verifies the lock and label after reopening both
+stores. Other tests cover
+[two predecessors](../../rust/src/manager/wallet_manager/actor.rs#L3623),
+[a fork without another transaction body](../../rust/src/manager/wallet_manager/actor.rs#L3643)
+and [failed transfer with retry](../../rust/src/manager/wallet_manager/actor.rs#L3675).
 
 [Electrum](../../rust/crates/cove-bdk-progressive-scan/src/electrum.rs#L88)
 and [Esplora](../../rust/crates/cove-bdk-progressive-scan/src/esplora.rs#L143)
@@ -348,7 +367,7 @@ cargo test --locked --offline -p cove --lib -- \
   repeated 80,000 sat coin produced an unfunded 80,110 sat request.
   The [PSBT builder](../../rust/src/manager/send_flow_manager/psbt_builder.rs#L33)
   delegates amount, drain and manual selection to the actor.
-* [Wallet tests](../../rust/src/manager/wallet_manager/actor.rs#L3345)
+* [Wallet tests](../../rust/src/manager/wallet_manager/actor.rs#L3347)
   check one known 80,000 sat input against the output sum plus
   [PSBT fee](../../rust/crates/cove-types/src/psbt.rs#L76) in widened
   arithmetic. They cover change, one extra sat added to the fee and drain

@@ -1582,8 +1582,10 @@ impl WalletActor {
         // do not stage the update until every required redb lock is durable
         let replacements = self.prepare_replacements(&update)?;
         self.wallet.bdk.apply_update(update)?;
-        persist(&mut self.wallet)?;
+
+        // after a restart the persisted replacements will already be listed
         self.carry_replacement_labels(replacements);
+        persist(&mut self.wallet)?;
 
         Ok(())
     }
@@ -3453,6 +3455,11 @@ mod tests {
         let id = actor.wallet.id.clone();
         let mut payment = payment(&actor, coin, 75_000);
         actor.persist_broadcast(&payment, 1).unwrap();
+        let inserted = crate::label_manager::LabelManager::new_with_db(actor.db.clone())
+            .label_transaction_if_unlabeled(payment.compute_txid().into(), "Rent".into())
+            .unwrap();
+
+        assert!(inserted);
         lock_output(&actor, OutPoint { txid: payment.compute_txid(), vout: 0 });
         payment.output[0].value = Amount::from_sat(70_000);
         let replacement = OutPoint { txid: payment.compute_txid(), vout: 0 };
@@ -3475,6 +3482,8 @@ mod tests {
         assert!(actor.wallet.bdk.get_utxo(replacement).is_some());
         assert!(actor.transactions_replaced_by(&payment).iter().all(|old| !old.listed));
         assert!(actor.db.labels.locked_output_outpoints().unwrap().contains(&replacement));
+        let inherited = actor.db.labels.get_txn_label_record(replacement.txid).unwrap();
+        assert_eq!(inherited.and_then(|record| record.item.label).as_deref(), Some("Rent"));
 
         // disconnect the confirmation while the replacement remains in the mempool
         let tip = actor.wallet.bdk.local_chain().tip();
@@ -3550,6 +3559,45 @@ mod tests {
         update.tx_update.seen_ats.insert((tx.compute_txid(), time));
         update.tx_update.txs.push(Arc::new(tx));
         update
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_replacement_locks_change_beyond_lookahead() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let internal = KeychainKind::Internal;
+        let mut original = payment(&actor, fixture.unlocked, 75_000);
+        original.output[0].script_pubkey =
+            actor.wallet.bdk.next_unused_address(internal).address.script_pubkey();
+        let mut replacement = original.clone();
+        let txid = original.compute_txid();
+        actor.apply_scan_update(seen(original, 1)).unwrap();
+        lock_output(&actor, OutPoint { txid, vout: 0 });
+
+        // indexing the first output brings the second one into the lookahead window
+        let index = actor.wallet.bdk.spk_index();
+        let last = index.last_revealed_index(internal).unwrap() + index.lookahead();
+        replacement.output = [last, last + 1]
+            .map(|i| TxOut {
+                value: Amount::from_sat(35_000),
+                script_pubkey: actor.wallet.bdk.peek_address(internal, i).address.script_pubkey(),
+            })
+            .to_vec();
+
+        assert!(index.index_of_spk(replacement.output[0].script_pubkey.clone()).is_some());
+        assert!(index.index_of_spk(replacement.output[1].script_pubkey.clone()).is_none());
+        let txid = replacement.compute_txid();
+        let update = seen(replacement, 2);
+        assert!(update.last_active_indices.is_empty());
+        actor.apply_scan_update(update).unwrap();
+        let locked = actor.db.labels.locked_output_outpoints().unwrap();
+
+        for vout in [0, 1] {
+            let outpoint = OutPoint { txid, vout };
+            assert!(actor.wallet.bdk.get_utxo(outpoint).is_some());
+            assert!(locked.contains(&outpoint), "missing lock for output {vout}");
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
