@@ -1,0 +1,161 @@
+package org.bitcoinppl.cove
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.bitcoinppl.cove.flows.SendFlow.Common.sessionId
+import org.bitcoinppl.cove_core.PayjoinSessionId
+import org.bitcoinppl.cove_core.PayjoinStatus
+import org.bitcoinppl.cove_core.PayjoinTransactionKind
+import org.bitcoinppl.cove_core.Route
+import org.bitcoinppl.cove_core.UnsignedPaymentMode
+import org.bitcoinppl.cove_core.types.TxId
+import java.util.UUID
+
+/** One wallet-owned attempt, including its result until the user acknowledges it */
+internal class PaymentAttempts {
+    sealed interface State
+
+    sealed interface Pending : State
+
+    sealed interface Outcome : State
+
+    // the object itself identifies this invocation, even on a retry from the same confirmation
+    sealed class Starting(val confirmation: UUID) : Pending
+
+    class Initiating(confirmation: UUID, val mode: UnsignedPaymentMode) : Starting(confirmation)
+
+    class Broadcasting(confirmation: UUID) : Starting(confirmation)
+
+    class AwaitingSession(val session: PayjoinSessionId) : Pending
+
+    class Active(val session: PayjoinSessionId) : Pending
+
+    class Failed(val confirmation: UUID, val cause: PaymentFailure) : Outcome {
+        @androidx.annotation.StringRes
+        fun messageFor(viewer: UUID?): Int = if (viewer == confirmation) cause.current else cause.earlier
+    }
+
+    sealed interface Completion
+
+    data object Handled : Completion
+
+    sealed interface Sent : Outcome, Completion {
+        val withoutPayjoin: Boolean get() = false
+    }
+
+    class UnsignedSent(override val withoutPayjoin: Boolean = false) : Sent
+
+    class Restored(val session: PayjoinSessionId, override val withoutPayjoin: Boolean) : Sent
+
+    class SignedSent(val txId: TxId) : Sent
+
+    // keep only session identities and presentation decisions for this wallet lifetime
+    private val completed = mutableStateMapOf<PayjoinSessionId, Completion>()
+
+    var state by mutableStateOf<State?>(null)
+        private set
+
+    class Host(val route: Route, val taskId: Int)
+
+    private class Origin(val id: UUID, val host: Host)
+
+    private var origin: Origin? = null
+
+    fun <T : Starting> begin(start: T, host: Host): T? {
+        val mode = (start as? Initiating)?.mode
+        val alreadyCompleted = mode is UnsignedPaymentMode.Payjoin && mode.intent.sessionId in completed
+        if (state != null || alreadyCompleted) return null
+
+        origin = Origin(start.confirmation, host)
+        state = start
+        return start
+    }
+
+    fun broadcasted(start: Broadcasting, txId: TxId) {
+        if (state === start) finish(SignedSent(txId))
+    }
+
+    fun accepted(start: Initiating) {
+        // a status can arrive from the wallet before the initiating call returns
+        if (state !== start) return
+
+        when (val mode = start.mode) {
+            UnsignedPaymentMode.Standard -> finish(UnsignedSent())
+            is UnsignedPaymentMode.Payjoin -> state = AwaitingSession(mode.intent.sessionId)
+        }
+    }
+
+    fun rejected(start: Starting, cause: PaymentFailure) {
+        if (state === start) state = Failed(start.confirmation, cause)
+    }
+
+    private val pendingSession: PayjoinSessionId?
+        get() = when (val current = state) {
+            is Initiating -> (current.mode as? UnsignedPaymentMode.Payjoin)?.intent?.sessionId
+            is AwaitingSession -> current.session
+            is Active -> current.session
+            is Broadcasting, is Failed, is Sent, null -> null
+        }
+
+    fun reconcile(status: PayjoinStatus, previous: PayjoinStatus? = null) {
+        val session = pendingSession
+
+        // only an observed active session can give an Idle transition a payment identity
+        val affected = when {
+            status !is PayjoinStatus.Idle -> status.sessionId
+            previous is PayjoinStatus.Negotiating -> previous.sessionId
+            previous is PayjoinStatus.Broadcasting -> previous.sessionId
+            else -> null
+        }
+
+        if (status is PayjoinStatus.Completed) {
+            val id = status.sessionId
+            if (id !in completed) {
+                completed[id] = if (session == id) {
+                    Handled
+                } else {
+                    Restored(id, status.kind == PayjoinTransactionKind.FALLBACK)
+                }
+            }
+        }
+
+        if (session == null || affected != session) return
+
+        when (status) {
+            is PayjoinStatus.Negotiating, is PayjoinStatus.Broadcasting -> state = Active(session)
+            is PayjoinStatus.Completed -> finish(UnsignedSent(status.kind == PayjoinTransactionKind.FALLBACK))
+            is PayjoinStatus.Idle -> finish()
+        }
+    }
+
+    fun pendingFor(confirmation: UUID): Boolean = state is Pending && origin?.id == confirmation
+
+    fun completionFor(confirmation: UUID, session: PayjoinSessionId? = null): Completion? {
+        val own = (state as? Sent)?.takeIf { origin?.id == confirmation }
+        return own ?: session?.let { completed[it] }
+    }
+
+    fun taskFinished(taskId: Int) = reconcileOrigin { it.taskId != taskId }
+
+    // the confirmation may already be disposed under another route
+    fun reconcileOrigin(contains: (Host) -> Boolean) {
+        val owner = origin ?: return
+        if (contains(owner.host)) return
+
+        origin = null
+        if (state is Sent) finish()
+    }
+
+    fun acknowledge(result: Outcome) {
+        if (result is Restored && completed[result.session] === result) completed[result.session] = Handled
+        if (state === result) finish()
+    }
+
+    private fun finish(result: Sent? = null) {
+        // a detached success belongs in transaction history, never on another confirmation
+        if (result == null) origin = null
+        state = if (origin != null) result else null
+    }
+}

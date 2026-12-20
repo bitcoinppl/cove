@@ -269,6 +269,7 @@ struct CorruptedWalletDeletionRetry: Equatable {
 
     @MainActor
     private func clearSession() {
+        managerCache.clearPaymentWarnings()
         navigationCoordinator.reset()
         corruptedWalletDeletionRetry = nil
 

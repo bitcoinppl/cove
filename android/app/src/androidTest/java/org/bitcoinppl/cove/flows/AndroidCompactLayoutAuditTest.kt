@@ -287,8 +287,10 @@ class AndroidCompactLayoutAuditTest {
                 sendFlowManager = sendFlowManager,
                 details = details,
                 sendState = SendState.Idle,
+                payjoinWaiting = null,
+                onSendWithoutPayjoin = {},
                 onBack = {},
-                onSwipeToSend = {},
+                onSwipeToSend = { false },
             )
         }
 

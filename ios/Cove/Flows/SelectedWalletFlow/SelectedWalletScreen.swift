@@ -118,15 +118,67 @@ struct SelectedWalletScreen: View {
         }
     }
 
+    @State private var presentedAlertID: UUID?
+
+    /// a node failure and a payment warning can arrive together during offline recovery
+    private var pendingAlertID: UUID? {
+        guard case let .selectedWallet(id) = app.currentRoute, id == manager.id,
+              AuthManager.shared.lockState == .unlocked,
+              !presentationCoordinator.hasPresentationActivity else { return nil }
+
+        if let presentedAlertID, manager.errorAlert?.id == presentedAlertID { return presentedAlertID }
+        return manager.sendFlowErrorAlert?.id ?? manager.errorAlert?.id
+    }
+
+    private func presentPendingAlert() async {
+        guard let pending = pendingAlertID else {
+            presentedAlertID = nil
+            return
+        }
+
+        guard pending != presentedAlertID else { return }
+
+        // wait for UIKit to finish dismissing the previous alert or sheet
+        while !Task.isCancelled, pendingAlertID == pending {
+            if case let .ready(window) = await PresenterIdle.waitUntilReady() {
+                if manager.sendFlowErrorAlert?.id == pending, !PresenterIdle.canPresentPaymentWarning(in: window) { continue }
+                guard !Task.isCancelled, pendingAlertID == pending else { return }
+
+                presentedAlertID = pending
+                return
+            }
+        }
+    }
+
+    private func visibleAlert<Item>(
+        _ key: ReferenceWritableKeyPath<WalletManager, TaggedItem<Item>?>
+    ) -> Binding<TaggedItem<Item>?> {
+        let id = manager[keyPath: key]?.id
+        func isVisible() -> Bool {
+            id != nil && id == presentedAlertID && id == pendingAlertID && manager[keyPath: key]?.id == id
+        }
+
+        return Binding(
+            get: { isVisible() ? manager[keyPath: key] : nil },
+            set: { value in
+                guard value == nil, isVisible() else { return }
+                manager[keyPath: key] = nil
+            }
+        )
+    }
+
+    private var sendFlowErrorAlert: Binding<TaggedItem<PaymentFailure>?> {
+        manager.paymentFailureBinding {
+            presentedAlertID == pendingAlertID ? presentedAlertID : nil
+        }
+    }
+
     private var presentationContext: SelectedWalletPresentationContext {
         SelectedWalletPresentationContext(
             app: app,
             manager: manager,
             presentReceive: showReceiveSheet,
-            walletErrorAlert: Binding(
-                get: { manager.errorAlert },
-                set: { manager.errorAlert = $0 }
-            ),
+            walletErrorAlert: visibleAlert(\.errorAlert),
             scannedLabels: $scannedLabels
         )
     }
@@ -332,10 +384,16 @@ struct SelectedWalletScreen: View {
             }
         }
         .onDisappear(perform: cleanUp)
+        .task(id: pendingAlertID) { await presentPendingAlert() }
         .presentingAlert(
-            Binding(get: { manager.errorAlert }, set: { manager.errorAlert = $0 }),
+            visibleAlert(\.errorAlert),
             context: presentationContext,
             defaultTitle: "Error"
+        )
+        .presentingAlert(
+            sendFlowErrorAlert,
+            context: SendFlowErrorAlertContext(alertState: sendFlowErrorAlert, isEarlierPayment: manager.isEarlierPayment(on: nil)),
+            defaultTitle: "Error!"
         )
         .environment(manager)
     }

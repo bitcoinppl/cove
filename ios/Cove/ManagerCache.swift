@@ -158,6 +158,8 @@ struct WalletManagerCacheState: Equatable {
     private var walletManagerLoads: [WalletId: WalletManagerLoad] = [:]
     @ObservationIgnored
     private var walletManagerCacheState = WalletManagerCacheState()
+    @ObservationIgnored
+    private var paymentWarnings: [WalletId: WalletManager.PaymentWarnings] = [:]
 
     private(set) var walletManager: WalletManager?
     private(set) var sendFlowManager: SendFlowManager?
@@ -307,11 +309,20 @@ struct WalletManagerCacheState: Equatable {
         backgroundScanTaskHandler.observeInitialScanLifecycle(for: walletManager) { [weak self] in
             self?.walletManager
         }
+        let warnings = paymentWarnings[walletManager.id] ?? WalletManager.PaymentWarnings()
+        paymentWarnings[walletManager.id] = warnings
+        walletManager.attachPaymentWarnings(warnings)
+
         self.walletManager = walletManager
         walletManagerCacheState.managerChanged()
         previousManager?.close()
 
         return walletManager
+    }
+
+    /// old callbacks keep only the previous queue and cannot look up a new session
+    func clearPaymentWarnings() {
+        paymentWarnings.removeAll()
     }
 
     func clearWalletManager(id: WalletId? = nil) {
@@ -335,6 +346,7 @@ struct WalletManagerCacheState: Equatable {
 
         guard let id else { return }
         walletManagerCacheState.invalidate(.wallet(id))
+        paymentWarnings[id] = nil
         clearSendFlowManager(id: id)
         clearCoinControlManager(id: id)
 

@@ -7,15 +7,15 @@ import XCTest
 final class UniffiErrorTextTests: XCTestCase {
     func testPayjoinConflictWarnings() {
         XCTAssertEqual(
-            SendFlowErrorAlert.paymentFailureMessage(WalletManagerError.PayjoinRecorded),
+            PaymentFailure(WalletManagerError.PayjoinRecorded).localizedMessage,
             "This payment was not sent. Your wallet recorded an earlier payment. Check your transaction history before you pay again."
         )
         XCTAssertEqual(
-            SendFlowErrorAlert.paymentFailureMessage(WalletManagerError.PayjoinUnresolved),
+            PaymentFailure(WalletManagerError.PayjoinUnresolved).localizedMessage,
             "This payment was not sent. An earlier payment may still complete. Do not send that earlier payment again. Check your transaction history."
         )
         XCTAssertEqual(
-            SendFlowErrorAlert.paymentFailureMessage(WalletManagerError.PayjoinInputsSpent),
+            PaymentFailure(WalletManagerError.PayjoinInputsSpent).localizedMessage,
             "This payment was not sent. Another confirmed transaction spent funds for an earlier payment. Check your transaction history."
         )
         XCTAssertEqual(
@@ -24,7 +24,7 @@ final class UniffiErrorTextTests: XCTestCase {
         )
         XCTAssertEqual(
             SendFlowErrorAlert.payjoinInputsSpent.localizedMessage,
-            "Another confirmed transaction spent the funds for this payment. Check your transaction history."
+            "Another confirmed transaction spent funds needed for a payment. Check your transaction history."
         )
     }
 

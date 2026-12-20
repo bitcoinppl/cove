@@ -89,6 +89,7 @@ class MainActivity : FragmentActivity() {
     // view-based privacy cover - updates synchronously (unlike Compose state)
     private var privacyCoverView: View? = null
     private var isBootstrapped = false
+    private var launchTaskId by kotlin.properties.Delegates.notNull<Int>()
     private var pendingIntent by mutableStateOf<Intent?>(null)
     private var authorizationLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     private var isPrivacyCoverVisible by mutableStateOf(false)
@@ -157,6 +158,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         if (isFinishing && !isChangingConfigurations) {
+            AppManager.onTaskFinished(launchTaskId)
             ForegroundUiBridge.detach(this)
         }
         super.onDestroy()
@@ -164,6 +166,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // the system can remove the task before onDestroy runs
+        launchTaskId = taskId
         pendingIntent = initialExternalIntent(intent, savedInstanceState)
         resetLocalDataForUiTestsIfRequested()
         enableEdgeToEdge(

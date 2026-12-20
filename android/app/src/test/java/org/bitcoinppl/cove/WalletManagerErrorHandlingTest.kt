@@ -1,7 +1,6 @@
 package org.bitcoinppl.cove
 
 import org.bitcoinppl.cove.flows.SendFlow.messageResource
-import org.bitcoinppl.cove.flows.SendFlow.sendFailureResource
 import org.bitcoinppl.cove_core.LabelManagerException
 import org.bitcoinppl.cove_core.SendFlowErrorAlert
 import org.bitcoinppl.cove_core.WalletAddressType
@@ -20,15 +19,15 @@ class WalletManagerErrorHandlingTest {
         assertEquals(R.string.send_payjoin_inputs_spent, SendFlowErrorAlert.PAYJOIN_INPUTS_SPENT.messageResource())
         assertEquals(
             R.string.send_blocked_payjoin_recorded,
-            WalletManagerException.PayjoinRecorded().sendFailureResource(),
+            WalletManagerException.PayjoinRecorded().paymentFailure().current,
         )
         assertEquals(
             R.string.send_blocked_payjoin_unresolved,
-            WalletManagerException.PayjoinUnresolved().sendFailureResource(),
+            WalletManagerException.PayjoinUnresolved().paymentFailure().current,
         )
         assertEquals(
             R.string.send_blocked_payjoin_inputs_spent,
-            WalletManagerException.PayjoinInputsSpent().sendFailureResource(),
+            WalletManagerException.PayjoinInputsSpent().paymentFailure().current,
         )
     }
 

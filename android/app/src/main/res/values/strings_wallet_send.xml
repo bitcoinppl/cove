@@ -159,6 +159,8 @@
     <string name="wallet_send_failed_to_send_transaction">Failed to send transaction</string>
     <string name="wallet_send_failed_to_send_transaction_error">Failed to send transaction. Please try again.</string>
     <string name="wallet_send_sending_status">sending</string>
+    <string name="wallet_send_earlier_payment_pending">Earlier payment in progress</string>
+    <string name="wallet_send_check_history">Check your transaction history</string>
     <string name="wallet_send_sent_status">sent</string>
     <string name="wallet_send_error_status">error</string>
 

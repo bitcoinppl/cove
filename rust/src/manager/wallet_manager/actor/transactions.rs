@@ -848,8 +848,7 @@ impl WalletActor {
 
             Err(CreateSessionError::Write(error)) => {
                 warn!("payjoin session could not be persisted: {error}");
-                self.start_payjoin_fallback_broadcast(session_id, fallback_tx);
-                return Ok(());
+                return self.try_start_payjoin_fallback_broadcast(session_id, fallback_tx);
             }
         }
 
@@ -859,8 +858,7 @@ impl WalletActor {
         else {
             // commits the BroadcastFallback marker before posting, so the stored record and
             // this actor agree that the session ended in its fallback
-            self.start_payjoin_fallback_broadcast(session_id, fallback_tx);
-            return Ok(());
+            return self.try_start_payjoin_fallback_broadcast(session_id, fallback_tx);
         };
 
         let config = self.payjoin_config.clone();
@@ -1109,9 +1107,30 @@ impl WalletActor {
         tx: BdkTransaction,
         kind: PayjoinTransactionKind,
     ) {
+        if let Err(error) = self.try_start_payjoin_terminal_broadcast(session_id, tx, kind) {
+            self.report_payjoin_start_failure(error);
+        }
+    }
+
+    fn report_payjoin_start_failure(&self, error: Error) {
+        let alert = match error {
+            Error::PayjoinSessionError(_) => SendFlowErrorAlert::RecoveryStateNotSaved,
+            Error::PayjoinInputsSpent => SendFlowErrorAlert::PayjoinInputsSpent,
+            _ => SendFlowErrorAlert::PayjoinUnresolved,
+        };
+
+        self.send(WalletManagerReconcileMessage::SendFlowError(alert));
+    }
+
+    fn try_start_payjoin_terminal_broadcast(
+        &mut self,
+        session_id: PayjoinSessionId,
+        tx: BdkTransaction,
+        kind: PayjoinTransactionKind,
+    ) -> Result<(), Error> {
         let txid = tx.compute_txid();
         if self.payjoin_terminal_work_in_progress(txid) {
-            return;
+            return Ok(());
         }
 
         // the receiver may have confirmed the original before recovery of its proposal
@@ -1124,26 +1143,19 @@ impl WalletActor {
                     coordinator.wait_for_wallet_writes(&id).await;
                     send!(addr.retry_payjoin_cleanup(session_id));
                 });
-                return;
+                return Ok(());
             };
 
             let result = self
                 .confirmed_payjoin_spend(session_id, kind)
                 .and_then(|settlement| self.finish_payjoin_cleanup(settlement));
 
-            if let Err(error) = result {
+            if let Err(error) = &result {
                 warn!("failed to settle replaced payjoin transaction {txid}: {error}");
                 self.set_payjoin_phase(PayjoinPhase::Idle);
-
-                let alert = match error {
-                    Error::PayjoinInputsSpent => SendFlowErrorAlert::PayjoinInputsSpent,
-                    _ => SendFlowErrorAlert::PayjoinUnresolved,
-                };
-
-                self.send(WalletManagerReconcileMessage::SendFlowError(alert));
             }
 
-            return;
+            return result;
         }
 
         // dropping a negotiating child is safe, it has closed before handing over its result
@@ -1156,7 +1168,7 @@ impl WalletActor {
         let addr = self.addr.clone();
         if self.wallet.bdk.get_tx(txid).is_some() {
             send!(addr.finish_payjoin_broadcast(txid, Ok(tx)));
-            return;
+            return Ok(());
         }
 
         let request = super::payjoin_broadcast::start(self.wallet.id.clone(), tx.clone());
@@ -1164,6 +1176,8 @@ impl WalletActor {
             let result = request.await.map(|()| tx);
             send!(addr.finish_payjoin_broadcast(txid, result));
         });
+
+        Ok(())
     }
 
     pub(crate) fn start_payjoin_fallback_broadcast(
@@ -1171,35 +1185,36 @@ impl WalletActor {
         session_id: PayjoinSessionId,
         tx: BdkTransaction,
     ) {
+        if let Err(error) = self.try_start_payjoin_fallback_broadcast(session_id, tx) {
+            self.report_payjoin_start_failure(error);
+            self.set_payjoin_phase(PayjoinPhase::Idle);
+        }
+    }
+
+    // the initiating call owns a synchronous rejection. Only background work needs reconciliation
+    fn try_start_payjoin_fallback_broadcast(
+        &mut self,
+        session_id: PayjoinSessionId,
+        tx: BdkTransaction,
+    ) -> Result<(), Error> {
         if self.payjoin_terminal_work_in_progress(tx.compute_txid()) {
-            return;
+            return Ok(());
         }
 
-        match self.payjoin_store.session() {
-            Ok(None) => {}
-
-            Ok(Some(_)) => {
-                if let Err(error) = self.payjoin_store.set_pending_fallback() {
-                    error!("failed to persist fallback intent before broadcast, aborting: {error}");
-                    self.send(WalletManagerReconcileMessage::SendFlowError(
-                        SendFlowErrorAlert::RecoveryStateNotSaved,
-                    ));
-                    self.set_payjoin_phase(PayjoinPhase::Idle);
-                    return;
-                }
+        let intent = self.payjoin_store.session().and_then(|session| {
+            if session.is_some() {
+                self.payjoin_store.set_pending_fallback()?;
             }
 
-            Err(error) => {
-                error!("failed to check for payjoin session before fallback, aborting: {error}");
-                self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::RecoveryStateNotSaved,
-                ));
-                self.set_payjoin_phase(PayjoinPhase::Idle);
-                return;
-            }
+            Ok(())
+        });
+
+        if let Err(error) = intent {
+            error!("failed to secure fallback intent before broadcast: {error}");
+            return Err(Error::PayjoinSessionError(error.to_string()));
         }
 
-        self.start_payjoin_terminal_broadcast(session_id, tx, PayjoinTransactionKind::Fallback);
+        self.try_start_payjoin_terminal_broadcast(session_id, tx, PayjoinTransactionKind::Fallback)
     }
 
     /// Broadcast the exact committed Payjoin transaction

@@ -409,19 +409,50 @@ extension SendFlowError {
     }
 }
 
-extension SendFlowErrorAlert {
-    static func paymentFailureMessage(_ error: Swift.Error) -> String {
-        switch error {
-        case WalletManagerError.PayjoinUnresolved:
-            String(localized: "This payment was not sent. An earlier payment may still complete. Do not send that earlier payment again. Check your transaction history.")
-        case WalletManagerError.PayjoinRecorded:
-            String(localized: "This payment was not sent. Your wallet recorded an earlier payment. Check your transaction history before you pay again.")
-        case WalletManagerError.PayjoinInputsSpent:
-            String(localized: "This payment was not sent. Another confirmed transaction spent funds for an earlier payment. Check your transaction history.")
-        default: signAndBroadcast.localizedMessage
+/// Direct gate failures describe the new payment, wallet warnings describe recovery
+enum PaymentFailure: Equatable {
+    case wallet(SendFlowErrorAlert)
+    case earlierPaymentUnresolved
+    case earlierPaymentRecorded
+    case earlierInputsSpent
+
+    init(_ error: Swift.Error) {
+        self = switch error {
+        case WalletManagerError.PayjoinUnresolved: .earlierPaymentUnresolved
+        case WalletManagerError.PayjoinRecorded: .earlierPaymentRecorded
+        case WalletManagerError.PayjoinInputsSpent: .earlierInputsSpent
+        default: .wallet(.signAndBroadcast)
         }
     }
 
+    var earlierMessage: String {
+        switch self {
+        case .wallet(.signAndBroadcast):
+            String(localized: "Unable to broadcast an earlier payment. Check your transaction history.")
+        case .earlierPaymentUnresolved:
+            String(localized: "An earlier payment may still complete. Do not send it again. Check your transaction history.")
+        case .earlierPaymentRecorded:
+            String(localized: "Your wallet recorded an earlier payment. Check your transaction history before you pay again.")
+        case .earlierInputsSpent:
+            String(localized: "Another confirmed transaction spent funds for an earlier payment. Check your transaction history.")
+        case let .wallet(error): error.localizedMessage
+        }
+    }
+
+    var localizedMessage: String {
+        switch self {
+        case .earlierPaymentUnresolved:
+            String(localized: "This payment was not sent. An earlier payment may still complete. Do not send that earlier payment again. Check your transaction history.")
+        case .earlierPaymentRecorded:
+            String(localized: "This payment was not sent. Your wallet recorded an earlier payment. Check your transaction history before you pay again.")
+        case .earlierInputsSpent:
+            String(localized: "This payment was not sent. Another confirmed transaction spent funds for an earlier payment. Check your transaction history.")
+        case let .wallet(error): error.localizedMessage
+        }
+    }
+}
+
+extension SendFlowErrorAlert {
     var localizedMessage: String {
         switch self {
         case .signAndBroadcast:
@@ -431,7 +462,7 @@ extension SendFlowErrorAlert {
         case .payjoinUnresolved:
             String(localized: "The original payment may still complete. Do not send it again. Check your transaction history.")
         case .payjoinInputsSpent:
-            String(localized: "Another confirmed transaction spent the funds for this payment. Check your transaction history.")
+            String(localized: "Another confirmed transaction spent funds needed for a payment. Check your transaction history.")
         case .payjoinCancellationNotSaved:
             String(localized: "Could not save your cancellation. The payment may still complete if you restart the app.")
         case .broadcastNeedsRestart:

@@ -3777,6 +3777,49 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn setup_failure_before_any_status_reports_only_recovery_warning() {
+        use crate::manager::wallet_manager::payjoin::test_support::persister_with_store;
+        use crate::test_support::payjoin_crash::{CrashSwitch, DurableStep};
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        test_keychain();
+        crate::database::test_support::init_test_database();
+
+        let PjV2Payment { mut actor, psbt, .. } =
+            PjV2Payment::new(CoveNetwork::Bitcoin, "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm")
+                .await;
+        let (sender, receiver) = flume::unbounded();
+        actor.reconciler = MessageSender::new(sender);
+
+        // save the session but refuse the fallback marker when the v1 endpoint fails setup
+        let switch = CrashSwitch::after(1);
+        actor.payjoin_store = persister_with_store(switch.store(actor.db.clone()));
+        let intent = PayjoinIntent::new("https://payjoin.example/pj".to_string());
+        let session_id = intent.session_id.clone();
+        let result = actor_value(actor.start_payjoin_payment_for_test(psbt, intent).await).await;
+
+        assert!(matches!(result, Err(super::Error::PayjoinSessionError(_))));
+        assert!(receiver.is_empty(), "the caller owns the setup error");
+        assert_eq!(switch.steps(), vec![DurableStep::StoreWrite]);
+        let saved = actor.payjoin_store.session().unwrap().unwrap();
+        assert_eq!(saved.session_id, session_id);
+        assert!(saved.pending_action.is_none());
+        assert!(matches!(actor.payjoin_phase, super::PayjoinPhase::Idle));
+
+        // the same failure during background recovery has no initiating caller
+        let original = bitcoin::consensus::deserialize(saved.fallback_tx.as_ref()).unwrap();
+        actor.start_payjoin_fallback_broadcast(session_id, original);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            SingleOrMany::Single(WalletManagerReconcileMessage::SendFlowError(
+                super::SendFlowErrorAlert::RecoveryStateNotSaved
+            ))
+        ));
+        assert!(receiver.is_empty(), "no session status accompanies the warning");
+    }
+
     // regression for #1088: the fallback was dispatched once by the failed setup and again by
     // the startup resume that found its session record
     #[tokio::test(flavor = "current_thread")]
