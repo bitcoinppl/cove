@@ -14,8 +14,8 @@ extension QrExportFormat: CaseIterable {
 
 /// The frames an export animates through
 enum QrExportFrames {
-    /// A fixed set shown in a loop, as a BBQr split is
-    case loop([String])
+    /// Standard BBQr parts in display order
+    case bbqr(BbqrAnimation)
     /// An animated UR, which mixes fountain parts in with its plain fragments after the first
     /// pass, so a scanner that keeps missing a frame completes from a mixed part instead
     case fountain(UrFountain)
@@ -23,7 +23,7 @@ enum QrExportFrames {
     /// The frames in one pass, which the frame counter shows
     var passCount: Int {
         switch self {
-        case let .loop(frames): frames.count
+        case let .bbqr(animation): Int(animation.sequenceCount())
         case let .fountain(fountain): Int(fountain.sequenceCount())
         }
     }
@@ -31,7 +31,7 @@ enum QrExportFrames {
     /// The frame to show on the animation's `tick`th tick, counting from 0
     func frame(at tick: Int) -> String {
         switch self {
-        case let .loop(frames): frames[tick % frames.count]
+        case let .bbqr(animation): animation.frame(index: UInt32(truncatingIfNeeded: tick))
         case let .fountain(fountain): fountain.frame(index: UInt32(truncatingIfNeeded: tick))
         }
     }
@@ -39,7 +39,8 @@ enum QrExportFrames {
     /// Where in one pass the frame counter stands on the animation's `tick`th tick
     func passPosition(at tick: Int) -> Int {
         switch self {
-        case let .loop(frames): tick % frames.count
+        case let .bbqr(animation):
+            Int(animation.passPosition(index: UInt32(truncatingIfNeeded: tick)))
         case let .fountain(fountain):
             Int(fountain.passPosition(index: UInt32(truncatingIfNeeded: tick)))
         }
@@ -49,9 +50,14 @@ enum QrExportFrames {
 /// Generic QR export view that can display animated BBQr or UR QR codes
 /// If `generateUr` is nil, the format picker is hidden and only BBQr is used
 struct QrExportView: View {
+    private struct Request: Equatable {
+        let format: QrExportFormat
+        let density: QrDensity
+    }
+
     let title: Text
     let subtitle: Text
-    let generateBbqrStrings: (QrDensity) async throws -> [String]
+    let generateBbqr: (QrDensity) async throws -> BbqrAnimation
     let generateUr: ((QrDensity) async throws -> UrFountain)?
     let copyData: (() async throws -> String)?
 
@@ -70,13 +76,13 @@ struct QrExportView: View {
     init(
         title: LocalizedStringKey,
         subtitle: LocalizedStringKey,
-        generateBbqrStrings: @escaping (QrDensity) async throws -> [String],
+        generateBbqr: @escaping (QrDensity) async throws -> BbqrAnimation,
         generateUr: ((QrDensity) async throws -> UrFountain)?,
         copyData: (() async throws -> String)?
     ) {
         self.title = Text(title)
         self.subtitle = Text(subtitle)
-        self.generateBbqrStrings = generateBbqrStrings
+        self.generateBbqr = generateBbqr
         self.generateUr = generateUr
         self.copyData = copyData
     }
@@ -116,13 +122,7 @@ struct QrExportView: View {
                 animationInterval: animationInterval
             )
         }
-        .onChange(of: selectedFormat) { _, _ in
-            Task { await generateQrCodes() }
-        }
-        .onChange(of: density) { _, _ in
-            Task { await generateQrCodes() }
-        }
-        .task {
+        .task(id: Request(format: selectedFormat, density: density)) {
             await generateQrCodes()
         }
     }
@@ -131,22 +131,25 @@ struct QrExportView: View {
         do {
             let frames: QrExportFrames = switch selectedFormat {
             case .bbqr:
-                try await .loop(generateBbqrStrings(density))
+                try await .bbqr(generateBbqr(density))
             case .ur:
                 if let generateUr {
                     try await .fountain(generateUr(density))
                 } else {
                     // fallback to BBQr if UR not available
-                    try await .loop(generateBbqrStrings(density))
+                    try await .bbqr(generateBbqr(density))
                 }
             }
 
-            // restart the animation, so a UR shows its plain fragments in order before any mixed part
+            guard !Task.isCancelled else { return }
+
+            // start each export with its canonical first pass
             self.frames = frames
             currentIndex = 0
             startedAt = Date()
             error = nil
         } catch let err {
+            guard !Task.isCancelled else { return }
             error = err.localizedDescription
             frames = nil
         }
@@ -232,7 +235,7 @@ extension QrExportView {
         self.init(
             title: "Scan this QR",
             subtitle: "Scan with your hardware wallet\nto sign your transaction",
-            generateBbqrStrings: { density in try details.psbtToBbqrWithDensity(density: density) },
+            generateBbqr: { density in try details.psbtToBbqrWithDensity(density: density) },
             generateUr: { density in try details.psbtToUrWithDensity(density: density) },
             copyData: { details.psbtToHex() }
         )

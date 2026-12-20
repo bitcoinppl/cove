@@ -12,7 +12,7 @@ use crate::{
     wallet::{addressing::authoritative_public_descriptors, metadata::WalletMetadata},
 };
 
-use cove_types::confirm::QrDensity;
+use cove_types::{BbqrAnimation, confirm::QrDensity};
 
 use super::{
     Error, LabelExportResult, RustWalletManager, TransactionExportResult, XpubExportResult,
@@ -40,7 +40,7 @@ impl RustWalletManager {
     pub async fn export_labels_for_qr(
         &self,
         density: Arc<QrDensity>,
-    ) -> Result<Vec<String>, LabelManagerError> {
+    ) -> Result<Arc<BbqrAnimation>, LabelManagerError> {
         let lm = self.label_manager.clone();
 
         with_loading_popup(async move { lm.export_to_bbqr_with_density(&density).await })
@@ -80,43 +80,24 @@ impl RustWalletManager {
 
     /// Export public descriptors (xpub) as QR codes
     #[uniffi::method]
-    pub async fn export_xpub_for_qr(&self, density: Arc<QrDensity>) -> Result<Vec<String>, Error> {
+    pub async fn export_xpub_for_qr(
+        &self,
+        density: Arc<QrDensity>,
+    ) -> Result<Arc<BbqrAnimation>, Error> {
         self.ensure_active()?;
         if !self.uses_persistent_storage() {
             return Err(Error::PreviewOperationUnavailable);
         }
 
-        use bbqr::{
-            encode::Encoding,
-            file_type::FileType,
-            qr::Version,
-            split::{Split, SplitOptions},
-        };
-
         let metadata = self.metadata.read().clone();
 
         with_loading_popup(async move {
             let content = get_public_descriptor_content(&metadata)?;
-            let max_version = density.bbqr_max_version();
 
             cove_tokio::task::spawn_blocking(move || {
-                let data = content.as_bytes();
-                let version = Version::try_from(max_version).unwrap_or(Version::V15);
-
-                let split = Split::try_from_data(
-                    data,
-                    FileType::UnicodeText,
-                    SplitOptions {
-                        encoding: Encoding::Zlib,
-                        min_split_number: 1,
-                        max_split_number: 100,
-                        min_version: Version::V01,
-                        max_version: version,
-                    },
-                )
-                .map_err_prefix("BBQr encoding failed", Error::UnknownError)?;
-
-                Ok(split.parts)
+                BbqrAnimation::from_text(&content, &density)
+                    .map(Arc::new)
+                    .map_err_prefix("BBQr encoding failed", Error::UnknownError)
             })
             .await
             .map_err_str(Error::UnknownError)?

@@ -38,7 +38,7 @@ private struct QrExportAnimatedQrView: View {
 
     var body: some View {
         VStack {
-            // .id() forces TimelineView recreation when interval changes
+            // a replacement can have the same interval but needs a new tick origin
             TimelineView(.periodic(from: startedAt, by: animationInterval)) { context in
                 // round, since the schedule's dates fall on whole ticks and truncating a quotient
                 // a hair under one would show the same frame twice and skip the next
@@ -50,7 +50,7 @@ private struct QrExportAnimatedQrView: View {
                         currentIndex = frames.passPosition(at: newTick)
                     }
             }
-            .id(animationInterval)
+            .id(startedAt)
 
             if frames.passCount > 1 {
                 HStack(alignment: .center, spacing: 8) {

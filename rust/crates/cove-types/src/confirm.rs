@@ -10,8 +10,8 @@ use tap::TapFallible;
 use thiserror::Error;
 
 use crate::{
-    BdkTxId, Network, TxId, address::Address, amount::Amount, fees::FeeRate, psbt::Psbt,
-    utxo::UtxoType,
+    BbqrAnimation, BdkTxId, Network, TxId, address::Address, amount::Amount, fees::FeeRate,
+    psbt::Psbt, utxo::UtxoType,
 };
 
 type Error = ConfirmDetailsError;
@@ -268,48 +268,22 @@ impl ConfirmDetails {
         self.psbt.0.serialize()
     }
 
-    /// Exports PSBT as `BBQr` encoded QR strings
+    /// Exports PSBT as `BBQr` animation
     ///
     /// # Errors
     /// Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
-    pub fn psbt_to_bbqr(&self) -> Result<Vec<String>> {
-        self.psbt_to_bbqr_with_max_version(15)
+    pub fn psbt_to_bbqr(&self) -> Result<Arc<BbqrAnimation>> {
+        self.psbt_to_bbqr_with_density(&QrDensity::default())
     }
 
     /// Exports PSBT as `BBQr` with specified density
     ///
     /// # Errors
     /// Returns `ConfirmDetailsError::QrCodeCreation` if encoding fails
-    pub fn psbt_to_bbqr_with_density(&self, density: &QrDensity) -> Result<Vec<String>> {
-        self.psbt_to_bbqr_with_max_version(density.bbqr_max_version())
-    }
-
-    fn psbt_to_bbqr_with_max_version(&self, max_version: u8) -> Result<Vec<String>> {
-        use bbqr::{
-            encode::Encoding,
-            file_type::FileType,
-            qr::Version,
-            split::{Split, SplitOptions},
-        };
-
-        let data = self.psbt.0.serialize();
-
-        let version = Version::try_from(max_version).unwrap_or(Version::V15);
-
-        let split = Split::try_from_data(
-            data.as_slice(),
-            FileType::Psbt,
-            SplitOptions {
-                encoding: Encoding::Zlib,
-                min_split_number: 1,
-                max_split_number: 100,
-                min_version: Version::V01,
-                max_version: version,
-            },
-        )
-        .map_err_str(ConfirmDetailsError::QrCodeCreation)?;
-
-        Ok(split.parts)
+    pub fn psbt_to_bbqr_with_density(&self, density: &QrDensity) -> Result<Arc<BbqrAnimation>> {
+        BbqrAnimation::from_psbt(&self.psbt.0.serialize(), density)
+            .map(Arc::new)
+            .map_err_str(ConfirmDetailsError::QrCodeCreation)
     }
 
     /// Exports PSBT as an animated UR with specified density
@@ -548,7 +522,7 @@ mod tests {
         let density = QrDensity::new();
         let bbqr = details.psbt_to_bbqr_with_density(&density).unwrap();
         let ur = details.psbt_to_ur_with_density(&density).unwrap();
-        assert_eq!(bbqr.len(), 4);
+        assert_eq!(bbqr.sequence_count(), 4);
         assert_eq!(ur.sequence_count(), 7);
 
         let smaller = details.psbt_to_ur_with_density(&density.decrease()).unwrap();
@@ -564,8 +538,10 @@ mod tests {
             assert!(frame.len() <= Version::V15.data_capacity());
         };
 
-        for frame in &bbqr[..3] {
-            assert_v15(frame);
+        let default = details.psbt_to_bbqr().unwrap();
+        for index in 0..3 {
+            assert_eq!(default.frame(index), bbqr.frame(index));
+            assert_v15(&bbqr.frame(index));
         }
 
         for index in 0..ur.sequence_count() {

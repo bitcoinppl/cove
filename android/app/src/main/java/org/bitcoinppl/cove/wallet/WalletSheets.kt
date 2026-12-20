@@ -186,7 +186,7 @@ internal fun WalletSheetsHost(
                 QrExportView(
                     title = stringResource(R.string.wallet_send_export_labels),
                     subtitle = stringResource(R.string.wallet_send_scan_import_labels_subtitle),
-                    generateBbqrStrings = { density -> manager.exportLabelsForQr(density) },
+                    generateBbqr = { density -> manager.exportLabelsForQr(density) },
                     generateUr = null,
                     onCopy = { manager.exportLabelsForShare().content },
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
@@ -399,7 +399,7 @@ internal fun ExportXpubQrView(manager: WalletManager) {
     QrExportView(
         title = "Export Xpub",
         subtitle = stringResource(R.string.wallet_send_xpub_descriptor_subtitle),
-        generateBbqrStrings = { density -> manager.exportXpubForQr(density) },
+        generateBbqr = { density -> manager.exportXpubForQr(density) },
         generateUr = null,
         onCopy = { manager.exportXpubForShare().content },
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),

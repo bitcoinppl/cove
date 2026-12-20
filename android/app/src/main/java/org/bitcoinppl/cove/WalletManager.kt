@@ -401,11 +401,6 @@ class WalletManager :
         block: suspend RustWalletManager.() -> T,
     ): T = rustGuard.withHandleSuspend(rust, block)
 
-    private suspend fun <T> withRustOrSuspend(
-        defaultValue: T,
-        block: suspend RustWalletManager.() -> T,
-    ): T = rustGuard.withHandleOrSuspend(rust, defaultValue, block)
-
     suspend fun validateMetadata() {
         withRustSuspend {
             validateMetadata()
@@ -554,8 +549,8 @@ class WalletManager :
             masterFingerprint()
         }
 
-    suspend fun exportLabelsForQr(density: QrDensity): List<String> =
-        withRustOrSuspend(emptyList()) {
+    suspend fun exportLabelsForQr(density: QrDensity): BbqrAnimation =
+        withRustSuspend {
             exportLabelsForQr(density)
         }
 
@@ -569,8 +564,8 @@ class WalletManager :
             exportTransactionsCsv()
         }
 
-    suspend fun exportXpubForQr(density: QrDensity): List<String> =
-        withRustOrSuspend(emptyList()) {
+    suspend fun exportXpubForQr(density: QrDensity): BbqrAnimation =
+        withRustSuspend {
             exportXpubForQr(density)
         }
 

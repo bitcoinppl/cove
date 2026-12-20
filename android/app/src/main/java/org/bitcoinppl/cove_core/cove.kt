@@ -56,6 +56,7 @@ import org.bitcoinppl.cove_core.types.AddressInfo
 import org.bitcoinppl.cove_core.types.AddressInfoWithDerivation
 import org.bitcoinppl.cove_core.types.AddressWithNetwork
 import org.bitcoinppl.cove_core.types.Amount
+import org.bitcoinppl.cove_core.types.BbqrAnimation
 import org.bitcoinppl.cove_core.types.BitcoinUnit
 import org.bitcoinppl.cove_core.types.BlockSizeLast
 import org.bitcoinppl.cove_core.types.ColorSchemeSelection
@@ -75,6 +76,7 @@ import org.bitcoinppl.cove_core.types.FfiConverterTypeAddressInfo
 import org.bitcoinppl.cove_core.types.FfiConverterTypeAddressInfoWithDerivation
 import org.bitcoinppl.cove_core.types.FfiConverterTypeAddressWithNetwork
 import org.bitcoinppl.cove_core.types.FfiConverterTypeAmount
+import org.bitcoinppl.cove_core.types.FfiConverterTypeBbqrAnimation
 import org.bitcoinppl.cove_core.types.FfiConverterTypeBitcoinUnit
 import org.bitcoinppl.cove_core.types.FfiConverterTypeBlockSizeLast
 import org.bitcoinppl.cove_core.types.FfiConverterTypeColorSchemeSelection
@@ -125,6 +127,7 @@ import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferAddressInfo
 import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferAddressInfoWithDerivation
 import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferAddressWithNetwork
 import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferAmount
+import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferBbqrAnimation
 import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferBitcoinUnit
 import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferBlockSizeLast
 import org.bitcoinppl.cove_core.types.RustBuffer as RustBufferColorSchemeSelection
@@ -4887,7 +4890,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_labelmanager_export_default_file_name() != 22688.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_labelmanager_export_to_bbqr_with_density() != 3845.toShort()) {
+    if (lib.uniffi_cove_checksum_method_labelmanager_export_to_bbqr_with_density() != 54433.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_labelmanager_has_labels() != 46321.toShort()) {
@@ -5442,7 +5445,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency() != 25350.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_qr() != 44830.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_qr() != 19285.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_share() != 12924.toShort()) {
@@ -5451,7 +5454,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_transactions_csv() != 41165.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_xpub_for_qr() != 64861.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_xpub_for_qr() != 20520.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_export_xpub_for_share() != 11229.toShort()) {
@@ -17429,9 +17432,9 @@ public interface LabelManagerInterface {
     fun `exportDefaultFileName`(`name`: kotlin.String): kotlin.String
 
     /**
-     * Export labels as BBQr-encoded QR strings for animated display
+     * Export labels as a BBQr animation
      */
-    suspend fun `exportToBbqrWithDensity`(`density`: QrDensity): List<kotlin.String>
+    suspend fun `exportToBbqrWithDensity`(`density`: QrDensity): BbqrAnimation
 
     fun `hasLabels`(): kotlin.Boolean
 
@@ -17598,11 +17601,11 @@ open class LabelManager: Disposable, AutoCloseable, LabelManagerInterface
 
 
     /**
-     * Export labels as BBQr-encoded QR strings for animated display
+     * Export labels as a BBQr animation
      */
     @Throws(LabelManagerException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `exportToBbqrWithDensity`(`density`: QrDensity) : List<kotlin.String> {
+    override suspend fun `exportToBbqrWithDensity`(`density`: QrDensity) : BbqrAnimation {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_labelmanager_export_to_bbqr_with_density(
@@ -17611,11 +17614,11 @@ open class LabelManager: Disposable, AutoCloseable, LabelManagerInterface
         FfiConverterTypeQrDensity.lower(`density`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.ffi_cove_rust_future_free_rust_buffer(future) },
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_u64(future) },
         // lift function
-        { FfiConverterSequenceString.lift(it) },
+        { FfiConverterTypeBbqrAnimation.lift(it) },
         // Error FFI converter
         LabelManagerException.ErrorHandler,
     )
@@ -26414,7 +26417,7 @@ public interface RustWalletManagerInterface {
     /**
      * Export labels as QR codes with conditional loading popup
      */
-    suspend fun `exportLabelsForQr`(`density`: QrDensity): List<kotlin.String>
+    suspend fun `exportLabelsForQr`(`density`: QrDensity): BbqrAnimation
 
     /**
      * Export labels for share with conditional loading popup
@@ -26429,7 +26432,7 @@ public interface RustWalletManagerInterface {
     /**
      * Export public descriptors (xpub) as QR codes
      */
-    suspend fun `exportXpubForQr`(`density`: QrDensity): List<kotlin.String>
+    suspend fun `exportXpubForQr`(`density`: QrDensity): BbqrAnimation
 
     /**
      * Export public descriptors (xpub) for share
@@ -27668,7 +27671,7 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
      */
     @Throws(LabelManagerException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `exportLabelsForQr`(`density`: QrDensity) : List<kotlin.String> {
+    override suspend fun `exportLabelsForQr`(`density`: QrDensity) : BbqrAnimation {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_rustwalletmanager_export_labels_for_qr(
@@ -27677,11 +27680,11 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
         FfiConverterTypeQrDensity.lower(`density`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.ffi_cove_rust_future_free_rust_buffer(future) },
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_u64(future) },
         // lift function
-        { FfiConverterSequenceString.lift(it) },
+        { FfiConverterTypeBbqrAnimation.lift(it) },
         // Error FFI converter
         LabelManagerException.ErrorHandler,
     )
@@ -27741,7 +27744,7 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
      */
     @Throws(WalletManagerException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `exportXpubForQr`(`density`: QrDensity) : List<kotlin.String> {
+    override suspend fun `exportXpubForQr`(`density`: QrDensity) : BbqrAnimation {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_rustwalletmanager_export_xpub_for_qr(
@@ -27750,11 +27753,11 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
         FfiConverterTypeQrDensity.lower(`density`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_rust_buffer(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_rust_buffer(future, continuation) },
-        { future -> UniffiLib.ffi_cove_rust_future_free_rust_buffer(future) },
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_u64(future) },
         // lift function
-        { FfiConverterSequenceString.lift(it) },
+        { FfiConverterTypeBbqrAnimation.lift(it) },
         // Error FFI converter
         WalletManagerException.ErrorHandler,
     )
@@ -84519,6 +84522,8 @@ public typealias FfiConverterTypeTimestamp = FfiConverterULong
 
 public typealias WordCheckId = kotlin.ULong
 public typealias FfiConverterTypeWordCheckId = FfiConverterULong
+
+
 
 
 

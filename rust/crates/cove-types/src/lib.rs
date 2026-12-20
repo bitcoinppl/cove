@@ -7,6 +7,7 @@ mod wallet_id;
 
 pub mod address;
 pub mod amount;
+pub mod bbqr_animation;
 pub mod color;
 pub mod color_scheme;
 pub mod confirm;
@@ -20,6 +21,7 @@ pub mod utxo;
 
 // export the types
 pub use address_index::AddressIndex;
+pub use bbqr_animation::BbqrAnimation;
 pub use block_size::BlockSizeLast;
 pub use confirm::{ConfirmDetails, ConfirmDetailsError, InputOutputDetails, SplitOutput};
 

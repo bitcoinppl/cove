@@ -6340,9 +6340,9 @@ public protocol LabelManagerProtocol: AnyObject, Sendable {
     func exportDefaultFileName(name: String)  -> String
 
     /**
-     * Export labels as BBQr-encoded QR strings for animated display
+     * Export labels as a BBQr animation
      */
-    func exportToBbqrWithDensity(density: QrDensity) async throws  -> [String]
+    func exportToBbqrWithDensity(density: QrDensity) async throws  -> BbqrAnimation
 
     func hasLabels() throws  -> Bool
 
@@ -6445,9 +6445,9 @@ open func exportDefaultFileName(name: String) -> String  {
 }
 
     /**
-     * Export labels as BBQr-encoded QR strings for animated display
+     * Export labels as a BBQr animation
      */
-open func exportToBbqrWithDensity(density: QrDensity)async throws  -> [String]  {
+open func exportToBbqrWithDensity(density: QrDensity)async throws  -> BbqrAnimation  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -6456,10 +6456,10 @@ open func exportToBbqrWithDensity(density: QrDensity)async throws  -> [String]  
                     FfiConverterTypeQrDensity_lower(density)
                 )
             },
-            pollFunc: ffi_cove_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cove_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cove_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceString.lift,
+            pollFunc: ffi_cove_rust_future_poll_u64,
+            completeFunc: ffi_cove_rust_future_complete_u64,
+            freeFunc: ffi_cove_rust_future_free_u64,
+            liftFunc: FfiConverterTypeBbqrAnimation_lift,
             errorHandler: FfiConverterTypeLabelManagerError_lift
         )
 }
@@ -11676,7 +11676,7 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
     /**
      * Export labels as QR codes with conditional loading popup
      */
-    func exportLabelsForQr(density: QrDensity) async throws  -> [String]
+    func exportLabelsForQr(density: QrDensity) async throws  -> BbqrAnimation
 
     /**
      * Export labels for share with conditional loading popup
@@ -11691,7 +11691,7 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
     /**
      * Export public descriptors (xpub) as QR codes
      */
-    func exportXpubForQr(density: QrDensity) async throws  -> [String]
+    func exportXpubForQr(density: QrDensity) async throws  -> BbqrAnimation
 
     /**
      * Export public descriptors (xpub) for share
@@ -12645,7 +12645,7 @@ open func selectedFiatCurrency() -> FiatCurrency  {
     /**
      * Export labels as QR codes with conditional loading popup
      */
-open func exportLabelsForQr(density: QrDensity)async throws  -> [String]  {
+open func exportLabelsForQr(density: QrDensity)async throws  -> BbqrAnimation  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -12654,10 +12654,10 @@ open func exportLabelsForQr(density: QrDensity)async throws  -> [String]  {
                     FfiConverterTypeQrDensity_lower(density)
                 )
             },
-            pollFunc: ffi_cove_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cove_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cove_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceString.lift,
+            pollFunc: ffi_cove_rust_future_poll_u64,
+            completeFunc: ffi_cove_rust_future_complete_u64,
+            freeFunc: ffi_cove_rust_future_free_u64,
+            liftFunc: FfiConverterTypeBbqrAnimation_lift,
             errorHandler: FfiConverterTypeLabelManagerError_lift
         )
 }
@@ -12705,7 +12705,7 @@ open func exportTransactionsCsv()async throws  -> TransactionExportResult  {
     /**
      * Export public descriptors (xpub) as QR codes
      */
-open func exportXpubForQr(density: QrDensity)async throws  -> [String]  {
+open func exportXpubForQr(density: QrDensity)async throws  -> BbqrAnimation  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -12714,10 +12714,10 @@ open func exportXpubForQr(density: QrDensity)async throws  -> [String]  {
                     FfiConverterTypeQrDensity_lower(density)
                 )
             },
-            pollFunc: ffi_cove_rust_future_poll_rust_buffer,
-            completeFunc: ffi_cove_rust_future_complete_rust_buffer,
-            freeFunc: ffi_cove_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceString.lift,
+            pollFunc: ffi_cove_rust_future_poll_u64,
+            completeFunc: ffi_cove_rust_future_complete_u64,
+            freeFunc: ffi_cove_rust_future_free_u64,
+            liftFunc: FfiConverterTypeBbqrAnimation_lift,
             errorHandler: FfiConverterTypeWalletManagerError_lift
         )
 }
@@ -63511,7 +63511,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_labelmanager_export_default_file_name() != 22688) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_labelmanager_export_to_bbqr_with_density() != 3845) {
+    if (uniffi_cove_checksum_method_labelmanager_export_to_bbqr_with_density() != 54433) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_labelmanager_has_labels() != 46321) {
@@ -64066,7 +64066,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_selected_fiat_currency() != 25350) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_qr() != 44830) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_qr() != 19285) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_export_labels_for_share() != 12924) {
@@ -64075,7 +64075,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_export_transactions_csv() != 41165) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_export_xpub_for_qr() != 64861) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_export_xpub_for_qr() != 20520) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_export_xpub_for_share() != 11229) {
