@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -661,6 +662,11 @@ private fun LanNodesSection(
                 MaterialDivider()
             }
 
+            if (search is NodeDiscoveryState.Finished && search.found.isEmpty()) {
+                LanSearchEmptyState()
+                MaterialDivider()
+            }
+
             lanSearchMessage(search)?.let {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -702,14 +708,31 @@ private fun LanNodesSection(
     }
 }
 
+/**
+ * Shown when a search finds nothing
+ *
+ * Android asks for no Local Network access, so the likeliest cause is the node being on another
+ * network
+ */
+@Composable
+private fun LanSearchEmptyState() {
+    MaterialSettingsItem(
+        title = stringResource(R.string.node_lan_none_found),
+        subtitle = stringResource(R.string.node_lan_none_found_hint),
+        icon = Icons.Default.SearchOff,
+        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 /** What to tell the person about the search, or nothing when its servers say it all */
 @Composable
 private fun lanSearchMessage(search: NodeDiscoveryState): String? =
     when (search) {
         NodeDiscoveryState.Idle, is NodeDiscoveryState.Stopped -> null
         is NodeDiscoveryState.Searching -> stringResource(R.string.node_lan_searching)
-        is NodeDiscoveryState.Finished ->
-            if (search.found.isEmpty()) stringResource(R.string.node_lan_none_found) else null
+
+        // an empty search shows LanSearchEmptyState instead
+        is NodeDiscoveryState.Finished -> null
         is NodeDiscoveryState.Failed ->
             when (search.error) {
                 is NodeDiscoveryException.NoLocalNetwork -> stringResource(R.string.node_lan_no_network)

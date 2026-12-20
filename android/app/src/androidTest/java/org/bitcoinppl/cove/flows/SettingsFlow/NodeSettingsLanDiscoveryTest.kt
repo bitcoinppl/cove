@@ -123,7 +123,7 @@ class NodeSettingsLanDiscoveryTest {
 
         assertTrue("stopping dropped the server found", shown(FAKE_SERVER_HOST))
         assertTrue("a stopped search is still shown as searching", !shown("Searching this network…"))
-        assertTrue("a stopped search says it found nothing", !shown("No Electrum servers found on this network"))
+        assertTrue("a stopped search says it found nothing", !shown("No Electrum servers found"))
     }
 
     @Test
@@ -132,11 +132,11 @@ class NodeSettingsLanDiscoveryTest {
         showScreen()
 
         compose.onNodeWithText("Find Nodes on This Network").performClick()
-        compose.waitUntil(timeoutMillis = 10_000) { shown("No Electrum servers found on this network") }
+        compose.waitUntil(timeoutMillis = 10_000) { shown("No Electrum servers found") }
 
         compose.onNodeWithText("Search Again").performClick()
         compose.waitUntil(timeoutMillis = 10_000) { shown(FAKE_SERVER_HOST) }
-        assertTrue("the empty search's message stayed", !shown("No Electrum servers found on this network"))
+        assertTrue("the empty search's message stayed", !shown("No Electrum servers found"))
     }
 
     // one selection is checked at a time, so a slow check can't finish after a later pick and
