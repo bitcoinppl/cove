@@ -48,6 +48,7 @@ use crate::{
         import_wallet_manager::import_mnemonic_with_target,
         wallet_manager::live_metadata::LiveWalletMetadata,
     },
+    router::UnsignedPaymentMode,
     test_support::{
         loaded_host_wait,
         payjoin::{PayjoinReceiver, PayjoinServices, TestRelay, TestRelayBehavior},
@@ -347,7 +348,10 @@ async fn check_damaged_original(delivery: Delivery) {
             _ => FlakyStore::failing_once(db),
         });
         let status = call!(reopened.actor.payjoin_status()).await.unwrap();
-        assert_eq!(status, PayjoinStatus::Idle);
+        assert_eq!(
+            status,
+            PayjoinStatus::RecoveryRequired { session_id: Some(saved.session_id.clone()) }
+        );
         assert!(db.get_payjoin_sender_session().unwrap().as_ref() == Some(&saved));
         reopened
             .screen
@@ -429,7 +433,10 @@ async fn check_damaged_original(delivery: Delivery) {
             return;
         }
 
-        assert_eq!(call!(reopened.actor.payjoin_status()).await.unwrap(), PayjoinStatus::Idle);
+        assert_eq!(
+            call!(reopened.actor.payjoin_status()).await.unwrap(),
+            PayjoinStatus::RecoveryRequired { session_id: Some(saved.session_id.clone()) }
+        );
         reopened.kill("after blocked payment").await;
         drain_wallet_requests(&id).await;
         assert!(db.get_payjoin_sender_session().unwrap().as_ref() == Some(&saved));
@@ -593,7 +600,7 @@ impl CrashRun {
                 assert!(saved.pending_action.is_none());
                 assert_eq!(
                     call!(second.actor.payjoin_status()).await.unwrap(),
-                    PayjoinStatus::Idle
+                    PayjoinStatus::RecoveryRequired { session_id: Some(saved.session_id.clone()) }
                 );
                 let later =
                     super::different_payment(&fx, &second.actor, &mut second.screen, &psbt).await;
@@ -791,8 +798,8 @@ impl WalletProcess {
             snapshot,
             db,
             metadata,
+            config,
         )
-        .with_payjoin_config(config)
         .with_payjoin_store_for_test(store);
 
         Self { actor: spawn_actor(actor), screen }
@@ -828,11 +835,10 @@ impl WalletProcess {
             .expect("the payment builds");
 
         // a stop in the first two steps fails the start, which the relaunch then recovers
-        let _started = call!(
-            self.actor.start_payjoin_payment_for_test(psbt.clone(), PayjoinIntent::new(endpoint))
-        )
-        .await
-        .expect("the wallet actor answers");
+        let mode = UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint) };
+        let _started = call!(self.actor.initiate_payment(psbt.clone(), mode))
+            .await
+            .expect("the wallet actor answers");
 
         psbt
     }
@@ -1001,7 +1007,7 @@ impl Recovery {
 }
 
 /// Makes the node refuse the next broadcast, as a node restarting would
-fn refuse_first_broadcast(fx: &Fixture) -> Arc<AtomicBool> {
+pub(crate) fn refuse_first_broadcast(fx: &Fixture) -> Arc<AtomicBool> {
     let refused = Arc::new(AtomicBool::new(false));
     let observed = refused.clone();
     fx.node.on("").script(move |request| {

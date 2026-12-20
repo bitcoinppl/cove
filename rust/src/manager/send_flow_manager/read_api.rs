@@ -66,12 +66,12 @@ impl RustSendFlowManager {
 
     #[uniffi::method(name = "maxSendMinusFees")]
     pub fn ffi_max_send_minus_fees(&self) -> Option<Arc<Amount>> {
-        self.max_send_minus_fees().map(Arc::new)
+        self.state.lock().slider_maximum().map(Arc::new)
     }
 
     #[uniffi::method(name = "maxSendMinusFeesAndSmallUtxo")]
     pub fn ffi_max_send_minus_fees_and_small_utxo(&self) -> Option<Arc<Amount>> {
-        self.max_send_minus_fees_and_small_utxo().map(Arc::new)
+        super::coin_control::soft_maximum(self.state.lock().slider_maximum()?).map(Arc::new)
     }
 
     #[uniffi::method]

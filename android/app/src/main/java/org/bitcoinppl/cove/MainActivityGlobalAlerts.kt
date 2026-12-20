@@ -231,7 +231,7 @@ private fun GlobalAlertDialog(
                                 label = stringResource(R.string.action_send_to_address),
                                 emphasized = true,
                                 onClick = {
-                                    val route = RouteFactory().sendSetAmount(selectedWallet, state.address, state.amount)
+                                    val route = RouteFactory().sendSetAmount(selectedWallet, state.request)
                                     app.pushRoute(route)
                                     onDismiss()
                                 },
@@ -240,7 +240,7 @@ private fun GlobalAlertDialog(
                     }
                     add(
                         DialogChoice(stringResource(R.string.action_copy_address)) {
-                            copyToClipboard(state.address.unformatted())
+                            copyToClipboard(state.request.address().unformatted())
                             onDismiss()
                         },
                     )

@@ -12,17 +12,31 @@ struct PayjoinNegotiation: Equatable {
 }
 
 extension PayjoinStatus {
-    /// The Payjoin session this status belongs to, nil when no Payjoin payment is in progress
+    /// The session that owns progress or a completed payment
     var sessionId: PayjoinSessionId? {
+        if case let .completed(sessionId, _, _) = self { return sessionId }
+        return progressSession
+    }
+
+    /// Only observed progress can identify which payment stopped
+    var progressSession: PayjoinSessionId? {
         switch self {
-        case .idle:
+        case .noPendingRecord, .recoveryRequired, .completed:
             nil
         case let .negotiating(sessionId: sessionId, expiresAtSecs: _):
             sessionId
         case let .broadcasting(sessionId: sessionId, txid: _, kind: _):
             sessionId
-        case let .completed(sessionId: sessionId, txid: _, kind: _):
+        case let .settling(sessionId):
             sessionId
+        }
+    }
+
+    func endsProgress(for session: PayjoinSessionId) -> Bool {
+        switch self {
+        case .noPendingRecord: true
+        case let .recoveryRequired(id): id == nil || id == session
+        default: false
         }
     }
 
@@ -156,9 +170,9 @@ struct PayjoinWaitingCard: View {
 /// A small wallet screen notice for a Payjoin payment still in progress, such as one resumed
 /// after a relaunch once its confirm screen is gone
 ///
-/// Shows nothing when `status` is idle or completed
+/// Shows only an active payment
 struct PayjoinPendingBanner: View {
-    let status: PayjoinStatus
+    let status: PayjoinStatus?
     let sendWithoutPayjoin: (PayjoinSessionId) -> Void
 
     var body: some View {
@@ -172,23 +186,30 @@ struct PayjoinPendingBanner: View {
 
         // the broadcasting status names the transaction, so only now can it say fallback
         case let .broadcasting(sessionId: _, txid: _, kind: kind):
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
+            progress(kind == .fallback ? "Sending without Payjoin…" : "Sending payment…")
 
-                Text(kind == .fallback ? "Sending without Payjoin…" : "Sending payment…")
-                    .font(.footnote)
+        case .settling:
+            progress("Sending payment…")
 
-                Spacer()
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
-            .background(Color.secondarySystemBackground)
-
-        case .idle, .completed:
+        case nil, .noPendingRecord, .recoveryRequired, .completed:
             EmptyView()
         }
+    }
+
+    private func progress(_ label: LocalizedStringKey) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+
+            Text(label)
+                .font(.footnote)
+
+            Spacer()
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .background(Color.secondarySystemBackground)
     }
 }
 

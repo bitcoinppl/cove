@@ -1,8 +1,30 @@
-use cove_types::unit::BitcoinUnit;
+use std::sync::Arc;
 
-use crate::{manager::deferred_sender::SingleOrMany, wallet::metadata::FiatOrBtc};
+use cove_types::{fees::FeeRateOptions, unit::BitcoinUnit};
+
+use crate::{
+    manager::{deferred_sender::SingleOrMany, wallet_manager::RustWalletManager},
+    wallet::metadata::FiatOrBtc,
+};
 
 use super::{Message, RustSendFlowManager};
+
+impl RustSendFlowManager {
+    /// The send flow over `wallet_manager` with the preview fee rates in place of the fee
+    /// server's, which tests can't reach
+    pub(crate) fn with_preview_fees(wallet_manager: Arc<RustWalletManager>) -> Arc<Self> {
+        let manager = Self::with_wallet(wallet_manager, Arc::default());
+        let fees = Arc::new(FeeRateOptions::_ffi_preview_new());
+        manager.state.lock().fee_rate_options_base = Some(fees);
+        manager
+    }
+
+    /// Loads the wallet's balance and first address, as opening the send screen does
+    pub(crate) async fn load_wallet_for_test(self: &Arc<Self>) {
+        self.get_wallet_balance().await;
+        self.get_first_address().await.expect("the wallet's first address loads");
+    }
+}
 
 /// Shows amounts in `unit`, typed in bitcoin, applied the way the wallet manager's push applies it
 ///

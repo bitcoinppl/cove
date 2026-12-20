@@ -7,103 +7,103 @@ use cove_types::{
 };
 use tracing::debug;
 
-use super::{RustSendFlowManager, state::EnterMode};
+use super::{RustSendFlowManager, amount_input::apply_amount, state::EnterMode};
+
+enum CoinAmount {
+    Entered(Amount),
+    Max(Amount),
+}
+
+impl CoinAmount {
+    fn priced(amount: Amount, maximum: Amount) -> Self {
+        let select_max = match soft_maximum(maximum) {
+            Some(limit) => amount > limit,
+            None => maximum > Amount::ZERO && amount >= maximum,
+        };
+        if select_max { Self::Max(maximum) } else { Self::Entered(amount) }
+    }
+
+    fn apply(
+        self,
+        state: &mut super::SendFlowManagerState,
+        sender: &mut super::DeferredSender,
+    ) -> Option<bool> {
+        let EnterMode::CoinControl(mode) = &mut state.mode else { return None };
+        mode.is_max_selected = matches!(self, Self::Max(_));
+        let amount = match self {
+            Self::Entered(amount) => amount.min(mode.max_send()),
+            Self::Max(maximum) => maximum,
+        };
+
+        Some(apply_amount(state, amount, sender))
+    }
+}
+
+pub(crate) fn soft_maximum(maximum: Amount) -> Option<Amount> {
+    let minimum_change = Amount::from_sat(600);
+    (maximum > minimum_change).then(|| maximum - minimum_change)
+}
 
 impl RustSendFlowManager {
     pub(crate) fn handle_coin_control_amount_changed(
         self: &Arc<Self>,
         amount: Amount,
     ) -> Option<()> {
-        // the amount can be a pasted PIN parsed as sats, so it stays out of the log
-        debug!("handle_coin_control_amount_changed");
-
-        let mut coin_control_mode = match self.state.lock().mode.clone() {
-            EnterMode::CoinControl(coin_control_mode) => coin_control_mode,
-            _ => return None,
+        // the slider can explicitly select the displayed Max
+        let intent = match self.max_send_minus_fees() {
+            Some(maximum) => CoinAmount::priced(amount, maximum),
+            None => CoinAmount::Entered(amount),
         };
+        self.apply_coin_amount(intent)
+    }
 
-        let amount = amount.min(coin_control_mode.max_send());
-
-        // amounts above the soft maximum would leave a dust output, so select the full maximum
-        let max_send_without_fees =
-            self.max_send_minus_fees().filter(|amount| amount.as_sats() > 0);
-        let soft_max_send = self.max_send_minus_fees_and_small_utxo();
-        let should_select_max = match soft_max_send {
-            Some(soft_max_send) => amount > soft_max_send,
-            None => max_send_without_fees.is_some_and(|max_send| amount >= max_send),
-        };
-
-        if should_select_max {
-            let max_send_threshold =
-                soft_max_send.or(max_send_without_fees).map(|amount| amount.as_sats());
-
-            debug!("setting coin control to max amount above threshold {max_send_threshold:?}");
-
-            let max_send_amount =
-                max_send_without_fees.unwrap_or_else(|| coin_control_mode.max_send());
-            coin_control_mode.is_max_selected = true;
-
-            self.state.lock().mode = EnterMode::CoinControl(coin_control_mode);
-            self.handle_amount_changed(max_send_amount);
-            return Some(());
+    fn apply_coin_amount(self: &Arc<Self>, intent: CoinAmount) -> Option<()> {
+        let changed = self.update_state(|state, sender| intent.apply(state, sender))?;
+        if changed {
+            self.schedule_fee_rate_update();
         }
-
-        {
-            let mut state = self.state.lock();
-            coin_control_mode.is_max_selected = false;
-            state.mode = EnterMode::CoinControl(coin_control_mode);
-        }
-
-        self.handle_amount_changed(amount);
-
         Some(())
     }
 
-    pub(crate) fn reconcile_coin_control_amount_for_selected_fee(self: &Arc<Self>) {
-        let (mut coin_control_mode, amount_sats, total_fee_sats) = {
-            let state = self.state.lock();
-            let EnterMode::CoinControl(coin_control_mode) = state.mode.clone() else {
+    pub(crate) fn reconcile_coin_control_amount_for_selected_fee(
+        self: &Arc<Self>,
+        sender: &mut super::DeferredSender,
+    ) {
+        let mut state = self.state.lock();
+        let EnterMode::CoinControl(mode) = &state.mode else { return };
+        let Some(rate) = state.fee_selection.as_ref().map(|fees| fees.selected.fee_rate_options())
+        else {
+            return;
+        };
+        let Some(fee) = state
+            .current_quote()
+            .and_then(|quote| quote.option(rate))
+            .and_then(|option| option.total_fee)
+        else {
+            return;
+        };
+        let maximum = Amount::from_sat(mode.max_send().to_sat().saturating_sub(fee.to_sat()));
+        if maximum == Amount::ZERO {
+            return;
+        }
+
+        let intent = if mode.is_max_selected {
+            if state.amount_sats == Some(maximum.to_sat()) {
                 return;
-            };
-
-            let total_fee_sats = state
-                .fee_selection
-                .as_ref()
-                .and_then(|selection| {
-                    selection.selected.total_fee.or(selection.options.medium.total_fee)
-                })
-                .map(|fee| fee.as_sats());
-
-            (coin_control_mode, state.amount_sats, total_fee_sats)
-        };
-
-        let Some(total_fee_sats) = total_fee_sats else {
-            return;
-        };
-
-        let max_send_sats = coin_control_mode.max_send().as_sats().saturating_sub(total_fee_sats);
-        if max_send_sats == 0 {
-            return;
-        }
-
-        if coin_control_mode.is_max_selected {
-            if amount_sats != Some(max_send_sats) {
-                self.handle_amount_changed(Amount::from_sat(max_send_sats));
             }
-            return;
-        }
-
-        let Some(amount_sats) = amount_sats else {
-            return;
+            CoinAmount::Max(maximum)
+        } else {
+            let Some(sats) = state.amount_sats else { return };
+            let intent = CoinAmount::priced(Amount::from_sat(sats), maximum);
+            if matches!(intent, CoinAmount::Entered(_)) {
+                return;
+            }
+            intent
         };
 
-        if amount_sats < max_send_sats {
-            return;
+        if intent.apply(&mut state, sender) == Some(true) {
+            self.schedule_fee_rate_update();
         }
-
-        coin_control_mode.is_max_selected = true;
-        self.state.lock().mode = EnterMode::CoinControl(coin_control_mode);
-        self.handle_amount_changed(Amount::from_sat(max_send_sats));
     }
 
     /// Applies the custom amount typed while the sheet showed `unit`
@@ -124,7 +124,7 @@ impl RustSendFlowManager {
             BitcoinUnit::Btc => Amount::from_btc_str(&amount).ok()?,
         };
 
-        self.handle_coin_control_amount_changed(amount)
+        self.apply_coin_amount(CoinAmount::Entered(amount))
     }
 
     pub(crate) fn set_coin_control_mode(self: &Arc<Self>, utxos: Vec<Utxo>) {
@@ -141,27 +141,19 @@ impl RustSendFlowManager {
         }
 
         let utxo_list = Arc::new(UtxoList::from(utxos));
-        let total_minus_fees = {
-            let mut state = self.state.lock();
-            let total_fee_sats = state
-                .fee_selection
-                .as_ref()
-                .and_then(|selection| selection.selected.total_fee.map(|f| f.as_sats()));
-
+        self.update_state(|state, sender| {
             state.clear_warning_acknowledgements();
             state.mode = EnterMode::coin_control_max(utxo_list.clone());
-            let total_minus_fees =
-                utxo_list.total.as_sats().saturating_sub(total_fee_sats.unwrap_or(1000));
-
-            Amount::from_sat(total_minus_fees)
-        };
+            if let Some(selection) = state.invalidate_stale_quote() {
+                sender.queue(super::Message::UpdateFeeSelection(selection));
+            }
+            super::amount_input::apply_amount(state, utxo_list.total, sender);
+        });
 
         let me = self.clone();
         cove_tokio::task::spawn(async move {
             me.get_or_update_fee_rate_options().await;
         });
-
-        self.handle_amount_changed(total_minus_fees);
     }
 
     pub(crate) fn disable_coin_control_mode(self: &Arc<Self>) {
@@ -170,11 +162,13 @@ impl RustSendFlowManager {
             return;
         }
 
-        {
-            let mut state = self.state.lock();
+        self.update_state(|state, sender| {
             state.clear_warning_acknowledgements();
             state.mode = EnterMode::SetAmount;
-        }
+            if let Some(selection) = state.invalidate_stale_quote() {
+                sender.queue(super::Message::UpdateFeeSelection(selection));
+            }
+        });
 
         let me = self.clone();
         cove_tokio::task::spawn(async move {

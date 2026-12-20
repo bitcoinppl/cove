@@ -34,7 +34,7 @@ struct OhttpRelaySettingsView: View {
         .alert("Invalid URL", isPresented: $showInvalidUrlAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Enter a valid HTTPS URL for the OHTTP relay.")
+            Text("Enter only the HTTPS host and optional port, for example https://relay.example:8443.")
         }
         .alert("Unable to Update Relay", isPresented: $showUpdateFailedAlert) {
             Button("OK", role: .cancel) {}

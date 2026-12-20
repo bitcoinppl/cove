@@ -3415,7 +3415,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_routefactory_send_hardware_export(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`details`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_routefactory_send_set_amount(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`address`: RustBuffer.ByValue,`amount`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_cove_fn_method_routefactory_send_set_amount(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`request`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_routefactory_wallet_settings(`ptr`: Long,`id`: RustBufferWalletId.ByValue,`route`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -5577,7 +5577,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_routefactory_send_hardware_export() != 13876.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_routefactory_send_set_amount() != 53502.toShort()) {
+    if (lib.uniffi_cove_checksum_method_routefactory_send_set_amount() != 38685.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_routefactory_wallet_settings() != 16190.toShort()) {
@@ -20278,7 +20278,7 @@ public interface RouteFactoryInterface {
 
     fun `sendHardwareExport`(`id`: WalletId, `details`: ConfirmDetails): Route
 
-    fun `sendSetAmount`(`id`: WalletId, `address`: Address? = null, `amount`: Amount? = null): Route
+    fun `sendSetAmount`(`id`: WalletId, `request`: AddressWithNetwork? = null): Route
 
     fun `walletSettings`(`id`: WalletId, `route`: WalletSettingsRoute): Route
 
@@ -20712,7 +20712,7 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
     }
 
 
-    override fun `sendSetAmount`(`id`: WalletId, `address`: Address?, `amount`: Amount?): Route {
+    override fun `sendSetAmount`(`id`: WalletId, `request`: AddressWithNetwork?): Route {
             return FfiConverterTypeRoute.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -20720,8 +20720,7 @@ open class RouteFactory: Disposable, AutoCloseable, RouteFactoryInterface
         it,
 
         FfiConverterTypeWalletId.lower(`id`),
-        FfiConverterOptionalTypeAddress.lower(`address`),
-        FfiConverterOptionalTypeAmount.lower(`amount`),_status)
+        FfiConverterOptionalTypeAddressWithNetwork.lower(`request`),_status)
 }
     }
     )
@@ -42361,8 +42360,7 @@ sealed class AppAlertState: Disposable  {
     }
 
     data class FoundAddress(
-        val `address`: org.bitcoinppl.cove_core.types.Address,
-        val `amount`: org.bitcoinppl.cove_core.types.Amount?,
+        val `request`: org.bitcoinppl.cove_core.types.AddressWithNetwork,
         val `owner`: org.bitcoinppl.cove_core.FoundAddressOwner?) : AppAlertState()
 
     {
@@ -42547,8 +42545,7 @@ sealed class AppAlertState: Disposable  {
             is AppAlertState.FoundAddress -> {
 
     Disposable.destroy(
-        this.`address`,
-        this.`amount`,
+        this.`request`,
         this.`owner`
     )
 
@@ -42721,8 +42718,7 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
                 FfiConverterTypeNetwork.read(buf),
                 )
             8 -> AppAlertState.FoundAddress(
-                FfiConverterTypeAddress.read(buf),
-                FfiConverterOptionalTypeAmount.read(buf),
+                FfiConverterTypeAddressWithNetwork.read(buf),
                 FfiConverterOptionalTypeFoundAddressOwner.read(buf),
                 )
             9 -> AppAlertState.UnableToSelectWallet
@@ -42828,8 +42824,7 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterTypeAddress.allocationSize(value.`address`)
-                + FfiConverterOptionalTypeAmount.allocationSize(value.`amount`)
+                + FfiConverterTypeAddressWithNetwork.allocationSize(value.`request`)
                 + FfiConverterOptionalTypeFoundAddressOwner.allocationSize(value.`owner`)
             )
         }
@@ -43045,8 +43040,7 @@ public object FfiConverterTypeAppAlertState : FfiConverterRustBuffer<AppAlertSta
             }
             is AppAlertState.FoundAddress -> {
                 buf.putInt(8)
-                FfiConverterTypeAddress.write(value.`address`, buf)
-                FfiConverterOptionalTypeAmount.write(value.`amount`, buf)
+                FfiConverterTypeAddressWithNetwork.write(value.`request`, buf)
                 FfiConverterOptionalTypeFoundAddressOwner.write(value.`owner`, buf)
                 Unit
             }
@@ -65693,10 +65687,74 @@ public object FfiConverterTypeOtherBackupsOperation : FfiConverterRustBuffer<Oth
 sealed class PayjoinStatus: Disposable  {
 
     /**
-     * No Payjoin payment is in progress
+     * No work is active and the wallet read an empty store, with no proof of payment
      */
-    object Idle : PayjoinStatus()
+    object NoPendingRecord : PayjoinStatus()
 
+
+    /**
+     * The actor is waiting for permission to settle a confirmed conflict
+     */
+    data class Settling(
+        val `sessionId`: org.bitcoinppl.cove_core.PayjoinSessionId) : PayjoinStatus()
+
+    {
+
+
+    // The local Rust `Eq` implementation - only `eq` is used.
+    override fun equals(other: Any?): Boolean {
+        if (other !is PayjoinStatus) return false
+        return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_payjoinstatus_uniffi_trait_eq_eq(FfiConverterTypePayjoinStatus.lower(this),
+
+        FfiConverterTypePayjoinStatus.lower(`other`),_status)
+}
+    )
+    }
+    // The local Rust `Hash` implementation
+    override fun hashCode(): Int {
+        return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_payjoinstatus_uniffi_trait_hash(FfiConverterTypePayjoinStatus.lower(this),
+        _status)
+}
+    ).toInt()
+    }
+        companion object
+    }
+
+    /**
+     * A stopped payment still needs recovery, or the store could not be read
+     */
+    data class RecoveryRequired(
+        val `sessionId`: org.bitcoinppl.cove_core.PayjoinSessionId?) : PayjoinStatus()
+
+    {
+
+
+    // The local Rust `Eq` implementation - only `eq` is used.
+    override fun equals(other: Any?): Boolean {
+        if (other !is PayjoinStatus) return false
+        return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_payjoinstatus_uniffi_trait_eq_eq(FfiConverterTypePayjoinStatus.lower(this),
+
+        FfiConverterTypePayjoinStatus.lower(`other`),_status)
+}
+    )
+    }
+    // The local Rust `Hash` implementation
+    override fun hashCode(): Int {
+        return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_payjoinstatus_uniffi_trait_hash(FfiConverterTypePayjoinStatus.lower(this),
+        _status)
+}
+    ).toInt()
+    }
+        companion object
+    }
 
     /**
      * Waiting for the receiver's proposal; the original is broadcast at `expires_at_secs`
@@ -65808,7 +65866,21 @@ sealed class PayjoinStatus: Disposable  {
     @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
     override fun destroy() {
         when(this) {
-            is PayjoinStatus.Idle -> {// Nothing to destroy
+            is PayjoinStatus.NoPendingRecord -> {// Nothing to destroy
+            }
+            is PayjoinStatus.Settling -> {
+
+    Disposable.destroy(
+        this.`sessionId`
+    )
+
+            }
+            is PayjoinStatus.RecoveryRequired -> {
+
+    Disposable.destroy(
+        this.`sessionId`
+    )
+
             }
             is PayjoinStatus.Negotiating -> {
 
@@ -65873,17 +65945,23 @@ sealed class PayjoinStatus: Disposable  {
 public object FfiConverterTypePayjoinStatus : FfiConverterRustBuffer<PayjoinStatus>{
     override fun read(buf: ByteBuffer): PayjoinStatus {
         return when(buf.getInt()) {
-            1 -> PayjoinStatus.Idle
-            2 -> PayjoinStatus.Negotiating(
+            1 -> PayjoinStatus.NoPendingRecord
+            2 -> PayjoinStatus.Settling(
+                FfiConverterTypePayjoinSessionId.read(buf),
+                )
+            3 -> PayjoinStatus.RecoveryRequired(
+                FfiConverterOptionalTypePayjoinSessionId.read(buf),
+                )
+            4 -> PayjoinStatus.Negotiating(
                 FfiConverterTypePayjoinSessionId.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            3 -> PayjoinStatus.Broadcasting(
+            5 -> PayjoinStatus.Broadcasting(
                 FfiConverterTypePayjoinSessionId.read(buf),
                 FfiConverterTypeTxId.read(buf),
                 FfiConverterTypePayjoinTransactionKind.read(buf),
                 )
-            4 -> PayjoinStatus.Completed(
+            6 -> PayjoinStatus.Completed(
                 FfiConverterTypePayjoinSessionId.read(buf),
                 FfiConverterTypeTxId.read(buf),
                 FfiConverterTypePayjoinTransactionKind.read(buf),
@@ -65893,10 +65971,24 @@ public object FfiConverterTypePayjoinStatus : FfiConverterRustBuffer<PayjoinStat
     }
 
     override fun allocationSize(value: PayjoinStatus): ULong = when(value) {
-        is PayjoinStatus.Idle -> {
+        is PayjoinStatus.NoPendingRecord -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+            )
+        }
+        is PayjoinStatus.Settling -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypePayjoinSessionId.allocationSize(value.`sessionId`)
+            )
+        }
+        is PayjoinStatus.RecoveryRequired -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalTypePayjoinSessionId.allocationSize(value.`sessionId`)
             )
         }
         is PayjoinStatus.Negotiating -> {
@@ -65929,25 +66021,35 @@ public object FfiConverterTypePayjoinStatus : FfiConverterRustBuffer<PayjoinStat
 
     override fun write(value: PayjoinStatus, buf: ByteBuffer) {
         when(value) {
-            is PayjoinStatus.Idle -> {
+            is PayjoinStatus.NoPendingRecord -> {
                 buf.putInt(1)
                 Unit
             }
-            is PayjoinStatus.Negotiating -> {
+            is PayjoinStatus.Settling -> {
                 buf.putInt(2)
+                FfiConverterTypePayjoinSessionId.write(value.`sessionId`, buf)
+                Unit
+            }
+            is PayjoinStatus.RecoveryRequired -> {
+                buf.putInt(3)
+                FfiConverterOptionalTypePayjoinSessionId.write(value.`sessionId`, buf)
+                Unit
+            }
+            is PayjoinStatus.Negotiating -> {
+                buf.putInt(4)
                 FfiConverterTypePayjoinSessionId.write(value.`sessionId`, buf)
                 FfiConverterULong.write(value.`expiresAtSecs`, buf)
                 Unit
             }
             is PayjoinStatus.Broadcasting -> {
-                buf.putInt(3)
+                buf.putInt(5)
                 FfiConverterTypePayjoinSessionId.write(value.`sessionId`, buf)
                 FfiConverterTypeTxId.write(value.`txid`, buf)
                 FfiConverterTypePayjoinTransactionKind.write(value.`kind`, buf)
                 Unit
             }
             is PayjoinStatus.Completed -> {
-                buf.putInt(4)
+                buf.putInt(6)
                 FfiConverterTypePayjoinSessionId.write(value.`sessionId`, buf)
                 FfiConverterTypeTxId.write(value.`txid`, buf)
                 FfiConverterTypePayjoinTransactionKind.write(value.`kind`, buf)
@@ -69427,16 +69529,6 @@ sealed class SendFlowManagerAction: Disposable  {
         companion object
     }
 
-    data class NotifyScanCodeChanged(
-        val `old`: kotlin.String,
-        val `new`: kotlin.String) : SendFlowManagerAction()
-
-    {
-
-
-        companion object
-    }
-
     data class NotifyPricesChanged(
         val v1: org.bitcoinppl.cove_core.PriceResponse) : SendFlowManagerAction()
 
@@ -69456,8 +69548,12 @@ sealed class SendFlowManagerAction: Disposable  {
         companion object
     }
 
-    data class NotifyAddressChanged(
-        val v1: org.bitcoinppl.cove_core.types.Address) : SendFlowManagerAction()
+    /**
+     * Pay the address or BIP 21 payment request the send screen opened with, taking its amount
+     * and Payjoin endpoint
+     */
+    data class SetPaymentRequest(
+        val v1: org.bitcoinppl.cove_core.types.AddressWithNetwork) : SendFlowManagerAction()
 
     {
 
@@ -69465,8 +69561,12 @@ sealed class SendFlowManagerAction: Disposable  {
         companion object
     }
 
-    data class NotifyAmountChanged(
-        val v1: org.bitcoinppl.cove_core.types.Amount) : SendFlowManagerAction()
+    /**
+     * Pay an address or BIP 21 payment request scanned in the send screen, taking its amount and
+     * Payjoin endpoint
+     */
+    data class SetScannedPaymentRequest(
+        val v1: org.bitcoinppl.cove_core.types.AddressWithNetwork) : SendFlowManagerAction()
 
     {
 
@@ -69589,14 +69689,6 @@ sealed class SendFlowManagerAction: Disposable  {
     )
 
             }
-            is SendFlowManagerAction.NotifyScanCodeChanged -> {
-
-    Disposable.destroy(
-        this.`old`,
-        this.`new`
-    )
-
-            }
             is SendFlowManagerAction.NotifyPricesChanged -> {
 
     Disposable.destroy(
@@ -69612,14 +69704,14 @@ sealed class SendFlowManagerAction: Disposable  {
     )
 
             }
-            is SendFlowManagerAction.NotifyAddressChanged -> {
+            is SendFlowManagerAction.SetPaymentRequest -> {
 
     Disposable.destroy(
         this.v1
     )
 
             }
-            is SendFlowManagerAction.NotifyAmountChanged -> {
+            is SendFlowManagerAction.SetScannedPaymentRequest -> {
 
     Disposable.destroy(
         this.v1
@@ -69704,35 +69796,31 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
             13 -> SendFlowManagerAction.NotifyEnteringAddressChanged(
                 FfiConverterString.read(buf),
                 )
-            14 -> SendFlowManagerAction.NotifyScanCodeChanged(
-                FfiConverterString.read(buf),
-                FfiConverterString.read(buf),
-                )
-            15 -> SendFlowManagerAction.NotifyPricesChanged(
+            14 -> SendFlowManagerAction.NotifyPricesChanged(
                 FfiConverterTypePriceResponse.read(buf),
                 )
-            16 -> SendFlowManagerAction.NotifyFocusFieldChanged(
+            15 -> SendFlowManagerAction.NotifyFocusFieldChanged(
                 FfiConverterOptionalTypeSetAmountFocusField.read(buf),
                 FfiConverterOptionalTypeSetAmountFocusField.read(buf),
                 )
-            17 -> SendFlowManagerAction.NotifyAddressChanged(
-                FfiConverterTypeAddress.read(buf),
+            16 -> SendFlowManagerAction.SetPaymentRequest(
+                FfiConverterTypeAddressWithNetwork.read(buf),
                 )
-            18 -> SendFlowManagerAction.NotifyAmountChanged(
+            17 -> SendFlowManagerAction.SetScannedPaymentRequest(
+                FfiConverterTypeAddressWithNetwork.read(buf),
+                )
+            18 -> SendFlowManagerAction.NotifyCoinControlAmountChanged(
                 FfiConverterTypeAmount.read(buf),
                 )
-            19 -> SendFlowManagerAction.NotifyCoinControlAmountChanged(
-                FfiConverterTypeAmount.read(buf),
-                )
-            20 -> SendFlowManagerAction.NotifyCoinControlEnteredAmountChanged(
+            19 -> SendFlowManagerAction.NotifyCoinControlEnteredAmountChanged(
                 FfiConverterString.read(buf),
                 FfiConverterTypeBitcoinUnit.read(buf),
                 )
-            21 -> SendFlowManagerAction.ChangeFeeRateOptions(
+            20 -> SendFlowManagerAction.ChangeFeeRateOptions(
                 FfiConverterTypeFeeRateOptionsWithTotalFee.read(buf),
                 )
-            22 -> SendFlowManagerAction.FinalizeAndGoToNextScreen
-            23 -> SendFlowManagerAction.AcknowledgeWarningAndFinalize(
+            21 -> SendFlowManagerAction.FinalizeAndGoToNextScreen
+            22 -> SendFlowManagerAction.AcknowledgeWarningAndFinalize(
                 FfiConverterTypeSendFlowWarningKind.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -69827,14 +69915,6 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
                 + FfiConverterString.allocationSize(value.v1)
             )
         }
-        is SendFlowManagerAction.NotifyScanCodeChanged -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-                + FfiConverterString.allocationSize(value.`old`)
-                + FfiConverterString.allocationSize(value.`new`)
-            )
-        }
         is SendFlowManagerAction.NotifyPricesChanged -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -69850,18 +69930,18 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
                 + FfiConverterOptionalTypeSetAmountFocusField.allocationSize(value.`new`)
             )
         }
-        is SendFlowManagerAction.NotifyAddressChanged -> {
+        is SendFlowManagerAction.SetPaymentRequest -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterTypeAddress.allocationSize(value.v1)
+                + FfiConverterTypeAddressWithNetwork.allocationSize(value.v1)
             )
         }
-        is SendFlowManagerAction.NotifyAmountChanged -> {
+        is SendFlowManagerAction.SetScannedPaymentRequest -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterTypeAmount.allocationSize(value.v1)
+                + FfiConverterTypeAddressWithNetwork.allocationSize(value.v1)
             )
         }
         is SendFlowManagerAction.NotifyCoinControlAmountChanged -> {
@@ -69964,55 +70044,49 @@ public object FfiConverterTypeSendFlowManagerAction : FfiConverterRustBuffer<Sen
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is SendFlowManagerAction.NotifyScanCodeChanged -> {
-                buf.putInt(14)
-                FfiConverterString.write(value.`old`, buf)
-                FfiConverterString.write(value.`new`, buf)
-                Unit
-            }
             is SendFlowManagerAction.NotifyPricesChanged -> {
-                buf.putInt(15)
+                buf.putInt(14)
                 FfiConverterTypePriceResponse.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerAction.NotifyFocusFieldChanged -> {
-                buf.putInt(16)
+                buf.putInt(15)
                 FfiConverterOptionalTypeSetAmountFocusField.write(value.`old`, buf)
                 FfiConverterOptionalTypeSetAmountFocusField.write(value.`new`, buf)
                 Unit
             }
-            is SendFlowManagerAction.NotifyAddressChanged -> {
-                buf.putInt(17)
-                FfiConverterTypeAddress.write(value.v1, buf)
+            is SendFlowManagerAction.SetPaymentRequest -> {
+                buf.putInt(16)
+                FfiConverterTypeAddressWithNetwork.write(value.v1, buf)
                 Unit
             }
-            is SendFlowManagerAction.NotifyAmountChanged -> {
+            is SendFlowManagerAction.SetScannedPaymentRequest -> {
+                buf.putInt(17)
+                FfiConverterTypeAddressWithNetwork.write(value.v1, buf)
+                Unit
+            }
+            is SendFlowManagerAction.NotifyCoinControlAmountChanged -> {
                 buf.putInt(18)
                 FfiConverterTypeAmount.write(value.v1, buf)
                 Unit
             }
-            is SendFlowManagerAction.NotifyCoinControlAmountChanged -> {
-                buf.putInt(19)
-                FfiConverterTypeAmount.write(value.v1, buf)
-                Unit
-            }
             is SendFlowManagerAction.NotifyCoinControlEnteredAmountChanged -> {
-                buf.putInt(20)
+                buf.putInt(19)
                 FfiConverterString.write(value.`text`, buf)
                 FfiConverterTypeBitcoinUnit.write(value.`unit`, buf)
                 Unit
             }
             is SendFlowManagerAction.ChangeFeeRateOptions -> {
-                buf.putInt(21)
+                buf.putInt(20)
                 FfiConverterTypeFeeRateOptionsWithTotalFee.write(value.v1, buf)
                 Unit
             }
             is SendFlowManagerAction.FinalizeAndGoToNextScreen -> {
-                buf.putInt(22)
+                buf.putInt(21)
                 Unit
             }
             is SendFlowManagerAction.AcknowledgeWarningAndFinalize -> {
-                buf.putInt(23)
+                buf.putInt(22)
                 FfiConverterTypeSendFlowWarningKind.write(value.v1, buf)
                 Unit
             }
@@ -70672,10 +70746,12 @@ public object FfiConverterTypeSendFlowWarningKind: FfiConverterRustBuffer<SendFl
 
 sealed class SendRoute: Disposable  {
 
+    /**
+     * Enter a payment, starting from a scanned address or BIP 21 payment request if there is one
+     */
     data class SetAmount(
         val `id`: org.bitcoinppl.cove_core.types.WalletId,
-        val `address`: org.bitcoinppl.cove_core.types.Address?,
-        val `amount`: org.bitcoinppl.cove_core.types.Amount?) : SendRoute()
+        val `request`: org.bitcoinppl.cove_core.types.AddressWithNetwork?) : SendRoute()
 
     {
 
@@ -70721,8 +70797,7 @@ sealed class SendRoute: Disposable  {
 
     Disposable.destroy(
         this.`id`,
-        this.`address`,
-        this.`amount`
+        this.`request`
     )
 
             }
@@ -70782,8 +70857,7 @@ public object FfiConverterTypeSendRoute : FfiConverterRustBuffer<SendRoute>{
         return when(buf.getInt()) {
             1 -> SendRoute.SetAmount(
                 FfiConverterTypeWalletId.read(buf),
-                FfiConverterOptionalTypeAddress.read(buf),
-                FfiConverterOptionalTypeAmount.read(buf),
+                FfiConverterOptionalTypeAddressWithNetwork.read(buf),
                 )
             2 -> SendRoute.CoinControlSetAmount(
                 FfiConverterTypeWalletId.read(buf),
@@ -70806,8 +70880,7 @@ public object FfiConverterTypeSendRoute : FfiConverterRustBuffer<SendRoute>{
             (
                 4UL
                 + FfiConverterTypeWalletId.allocationSize(value.`id`)
-                + FfiConverterOptionalTypeAddress.allocationSize(value.`address`)
-                + FfiConverterOptionalTypeAmount.allocationSize(value.`amount`)
+                + FfiConverterOptionalTypeAddressWithNetwork.allocationSize(value.`request`)
             )
         }
         is SendRoute.CoinControlSetAmount -> {
@@ -70840,8 +70913,7 @@ public object FfiConverterTypeSendRoute : FfiConverterRustBuffer<SendRoute>{
             is SendRoute.SetAmount -> {
                 buf.putInt(1)
                 FfiConverterTypeWalletId.write(value.`id`, buf)
-                FfiConverterOptionalTypeAddress.write(value.`address`, buf)
-                FfiConverterOptionalTypeAmount.write(value.`amount`, buf)
+                FfiConverterOptionalTypeAddressWithNetwork.write(value.`request`, buf)
                 Unit
             }
             is SendRoute.CoinControlSetAmount -> {
@@ -77644,6 +77716,24 @@ sealed class WalletManagerException: kotlin.Exception() {
             get() = ""
     }
 
+    class PayjoinCurrentInputsSpent(
+        ) : WalletManagerException() {
+        override val message
+            get() = ""
+    }
+
+    class PayjoinCurrentUnresolved(
+        ) : WalletManagerException() {
+        override val message
+            get() = ""
+    }
+
+    class PayjoinCurrentRecorded(
+        ) : WalletManagerException() {
+        override val message
+            get() = ""
+    }
+
     class PayjoinRecorded(
         ) : WalletManagerException() {
         override val message
@@ -77792,7 +77882,10 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 )
             43 -> WalletManagerException.PayjoinUnresolved()
             44 -> WalletManagerException.PayjoinInputsSpent()
-            45 -> WalletManagerException.PayjoinRecorded()
+            45 -> WalletManagerException.PayjoinCurrentInputsSpent()
+            46 -> WalletManagerException.PayjoinCurrentUnresolved()
+            47 -> WalletManagerException.PayjoinCurrentRecorded()
+            48 -> WalletManagerException.PayjoinRecorded()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -78008,6 +78101,18 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 4UL
             )
             is WalletManagerException.PayjoinInputsSpent -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is WalletManagerException.PayjoinCurrentInputsSpent -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is WalletManagerException.PayjoinCurrentUnresolved -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is WalletManagerException.PayjoinCurrentRecorded -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
             )
@@ -78232,8 +78337,20 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 buf.putInt(44)
                 Unit
             }
-            is WalletManagerException.PayjoinRecorded -> {
+            is WalletManagerException.PayjoinCurrentInputsSpent -> {
                 buf.putInt(45)
+                Unit
+            }
+            is WalletManagerException.PayjoinCurrentUnresolved -> {
+                buf.putInt(46)
+                Unit
+            }
+            is WalletManagerException.PayjoinCurrentRecorded -> {
+                buf.putInt(47)
+                Unit
+            }
+            is WalletManagerException.PayjoinRecorded -> {
+                buf.putInt(48)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -81168,6 +81285,38 @@ public object FfiConverterOptionalTypeAddress: FfiConverterRustBuffer<Address?> 
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeAddressWithNetwork: FfiConverterRustBuffer<AddressWithNetwork?> {
+    override fun read(buf: ByteBuffer): AddressWithNetwork? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAddressWithNetwork.read(buf)
+    }
+
+    override fun allocationSize(value: AddressWithNetwork?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAddressWithNetwork.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AddressWithNetwork?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAddressWithNetwork.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeAmount: FfiConverterRustBuffer<Amount?> {
     override fun read(buf: ByteBuffer): Amount? {
         if (buf.get().toInt() == 0) {
@@ -82950,6 +83099,38 @@ public object FfiConverterOptionalSequenceTypeRoute: FfiConverterRustBuffer<List
         } else {
             buf.put(1)
             FfiConverterSequenceTypeRoute.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePayjoinSessionId: FfiConverterRustBuffer<PayjoinSessionId?> {
+    override fun read(buf: ByteBuffer): PayjoinSessionId? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePayjoinSessionId.read(buf)
+    }
+
+    override fun allocationSize(value: PayjoinSessionId?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePayjoinSessionId.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PayjoinSessionId?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePayjoinSessionId.write(value, buf)
         }
     }
 }

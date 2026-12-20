@@ -194,6 +194,7 @@ internal fun SendFlowConfirmRoute(
         completion is PaymentAttempts.Handled -> SendState.Handled
         payments.pendingFor(confirmation) -> SendState.Sending
         ownPayjoinStatus is PayjoinStatus.Negotiating ||
+            ownPayjoinStatus is PayjoinStatus.Settling ||
             ownPayjoinStatus is PayjoinStatus.Broadcasting -> SendState.Sending
         payment is PaymentAttempts.Pending -> SendState.EarlierPaymentPending
         success != null -> SendState.Sent

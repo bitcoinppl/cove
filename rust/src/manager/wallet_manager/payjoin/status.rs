@@ -62,12 +62,17 @@ pub enum PayjoinTransactionKind {
 ///
 /// Sent as `PayjoinStatusChanged` whenever it changes, and read once through
 /// `RustWalletManager::payjoin_status` for the initial snapshot
-#[derive(Debug, Clone, Default, Hash, Eq, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Enum)]
 #[uniffi::export(Eq, Hash)]
 pub enum PayjoinStatus {
-    /// No Payjoin payment is in progress
-    #[default]
-    Idle,
+    /// No work is active and the wallet read an empty store, with no proof of payment
+    NoPendingRecord,
+
+    /// The actor is waiting for permission to settle a confirmed conflict
+    Settling { session_id: PayjoinSessionId },
+
+    /// A stopped payment still needs recovery, or the store could not be read
+    RecoveryRequired { session_id: Option<PayjoinSessionId> },
 
     /// Waiting for the receiver's proposal; the original is broadcast at `expires_at_secs`
     /// unless the receiver answers or the user cancels first

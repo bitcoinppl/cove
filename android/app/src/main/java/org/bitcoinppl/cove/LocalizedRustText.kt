@@ -180,7 +180,8 @@ fun AppAlertState.localizedMessage(): UiText =
             currentNetwork.localizedDisplayText(),
         )
         is AppAlertState.NoWalletSelected -> UiText.resource(R.string.app_alert_no_wallet_selected_message)
-        is AppAlertState.FoundAddress -> UiText.resource(R.string.app_alert_found_address_message, address.spacedOut())
+        is AppAlertState.FoundAddress ->
+            UiText.resource(R.string.app_alert_found_address_message, request.address().spacedOut())
         is AppAlertState.NoCameraPermission -> UiText.resource(R.string.app_alert_camera_required_message)
         is AppAlertState.FailedToScanQr -> UiText.resource(R.string.app_alert_failed_scan_qr_message)
         is AppAlertState.NoUnsignedTransactionFound ->

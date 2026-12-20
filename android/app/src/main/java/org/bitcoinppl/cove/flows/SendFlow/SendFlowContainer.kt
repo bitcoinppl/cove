@@ -160,16 +160,8 @@ fun SendFlowContainer(
                     return@LaunchedEffect
                 }
 
-            // pre-populate address/amount based on route type
-            when (sendRoute) {
-                is SendRoute.SetAmount -> {
-                    sendRoute.address?.let { sfm.updateAddress(it) }
-                    sendRoute.amount?.let { sfm.updateAmount(it) }
-                }
-                is SendRoute.CoinControlSetAmount -> {
-                    sfm.dispatch(SendFlowManagerAction.SetCoinControlMode(sendRoute.utxos))
-                }
-                else -> {}
+            if (sendRoute is SendRoute.CoinControlSetAmount) {
+                sfm.dispatch(SendFlowManagerAction.SetCoinControlMode(sendRoute.utxos))
             }
 
             // wait for initialization after Rust accepts the send path
@@ -406,19 +398,9 @@ private fun SendFlowRouteToScreen(
                                     presenter.sheetState = null
                                     when (multiFormat) {
                                         is MultiFormat.Address -> {
-                                            val addressWithNetwork = multiFormat.v1
-                                            sendFlowManager.enteringAddress = addressWithNetwork.address().unformatted()
-                                            // if QR contains an amount (BIP21), set it
-                                            addressWithNetwork.amount()?.let { amount ->
-                                                sendFlowManager.updateAmount(amount)
-                                            }
-                                            // focus management: if amount valid clear focus, otherwise focus amount
-                                            presenter.focusField =
-                                                if (sendFlowManager.validateAmount()) {
-                                                    null
-                                                } else {
-                                                    SetAmountFocusField.AMOUNT
-                                                }
+                                            // the whole request goes to rust, so a BIP 21 amount and pj endpoint
+                                            // are kept with the address, and rust moves the focus once it's applied
+                                            sendFlowManager.setScannedPaymentRequest(multiFormat.v1)
                                         }
                                         else -> {
                                             app.alertState =

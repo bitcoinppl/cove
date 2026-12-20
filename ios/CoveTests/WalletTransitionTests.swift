@@ -106,11 +106,31 @@ final class WalletTransitionTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyAnActiveMatchingPayjoinCanEndOnIdle() throws {
+    func testSettlingEndsOnlyForTheMatchingPayment() throws {
+        let manager = WalletManager(preview: .only)
+        manager.apply(.payjoinStatusChanged(.noPendingRecord))
+        XCTAssertNil(manager.endedPayjoin)
+
+        manager.apply(.payjoinStatusChanged(.settling(sessionId: "A")))
+        manager.apply(.payjoinStatusChanged(.recoveryRequired(sessionId: "B")))
+        XCTAssertNil(manager.endedPayjoin)
+
+        manager.apply(.payjoinStatusChanged(.settling(sessionId: "A")))
+        manager.apply(.payjoinStatusChanged(.noPendingRecord))
+        let ended = try XCTUnwrap(manager.endedPayjoin)
+        XCTAssertEqual(ended.item, "A")
+
+        var progress = SendState.sending
+        progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: nil, current: manager.payjoinStatus)
+        XCTAssertEqual(progress, .idle)
+    }
+
+    @MainActor
+    func testOnlyAnActiveMatchingPayjoinCanEndOnEmptyStore() throws {
         let manager = WalletManager(preview: .only)
         let active = PayjoinStatus.negotiating(sessionId: "A", expiresAtSecs: 100)
         manager.apply(.payjoinStatusChanged(active))
-        manager.apply(.payjoinStatusChanged(.idle))
+        manager.apply(.payjoinStatusChanged(.noPendingRecord))
         manager.apply(.sendFlowError(.recoveryStateNotSaved))
 
         let ended = try XCTUnwrap(manager.endedPayjoin)
@@ -118,11 +138,11 @@ final class WalletTransitionTests: XCTestCase {
         XCTAssertEqual(manager.sendFlowErrorAlert?.item, .wallet(.recoveryStateNotSaved))
 
         var progress = SendState.sending
-        progress.endPayjoinIfNeeded(session: nil, ended: ended, previousEndID: nil, current: .idle)
+        progress.endPayjoinIfNeeded(session: nil, ended: ended, previousEndID: nil, current: .noPendingRecord)
         XCTAssertEqual(progress, .sending)
-        progress.endPayjoinIfNeeded(session: "B", ended: ended, previousEndID: nil, current: .idle)
+        progress.endPayjoinIfNeeded(session: "B", ended: ended, previousEndID: nil, current: .noPendingRecord)
         XCTAssertEqual(progress, .sending)
-        progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: ended.id, current: .idle)
+        progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: ended.id, current: .noPendingRecord)
         XCTAssertEqual(progress, .sending)
         progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: nil, current: active)
         XCTAssertEqual(progress, .sending)
@@ -131,20 +151,20 @@ final class WalletTransitionTests: XCTestCase {
     }
 
     @MainActor
-    func testCompletedPaymentAndRepeatedIdleDoNotEndAnotherAttempt() throws {
+    func testCompletedPaymentAndRepeatedEmptyReadsDoNotEndAnotherAttempt() throws {
         let manager = WalletManager(preview: .only)
         let txid = confirmDetailsPreviewNew().id()
         manager.apply(.payjoinStatusChanged(.broadcasting(sessionId: "A", txid: txid, kind: .proposal)))
         manager.apply(.payjoinStatusChanged(.completed(sessionId: "A", txid: txid, kind: .proposal)))
-        manager.apply(.payjoinStatusChanged(.idle))
+        manager.apply(.payjoinStatusChanged(.noPendingRecord))
         XCTAssertNil(manager.endedPayjoin)
 
         manager.apply(.payjoinStatusChanged(.broadcasting(sessionId: "B", txid: txid, kind: .fallback)))
-        manager.apply(.payjoinStatusChanged(.idle))
+        manager.apply(.payjoinStatusChanged(.noPendingRecord))
         let ended = try XCTUnwrap(manager.endedPayjoin)
         XCTAssertEqual(ended.item, "B")
 
-        manager.apply(.payjoinStatusChanged(.idle))
+        manager.apply(.payjoinStatusChanged(.noPendingRecord))
         XCTAssertEqual(manager.endedPayjoin?.id, ended.id)
     }
 
@@ -220,7 +240,7 @@ extension WalletTransitionTests {
 
     private func router(sendingFrom ids: WalletId...) -> Router {
         var router = AppManager.shared.router
-        router.routes = ids.map { .send(.setAmount(id: $0, address: nil, amount: nil)) }
+        router.routes = ids.map { .send(.setAmount(id: $0, request: nil)) }
         return router
     }
 
@@ -705,7 +725,7 @@ extension WalletTransitionTests {
             walletManager,
             presenter: retainedManager.presenter,
             router: router,
-            for: .setAmount(id: walletManager.id, address: nil, amount: nil)
+            for: .setAmount(id: walletManager.id, request: nil)
         ))
 
         retainedManager.close()
@@ -723,7 +743,7 @@ extension WalletTransitionTests {
             walletManager,
             presenter: retainedManager.presenter,
             router: router,
-            for: .setAmount(id: walletManager.id, address: nil, amount: nil)
+            for: .setAmount(id: walletManager.id, request: nil)
         ))
         cache.clearWalletManager()
 
@@ -741,7 +761,7 @@ extension WalletTransitionTests {
 
         let cache = makeSendFlowManagerCache()
         let presenter = sendFlowManager.presenter
-        let normalSend = SendRoute.setAmount(id: walletManager.id, address: nil, amount: nil)
+        let normalSend = SendRoute.setAmount(id: walletManager.id, request: nil)
 
         let noSendRoute = router()
         XCTAssertNil(try cache.ensureSendFlowManager(
@@ -820,7 +840,7 @@ extension WalletTransitionTests {
         let cache = makeSendFlowManagerCache()
         let presenter = sendFlowManager.presenter
         let coinControlSend = SendRoute.coinControlSetAmount(id: walletManager.id, utxos: [])
-        let normalSend = SendRoute.setAmount(id: walletManager.id, address: nil, amount: nil)
+        let normalSend = SendRoute.setAmount(id: walletManager.id, request: nil)
 
         var continued = router()
         continued.routes = [.coinControl(.list(walletManager.id)), .send(coinControlSend)]

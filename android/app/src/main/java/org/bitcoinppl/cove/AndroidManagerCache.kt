@@ -301,14 +301,14 @@ internal class AndroidManagerCache(
                 existing.also { it.presenter = presenter }
             }
 
-            else -> replaceSendFlowManager(wm, presenter, requestedKind ?: SendSessionKind.NORMAL)
+            else -> replaceSendFlowManager(wm, presenter, sendRoute)
         }
     }
 
     private fun replaceSendFlowManager(
         wm: WalletManager,
         presenter: SendFlowPresenter,
-        kind: SendSessionKind,
+        route: SendRoute,
     ): SendFlowManager {
         // close the old wallet's manager before replacing it
         sendFlowManager?.let {
@@ -319,7 +319,11 @@ internal class AndroidManagerCache(
         Log.d(tag, "did not find SendFlowManager for ${wm.id}, creating new")
         val manager = SendFlowManager(wm.newSendFlowManager(wm.balance), presenter)
         sendFlowManager = manager
-        sendFlowSessionKind = kind
+        sendFlowSessionKind = route.sessionKind() ?: SendSessionKind.NORMAL
+
+        // returning from confirmation must keep edits and scans made after the opening request
+        if (route is SendRoute.SetAmount) route.request?.let(manager::setPaymentRequest)
+
         return manager
     }
 

@@ -1202,7 +1202,7 @@ public protocol AddressWithNetworkProtocol: AnyObject, Sendable {
     func payjoin()  -> PayJoinParams?
 
 }
-open class AddressWithNetwork: AddressWithNetworkProtocol, @unchecked Sendable {
+open class AddressWithNetwork: AddressWithNetworkProtocol, @unchecked Sendable, Equatable, Hashable {
     fileprivate let handle: UInt64
 
     /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
@@ -1318,6 +1318,30 @@ open func payjoin() -> PayJoinParams?  {
 
 
 
+// The local Rust `Eq` implementation - only `eq` is used.
+public static func == (self: AddressWithNetwork, other: AddressWithNetwork) -> Bool {
+    return try!  FfiConverterBool.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_types_fn_method_addresswithnetwork_uniffi_trait_eq_eq(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeAddressWithNetwork_lower(other),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Hash` implementation
+public func hash(into hasher: inout Hasher) {
+    let val = try!  FfiConverterUInt64.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_types_fn_method_addresswithnetwork_uniffi_trait_hash(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+    )
+    hasher.combine(val)
+}
 }
 
 
@@ -4720,6 +4744,9 @@ public func FfiConverterTypeBlockSizeLast_lower(_ value: BlockSizeLast) -> RustB
 }
 
 
+/**
+ * A payment request's BIP 77 v2 Payjoin endpoint
+ */
 public struct PayJoinParams: Equatable, Hashable {
     public var endpoint: String
 

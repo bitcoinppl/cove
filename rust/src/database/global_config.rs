@@ -472,6 +472,19 @@ impl GlobalConfigTable {
                 "relay URL must use HTTPS".to_string(),
             ));
         }
+
+        // payjoin joins an absolute directory path for both POST and poll
+        if parsed.path() != "/"
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(GlobalConfigTableError::InvalidOhttpRelayUrl(
+                "use only the HTTPS relay host and optional port".to_string(),
+            ));
+        }
+
         Ok(parsed)
     }
 }
@@ -1296,6 +1309,33 @@ mod tests {
     }
 
     #[test]
+    fn ohttp_relay_urls_reject_components_the_sender_cannot_use() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+        let saved = table.set_ohttp_relay_urls(vec!["https://relay.example:8443".into()]).unwrap();
+
+        assert_eq!(saved, ["https://relay.example:8443/"]);
+
+        for url in [
+            "https://relay.example/cove/",
+            "https://relay.example/?route=cove",
+            "https://relay.example/#cove",
+            "https://user:pass@relay.example/",
+        ] {
+            assert!(
+                matches!(
+                    table.set_ohttp_relay_urls(vec![url.into()]),
+                    Err(super::Error::GlobalConfig(
+                        super::GlobalConfigTableError::InvalidOhttpRelayUrl(_)
+                    ))
+                ),
+                "accepted {url}"
+            );
+            assert_eq!(table.ohttp_relay_urls(), saved);
+        }
+    }
+
+    #[test]
     fn ohttp_relay_urls_rejects_invalid_url() {
         crate::app::reconcile::test_support::init_noop_updater();
         let (_tmp, table) = test_table();
@@ -1352,6 +1392,20 @@ mod tests {
 
         table.set_ohttp_relay_urls(vec![" ".to_string()]).unwrap();
         assert_eq!(table.saved_ohttp_relays().unwrap(), Vec::<url::Url>::new());
+    }
+
+    #[test]
+    fn saved_relay_path_is_not_a_request_for_public_relays() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+        table
+            .set(super::GlobalConfigKey::OhttpRelayUrl, "https://relay.example/cove/".into())
+            .unwrap();
+
+        assert!(matches!(
+            table.saved_ohttp_relays(),
+            Err(super::Error::GlobalConfig(super::GlobalConfigTableError::InvalidOhttpRelayUrl(_)))
+        ));
     }
 
     #[test]

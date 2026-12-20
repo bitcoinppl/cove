@@ -4,7 +4,6 @@ use cove_tap_card::TapSigner;
 use cove_types::{
     Network, TxId, WalletId,
     address::{Address, AddressWithNetwork},
-    amount::Amount,
 };
 use tracing::warn;
 
@@ -28,40 +27,24 @@ pub enum AppAlertState {
     ImportedLabelsSuccessfully,
 
     // warn
-    DuplicateWallet {
-        wallet_id: WalletId,
-    },
-    HotWalletKeyMissing {
-        wallet_id: WalletId,
-    },
+    DuplicateWallet { wallet_id: WalletId },
+    HotWalletKeyMissing { wallet_id: WalletId },
 
     // errors
     InvalidWordGroup,
     ErrorImportingHotWallet,
-    AddressWrongNetwork {
-        address: Arc<Address>,
-        network: Network,
-        current_network: Network,
-    },
+    AddressWrongNetwork { address: Arc<Address>, network: Network, current_network: Network },
     // `owner` is the user's wallet that owns the address, when one does
-    FoundAddress {
-        address: Arc<Address>,
-        amount: Option<Arc<Amount>>,
-        owner: Option<FoundAddressOwner>,
-    },
+    FoundAddress { request: Arc<AddressWithNetwork>, owner: Option<FoundAddressOwner> },
     UnableToSelectWallet,
     ErrorImportingHardwareWallet,
     InvalidFileFormat,
-    NoWalletSelected {
-        address: Arc<Address>,
-    },
+    NoWalletSelected { address: Arc<Address> },
     InvalidFormat,
     InvalidPaymentRequest,
     InvalidKeyTeleportPacket,
     UnsupportedKeyTeleportPsbt,
-    NoUnsignedTransactionFound {
-        tx_id: Arc<TxId>,
-    },
+    NoUnsignedTransactionFound { tx_id: Arc<TxId> },
     UnableToGetAddress,
     NoCameraPermission,
     FailedToScanQr,
@@ -69,24 +52,14 @@ pub enum AppAlertState {
     TapSignerSetupFailed,
     TapSignerDeriveFailed,
     TapSignerInvalidAuth,
-    TapSignerNoBackup {
-        tap_signer: Arc<TapSigner>,
-    },
-    TapSignerWrongPin {
-        tap_signer: Arc<TapSigner>,
-        action: AfterPinAction,
-    },
+    TapSignerNoBackup { tap_signer: Arc<TapSigner> },
+    TapSignerWrongPin { tap_signer: Arc<TapSigner>, action: AfterPinAction },
 
     // database corruption
-    WalletDatabaseCorrupted {
-        wallet_id: WalletId,
-    },
+    WalletDatabaseCorrupted { wallet_id: WalletId },
 
     // generic message or error
-    General {
-        title: String,
-        message: String,
-    },
+    General { title: String, message: String },
 
     // loading popup with progress indicator
     Loading,
@@ -99,15 +72,9 @@ pub enum AppAlertState {
     WatchOnlyImportWords,
 
     // action
-    UninitializedTapSigner {
-        tap_signer: Arc<TapSigner>,
-    },
-    TapSignerWalletFound {
-        wallet_id: WalletId,
-    },
-    InitializedTapSigner {
-        tap_signer: Arc<TapSigner>,
-    },
+    UninitializedTapSigner { tap_signer: Arc<TapSigner> },
+    TapSignerWalletFound { wallet_id: WalletId },
+    InitializedTapSigner { tap_signer: Arc<TapSigner> },
 }
 
 /// Which of the user's wallets owns a scanned address, as the found address alert names it
@@ -127,11 +94,8 @@ pub struct FoundAddressOwner {
 /// wallets on the selected wallet's network and in its wallet mode, and nothing leaves the device
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn found_address_alert(address: Arc<AddressWithNetwork>) -> AppAlertState {
-    AppAlertState::FoundAddress {
-        address: Arc::new(address.address.clone()),
-        amount: address.amount.map(Arc::new),
-        owner: selected_wallet_owner(&address.address).await,
-    }
+    let owner = selected_wallet_owner(&address.address).await;
+    AppAlertState::FoundAddress { request: address, owner }
 }
 
 /// Which of the user's wallets owns `address`, worded for someone looking at the selected wallet

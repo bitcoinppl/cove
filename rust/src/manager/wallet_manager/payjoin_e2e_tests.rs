@@ -24,6 +24,7 @@ use crate::{
     manager::import_wallet_manager::import_mnemonic_with_target,
     mnemonic::MnemonicExt as _,
     network::Network,
+    router::UnsignedPaymentMode,
     test_support::{
         LoadedHostDeadline,
         fake_node::{unreachable_url, wait_until},
@@ -35,9 +36,72 @@ use crate::{
 };
 
 mod crash;
+mod send_flow;
 
 /// How long these sessions wait for the receiver, long enough that no test reaches it
 const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The exported constructor must retain the UI test relay before startup or a new send
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "current_thread")]
+async fn app_wallet_keeps_only_the_ui_test_payjoin_relay() {
+    use crate::database::wallet_data::{PayjoinSenderSession, WalletDataDb};
+    use std::{env, process::Command};
+
+    const RELAY: &str = "http://127.0.0.1:39012";
+    const CHILD: &str = "COVE_TEST_CHECK_APP_RELAY";
+
+    // isolate the app launch environment from concurrent tests without changing this process
+    if env::var_os(CHILD).is_none() {
+        let output = Command::new(env::current_exe().unwrap())
+            .arg("app_wallet_keeps_only_the_ui_test_payjoin_relay")
+            .env(CHILD, "1")
+            .env("COVE_UI_TEST_PAYJOIN_REQUIRED", "1")
+            .env("COVE_UI_TEST_PAYJOIN_RELAY", RELAY)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+        return;
+    }
+
+    let mut fx = Fixture::signet();
+    let wallet =
+        import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
+    fx.own(&wallet.id);
+    let manager = RustWalletManager::try_new(wallet.id.clone()).unwrap();
+    let relays = call!(manager.actor.payjoin_relays_for_test()).await.unwrap();
+    assert_eq!(relays, [Url::parse(RELAY).unwrap()]);
+
+    // a saved relay outside this run must not lead to either a poll or a fallback
+    let db = WalletDataDb::new_or_existing(wallet.id.clone()).unwrap();
+    let session_id = PayjoinSessionId::generate();
+    let original = Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![],
+        output: vec![],
+    };
+    let record = PayjoinSenderSession {
+        session_id: session_id.clone(),
+        events: vec![],
+        fallback_tx: bitcoin::consensus::serialize(&original).into(),
+        created_at_secs: Some(unix_now_secs()),
+        pending_action: None,
+        ohttp_relay: Some(Url::parse("https://relay.example").unwrap()),
+    };
+    db.set_payjoin_sender_session(record.clone()).unwrap();
+
+    let reopened = reopen_wallet(manager, RustWalletManager::try_new).await;
+    let relays = call!(reopened.actor.payjoin_relays_for_test()).await.unwrap();
+    assert_eq!(relays, [Url::parse(RELAY).unwrap()]);
+    assert_eq!(
+        reopened.payjoin_status().await.unwrap(),
+        PayjoinStatus::RecoveryRequired { session_id: Some(session_id) }
+    );
+    assert_eq!(db.get_payjoin_sender_session().unwrap().unwrap(), record);
+    assert!(!fx.node.requests().iter().any(|request| request.name == "/tx"));
+}
 
 /// A hot wallet pays a receiver's pj URI, the receiver adds its own coin, and the node sees one
 /// broadcast: the receiver's signed proposal, after which the sender's session record is gone.
@@ -81,7 +145,8 @@ async fn unseen_receiver_spend_keeps_the_committed_proposal() {
             matches!(m, Msg::SendFlowError(super::SendFlowErrorAlert::PayjoinUnresolved))
         })
         .await;
-    assert_eq!(payment.status().await, PayjoinStatus::Idle);
+    let recovery = PayjoinStatus::RecoveryRequired { session_id: Some(payment.session_id.clone()) };
+    assert_eq!(payment.status().await, recovery);
     let saved = call!(actor.payjoin_session_for_test()).await.unwrap().unwrap();
     let terminal = super::payjoin::TerminalTransaction::committed(saved.clone()).unwrap();
     assert_eq!(terminal.kind, PayjoinTransactionKind::Proposal);
@@ -94,7 +159,7 @@ async fn unseen_receiver_spend_keeps_the_committed_proposal() {
     wait_until("the committed proposal retry", || fx.node.esplora_broadcast_attempts().len() >= 2)
         .await;
     let deadline = LoadedHostDeadline::after(Duration::from_secs(10));
-    while payment.status().await != PayjoinStatus::Idle {
+    while payment.status().await != recovery {
         assert!(!deadline.has_passed(), "the refused retry finishes");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -209,6 +274,8 @@ async fn pay_receiver(launch: Launch) {
     let broadcasts = only_broadcast(&fx);
     let payjoin = &broadcasts[0];
     let proposal_txid = payjoin.compute_txid();
+    let debit = sender_debit(&payment.psbt, payjoin, Some(&payment.change_script));
+    assert_eq!(debit, Amount::from_sat(40_000) + payment.psbt.fee().unwrap());
 
     assert_eq!(
         payment.screen.payjoin_statuses(),
@@ -440,6 +507,8 @@ async fn a_rejecting_receiver_gets_the_original_once() {
 
     let broadcasts = only_broadcast(&fx);
     assert_eq!(broadcasts[0].compute_txid(), original_txid, "the node got the Original");
+    let debit = sender_debit(&payment.psbt, &broadcasts[0], Some(&payment.change_script));
+    assert_eq!(debit, Amount::from_sat(40_000) + payment.psbt.fee().unwrap());
     payment.assert_session_cleared().await;
     payment.assert_send_gate_open().await;
 }
@@ -622,7 +691,8 @@ impl PayjoinPayment {
         let intent = PayjoinIntent::new(endpoint);
         let session_id = intent.session_id.clone();
         let started_secs = unix_now_secs();
-        call!(manager.actor.start_payjoin_payment_for_test(psbt.clone(), intent))
+        let mode = UnsignedPaymentMode::Payjoin { intent };
+        call!(manager.actor.initiate_payment(psbt.clone(), mode))
             .await
             .expect("the wallet actor answers")
             .expect("the Payjoin session starts");
@@ -715,8 +785,10 @@ impl PayjoinPayment {
             .await;
         drop(preparation);
 
-        assert_eq!(self.status().await, PayjoinStatus::Idle);
-        assert_eq!(self.screen.payjoin_statuses(), vec![self.negotiating(), PayjoinStatus::Idle]);
+        let recovery =
+            PayjoinStatus::RecoveryRequired { session_id: Some(self.session_id.clone()) };
+        assert_eq!(self.status().await, recovery);
+        assert_eq!(self.screen.payjoin_statuses(), vec![self.negotiating(), recovery]);
         assert_eq!(call!(actor.payjoin_session_for_test()).await.unwrap(), Some(saved));
         assert!(!fx.node.requests().iter().any(|request| request.name == "/tx"));
     }
@@ -792,6 +864,22 @@ fn fresh_receiver_wallet(network: Network) -> bdk_wallet::Wallet {
 
 fn is_status(message: &Msg, status: &PayjoinStatus) -> bool {
     matches!(message, Msg::PayjoinStatusChanged(seen) if seen == status)
+}
+
+/// The fixture wallet owns one 100,000 sat coin and only its original change script
+fn sender_debit(original: &Psbt, sent: &Transaction, change: Option<&ScriptBuf>) -> Amount {
+    assert_eq!(original.unsigned_tx.input.len(), 1);
+    let coin = original.unsigned_tx.input[0].previous_output;
+    assert_eq!(sent.input.iter().filter(|input| input.previous_output == coin).count(), 1);
+    let funded = original.inputs[0].witness_utxo.as_ref().unwrap().value;
+    assert_eq!(funded, Amount::from_sat(100_000));
+    let returned: Amount = sent
+        .output
+        .iter()
+        .filter(|output| Some(&output.script_pubkey) == change)
+        .map(|output| output.value)
+        .sum();
+    funded - returned
 }
 
 /// The one transaction the node accepted, checking the wallet sent exactly one broadcast
@@ -934,13 +1022,21 @@ pub(crate) async fn reopen_with_config(
     manager: RustWalletManager,
     config: PayjoinConfig,
 ) -> RustWalletManager {
+    reopen_wallet(manager, |id| RustWalletManager::try_new_with_payjoin_config(id, config.clone()))
+        .await
+}
+
+async fn reopen_wallet(
+    manager: RustWalletManager,
+    open: impl Fn(crate::wallet::metadata::WalletId) -> Result<RustWalletManager, WalletManagerError>,
+) -> RustWalletManager {
     let id = manager.id.clone();
     drop(manager);
 
     // the coordinator releases the registration after the wallet actor stops
     let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
     loop {
-        match RustWalletManager::try_new_with_payjoin_config(id.clone(), config.clone()) {
+        match open(id.clone()) {
             Err(WalletManagerError::WalletLifecycle(WalletLifecycleFailure::ManagerClosing {
                 ..
             })) => {
@@ -994,4 +1090,172 @@ async fn failed_ordinary_close_preserves_fallback_while_polling() {
 
     assert_eq!(only_broadcast(&fx)[0].compute_txid(), txid);
     payment.assert_session_cleared().await;
+}
+#[tokio::test(flavor = "current_thread")]
+async fn same_session_retry_after_refused_fallback() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    let endpoint = AddressWithNetwork::try_new(&payment.receiver.pj_uri().to_string())
+        .unwrap()
+        .payjoin
+        .unwrap()
+        .endpoint;
+    let intent =
+        PayjoinIntent { session_id: payment.session_id.clone(), endpoint: endpoint.clone() };
+    let mode = UnsignedPaymentMode::Payjoin { intent };
+    let other = UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint) };
+    let actor = &payment.manager.actor;
+    let matching = call!(actor.initiate_payment(payment.psbt.clone(), mode.clone())).await.unwrap();
+    assert_eq!(matching, Err(WalletManagerError::PayjoinCurrentUnresolved));
+    let unrelated = call!(actor.initiate_payment(payment.psbt.clone(), other)).await.unwrap();
+    assert_eq!(unrelated, Err(WalletManagerError::PayjoinUnresolved));
+    assert_eq!(payment.status().await, payment.negotiating());
+    assert!(fx.node.esplora_broadcast_attempts().is_empty());
+
+    let refused = crash::refuse_first_broadcast(&fx);
+    payment.receiver.reject(original).await;
+    let recovery = PayjoinStatus::RecoveryRequired { session_id: Some(payment.session_id.clone()) };
+    payment.screen.until("retained fallback", |message| is_status(message, &recovery)).await;
+    assert!(refused.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(fx.node.chain().broadcasts().is_empty());
+    super::actor::test_support::drain_wallet_requests(&payment.manager.id).await;
+    let outcome = call!(payment.manager.actor.initiate_payment(payment.psbt.clone(), mode.clone()))
+        .await
+        .unwrap();
+    let completed = payment.until_completed().await;
+    assert_eq!(
+        completed,
+        payment.completed(payment.original_txid(), PayjoinTransactionKind::Fallback)
+    );
+    let attempts = fx.node.esplora_broadcast_attempts();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0], attempts[1]);
+    assert_eq!(fx.node.chain().broadcasts().len(), 1);
+    payment.assert_session_cleared().await;
+    assert_eq!(outcome, Err(WalletManagerError::PayjoinCurrentUnresolved));
+
+    let recorded =
+        call!(payment.manager.actor.initiate_payment(payment.psbt.clone(), mode)).await.unwrap();
+    assert_eq!(recorded, Err(WalletManagerError::PayjoinCurrentRecorded));
+    assert_eq!(fx.node.esplora_broadcast_attempts(), attempts);
+    assert_eq!(payment.status().await, completed);
+
+    // a successful retry must not silence a different payment on the same wallet
+    payment.screen.clear();
+    fx.node.clear_rules();
+    let mut receiver = PayjoinReceiver::start(
+        &services,
+        fx.node.chain(),
+        fresh_receiver_wallet(fx.network),
+        Amount::from_sat(50_000),
+    )
+    .await;
+    let uri = AddressWithNetwork::try_new(&receiver.pj_uri().to_string()).unwrap();
+    let recipient = crate::wallet::Address::from(uri.address);
+    let next = PayjoinIntent::new(uri.payjoin.unwrap().endpoint);
+    let recovery = PayjoinStatus::RecoveryRequired { session_id: Some(next.session_id.clone()) };
+    let rate = BdkFeeRate::from_sat_per_vb(2).unwrap();
+    let psbt = call!(payment.manager.actor.build_tx(Amount::from_sat(10_000), recipient, rate))
+        .await
+        .unwrap()
+        .unwrap();
+    let mode = UnsignedPaymentMode::Payjoin { intent: next };
+    call!(payment.manager.actor.initiate_payment(psbt, mode)).await.unwrap().unwrap();
+    let original = receiver.wait_for_original().await;
+    crash::refuse_first_broadcast(&fx);
+    receiver.reject(original).await;
+    payment.screen.until("next payment refusal", |message| is_status(message, &recovery)).await;
+    assert_eq!(payment.screen.unresolved_warnings(), 1);
+    let attempts = fx.node.esplora_broadcast_attempts();
+    assert_eq!(attempts.len(), 3);
+    assert_ne!(attempts[2].compute_txid(), payment.original_txid());
+    assert_eq!(fx.node.chain().broadcasts().len(), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn payjoin_fallback_stays_on_wallet_network() {
+    use crate::{database::Database, test_support::fake_node::FakeNode};
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    let config = &Database::global().global_config;
+    let previous = config.selected_node_for_network(Network::Bitcoin);
+    let other = FakeNode::start(bitcoin::Network::Bitcoin);
+    other.select_esplora();
+    config.set_selected_network(Network::Bitcoin).unwrap();
+    payment.receiver.reject(original).await;
+    payment
+        .screen
+        .until("fallback result", |message| {
+            matches!(
+                message,
+                Msg::PayjoinStatusChanged(
+                    PayjoinStatus::Completed { .. } | PayjoinStatus::RecoveryRequired { .. }
+                )
+            )
+        })
+        .await;
+    config.set_selected_network(fx.network).unwrap();
+    config.set_selected_node(&previous).unwrap();
+    assert_eq!(
+        (fx.node.esplora_broadcast_attempts().len(), other.esplora_broadcast_attempts().len()),
+        (1, 0)
+    );
+    assert_eq!(only_broadcast(&fx)[0].compute_txid(), payment.original_txid());
+    assert_eq!(
+        payment.status().await,
+        payment.completed(payment.original_txid(), PayjoinTransactionKind::Fallback)
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn payjoin_repeated_refusal_warns_once_per_attempt() {
+    use super::actor::test_support::drain_wallet_requests;
+
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    let endpoint = AddressWithNetwork::try_new(&payment.receiver.pj_uri().to_string())
+        .unwrap()
+        .payjoin
+        .unwrap()
+        .endpoint;
+    let intent = PayjoinIntent { session_id: payment.session_id.clone(), endpoint };
+    let mode = UnsignedPaymentMode::Payjoin { intent };
+    let recovery = PayjoinStatus::RecoveryRequired { session_id: Some(payment.session_id.clone()) };
+    fx.node.on("").script(|request| {
+        use cove_fake_node::Scripted;
+        if request.protocol == Protocol::Esplora && request.name == "/tx" {
+            return Scripted::Fail { status: 503, message: "node unavailable".into() };
+        }
+        Scripted::Serve
+    });
+    payment.receiver.reject(original).await;
+    payment.screen.until("initial refusal", |m| is_status(m, &recovery)).await;
+    assert_eq!(payment.screen.unresolved_warnings(), 1);
+    payment.screen.clear();
+    drain_wallet_requests(&payment.manager.id).await;
+
+    let result =
+        call!(payment.manager.actor.initiate_payment(payment.psbt.clone(), mode)).await.unwrap();
+    assert_eq!(result, Err(WalletManagerError::PayjoinCurrentUnresolved));
+    payment.screen.until("gate refusal", |m| is_status(m, &recovery)).await;
+    let repeated = payment.screen.unresolved_warnings();
+    payment.screen.clear();
+    drain_wallet_requests(&payment.manager.id).await;
+
+    call!(payment.manager.actor.resume_payjoin_session()).await.unwrap();
+    payment.screen.until("background refusal", |m| is_status(m, &recovery)).await;
+    let attempts = fx.node.esplora_broadcast_attempts();
+    assert_eq!(attempts.len(), 3);
+    assert!(attempts.iter().all(|tx| tx == &attempts[0]));
+    assert!(fx.node.chain().broadcasts().is_empty());
+    assert_eq!((1 + repeated, payment.screen.unresolved_warnings()), (1, 1));
 }

@@ -205,9 +205,9 @@ enum WalletManagerPreview {
 
     /// the wallet's payjoin send; each session has its own id, so a new session's status
     /// always differs from the last one's
-    private(set) var payjoinStatus: PayjoinStatus = .idle
+    private(set) var payjoinStatus: PayjoinStatus?
 
-    /// SwiftUI can render a whole batch as idle to idle, so retain the session that ended
+    /// SwiftUI can combine progress and cleanup into one update, so retain the session that ended
     private(set) var endedPayjoin: TaggedItem<PayjoinSessionId>?
 
     /// Counts applied `payjoinStatusChanged` deltas, so the initial read never overwrites a newer one
@@ -1013,12 +1013,8 @@ extension WalletManager {
     }
 
     private func applyPayjoinStatus(_ status: PayjoinStatus) {
-        switch (payjoinStatus, status) {
-        case let (.negotiating(session, _), .idle), let (.broadcasting(session, _, _), .idle):
+        if let session = payjoinStatus?.progressSession, status.endsProgress(for: session) {
             endedPayjoin = TaggedItem(session)
-
-        default:
-            break
         }
 
         payjoinStatusDeltas += 1

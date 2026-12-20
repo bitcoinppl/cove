@@ -450,6 +450,17 @@ pub enum WalletManagerError {
     #[error("another confirmed transaction spent the funds for this payment")]
     PayjoinInputsSpent,
 
+    #[error("another confirmed transaction spent the funds for the current Payjoin payment")]
+    PayjoinCurrentInputsSpent,
+
+    #[error("the current payment may still complete. Do not send it again")]
+    PayjoinCurrentUnresolved,
+
+    #[error(
+        "your wallet recorded this payment. Do not send it again. Check your transaction history"
+    )]
+    PayjoinCurrentRecorded,
+
     #[error("this payment was not sent. Check your transaction history for an earlier payment")]
     PayjoinRecorded,
 }
@@ -1294,6 +1305,7 @@ impl RustWalletManager {
             wallet_snapshot.clone(),
             wallet_data_db,
             shared_metadata.clone(),
+            payjoin::PayjoinConfig::for_app(),
         );
         let actor = task::spawn_actor(wallet_actor);
         let label_manager = label_manager.with_wallet_actor(actor.downgrade()).into();

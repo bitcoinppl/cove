@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use bitcoin::{Transaction, Txid};
 use cove_tokio::FutureTimeoutExt as _;
-use cove_types::WalletId;
+use cove_types::{Network, WalletId};
 use cove_util::ResultExt as _;
 use futures::{
     FutureExt as _,
@@ -25,7 +25,7 @@ type Payments = HashMap<(WalletId, Txid), Request>;
 static ACTIVE: LazyLock<Mutex<Payments>> = LazyLock::new(Mutex::default);
 
 /// Join the previous wallet actor's request if it still owns this transaction
-pub(crate) fn start(wallet: WalletId, tx: Transaction) -> Request {
+pub(crate) fn start(wallet: WalletId, network: Network, tx: Transaction) -> Request {
     let key = (wallet, tx.compute_txid());
     let mut active = ACTIVE.lock();
 
@@ -33,7 +33,7 @@ pub(crate) fn start(wallet: WalletId, tx: Transaction) -> Request {
         return request.clone();
     }
 
-    let node = Database::global().global_config.selected_node();
+    let node = Database::global().global_config.selected_node_for_network(network);
     let request = broadcast(node, tx).boxed().shared();
     active.insert(key.clone(), request.clone());
 
@@ -63,7 +63,7 @@ async fn broadcast(node: Node, tx: Transaction) -> Result<(), Error> {
     .await
     .map_err(|_| Error::NodeConnectionFailed("node connection timed out".to_string()))??;
 
-    let selected = Database::global().global_config.selected_node();
+    let selected = Database::global().global_config.selected_node_for_network(node.network);
     if client.connection_identity() != &selected.connection_identity() {
         return Err(Error::NodeConnectionFailed("the selected node changed".to_string()));
     }
@@ -93,5 +93,35 @@ pub(crate) mod test_support {
             !ACTIVE.lock().keys().any(|(wallet, _)| wallet == id)
         })
         .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        database::Database,
+        manager::wallet_manager::{Error, fake_node_tests::Fixture},
+        test_support::fake_node::FakeNode,
+    };
+    use bitcoin::{Transaction, absolute::LockTime, transaction::Version};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_node_replaced_before_dispatch_blocks_both_nodes() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fx = Fixture::signet();
+        let selected = Database::global().global_config.selected_node_for_network(fx.network);
+        let other = FakeNode::start(fx.network.into());
+        other.select_esplora();
+        let tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![],
+            output: vec![],
+        };
+
+        let result = super::broadcast(selected, tx).await;
+        assert_eq!(result, Err(Error::NodeConnectionFailed("the selected node changed".into())));
+        assert!(fx.node.esplora_broadcast_attempts().is_empty());
+        assert!(other.esplora_broadcast_attempts().is_empty());
     }
 }

@@ -28,7 +28,10 @@ use tap::TapFallible as _;
 use tracing::{debug, error, info, warn};
 
 use crate::{
-    database::{Database, unsigned_transactions::UnsignedTransactionRecord},
+    database::{
+        Database, unsigned_transactions::UnsignedTransactionRecord,
+        wallet_data::PayjoinSenderSession,
+    },
     manager::wallet_manager::{
         Error, SendFlowErrorAlert, WalletManagerBuildTxError, WalletManagerError,
         WalletManagerFeesError, WalletManagerReconcileMessage,
@@ -55,6 +58,61 @@ use crate::{
     wallet_lifecycle::WalletLifecycleCoordinator,
     wallet_secret::WalletSecretExt as _,
 };
+
+/// A rate-specific refusal that does not invalidate estimates for other rates
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ManualFeeError {
+    BelowDust,
+    InsufficientFunds,
+}
+
+/// A completed estimate retains the reason a rate could not spend the selected coins
+#[derive(Clone, Copy)]
+enum ManualFee {
+    Priced(FeeRateOption, Amount),
+    Unavailable(FeeRateOption, ManualFeeError),
+}
+
+impl From<ManualFee> for FeeRateOptionWithTotalFee {
+    fn from(fee: ManualFee) -> Self {
+        match fee {
+            ManualFee::Priced(option, total) => Self::new(option, total),
+            ManualFee::Unavailable(option, _) => Self::without_total(option),
+        }
+    }
+}
+
+/// Each rate spends the same coins but can leave a different recipient amount
+pub(crate) struct ManualFees {
+    fast: ManualFee,
+    medium: ManualFee,
+    slow: ManualFee,
+    custom: Option<ManualFee>,
+}
+
+impl ManualFees {
+    pub(crate) fn unavailable(&self) -> Vec<(FeeRateOption, ManualFeeError)> {
+        [self.fast, self.medium, self.slow]
+            .into_iter()
+            .chain(self.custom)
+            .filter_map(|fee| match fee {
+                ManualFee::Unavailable(rate, error) => Some((rate, error)),
+                ManualFee::Priced(..) => None,
+            })
+            .collect()
+    }
+}
+
+impl From<ManualFees> for FeeRateOptionsWithTotalFee {
+    fn from(fees: ManualFees) -> Self {
+        Self {
+            fast: fees.fast.into(),
+            medium: fees.medium.into(),
+            slow: fees.slow.into(),
+            custom: fees.custom.map(Into::into),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum BroadcastTransactionError {
@@ -383,11 +441,19 @@ impl WalletActor {
     pub async fn fee_rate_options_with_total_fee(
         &mut self,
         fee_rate_options: FeeRateOptions,
+        custom: Option<FeeRateOption>,
         amount: Amount,
         address: Address,
     ) -> Result<FeeRateOptionsWithTotalFee, Error> {
         self.ensure_ledger_ready_for_spend()?;
         let spend_policy = self.automatic_spend_policy()?;
+
+        // use the same coin selection estimate even when the custom fee exceeds the balance
+        let custom = custom
+            .map(|option| {
+                self.fee_option_with_total_fee(option, amount, address.clone(), &spend_policy)
+            })
+            .transpose()?;
 
         let options = FeeRateOptionsWithTotalFee {
             fast: self.fee_option_with_total_fee(
@@ -408,71 +474,61 @@ impl WalletActor {
                 address,
                 &spend_policy,
             )?,
-            custom: None,
+            custom,
         };
 
         Ok(options)
     }
 
+    async fn manual_fee(
+        &mut self,
+        utxos: &UtxoList,
+        amount: Amount,
+        address: &Address,
+        option: FeeRateOption,
+    ) -> Result<ManualFee, Error> {
+        match self
+            .do_build_manual_ephemeral_tx(
+                utxos.outpoints(),
+                amount,
+                address.clone(),
+                option.fee_rate,
+            )
+            .await
+        {
+            Ok(psbt) => {
+                Ok(ManualFee::Priced(option, psbt.fee().map_err(WalletManagerFeesError::from)?))
+            }
+            Err(Error::OutputBelowDustLimit) => {
+                Ok(ManualFee::Unavailable(option, ManualFeeError::BelowDust))
+            }
+            Err(Error::InsufficientFunds(_)) => {
+                Ok(ManualFee::Unavailable(option, ManualFeeError::InsufficientFunds))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     #[into_actor_result]
-    pub async fn fee_rate_options_with_total_fee_for_manual(
+    pub(crate) async fn fee_rate_options_with_total_fee_for_manual(
         &mut self,
         utxos: Arc<UtxoList>,
-        fee_rate_options: FeeRateOptions,
+        rates: FeeRateOptions,
+        custom: Option<FeeRateOption>,
         amount: Amount,
         address: Address,
-    ) -> Result<FeeRateOptionsWithTotalFee, Error> {
+    ) -> Result<ManualFees, Error> {
         self.ensure_ledger_ready_for_spend()?;
 
-        debug!("fee_rate_options_with_total_fee_for_manual");
-        let fast_fee_rate = fee_rate_options.fast.fee_rate;
-        let medium_fee_rate = fee_rate_options.medium.fee_rate;
-        let slow_fee_rate = fee_rate_options.slow.fee_rate;
-
-        let fast_psbt = self
-            .do_build_manual_ephemeral_tx(
-                utxos.clone().outpoints(),
-                amount,
-                address.clone(),
-                fast_fee_rate,
-            )
-            .await?;
-
-        let medium_psbt = self
-            .do_build_manual_ephemeral_tx(
-                utxos.clone().outpoints(),
-                amount,
-                address.clone(),
-                medium_fee_rate,
-            )
-            .await?;
-
-        let slow_psbt = self
-            .do_build_manual_ephemeral_tx(
-                utxos.clone().outpoints(),
-                amount,
-                address.clone(),
-                slow_fee_rate,
-            )
-            .await?;
-
-        let options = FeeRateOptionsWithTotalFee {
-            fast: FeeRateOptionWithTotalFee::new(
-                fee_rate_options.fast,
-                fast_psbt.fee().map_err(WalletManagerFeesError::from)?,
-            ),
-            medium: FeeRateOptionWithTotalFee::new(
-                fee_rate_options.medium,
-                medium_psbt.fee().map_err(WalletManagerFeesError::from)?,
-            ),
-            slow: FeeRateOptionWithTotalFee::new(
-                fee_rate_options.slow,
-                slow_psbt.fee().map_err(WalletManagerFeesError::from)?,
-            ),
-            custom: None,
-        };
-
-        Ok(options)
+        Ok(ManualFees {
+            fast: self.manual_fee(&utxos, amount, &address, rates.fast).await?,
+            medium: self.manual_fee(&utxos, amount, &address, rates.medium).await?,
+            slow: self.manual_fee(&utxos, amount, &address, rates.slow).await?,
+            custom: match custom {
+                Some(rate) => Some(self.manual_fee(&utxos, amount, &address, rate).await?),
+                None => None,
+            },
+        })
     }
 
     #[into_actor_result]
@@ -641,21 +697,35 @@ impl WalletActor {
         Ok(details)
     }
 
-    /// Sign and broadcast an unsigned payment
+    /// Sign an unsigned payment and send it the way `mode` asks
     ///
-    /// Payjoin is not enabled yet, so a `UnsignedPaymentMode::Payjoin` payment is sent as an
-    /// ordinary one and its endpoint is ignored
+    /// A `Standard` payment is broadcast as built. A `Payjoin` payment is offered to the receiver
+    /// first, and the signed original goes out instead when the receiver doesn't answer in time
     pub async fn initiate_payment(
         &mut self,
         psbt: Psbt,
-        _mode: UnsignedPaymentMode,
+        mode: UnsignedPaymentMode,
     ) -> ActorResult<Result<(), Error>> {
         if let Err(error) = self.ensure_ledger_ready_for_spend() {
             return Produces::ok(Err(error));
         }
 
-        if let Err(error) = self.payjoin_send_gate().await {
+        let requested = match &mode {
+            UnsignedPaymentMode::Payjoin { intent } => Some(&intent.session_id),
+            UnsignedPaymentMode::Standard => None,
+        };
+
+        if let Err(error) = self.payjoin_send_gate(requested).await {
             return Produces::ok(Err(error));
+        }
+
+        if let UnsignedPaymentMode::Payjoin { intent } = mode {
+            let result = self
+                .initiate_payjoin_payment(psbt, intent)
+                .await
+                .map_err(|error| PayjoinScope::Current.failure(error));
+
+            return Produces::ok(result);
         }
 
         let (_, transaction) = match self.do_sign_original_psbt(psbt).await {
@@ -697,11 +767,11 @@ impl WalletActor {
         let txid = original.compute_txid();
 
         if self.wallet.bdk.get_tx(txid).is_some_and(|tx| tx.chain_position.is_confirmed()) {
-            return Ok(PayjoinSettlement::Paid(PayjoinBroadcast {
+            return Ok(PayjoinSettlement::Paid(PayjoinBroadcast::new(
                 session_id,
                 txid,
-                kind: PayjoinTransactionKind::Fallback,
-            }));
+                PayjoinTransactionKind::Fallback,
+            )));
         }
 
         if payjoin_terminal_conflicted(&self.wallet.bdk, &original) {
@@ -723,11 +793,11 @@ impl WalletActor {
             let txid = tx.compute_txid();
             if self.wallet.bdk.get_tx(txid).is_some_and(|known| known.chain_position.is_confirmed())
             {
-                settlement = PayjoinSettlement::Paid(PayjoinBroadcast {
-                    session_id: session_id.clone(),
+                settlement = PayjoinSettlement::Paid(PayjoinBroadcast::new(
+                    session_id.clone(),
                     txid,
-                    kind: PayjoinTransactionKind::Fallback,
-                });
+                    PayjoinTransactionKind::Fallback,
+                ));
             } else if !payjoin_terminal_conflicted(&self.wallet.bdk, tx) {
                 return Err(Error::PayjoinUnresolved);
             }
@@ -755,73 +825,116 @@ impl WalletActor {
             }
 
             PayjoinSettlement::InputsSpent => {
-                self.set_payjoin_phase(PayjoinPhase::Idle);
+                // deleting the record changes the visible status even when the gate was idle
+                self.payjoin_phase = PayjoinPhase::Idle;
+                self.publish_payjoin_status();
                 Err(Error::PayjoinInputsSpent)
             }
         }
     }
 
-    /// Recover any previous payment before accepting a new one
-    async fn payjoin_send_gate(&mut self) -> Result<(), Error> {
-        if matches!(self.payjoin_phase, PayjoinPhase::UnsavedFallback { .. }) {
-            self.resume_payjoin_session().await.map_err(|_| Error::PayjoinUnresolved)?;
-            return Err(Error::PayjoinUnresolved);
-        }
-
+    /// Recover a stored session before accepting a payment, including a retry of that session
+    async fn payjoin_send_gate(
+        &mut self,
+        requested: Option<&PayjoinSessionId>,
+    ) -> Result<(), Error> {
         if !self.payjoin_phase.is_idle() {
-            return Err(Error::PayjoinUnresolved);
+            let scope = self
+                .payjoin_phase
+                .session_id()
+                .map_or(PayjoinScope::Earlier, |id| PayjoinScope::for_session(requested, id));
+
+            if matches!(self.payjoin_phase, PayjoinPhase::UnsavedFallback { .. }) {
+                self.resume_payjoin_session()
+                    .await
+                    .map_err(|_| scope.failure(Error::PayjoinUnresolved))?;
+            }
+
+            return Err(scope.failure(Error::PayjoinUnresolved));
         }
 
         match self.payjoin_store.session() {
-            Ok(None) => Ok(()),
-
-            Ok(Some(session)) => {
-                if session.pending_action.is_none() {
-                    if let Some(DamagedOriginal::Conflicting(candidates)) =
-                        DamagedOriginal::from_record(&session)
-                    {
-                        self.settle_conflicting_originals(session.session_id, &candidates)?;
-                        return Err(Error::PayjoinRecorded);
-                    }
-
-                    send!(self.addr.resume_payjoin_session());
-                    return Err(Error::PayjoinUnresolved);
+            Ok(None) => {
+                if let PayjoinPhase::Completed(payment) = &self.payjoin_phase
+                    && requested == Some(&payment.session_id)
+                {
+                    return Err(Error::PayjoinCurrentRecorded);
                 }
 
-                let terminal =
-                    TerminalTransaction::committed(session).ok_or(Error::PayjoinUnresolved)?;
-                let txid = terminal.tx.compute_txid();
-                let settlement = if self.wallet.bdk.get_tx(txid).is_some() {
-                    PayjoinSettlement::Paid(PayjoinBroadcast {
-                        session_id: terminal.session_id,
-                        txid,
-                        kind: terminal.kind,
-                    })
-                } else if payjoin_terminal_conflicted(&self.wallet.bdk, &terminal.tx) {
-                    self.confirmed_payjoin_spend(terminal.session_id, terminal.kind)?
-                } else {
-                    send!(self.addr.resume_payjoin_session());
-                    return Err(Error::PayjoinUnresolved);
-                };
+                Ok(())
+            }
 
-                self.finish_payjoin_cleanup(settlement)?;
-
-                // even a different set of inputs can pay the same recipient twice
-                Err(Error::PayjoinRecorded)
+            Ok(Some(session)) => {
+                let scope = PayjoinScope::for_session(requested, &session.session_id);
+                self.recover_gated_payment(session).map_err(|error| scope.failure(error))
             }
 
             Err(error) => {
                 error!("failed to check for pending payjoin session: {error}");
-                Err(Error::PayjoinUnresolved)
+                // an unreadable record could be the payment being submitted again
+                match requested {
+                    Some(_) => Err(Error::PayjoinCurrentUnresolved),
+                    None => Err(Error::PayjoinUnresolved),
+                }
             }
         }
+    }
+
+    fn recover_gated_payment(&mut self, session: PayjoinSenderSession) -> Result<(), Error> {
+        if session.pending_action.is_none() {
+            if let Some(DamagedOriginal::Conflicting(candidates)) =
+                DamagedOriginal::from_record(&session)
+            {
+                self.settle_conflicting_originals(session.session_id, &candidates)?;
+                return Err(Error::PayjoinRecorded);
+            }
+
+            send!(self.addr.resume_payjoin_session());
+            return Err(Error::PayjoinUnresolved);
+        }
+
+        let terminal = TerminalTransaction::committed(session).ok_or(Error::PayjoinUnresolved)?;
+        let txid = terminal.tx.compute_txid();
+        let settlement = if self.wallet.bdk.get_tx(txid).is_some() {
+            PayjoinSettlement::Paid(PayjoinBroadcast::new(terminal.session_id, txid, terminal.kind))
+        } else if payjoin_terminal_conflicted(&self.wallet.bdk, &terminal.tx) {
+            self.confirmed_payjoin_spend(terminal.session_id, terminal.kind)?
+        } else {
+            send!(self.addr.resume_gated_broadcast(terminal.session_id, txid));
+            return Err(Error::PayjoinUnresolved);
+        };
+
+        self.finish_payjoin_cleanup(settlement)?;
+
+        // even a different set of inputs can pay the same recipient twice
+        Err(Error::PayjoinRecorded)
+    }
+
+    /// Claim only the refusal warning for the committed retry this gate actually started
+    async fn resume_gated_broadcast(
+        &mut self,
+        session_id: PayjoinSessionId,
+        txid: Txid,
+    ) -> ActorResult<()> {
+        if !self.payjoin_phase.is_idle() {
+            return Produces::ok(());
+        }
+
+        self.resume_payjoin_session().await?;
+        if let PayjoinPhase::Broadcasting(current) = &mut self.payjoin_phase
+            && current.session_id == session_id
+            && current.txid == txid
+        {
+            current.refusal_warning = super::RefusalWarning::SendGate;
+        }
+
+        Produces::ok(())
     }
 
     /// Start a Payjoin send, falling back to the signed original when negotiation cannot start
     ///
     /// Each fallback starts in this handler rather than from a queued message, so the phase
     /// leaves Idle before a later resume can find the session record and dispatch it again
-    #[allow(dead_code)]
     async fn initiate_payjoin_payment(
         &mut self,
         psbt: Psbt,
@@ -1159,11 +1272,9 @@ impl WalletActor {
         }
 
         // dropping a negotiating child is safe, it has closed before handing over its result
-        self.set_payjoin_phase(PayjoinPhase::Broadcasting(PayjoinBroadcast {
-            session_id,
-            txid,
-            kind,
-        }));
+        self.set_payjoin_phase(PayjoinPhase::Broadcasting(PayjoinBroadcast::new(
+            session_id, txid, kind,
+        )));
 
         let addr = self.addr.clone();
         if self.wallet.bdk.get_tx(txid).is_some() {
@@ -1171,7 +1282,11 @@ impl WalletActor {
             return Ok(());
         }
 
-        let request = super::payjoin_broadcast::start(self.wallet.id.clone(), tx.clone());
+        let request = super::payjoin_broadcast::start(
+            self.wallet.id.clone(),
+            self.wallet.network,
+            tx.clone(),
+        );
         addr.send_fut_with(|addr| async move {
             let result = request.await.map(|()| tx);
             send!(addr.finish_payjoin_broadcast(txid, result));
@@ -1222,7 +1337,8 @@ impl WalletActor {
         &mut self,
         tx: BdkTransaction,
     ) -> Result<(), Error> {
-        super::payjoin_broadcast::start(self.wallet.id.clone(), tx.clone()).await?;
+        super::payjoin_broadcast::start(self.wallet.id.clone(), self.wallet.network, tx.clone())
+            .await?;
 
         // the actor is shutting down, so nothing refreshes and the labels are read when the
         // wallets next load. A wallet being deleted refuses the label's persistence operation
@@ -1304,16 +1420,6 @@ impl WalletActor {
         self.handle_payjoin_terminal_broadcast_result(txid, result).await
     }
 
-    /// Recheck the stored commitment and current chain after a cancelled deletion
-    async fn retry_payjoin_cleanup(&mut self, session_id: PayjoinSessionId) -> ActorResult<()> {
-        if matches!(&self.payjoin_phase, PayjoinPhase::WaitingForWrites(id) if *id == session_id) {
-            self.set_payjoin_phase(PayjoinPhase::Idle);
-            self.resume_payjoin_session().await?;
-        }
-
-        Produces::ok(())
-    }
-
     fn defer_payjoin_result(&self, tx: BdkTransaction) {
         let id = self.wallet.id.clone();
         let txid = tx.compute_txid();
@@ -1388,9 +1494,14 @@ impl WalletActor {
 
             Err(BroadcastTransactionError::BroadcastFailed(error)) => {
                 error!("payjoin broadcast failed: {error}");
-                self.send(WalletManagerReconcileMessage::SendFlowError(
-                    SendFlowErrorAlert::PayjoinUnresolved,
-                ));
+                if let PayjoinPhase::Broadcasting(current) = &self.payjoin_phase
+                    && current.txid == txid
+                    && current.refusal_warning == super::RefusalWarning::Wallet
+                {
+                    self.send(WalletManagerReconcileMessage::SendFlowError(
+                        SendFlowErrorAlert::PayjoinUnresolved,
+                    ));
+                }
             }
 
             Err(BroadcastTransactionError::PostBroadcastFailed(error)) => {
@@ -1713,6 +1824,28 @@ impl WalletActor {
     }
 }
 
+/// A gate can recover the confirmation being submitted or block it on a different payment
+#[derive(Clone, Copy)]
+enum PayjoinScope {
+    Current,
+    Earlier,
+}
+
+impl PayjoinScope {
+    fn for_session(requested: Option<&PayjoinSessionId>, session_id: &PayjoinSessionId) -> Self {
+        if requested == Some(session_id) { Self::Current } else { Self::Earlier }
+    }
+
+    fn failure(self, error: Error) -> Error {
+        match (self, error) {
+            (Self::Current, Error::PayjoinUnresolved) => Error::PayjoinCurrentUnresolved,
+            (Self::Current, Error::PayjoinInputsSpent) => Error::PayjoinCurrentInputsSpent,
+            (Self::Current, Error::PayjoinRecorded) => Error::PayjoinCurrentRecorded,
+            (_, error) => error,
+        }
+    }
+}
+
 enum PayjoinSettlement {
     Paid(PayjoinBroadcast),
     InputsSpent,
@@ -1831,7 +1964,7 @@ pub(crate) mod test_support {
         manager::wallet_manager::{
             Error,
             actor::{PayjoinPhase, WalletActor},
-            payjoin::{self, PayjoinIntent, PayjoinSessionId, PayjoinSessionStore, unix_now_secs},
+            payjoin::{self, PayjoinSessionId, PayjoinSessionStore, unix_now_secs},
         },
     };
 
@@ -1856,16 +1989,6 @@ pub(crate) mod test_support {
             stopped.await;
 
             Produces::ok(true)
-        }
-
-        /// Starts a Payjoin payment through the sender path that `initiate_payment` skips while
-        /// Payjoin is not enabled
-        pub(crate) async fn start_payjoin_payment_for_test(
-            &mut self,
-            psbt: Psbt,
-            intent: PayjoinIntent,
-        ) -> ActorResult<Result<(), Error>> {
-            Produces::ok(self.initiate_payjoin_payment(psbt, intent).await)
         }
 
         /// Sign `psbt` and build its Payjoin sender, returning the signed PSBT it was built from
@@ -1895,11 +2018,18 @@ pub(crate) mod test_support {
             Produces::ok(self.payjoin_store.session().expect("payjoin session reads"))
         }
 
+        pub(crate) async fn check_retry_gate_for_test(
+            &mut self,
+            id: &PayjoinSessionId,
+        ) -> Result<(), Error> {
+            self.payjoin_send_gate(Some(id)).await
+        }
+
         /// Runs the send gate a new payment passes first, without building a payment
         pub(crate) async fn check_payjoin_send_gate_for_test(
             &mut self,
         ) -> ActorResult<Result<(), Error>> {
-            Produces::ok(self.payjoin_send_gate().await)
+            Produces::ok(self.payjoin_send_gate(None).await)
         }
 
         /// Keeps this wallet's Payjoin session record in `store` instead of the wallet's
@@ -2148,11 +2278,11 @@ mod tests {
             ),
         ] {
             let txid = Txid::from_byte_array([1; 32]);
-            actor.payjoin_phase = PayjoinPhase::Broadcasting(super::PayjoinBroadcast {
-                session_id: super::PayjoinSessionId::generate(),
+            actor.payjoin_phase = PayjoinPhase::Broadcasting(super::PayjoinBroadcast::new(
+                super::PayjoinSessionId::generate(),
                 txid,
-                kind: super::PayjoinTransactionKind::Fallback,
-            });
+                super::PayjoinTransactionKind::Fallback,
+            ));
             actor.handle_payjoin_terminal_broadcast_result(txid, Err(failure)).await.unwrap();
 
             assert!(actor.payjoin_phase.is_idle());
@@ -2167,7 +2297,7 @@ mod tests {
             assert!(matches!(
                 receiver.try_recv().unwrap(),
                 SingleOrMany::Single(WalletManagerReconcileMessage::PayjoinStatusChanged(
-                    crate::manager::wallet_manager::PayjoinStatus::Idle
+                    crate::manager::wallet_manager::PayjoinStatus::NoPendingRecord
                 ))
             ));
             assert!(receiver.is_empty());

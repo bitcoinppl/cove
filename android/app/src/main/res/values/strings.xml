@@ -57,7 +57,7 @@
     <string name="ohttp_relay_save_disabled">Custom relays stay on this device and are not backed up. Tap Use Custom to turn them on.</string>
     <string name="ohttp_relay_add_relay">Add relay</string>
     <string name="ohttp_relay_invalid_url_title">Invalid URL</string>
-    <string name="ohttp_relay_invalid_url_message">Enter a valid HTTPS URL for the OHTTP relay.</string>
+    <string name="ohttp_relay_invalid_url_message">Enter only the HTTPS host and optional port, for example https://relay.example:8443.</string>
     <string name="ohttp_relay_update_failed_title">Unable to Update Relay</string>
     <string name="ohttp_relay_update_failed_message">Try again later.</string>
     <string name="ohttp_relay_in_use">In use</string>

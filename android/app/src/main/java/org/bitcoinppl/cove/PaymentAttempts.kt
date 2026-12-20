@@ -24,13 +24,29 @@ internal class PaymentAttempts {
     // the object itself identifies this invocation, even on a retry from the same confirmation
     sealed class Starting(val confirmation: UUID) : Pending
 
-    class Initiating(confirmation: UUID, val mode: UnsignedPaymentMode) : Starting(confirmation)
+    sealed interface EarlyProgress {
+        val session: PayjoinSessionId
+
+        class Stopped(override val session: PayjoinSessionId) : EarlyProgress
+    }
+
+    class Initiating(confirmation: UUID, val mode: UnsignedPaymentMode) : Starting(confirmation) {
+        var progress: EarlyProgress? = null
+            private set
+
+        // only completion can supersede a stop for this invocation
+        fun observe(next: EarlyProgress) {
+            if (progress !is EarlyProgress.Stopped) progress = next
+        }
+    }
 
     class Broadcasting(confirmation: UUID) : Starting(confirmation)
 
-    class AwaitingSession(val session: PayjoinSessionId) : Pending
+    sealed class Accepted(val session: PayjoinSessionId) : Pending
 
-    class Active(val session: PayjoinSessionId) : Pending
+    class AwaitingSession(session: PayjoinSessionId) : Accepted(session)
+
+    class Active(session: PayjoinSessionId) : Accepted(session), EarlyProgress
 
     class Failed(val confirmation: UUID, val cause: PaymentFailure) : Outcome {
         @androidx.annotation.StringRes
@@ -83,7 +99,11 @@ internal class PaymentAttempts {
 
         when (val mode = start.mode) {
             UnsignedPaymentMode.Standard -> finish(UnsignedSent())
-            is UnsignedPaymentMode.Payjoin -> state = AwaitingSession(mode.intent.sessionId)
+            is UnsignedPaymentMode.Payjoin -> when (val progress = start.progress) {
+                null -> state = AwaitingSession(mode.intent.sessionId)
+                is Active -> state = progress
+                is EarlyProgress.Stopped -> finish()
+            }
         }
     }
 
@@ -94,21 +114,16 @@ internal class PaymentAttempts {
     private val pendingSession: PayjoinSessionId?
         get() = when (val current = state) {
             is Initiating -> (current.mode as? UnsignedPaymentMode.Payjoin)?.intent?.sessionId
-            is AwaitingSession -> current.session
-            is Active -> current.session
+            is Accepted -> current.session
             is Broadcasting, is Failed, is Sent, null -> null
         }
 
-    fun reconcile(status: PayjoinStatus, previous: PayjoinStatus? = null) {
-        val session = pendingSession
+    val detachedPayment: Accepted?
+        get() = if (origin == null) state as? Accepted else null
 
-        // only an observed active session can give an Idle transition a payment identity
-        val affected = when {
-            status !is PayjoinStatus.Idle -> status.sessionId
-            previous is PayjoinStatus.Negotiating -> previous.sessionId
-            previous is PayjoinStatus.Broadcasting -> previous.sessionId
-            else -> null
-        }
+    fun reconcile(status: PayjoinStatus, previous: PayjoinStatus? = null, detached: Accepted? = null) {
+        val session = pendingSession
+        val affected = status.affectedSession(previous, detached?.takeIf { it === detachedPayment })
 
         if (status is PayjoinStatus.Completed) {
             val id = status.sessionId
@@ -124,9 +139,18 @@ internal class PaymentAttempts {
         if (session == null || affected != session) return
 
         when (status) {
-            is PayjoinStatus.Negotiating, is PayjoinStatus.Broadcasting -> state = Active(session)
+            is PayjoinStatus.Negotiating, is PayjoinStatus.Broadcasting, is PayjoinStatus.Settling -> {
+                val starting = state as? Initiating
+                if (starting != null) starting.observe(Active(session)) else state = Active(session)
+            }
+
             is PayjoinStatus.Completed -> finish(UnsignedSent(status.kind == PayjoinTransactionKind.FALLBACK))
-            is PayjoinStatus.Idle -> finish()
+
+            // the initiating call can still carry the only warning for this payment
+            is PayjoinStatus.NoPendingRecord, is PayjoinStatus.RecoveryRequired -> {
+                val starting = state as? Initiating
+                if (starting != null) starting.observe(EarlyProgress.Stopped(session)) else finish()
+            }
         }
     }
 
@@ -157,5 +181,22 @@ internal class PaymentAttempts {
         // a detached success belongs in transaction history, never on another confirmation
         if (result == null) origin = null
         state = if (origin != null) result else null
+    }
+}
+
+// a stopped session ends the spinner only after this manager observed its progress
+private fun PayjoinStatus.affectedSession(
+    previous: PayjoinStatus?,
+    detached: PaymentAttempts.Accepted?,
+): PayjoinSessionId? {
+    val active = when (previous) {
+        is PayjoinStatus.Negotiating, is PayjoinStatus.Broadcasting, is PayjoinStatus.Settling -> previous.sessionId
+        else -> null
+    }
+
+    return when (this) {
+        is PayjoinStatus.NoPendingRecord -> detached?.session ?: active
+        is PayjoinStatus.RecoveryRequired -> active.takeIf { sessionId == null || sessionId == it }
+        else -> sessionId
     }
 }

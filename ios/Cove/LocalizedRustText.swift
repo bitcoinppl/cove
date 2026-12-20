@@ -414,13 +414,17 @@ enum PaymentFailure: Equatable {
     case wallet(SendFlowErrorAlert)
     case earlierPaymentUnresolved
     case earlierPaymentRecorded
+    case currentPaymentRecorded
     case earlierInputsSpent
 
     init(_ error: Swift.Error) {
         self = switch error {
         case WalletManagerError.PayjoinUnresolved: .earlierPaymentUnresolved
         case WalletManagerError.PayjoinRecorded: .earlierPaymentRecorded
+        case WalletManagerError.PayjoinCurrentRecorded: .currentPaymentRecorded
         case WalletManagerError.PayjoinInputsSpent: .earlierInputsSpent
+        case WalletManagerError.PayjoinCurrentInputsSpent: .wallet(.payjoinInputsSpent)
+        case WalletManagerError.PayjoinCurrentUnresolved: .wallet(.payjoinUnresolved)
         default: .wallet(.signAndBroadcast)
         }
     }
@@ -429,11 +433,11 @@ enum PaymentFailure: Equatable {
         switch self {
         case .wallet(.signAndBroadcast):
             String(localized: "Unable to broadcast an earlier payment. Check your transaction history.")
-        case .earlierPaymentUnresolved:
+        case .earlierPaymentUnresolved, .wallet(.payjoinUnresolved):
             String(localized: "An earlier payment may still complete. Do not send it again. Check your transaction history.")
-        case .earlierPaymentRecorded:
+        case .earlierPaymentRecorded, .currentPaymentRecorded:
             String(localized: "Your wallet recorded an earlier payment. Check your transaction history before you pay again.")
-        case .earlierInputsSpent:
+        case .earlierInputsSpent, .wallet(.payjoinInputsSpent):
             String(localized: "Another confirmed transaction spent funds for an earlier payment. Check your transaction history.")
         case let .wallet(error): error.localizedMessage
         }
@@ -443,6 +447,8 @@ enum PaymentFailure: Equatable {
         switch self {
         case .earlierPaymentUnresolved:
             String(localized: "This payment was not sent. An earlier payment may still complete. Do not send that earlier payment again. Check your transaction history.")
+        case .currentPaymentRecorded:
+            String(localized: "Your wallet recorded this payment. Do not send it again. Check your transaction history.")
         case .earlierPaymentRecorded:
             String(localized: "This payment was not sent. Your wallet recorded an earlier payment. Check your transaction history before you pay again.")
         case .earlierInputsSpent:
@@ -627,8 +633,8 @@ extension AppAlertState {
             String(localized: "The address \(address.spacedOut()) is for \(network.localizedDisplayName), but your wallet is on \(currentNetwork.localizedDisplayName).")
         case .noWalletSelected:
             String(localized: "Please select a wallet to send to this address.")
-        case let .foundAddress(address, _, _):
-            String(localized: "Address: \(address.spacedOut())")
+        case let .foundAddress(request, _):
+            String(localized: "Address: \(request.address().spacedOut())")
         case .noCameraPermission:
             String(localized: "Please allow camera access in Settings to use this feature.")
         case .failedToScanQr:
