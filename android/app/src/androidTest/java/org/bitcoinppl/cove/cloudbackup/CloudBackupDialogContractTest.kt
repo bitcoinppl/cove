@@ -143,7 +143,12 @@ class CloudBackupDialogContractTest {
         compose.onNodeWithTag(CloudBackupTags.walletRow(SPENDING_OLD)).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag(CloudBackupTags.row(SPENDING_OLD, SPENDING_OLD_DELETE)).performClick()
-        compose.waitForIdle()
+
+        // the sheet can leave composition before the confirmation dialog attaches its own window
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag(confirmTag).fetchSemanticsNodes().size == 1
+        }
+
         compose.onNodeWithTag(confirmTag).assertIsEnabled()
 
         // an operation starts elsewhere, so the open confirm can no longer run
