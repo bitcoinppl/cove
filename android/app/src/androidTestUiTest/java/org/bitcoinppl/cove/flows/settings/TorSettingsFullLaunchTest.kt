@@ -204,7 +204,9 @@ class TorSettingsFullLaunchTest {
         device.pressBack()
         dismissNodeConnectionFailed()
         openSettings()
-        val settingsTorRow = device.scrollTo(By.res(SETTINGS_TOR_ROW))
+
+        // swiping while Settings opens can move Node behind the top bar before the next tap
+        val settingsTorRow = device.waitForSettled(By.res(SETTINGS_TOR_ROW), "the Tor row in Settings")
         assertTrue(
             "expected Settings' Tor row to show Off\n${device.hierarchy()}",
             settingsTorRow.hasObject(By.text("Off")),
