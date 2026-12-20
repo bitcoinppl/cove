@@ -626,6 +626,9 @@ class PayjoinWaitingTest {
         var confirming by mutableStateOf(false)
         val restoration = StateRestorationTester(compose)
 
+        // the preview wallet reads its initial status asynchronously
+        compose.waitUntil(timeoutMillis = 10_000) { manager.payjoinStatus != null }
+
         // recovery can finish before the wallet is first composed
         compose.runOnUiThread {
             assertEquals(PayjoinStatus.NoPendingRecord, manager.payjoinStatus)
