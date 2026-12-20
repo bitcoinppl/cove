@@ -28,20 +28,26 @@ use url::Url;
 
 use crate::database::key::OutPointKey;
 use crate::{
-    database::wallet_data::{PayjoinSenderSession, PendingAction, WalletDataDb, WalletDataError},
+    database::wallet_data::{
+        PayjoinSenderSession, PendingAction, ProposalAccounting, WalletDataDb, WalletDataError,
+    },
     wallet_lifecycle::TerminalPayjoinPersistenceAuthority,
 };
 
 use super::actor::WalletActor;
 
 mod config;
+mod fee_contribution;
 mod status;
 #[cfg(debug_assertions)]
 mod ui_test_relay;
 
 pub(crate) use config::PayjoinConfig;
+pub use fee_contribution::{PayjoinFeeContribution, PayjoinFeeHelp};
 pub(crate) use status::{PayjoinDeadline, unix_now_secs};
-pub use status::{PayjoinIntent, PayjoinSessionId, PayjoinStatus, PayjoinTransactionKind};
+pub use status::{
+    PayjoinFeePaid, PayjoinIntent, PayjoinSessionId, PayjoinStatus, PayjoinTransactionKind,
+};
 
 #[cfg(test)]
 pub(crate) use config::OhttpRelays;
@@ -68,6 +74,12 @@ pub(crate) trait PayjoinSessionStore: std::fmt::Debug + Send + Sync {
         authority: &TerminalPayjoinPersistenceAuthority,
     ) -> Result<(), WalletDataError>;
 
+    fn save_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        amounts: ProposalAccounting,
+    ) -> Result<(), WalletDataError>;
+
     fn delete(&self) -> Result<(), WalletDataError>;
 }
 
@@ -90,6 +102,14 @@ impl PayjoinSessionStore for WalletDataDb {
         authority: &TerminalPayjoinPersistenceAuthority,
     ) -> Result<(), WalletDataError> {
         self.set_terminal_payjoin_fallback(session, authority)
+    }
+
+    fn save_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        amounts: ProposalAccounting,
+    ) -> Result<(), WalletDataError> {
+        self.save_payjoin_amounts(txid, amounts)
     }
 
     fn delete(&self) -> Result<(), WalletDataError> {
@@ -208,6 +228,14 @@ impl PayjoinSessionPersister {
         }
 
         Ok(payment)
+    }
+
+    pub(crate) fn save_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        amounts: ProposalAccounting,
+    ) -> Result<(), WalletDataError> {
+        self.store.save_amounts(txid, amounts)
     }
 
     /// Delete the record only after the wallet has saved the settlement
@@ -749,11 +777,13 @@ fn recipient_output_index(psbt: &Psbt, is_mine: impl Fn(&Script) -> bool) -> Res
 
 /// Builds the v2 sender state machine from a signed PSBT and payjoin endpoint
 ///
+/// `fee_contribution` is what the confirm screen showed the payment offers the receiver, and
 /// `is_mine` reports whether an output script belongs to the sending wallet
 pub(crate) fn build_sender(
     signed_psbt: Psbt,
     fallback_tx: &BdkTransaction,
     endpoint: String,
+    fee_contribution: Option<&PayjoinFeeContribution>,
     network: bitcoin::Network,
     persister: &PayjoinSessionPersister,
     is_mine: impl Fn(&Script) -> bool,
@@ -784,10 +814,18 @@ pub(crate) fn build_sender(
         })
         .unwrap_or(BdkFeeRate::BROADCAST_MIN);
 
-    // the receiver must fund added inputs unless the sender approves a contribution
+    // the confirm screen showed exactly this offer, so it is passed as is rather than
+    // recomputed from the signed transaction. Offering nothing still names a zero amount: with
+    // one recipient the receiver already knows which output is the change, and clamping lets a
+    // payment without change build with no offer at all
+    let (max_fee_contribution, change_index, clamp) = match fee_contribution {
+        Some(contribution) => (contribution.max_bdk(), Some(contribution.change_index()), false),
+        None => (Amount::ZERO, None, true),
+    };
+
     let send_session = SenderBuilder::from_parts(signed_psbt, &pj_param, &address, Some(amount))
         .always_disable_output_substitution()
-        .build_with_additional_fee(Amount::ZERO, None, fee_rate, true)
+        .build_with_additional_fee(max_fee_contribution, change_index, fee_rate, clamp)
         .map_err(|e| eyre::eyre!("failed to build payjoin sender: {e:?}"))?;
 
     // record after sender construction so a build failure does not burn inputs,
@@ -1508,6 +1546,15 @@ impl DamagedOriginal {
 
             _ => None,
         }
+    }
+}
+
+impl PayjoinSenderSession {
+    /// Recover the payment terms without changing the committed broadcast
+    pub(crate) fn original_for_settlement(&self) -> Option<BdkTransaction> {
+        consensus::deserialize(self.fallback_tx.as_ref())
+            .ok()
+            .or_else(|| ReplayedOriginal::load(self).map(|original| original.transaction))
     }
 }
 
@@ -2306,6 +2353,7 @@ mod tests {
                 psbt.clone(),
                 &tx,
                 V2_ENDPOINT.to_owned(),
+                None,
                 bitcoin::Network::Signet,
                 &persister,
                 |_| false,

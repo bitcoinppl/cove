@@ -7,6 +7,7 @@
 //! For the scanning state machine that handles multi-part QR codes (BBQR, animated URs),
 //! see [`crate::qr_scanner`].
 
+use crate::database::wallet_data::label::accounting::LabelBackup;
 use std::sync::Arc;
 
 use cove_nfc::message::NfcMessage;
@@ -387,11 +388,11 @@ impl StringOrData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Object)]
-pub struct Bip329Labels(pub(crate) bip329::ParsedLabels);
+pub struct Bip329Labels(pub(crate) LabelBackup);
 
 impl Bip329Labels {
     pub(crate) fn try_from_str(string: &str) -> Result<Self, bip329::error::ParseError> {
-        let parsed = bip329::Labels::try_from_str_with_metadata(string)?;
+        let parsed = LabelBackup::parse(string)?;
 
         Ok(Self(parsed))
     }

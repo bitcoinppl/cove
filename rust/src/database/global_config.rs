@@ -13,7 +13,7 @@ use crate::{
         effective_transaction_url,
     },
     fiat::FiatCurrency,
-    manager::auth_manager::DuplicateTrickPin,
+    manager::{auth_manager::DuplicateTrickPin, wallet_manager::payjoin::PayjoinFeeHelp},
     network::Network,
     node::Node,
     tor::TorSettings,
@@ -51,6 +51,7 @@ pub enum GlobalConfigKey {
     OnboardingProgress,
     CustomBlockExplorer(Network),
     TrickPinNotice,
+    PayjoinFeeHelp,
     TorSettings,
     OhttpRelayUrl,
     OhttpRelayUrls,
@@ -86,6 +87,7 @@ impl From<GlobalConfigKey> for &'static str {
             }
             GlobalConfigKey::CustomBlockExplorer(Network::Signet) => "custom_block_explorer_signet",
             GlobalConfigKey::TrickPinNotice => "trick_pin_notice",
+            GlobalConfigKey::PayjoinFeeHelp => "payjoin_fee_help",
             GlobalConfigKey::TorSettings => "tor_settings",
             GlobalConfigKey::OhttpRelayUrl => "ohttp_relay_url",
             GlobalConfigKey::OhttpRelayUrls => "ohttp_relay_urls",
@@ -111,6 +113,7 @@ impl std::fmt::Display for GlobalConfigKey {
             }
             Self::OnboardingProgress => write!(f, "onboarding progress"),
             Self::CustomBlockExplorer(network) => write!(f, "{network} block explorer"),
+            Self::PayjoinFeeHelp => write!(f, "Payjoin fee help"),
             Self::TorSettings => write!(f, "Tor"),
             Self::OhttpRelayUrl | Self::OhttpRelayUrls => write!(f, "Payjoin relay"),
         }
@@ -221,6 +224,13 @@ impl GlobalConfigTable {
         GlobalConfigKey::SelectedFiatCurrency,
         FiatCurrency,
         Update::FiatCurrencyChanged
+    );
+
+    string_config_accessor!(
+        pub payjoin_fee_help,
+        GlobalConfigKey::PayjoinFeeHelp,
+        PayjoinFeeHelp,
+        Update::PayjoinFeeHelpChanged
     );
 
     string_config_accessor!(pub wipe_data_pin, GlobalConfigKey::WipeDataPin, String);
@@ -723,6 +733,14 @@ impl GlobalConfigTable {
         read_health::observe("color scheme", self.color_scheme()).unwrap_or_default()
     }
 
+    /// What Payjoin payments offer toward the receiver's coin, falling back to the default
+    /// when none is saved and offering nothing when the choice cannot be read
+    #[uniffi::method(name = "payjoinFeeHelp")]
+    pub fn selected_payjoin_fee_help(&self) -> PayjoinFeeHelp {
+        read_health::observe("Payjoin fee help", self.payjoin_fee_help())
+            .unwrap_or(PayjoinFeeHelp::DontHelp)
+    }
+
     pub fn hashed_pin_code(&self) -> Result<String> {
         self.priv_hashed_pin_code()
     }
@@ -787,6 +805,24 @@ impl GlobalConfigTable {
 mod tests {
     use crate::custom_block_explorer::BlockExplorerOption;
     use cove_types::Network;
+    #[test]
+    fn payjoin_fee_help_only_defaults_for_a_missing_preference() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        use super::{GlobalConfigKey, PayjoinFeeHelp};
+
+        let (_tmp, table) = test_table();
+        let key = GlobalConfigKey::PayjoinFeeHelp;
+        assert_eq!(table.selected_payjoin_fee_help(), PayjoinFeeHelp::UpToOneInput);
+        table.set(key, PayjoinFeeHelp::DontHelp.to_string()).unwrap();
+        assert_eq!(table.selected_payjoin_fee_help(), PayjoinFeeHelp::DontHelp);
+        table.set(key, "unknown".to_string()).unwrap();
+        assert_eq!(table.selected_payjoin_fee_help(), PayjoinFeeHelp::DontHelp);
+        let write = table.db.begin_write().unwrap();
+        write.delete_table(super::TABLE).unwrap();
+        write.commit().unwrap();
+        assert!(table.payjoin_fee_help().is_err());
+        assert_eq!(table.selected_payjoin_fee_help(), PayjoinFeeHelp::DontHelp);
+    }
 
     #[test]
     fn mode_switch_forgets_cleared_selection_and_preserves_other_mode() {

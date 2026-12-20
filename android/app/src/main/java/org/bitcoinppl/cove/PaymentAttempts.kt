@@ -7,11 +7,17 @@ import androidx.compose.runtime.setValue
 import org.bitcoinppl.cove.flows.SendFlow.Common.sessionId
 import org.bitcoinppl.cove_core.PayjoinSessionId
 import org.bitcoinppl.cove_core.PayjoinStatus
-import org.bitcoinppl.cove_core.PayjoinTransactionKind
 import org.bitcoinppl.cove_core.Route
 import org.bitcoinppl.cove_core.UnsignedPaymentMode
 import org.bitcoinppl.cove_core.types.TxId
 import java.util.UUID
+
+internal val UnsignedPaymentMode.sessionId: PayjoinSessionId?
+    get() = when (this) {
+        UnsignedPaymentMode.Standard -> null
+        is UnsignedPaymentMode.StandardForPayjoin -> sessionId
+        is UnsignedPaymentMode.Payjoin -> intent.sessionId
+    }
 
 /** One wallet-owned attempt, including its result until the user acknowledges it */
 internal class PaymentAttempts {
@@ -58,16 +64,18 @@ internal class PaymentAttempts {
     data object Handled : Completion
 
     sealed interface Sent : Outcome, Completion {
-        val withoutPayjoin: Boolean get() = false
+        val payjoin: PayjoinStatus.Completed? get() = null
     }
 
-    class UnsignedSent(override val withoutPayjoin: Boolean = false) : Sent
+    class UnsignedSent(override val payjoin: PayjoinStatus.Completed? = null) : Sent
 
-    class Restored(val session: PayjoinSessionId, override val withoutPayjoin: Boolean) : Sent
+    class Restored(override val payjoin: PayjoinStatus.Completed) : Sent {
+        val session get() = payjoin.sessionId
+    }
 
     class SignedSent(val txId: TxId) : Sent
 
-    // keep only session identities and presentation decisions for this wallet lifetime
+    // keep the result with its session for this wallet lifetime
     private val completed = mutableStateMapOf<PayjoinSessionId, Completion>()
 
     var state by mutableStateOf<State?>(null)
@@ -81,7 +89,7 @@ internal class PaymentAttempts {
 
     fun <T : Starting> begin(start: T, host: Host): T? {
         val mode = (start as? Initiating)?.mode
-        val alreadyCompleted = mode is UnsignedPaymentMode.Payjoin && mode.intent.sessionId in completed
+        val alreadyCompleted = mode?.sessionId in completed
         if (state != null || alreadyCompleted) return null
 
         origin = Origin(start.confirmation, host)
@@ -98,7 +106,7 @@ internal class PaymentAttempts {
         if (state !== start) return
 
         when (val mode = start.mode) {
-            UnsignedPaymentMode.Standard -> finish(UnsignedSent())
+            UnsignedPaymentMode.Standard, is UnsignedPaymentMode.StandardForPayjoin -> finish(UnsignedSent())
             is UnsignedPaymentMode.Payjoin -> when (val progress = start.progress) {
                 null -> state = AwaitingSession(mode.intent.sessionId)
                 is Active -> state = progress
@@ -113,7 +121,7 @@ internal class PaymentAttempts {
 
     private val pendingSession: PayjoinSessionId?
         get() = when (val current = state) {
-            is Initiating -> (current.mode as? UnsignedPaymentMode.Payjoin)?.intent?.sessionId
+            is Initiating -> current.mode.sessionId
             is Accepted -> current.session
             is Broadcasting, is Failed, is Sent, null -> null
         }
@@ -131,7 +139,7 @@ internal class PaymentAttempts {
                 completed[id] = if (session == id) {
                     Handled
                 } else {
-                    Restored(id, status.kind == PayjoinTransactionKind.FALLBACK)
+                    Restored(status)
                 }
             }
         }
@@ -144,7 +152,7 @@ internal class PaymentAttempts {
                 if (starting != null) starting.observe(Active(session)) else state = Active(session)
             }
 
-            is PayjoinStatus.Completed -> finish(UnsignedSent(status.kind == PayjoinTransactionKind.FALLBACK))
+            is PayjoinStatus.Completed -> finish(UnsignedSent(status))
 
             // the initiating call can still carry the only warning for this payment
             is PayjoinStatus.NoPendingRecord, is PayjoinStatus.RecoveryRequired -> {

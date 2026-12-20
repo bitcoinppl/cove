@@ -12,7 +12,7 @@ use cove_types::Network;
 use jiff::Timestamp;
 
 use crate::{
-    database::Database,
+    database::{Database, wallet_data::label::accounting::WalletFee},
     fee_client::FEE_CLIENT,
     fiat::{FiatCurrency, client::FIAT_CLIENT, historical::HistoricalPrice},
     historical_price_service::HistoricalPriceService,
@@ -56,12 +56,21 @@ pub enum TransactionDetailError {
 }
 
 type Error = TransactionDetailError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RecipientAmount {
+    DebitLessFee,
+    Requested(Amount),
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Object)]
 pub struct TransactionDetails {
     pub tx_id: TxId,
     pub address: Option<Address>,
     pub sent_and_received: SentAndReceived,
     pub fee: Option<Amount>,
+    recipient: RecipientAmount,
     pub fee_rate: Option<FeeRate>,
     pub pending_or_confirmed: PendingOrConfirmed,
     pub labels: Labels,
@@ -195,10 +204,12 @@ impl TransactionDetailsPresentation {
 }
 
 impl TransactionDetails {
-    pub fn try_new(
+    /// Uses local proposal amounts when the transaction alone cannot separate the two shares
+    pub(crate) fn try_new(
         wallet: &BdkWallet,
         tx: CanonicalTx<Arc<BdkTransaction>, ConfirmationBlockTime>,
         labels: Labels,
+        wallet_fee: WalletFee,
     ) -> Result<Self, Error> {
         let txid = tx.tx_node.txid;
         let sent_and_received: SentAndReceived = wallet.sent_and_received(&tx.tx_node.tx).into();
@@ -206,8 +217,7 @@ impl TransactionDetails {
         let tx_details = wallet.get_tx(txid).ok_or(Error::NotFound)?.tx_node.tx;
         let network = Network::try_from(wallet.network()).map_err(Error::UnsupportedNetwork)?;
 
-        // fee and fee rate need every input's previous output, which the wallet only has for
-        // its own inputs, so incoming transactions with external inputs routinely lack them
+        // a scan can supply external previous outputs without identifying who paid the fee
         let mut expected_missing = Vec::new();
         let mut unexpected_missing = Vec::new();
         let mut note_fee_error = |part: &str, error: &CalculateFeeError| match error {
@@ -220,7 +230,18 @@ impl TransactionDetails {
         };
 
         let bdk_fee = wallet.calculate_fee(&tx_details).tap_err(|e| note_fee_error("fee", e)).ok();
-        let fee = bdk_fee.map(Into::into);
+        let (fee, recipient) = match wallet_fee {
+            WalletFee::Verified(amounts) => (
+                Some(amounts.sender_fee.into()),
+                RecipientAmount::Requested(amounts.requested.into()),
+            ),
+
+            // extra change can reduce the debit even when the sender paid no fee
+            WalletFee::Share(fee) => (Some(fee.into()), RecipientAmount::Unknown),
+            WalletFee::UnknownShare => (None, RecipientAmount::Unknown),
+            WalletFee::Network => (bdk_fee.map(Into::into), RecipientAmount::DebitLessFee),
+        };
+
         let fee_rate = wallet
             .calculate_fee_rate(&tx_details)
             .tap_err(|e| note_fee_error("fee rate", e))
@@ -312,6 +333,7 @@ impl TransactionDetails {
             address,
             sent_and_received,
             fee,
+            recipient,
             pending_or_confirmed,
             fee_rate,
             labels,
@@ -325,17 +347,14 @@ impl TransactionDetails {
         Ok(me)
     }
 
+    /// Returns the recipient amount only when the wallet can determine it
     pub fn sent_sans_fee(&self) -> Option<Amount> {
-        if self.is_received() {
-            return None;
+        match self.recipient {
+            RecipientAmount::Requested(amount) => Some(amount),
+            RecipientAmount::Unknown => None,
+            RecipientAmount::DebitLessFee if self.is_received() => None,
+            RecipientAmount::DebitLessFee => self.amount().checked_sub(self.fee?.0).map(Into::into),
         }
-
-        let fee: Amount = self.fee?;
-        let sent: Amount = self.amount();
-
-        let sans_fee = sent.checked_sub(fee.0)?;
-
-        Some(sans_fee.into())
     }
 }
 
@@ -651,6 +670,7 @@ impl TransactionDetails {
             address: Some(Address::preview_new()),
             sent_and_received: SentAndReceived::preview_new(),
             fee: Some(Amount::from_sat(880_303)),
+            recipient: RecipientAmount::DebitLessFee,
             fee_rate: Some(FeeRate::preview_new()),
             pending_or_confirmed: PendingOrConfirmed::Confirmed(ConfirmedDetails {
                 block_number: 840_000,

@@ -33,6 +33,13 @@ use crate::{
 #[derive(Debug, Clone, derive_more::Deref)]
 pub struct State(Arc<Mutex<SendFlowManagerState>>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WarningFee {
+    Selected,
+    Payjoin(Amount),
+    Invalidated,
+}
+
 #[derive(Clone, Debug, uniffi::Object)]
 pub struct SendFlowManagerState {
     // private
@@ -45,6 +52,7 @@ pub struct SendFlowManagerState {
     pub(crate) wallet_balance: Option<Arc<Balance>>,
     pub(crate) unlocked_spendable_sats: Option<u64>,
     pub(crate) lock_state_load_failed: bool,
+    pub(crate) warning_fee: WarningFee,
     pub(crate) acknowledged_warnings: Vec<SendFlowWarningKind>,
     /// True once we have base fee rates (either from cache or network)
     /// UI can show immediately once this is true (total fees pending calculation)
@@ -393,6 +401,7 @@ impl SendFlowManagerState {
             unlocked_spendable_sats: None,
             lock_state_load_failed: false,
             acknowledged_warnings: Vec::new(),
+            warning_fee: WarningFee::Selected,
             fee_selection: None,
             btc_price_in_fiat,
             selected_fiat_currency,
@@ -473,6 +482,13 @@ impl SendFlowManagerState {
         }
     }
 
+    pub(crate) fn set_warning_fee(&mut self, fee: WarningFee) {
+        if self.warning_fee != fee {
+            self.acknowledged_warnings.clear();
+            self.warning_fee = fee;
+        }
+    }
+
     pub(crate) fn acknowledge_warning(&mut self, kind: SendFlowWarningKind) {
         if !self.has_acknowledged_warning(kind) {
             self.acknowledged_warnings.push(kind);
@@ -484,6 +500,11 @@ impl SendFlowManagerState {
     }
 
     pub(crate) fn clear_warning_acknowledgements(&mut self) {
+        // a delayed Payjoin action must not acknowledge the replacement request's base fee
+        if let WarningFee::Payjoin(_) = self.warning_fee {
+            self.warning_fee = WarningFee::Invalidated;
+        }
+
         self.acknowledged_warnings.clear();
     }
 
@@ -497,7 +518,7 @@ impl SendFlowManagerState {
         address: Option<Arc<Address>>,
         payjoin: Option<PayJoinParams>,
     ) -> RecipientDropped {
-        if self.address != address {
+        if self.address != address || self.payjoin != payjoin {
             self.clear_warning_acknowledgements();
         }
 

@@ -1,10 +1,16 @@
 use std::sync::Arc;
 
+use act_zero::send;
+use bitcoin::Transaction;
+
 use crate::{
     app::AppAction,
     manager::{
         deferred_dispatch::DeferredDispatch,
-        wallet_manager::{DraftSave, payjoin::PayjoinIntent},
+        wallet_manager::{
+            DraftSave, RustWalletManager,
+            payjoin::{PayjoinFeeContribution, PayjoinIntent},
+        },
     },
     router::{RouteFactory, UnsignedPaymentMode},
     transaction::{FeeRate, TxId},
@@ -16,8 +22,33 @@ use tracing::{debug, warn};
 
 use super::{
     EnterMode, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
-    amount_input::MaxTrigger, validation::AmountAlert,
+    amount_input::MaxTrigger, state::WarningFee, validation::AmountAlert,
 };
+
+/// A hot Payjoin build owns its change until it reaches confirmation
+struct PayjoinChange<'a> {
+    wallet: &'a RustWalletManager,
+    transaction: Option<&'a Transaction>,
+}
+
+impl<'a> PayjoinChange<'a> {
+    fn new(wallet: &'a RustWalletManager, details: &'a ConfirmDetails) -> Self {
+        Self { wallet, transaction: Some(&details.psbt.0.unsigned_tx) }
+    }
+
+    fn keep_for_confirmation(mut self) {
+        self.transaction = None;
+    }
+}
+
+impl Drop for PayjoinChange<'_> {
+    fn drop(&mut self) {
+        if let Some(transaction) = self.transaction {
+            let discarded = transaction.clone();
+            send!(self.wallet.actor.cancel_txn(discarded));
+        }
+    }
+}
 
 /// What a send built its hardware draft from, so Next can tell whether the send changed since
 #[derive(Debug, Clone, PartialEq)]
@@ -230,16 +261,25 @@ impl RustSendFlowManager {
 
         self.update_selected_fee_total_if_current(selected_fee_rate.clone());
 
-        if let Some(warning) = self.pending_send_warning() {
-            return self.reconciler.send(Message::SetAlert(warning));
-        }
-
-        self.reconciler.send(Message::UpdateFocusField(None));
-
-        let (wallet_type, wallet_id, payjoin) = {
+        let (wallet_type, wallet_id, payjoin, fee_request) = {
             let state = self.state.lock();
-            (state.wallet.wallet_type, state.wallet.id.clone(), state.payjoin.clone())
+            (
+                state.wallet.wallet_type,
+                state.wallet.id.clone(),
+                state.payjoin.clone(),
+                state.fee_request(),
+            )
         };
+
+        // only a hot Payjoin can add a contribution to the selected fee
+        if wallet_type != WalletType::Hot || payjoin.is_none() {
+            self.state.lock().set_warning_fee(WarningFee::Selected);
+            if let Some(warning) = self.pending_send_warning() {
+                return self.reconciler.send(Message::SetAlert(warning));
+            }
+
+            self.reconciler.send(Message::UpdateFocusField(None));
+        }
 
         let me = self.clone();
         let is_hardware = matches!(wallet_type, WalletType::Cold | WalletType::XpubOnly);
@@ -283,9 +323,56 @@ impl RustSendFlowManager {
                 // parsing keeps only a BIP 77 v2 endpoint, so a BIP 78 request is paid normally
                 WalletType::Hot => {
                     let mode = match payjoin {
-                        Some(payjoin) => UnsignedPaymentMode::Payjoin {
-                            intent: PayjoinIntent::new(payjoin.endpoint),
-                        },
+                        Some(payjoin) => {
+                            let change = PayjoinChange::new(&me.wallet_manager, &details);
+
+                            // fixed now, so the confirm screen shows exactly what is offered
+                            let fee_contribution = match me
+                                .wallet_manager
+                                .payjoin_fee_contribution(details.clone())
+                                .await
+                            {
+                                Ok(fee_contribution) => fee_contribution,
+                                Err(error) => {
+                                    let error = SendFlowError::from(error);
+                                    return me.send_alert_async(error).await;
+                                }
+                            };
+
+                            let maximum = fee_contribution
+                                .as_ref()
+                                .map_or(details.fee_total, PayjoinFeeContribution::max_fee_total);
+
+                            let warning = {
+                                let mut state = me.state.lock();
+                                if state.fee_request() != fee_request
+                                    || state
+                                        .fee_selection
+                                        .as_ref()
+                                        .map(|selection| selection.selected.as_ref())
+                                        != Some(selected_fee_rate.as_ref())
+                                {
+                                    return;
+                                }
+
+                                state.set_warning_fee(WarningFee::Payjoin(maximum));
+                                Self::warning_for(&state)
+                            };
+
+                            if me.total_fee_blocks_send(amount_sats, Some(maximum)) {
+                                return me.send_alert_async(SendFlowAlertState::FeeTooHigh).await;
+                            }
+
+                            if let Some(warning) = warning {
+                                return me.send_alert_async(warning).await;
+                            }
+
+                            me.reconciler.send(Message::UpdateFocusField(None));
+
+                            change.keep_for_confirmation();
+                            let intent = PayjoinIntent::new(payjoin.endpoint, fee_contribution);
+                            UnsignedPaymentMode::Payjoin { intent }
+                        }
                         None => UnsignedPaymentMode::Standard,
                     };
 
@@ -455,6 +542,47 @@ mod tests {
 
         let wallet_manager = Arc::new(RustWalletManager::preview_new_wallet());
         RustSendFlowManager::with_wallet(wallet_manager, Arc::default())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn discarding_a_payjoin_build_keeps_the_newer_reservation() {
+        use crate::manager::wallet_manager::test_support::funded_preview_wallet_manager;
+        use act_zero::call;
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::test_support::init_test_keychain();
+        crate::database::test_support::init_test_database();
+        let wallet = funded_preview_wallet_manager(&[100_000]);
+        let address = Arc::new(Address::preview_new());
+        let rate = FeeRate::from_sat_per_vb(2.0);
+        let first =
+            wallet.confirm_txn(Amount::from_sat(40_000), address.clone(), rate).await.unwrap();
+
+        {
+            let _abandoned = PayjoinChange::new(&wallet, &first);
+            let second = wallet.confirm_txn(Amount::from_sat(45_000), address, rate).await.unwrap();
+            PayjoinChange::new(&wallet, &second).keep_for_confirmation();
+            assert_eq!(call!(wallet.actor.reserved_change_for_test()).await.unwrap(), [0, 1]);
+        }
+
+        assert_eq!(call!(wallet.actor.reserved_change_for_test()).await.unwrap(), [1]);
+    }
+
+    #[test]
+    fn payjoin_fee_limit_includes_the_offer_at_each_boundary() {
+        use super::super::{FeeShare, FeeWarningLevel};
+
+        let manager = manager_for_finalize();
+        let maximum = Amount::from_sat(1_410 + 680);
+        assert!(!manager.total_fee_blocks_send(1_800, Some(Amount::from_sat(1_410))));
+        assert!(manager.total_fee_blocks_send(1_800, Some(maximum)));
+        assert!(!manager.total_fee_blocks_send(2_090, Some(maximum)));
+        let warning = |amount| FeeShare::of(maximum.as_sats(), amount).unwrap().warning_level();
+        assert_eq!(warning(10_450), Some(FeeWarningLevel::VeryHigh));
+        assert_eq!(warning(10_451), Some(FeeWarningLevel::High));
+        assert_eq!(warning(41_800), Some(FeeWarningLevel::High));
+        assert_eq!(warning(41_801), None);
     }
 
     fn selected_fee_without_total() -> FeeRateOptionWithTotalFee {

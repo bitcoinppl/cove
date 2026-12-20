@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,19 +78,12 @@ fun SettingsContainer(
                         modifier = modifier,
                     )
                 }
-                is SettingsRoute.Tor -> {
+                is SettingsRoute.Tor, is SettingsRoute.TorProxy -> key(route) {
                     TorSettingsScreen(
                         app = app,
                         manager = remember { TorManager.getInstance() },
                         modifier = modifier,
-                    )
-                }
-                is SettingsRoute.TorProxy -> {
-                    TorSettingsScreen(
-                        app = app,
-                        manager = remember { TorManager.getInstance() },
-                        modifier = modifier,
-                        opensAdvanced = true,
+                        opensAdvanced = route is SettingsRoute.TorProxy,
                     )
                 }
                 is SettingsRoute.BlockExplorer -> {
@@ -132,6 +126,12 @@ fun SettingsContainer(
                 }
                 is SettingsRoute.OhttpRelay -> {
                     OhttpRelaySettingsScreen(
+                        app = app,
+                        modifier = modifier,
+                    )
+                }
+                is SettingsRoute.Payjoin -> {
+                    PayjoinSettingsScreen(
                         app = app,
                         modifier = modifier,
                     )

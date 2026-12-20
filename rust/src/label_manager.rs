@@ -1,3 +1,4 @@
+use crate::database::wallet_data::label::accounting::LabelBackup;
 use std::sync::Arc;
 
 use cove_util::json::JsonDecodeError;
@@ -16,9 +17,7 @@ use crate::{
 
 use act_zero::{WeakAddr, send};
 use ahash::AHashMap as HashMap;
-use bip329::{
-    AddressRecord, InputRecord, Label, Labels, OutputRecord, ParsedLabels, TransactionRecord,
-};
+use bip329::{AddressRecord, InputRecord, Label, OutputRecord, TransactionRecord};
 use bitcoin::OutPoint;
 use cove_types::{BbqrAnimation, TxId, confirm::QrDensity};
 
@@ -230,9 +229,7 @@ impl LabelManager {
         let db = self.db.clone();
 
         cove_tokio::task::spawn_blocking(move || {
-            let labels = db.labels.all_labels().map_err_str(LabelManagerError::Get)?;
-            let labels = labels.export().map_err_str(LabelManagerError::Export)?;
-            Ok(labels)
+            db.labels.export_jsonl().map_err_str(LabelManagerError::Export)
         })
         .await
         .map_err_str(LabelManagerError::Export)?
@@ -429,7 +426,7 @@ impl LabelManager {
 
     fn save_imported_labels(
         &self,
-        parsed: ParsedLabels,
+        parsed: LabelBackup,
         mark_cloud_backup_dirty: bool,
     ) -> Result<(), LabelManagerError> {
         self.db.labels.insert_imported_labels(parsed).map_err_str(LabelManagerError::Save)?;
@@ -440,7 +437,7 @@ impl LabelManager {
         Ok(())
     }
 
-    fn mark_cloud_backup_dirty(&self) {
+    pub(crate) fn mark_cloud_backup_dirty(&self) {
         if self.db.is_in_memory() {
             return;
         }
@@ -688,8 +685,8 @@ impl LabelManager {
 
 // serde's text quotes the rejected value, and labels are user-written and can come from a
 // decrypted backup, so a parse failure keeps only its category and position
-fn parse_labels(jsonl: &str) -> Result<ParsedLabels, LabelManagerError> {
-    Labels::try_from_str_with_metadata(jsonl).map_err(|error| match error {
+fn parse_labels(jsonl: &str) -> Result<LabelBackup, LabelManagerError> {
+    LabelBackup::parse(jsonl).map_err(|error| match error {
         bip329::error::ParseError::ParseError(error) => {
             LabelManagerError::Parse(JsonDecodeError::from(error).to_string())
         }

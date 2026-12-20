@@ -185,6 +185,7 @@ mod tests {
                 selected_nodes: vec![],
                 custom_block_explorers: Default::default(),
                 ohttp_relay_urls: vec![],
+                payjoin_fee_help: None,
             },
         }
     }

@@ -155,7 +155,7 @@ final class WalletTransitionTests: XCTestCase {
         let manager = WalletManager(preview: .only)
         let txid = confirmDetailsPreviewNew().id()
         manager.apply(.payjoinStatusChanged(.broadcasting(sessionId: "A", txid: txid, kind: .proposal)))
-        manager.apply(.payjoinStatusChanged(.completed(sessionId: "A", txid: txid, kind: .proposal)))
+        manager.apply(.payjoinStatusChanged(.completed(sessionId: "A", txid: txid, kind: .proposal, feePaid: nil)))
         manager.apply(.payjoinStatusChanged(.noPendingRecord))
         XCTAssertNil(manager.endedPayjoin)
 

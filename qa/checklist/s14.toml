@@ -727,6 +727,7 @@ paths = [
     "rust/src/address_ownership/**",
     "rust/src/label_manager.rs",
     "rust/src/database/wallet_data/label.rs",
+    "rust/src/database/wallet_data/label/**",
     "rust/src/manager/wallet_manager/actor/transactions.rs",
     "ios/Cove/Flows/SelectedWalletFlow/TransactionsCardView.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SelectedWalletFlow/TransactionsRows.kt",

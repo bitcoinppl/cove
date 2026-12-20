@@ -147,7 +147,16 @@ extension XCUIApplication {
         let expected = String(words.split(separator: " ").last ?? "")
         waitUntil(lastWord, matches: NSPredicate(format: "value == %@", expected), timeout: 10, "the scan didn't fill the words")
 
-        buttons["hotWalletImport.import"].tap()
+        // the scanner can still cover the first tap after it fills the words
+        let submit = buttons["hotWalletImport.import"]
+        submit.tap()
+        if !submit.waitForNonExistence(timeout: 5),
+           lastWord.exists, lastWord.value as? String == expected,
+           !alerts.firstMatch.exists, submit.isHittable, submit.isEnabled
+        {
+            submit.tap()
+        }
+
         waitForImportedWallet()
     }
 
@@ -415,6 +424,14 @@ extension XCUIApplication {
 
     // MARK: - Queries
 
+    /// The combined details row and its amount share an identifier
+    var networkFeeRow: XCUIElement {
+        descendants(matching: .any)
+            .matching(identifier: "transactionDetails.networkFee")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Network Fee"))
+            .firstMatch
+    }
+
     func element(_ identifier: String) -> XCUIElement {
         descendants(matching: .any)[identifier].firstMatch
     }
@@ -578,4 +595,15 @@ func satsFromAmountLabel(_ label: String) -> UInt64? {
 
     let whole = NSDecimalNumber(decimal: sats).uint64Value
     return Decimal(whole) == sats ? whole : nil
+}
+
+/// Parses every amount in a label, such as `+ up to 141 sats with Payjoin` or `up to 0.0002 btc`,
+/// into sats, in the order the label names them
+///
+/// The send flow writes its units in lowercase, so the unit is matched in any case
+func satsAmounts(in label: String) -> [UInt64] {
+    let amount = #/(\d[\d,]*(?:\.\d+)?) (sats|btc)\b/#.ignoresCase()
+    return label.matches(of: amount).compactMap { match in
+        satsFromAmountLabel("\(match.1) \(match.2.uppercased())")
+    }
 }

@@ -65,6 +65,7 @@ import org.bitcoinppl.cove.views.AutoSizeText
 import org.bitcoinppl.cove.views.KeyValueRow
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove.views.FlexibleSpacer
+import org.bitcoinppl.cove_core.PayjoinIntent
 import org.bitcoinppl.cove_core.FeeBumpConfirmContext
 import org.bitcoinppl.cove_core.PayjoinSessionId
 import org.bitcoinppl.cove_core.PayjoinStatus
@@ -85,6 +86,11 @@ private const val SWIPE_COMPLETE_THRESHOLD = 0.9f
 // Target text color (white) that text animates to during swipe gesture.
 private val SWIPE_BUTTON_TEXT_COLOR_TARGET = CoveColor.SwipeButtonText
 
+internal const val SEND_CONFIRM_PAYJOIN_TOGGLE_TAG = "sendConfirm.payjoinToggle"
+internal const val SEND_CONFIRM_PAYJOIN_FEE_HELP_TAG = "sendConfirm.payjoinFeeHelp"
+internal const val SEND_CONFIRM_TOTAL_SPENDING_TAG = "sendConfirm.totalSpending"
+internal const val SEND_CONFIRM_NETWORK_FEE_TAG = "sendConfirm.networkFee"
+
 /**
  * Confirms a send before it is broadcast
  *
@@ -104,6 +110,9 @@ fun SendFlowConfirmScreen(
     onBack: () -> Unit,
     onSwipeToSend: () -> Boolean,
     feeBump: FeeBumpConfirmContext? = null,
+    payjoinIntent: PayjoinIntent? = null,
+    isPayjoinOn: Boolean = false,
+    onPayjoinChange: (Boolean) -> Unit = {},
 ) {
     var sheetState by remember { mutableStateOf<SheetState?>(null) }
     val address = details.sendingTo().spacedOut()
@@ -122,7 +131,7 @@ fun SendFlowConfirmScreen(
 
     // derive state from managers (like iOS @Environment)
     val metadata = walletManager.walletMetadata
-    val isBalanceHidden = !(metadata?.sensitiveVisible ?: false)
+    val isBalanceHidden = metadata?.sensitiveVisible != true
     val balanceAmount = walletManager.amountFmt(walletManager.balance.spendable())
     val balanceDenomination = walletManager.unit
     val sendingAmount = walletManager.amountFmt(details.sendingAmount())
@@ -130,7 +139,17 @@ fun SendFlowConfirmScreen(
     val dollarEquivalentText = fiatAmount
     val networkFee = walletManager.amountFmtUnit(details.feeTotal())
     val willReceive = walletManager.amountFmtUnit(details.sendingAmount())
-    val willPay = walletManager.amountFmtUnit(details.spendingAmount())
+
+    // the receiver may take up to this offer from the change, so the fee and total show their most
+    val feeContribution = payjoinIntent?.feeContribution?.takeIf { isPayjoinOn }
+    val payjoinFeeHelp =
+        feeContribution?.let {
+            stringResource(R.string.payjoin_confirm_fee_help, walletManager.amountFmtUnit(it.max()))
+        }
+    val willPay =
+        feeContribution?.let {
+            stringResource(R.string.payjoin_confirm_up_to, walletManager.amountFmtUnit(it.maxSpendingAmount()))
+        } ?: walletManager.amountFmtUnit(details.spendingAmount())
     val previousFee = feeBump?.let { walletManager.amountFmtUnit(it.previousFee) }
     val recipientReceivesLess = feeBump?.recipientReceivesLess?.let { "${it.satsString()} sats" }
 
@@ -207,10 +226,24 @@ fun SendFlowConfirmScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
                             SummaryWidget(
                                 networkFee = networkFee,
+                                payjoinFeeHelp = payjoinFeeHelp,
                                 previousFee = previousFee,
                                 recipientReceivesLess = recipientReceivesLess,
                                 willReceive = willReceive,
                                 willPay = willPay,
+                                payjoinToggle =
+                                    if (payjoinIntent != null) {
+                                        {
+                                            PayjoinToggleRow(
+                                                isOn = isPayjoinOn,
+                                                // the payment's mode is fixed once its swipe starts it
+                                                enabled = sendState is SendState.Idle,
+                                                onChange = onPayjoinChange,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                             ) {
                                 SendingTo(
                                     address = address,
@@ -438,10 +471,12 @@ private fun AmountWidget(
 @Suppress("LongParameterList")
 private fun SummaryWidget(
     networkFee: String,
+    payjoinFeeHelp: String?,
     previousFee: String?,
     recipientReceivesLess: String?,
     willReceive: String,
     willPay: String,
+    payjoinToggle: (@Composable () -> Unit)?,
     sendingTo: @Composable () -> Unit,
 ) {
     Column(
@@ -450,7 +485,12 @@ private fun SummaryWidget(
         Spacer(Modifier.height(28.dp))
         sendingTo()
         Spacer(Modifier.height(20.dp))
-        SummaryFeeRows(networkFee = networkFee, previousFee = previousFee)
+        payjoinToggle?.let { toggle ->
+            toggle()
+            Spacer(Modifier.height(20.dp))
+        }
+
+        SummaryFeeRows(networkFee = networkFee, previousFee = previousFee, payjoinFeeHelp = payjoinFeeHelp)
         Spacer(Modifier.height(20.dp))
         SummaryKeyValueRow(
             label = stringResource(R.string.label_they_will_receive),
@@ -473,6 +513,7 @@ private fun SummaryWidget(
             valueColor = MaterialTheme.colorScheme.onSurface,
             labelFontWeight = FontWeight.SemiBold,
             valueFontWeight = FontWeight.SemiBold,
+            valueTag = SEND_CONFIRM_TOTAL_SPENDING_TAG,
         )
         Spacer(Modifier.height(20.dp))
     }
@@ -483,6 +524,7 @@ private fun SummaryWidget(
 private fun SummaryFeeRows(
     networkFee: String,
     previousFee: String?,
+    payjoinFeeHelp: String?,
 ) {
     previousFee?.let {
         SummaryKeyValueRow(
@@ -501,6 +543,9 @@ private fun SummaryFeeRows(
         label = if (previousFee == null) stringResource(R.string.label_network_fee) else "New Network Fee",
         modifier = Modifier.fillMaxWidth().testTag("sendFlowConfirm.fee"),
         value = networkFee,
+        valueTag = SEND_CONFIRM_NETWORK_FEE_TAG,
+        valueNote = payjoinFeeHelp,
+        valueNoteTag = SEND_CONFIRM_PAYJOIN_FEE_HELP_TAG,
         labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
         valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -521,6 +566,7 @@ private fun RecipientReceivesLessNote(amount: String) {
     )
 }
 
+/** A summary row, with an optional smaller [valueNote] line under its value */
 @Composable
 @Suppress("FunctionNaming", "LongParameterList")
 private fun SummaryKeyValueRow(
@@ -531,22 +577,57 @@ private fun SummaryKeyValueRow(
     modifier: Modifier = Modifier.fillMaxWidth(),
     labelFontWeight: FontWeight = FontWeight.Normal,
     valueFontWeight: FontWeight = FontWeight.Normal,
+    valueTag: String? = null,
+    valueNote: String? = null,
+    valueNoteTag: String? = null,
     valueTextDecoration: TextDecoration? = null,
 ) {
+    // a note makes the value two lines, so the label lines up with the first one
     KeyValueRow(
-        label = label,
-        value = value,
         modifier = modifier,
         labelWeight = 1f,
         valueWeight = 2f,
-        labelStyle = TextStyle(fontSize = 13.sp, fontWeight = labelFontWeight),
-        valueStyle = TextStyle(fontSize = 13.sp, fontWeight = valueFontWeight, textDecoration = valueTextDecoration),
-        labelColor = labelColor,
-        valueColor = valueColor,
-        valueTextAlign = TextAlign.Right,
-        valueMaxLines = 4,
+        verticalAlignment = if (valueNote == null) Alignment.CenterVertically else Alignment.Top,
+        labelContent = {
+            Text(
+                text = label,
+                modifier = Modifier.fillMaxWidth(),
+                style = TextStyle(fontSize = 13.sp, fontWeight = labelFontWeight),
+                color = labelColor,
+            )
+        },
+        valueContent = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = value,
+                    modifier = Modifier.fillMaxWidth().optionalTestTag(valueTag),
+                    style =
+                        TextStyle(
+                            fontSize = 13.sp,
+                            fontWeight = valueFontWeight,
+                            textDecoration = valueTextDecoration,
+                        ),
+                    color = valueColor,
+                    textAlign = TextAlign.Right,
+                    maxLines = 4,
+                )
+
+                valueNote?.let { note ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = note,
+                        modifier = Modifier.fillMaxWidth().optionalTestTag(valueNoteTag),
+                        style = TextStyle(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Right,
+                    )
+                }
+            }
+        },
     )
 }
+
+private fun Modifier.optionalTestTag(tag: String?): Modifier = tag?.let { testTag(it) } ?: this
 
 @Composable
 private fun SwipeToSendStub(

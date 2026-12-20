@@ -36,6 +36,11 @@ struct MainSettingsGeneralSection: View {
                 symbol: "safari"
             )
             SettingsRow(title: String(localized: "Currency"), route: .fiatCurrency, symbol: "dollarsign.circle")
+            SettingsRow(title: String(localized: "Payjoin"), route: .payjoin, symbol: "arrow.triangle.merge")
+                // the row's title and icon are separate elements, so the test target is the whole row
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("settings.payjoin")
         }
     }
 }

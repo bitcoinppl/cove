@@ -153,6 +153,10 @@ pub struct AppSettings {
     /// Normalized custom OHTTP relay URLs used for payjoin sends
     #[serde(default)]
     pub ohttp_relay_urls: Vec<String>,
+    /// How much of a Payjoin receiver's extra fee to offer, in its stored form, absent from
+    /// backups made before the setting existed
+    #[serde(default)]
+    pub payjoin_fee_help: Option<String>,
 }
 
 /// Result of a successful backup export
@@ -286,6 +290,7 @@ mod tests {
                     "https://example.com/tx/{txid}".to_string(),
                 )]),
                 ohttp_relay_urls: vec!["https://relay.example.com/".to_string()],
+                payjoin_fee_help: Some("dont_help".to_string()),
             },
         }
     }
@@ -306,6 +311,7 @@ mod tests {
             Some("https://example.com/tx/{txid}")
         );
         assert_eq!(decoded.settings.ohttp_relay_urls, vec!["https://relay.example.com/"]);
+        assert_eq!(decoded.settings.payjoin_fee_help.as_deref(), Some("dont_help"));
     }
 
     #[test]
@@ -477,6 +483,7 @@ mod tests {
                 selected_nodes: vec![],
                 custom_block_explorers: BTreeMap::new(),
                 ohttp_relay_urls: vec![],
+                payjoin_fee_help: None,
             },
         };
 
@@ -551,6 +558,7 @@ mod tests {
         let settings: AppSettings = serde_json::from_value(json).unwrap();
 
         assert!(settings.custom_block_explorers.is_empty());
+        assert_eq!(settings.payjoin_fee_help, None);
     }
 
     #[test]

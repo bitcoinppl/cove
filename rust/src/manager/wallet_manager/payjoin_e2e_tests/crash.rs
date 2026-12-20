@@ -140,6 +140,10 @@ enum RecoveryFault {
     SigningUnavailable,
     /// The node refuses the relaunched wallet's first broadcast
     BroadcastRefusedOnce,
+    /// Restart after the first attempt to save a known proposal's amounts fails
+    RestartAfterFailedAccounting,
+    /// Only the separate copy of the Original is lost after committing a proposal
+    DamagedCommittedOriginal,
     /// The relaunched wallet's first write to its session record fails
     WriteFailsOnce,
 }
@@ -460,6 +464,10 @@ async fn check_damaged_original(delivery: Delivery) {
                 session_id: saved.session_id.clone(),
                 txid: Arc::new(txid.into()),
                 kind: PayjoinTransactionKind::Fallback,
+                fee_paid: Some(super::super::payjoin::PayjoinFeePaid {
+                    total: Arc::new(psbt.fee().unwrap().into()),
+                    fee_help: Arc::new(Amount::ZERO.into()),
+                }),
             };
 
             assert_eq!(call!(reopened.actor.payjoin_status()).await.unwrap(), expected);
@@ -592,8 +600,20 @@ impl CrashRun {
                 && self.answer == Answer::Proposal
                 && self.fault == RecoveryFault::SigningUnavailable;
 
-            let mut second = WalletProcess::launch(&id, config, |db| recovery.store(db));
+            let mut second = WalletProcess::launch(&id, config.clone(), |db| recovery.store(db));
             recovery.after_startup(&id, &second, &relay).await;
+
+            if self.fault == RecoveryFault::RestartAfterFailedAccounting {
+                second.until_idle(&self).await;
+                assert!(second.session_is_stored().await);
+                second.kill(&self).await;
+                drain_wallet_requests(&id).await;
+
+                let db = WalletDataDb::new_or_existing(id.clone()).unwrap();
+                assert!(db.labels.export_jsonl().unwrap().is_empty());
+                assert_eq!(fx.node.chain().broadcasts().len(), 1);
+                second = WalletProcess::launch(&id, config, |db| Arc::new(db));
+            }
 
             if locked_proposal {
                 let saved = call!(second.actor.payjoin_session_for_test()).await.unwrap().unwrap();
@@ -661,7 +681,12 @@ impl CrashRun {
         second.kill(&self).await;
         self.assert_wallet_saved(&id, sent, &psbt);
 
-        if self.fault == RecoveryFault::None {
+        if self.fault == RecoveryFault::RestartAfterFailedAccounting {
+            assert_eq!(fx.node.esplora_broadcast_attempts().len(), 1);
+            assert_eq!(retries, 0);
+        }
+
+        if matches!(self.fault, RecoveryFault::None | RecoveryFault::DamagedCommittedOriginal) {
             assert_eq!(retries, 0, "{self}: a clean relaunch finishes the session on its own");
         }
 
@@ -742,6 +767,25 @@ impl CrashRun {
     fn assert_wallet_saved(&self, id: &WalletId, sent: Txid, psbt: &Psbt) {
         let sender_coin = psbt.unsigned_tx.input[0].previous_output;
         let wallet = Wallet::try_load_persisted(id.clone()).expect("the wallet loads");
+        let db = WalletDataDb::new_or_existing(id.clone()).unwrap();
+        let backup = db.labels.export_jsonl().unwrap();
+
+        match self.expected_kind() {
+            PayjoinTransactionKind::Proposal => {
+                let line: serde_json::Value = serde_json::from_str(&backup).unwrap();
+                let fee = psbt.fee().unwrap().to_sat();
+                let amounts = db.payjoin_amounts(sent).unwrap().unwrap();
+                assert_eq!(amounts.requested, Amount::from_sat(40_000));
+                assert_eq!(amounts.sender_fee, Amount::from_sat(fee));
+                assert_eq!(line["ref"], sent.to_string());
+                assert_eq!(line["protocol"], "payjoin");
+                assert_eq!(line["fee_share"], fee);
+                assert_eq!(line["value"], -(40_000 + fee as i64));
+            }
+
+            PayjoinTransactionKind::Fallback => assert!(backup.is_empty(), "{self}: {backup}"),
+        }
+
         assert!(wallet.bdk.get_tx(sent).is_some(), "{self}: the wallet saved {sent}");
         assert!(
             wallet.bdk.list_unspent().all(|coin| coin.outpoint != sender_coin),
@@ -760,14 +804,10 @@ struct WalletProcess {
 impl WalletProcess {
     async fn assert_recovered(mut self, fx: &Fixture, payment: TerminalTransaction) {
         let txid = payment.tx.compute_txid();
-        let completed = PayjoinStatus::Completed {
-            session_id: payment.session_id,
-            kind: payment.kind,
-            txid: Arc::new(txid.into()),
-        };
-
         self.screen.until("the recovered payment to settle", |message| {
-            matches!(message, Msg::PayjoinStatusChanged(status) if status == &completed)
+            matches!(message, Msg::PayjoinStatusChanged(PayjoinStatus::Completed {
+                session_id, kind, txid: actual, fee_paid: Some(_)
+            }) if session_id == &payment.session_id && *kind == payment.kind && **actual == txid.into())
         }).await;
         assert!(!self.session_is_stored().await);
         assert_eq!(fx.node.esplora_broadcast_attempts().len(), 1);
@@ -835,7 +875,7 @@ impl WalletProcess {
             .expect("the payment builds");
 
         // a stop in the first two steps fails the start, which the relaunch then recovers
-        let mode = UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint) };
+        let mode = UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint, None) };
         let _started = call!(self.actor.initiate_payment(psbt.clone(), mode))
             .await
             .expect("the wallet actor answers");
@@ -896,14 +936,11 @@ impl WalletProcess {
                                 !self.session_is_stored().await,
                                 "{run}: recorded payment cleared"
                             );
-                            assert_eq!(
+                            assert!(matches!(
                                 call!(self.actor.payjoin_status()).await.unwrap(),
-                                PayjoinStatus::Completed {
-                                    session_id: payment.session_id,
-                                    txid: Arc::new(payment.tx.compute_txid().into()),
-                                    kind: payment.kind
-                                }
-                            );
+                                PayjoinStatus::Completed { session_id, txid, kind, fee_paid: Some(_) }
+                                if session_id == payment.session_id && *txid == payment.tx.compute_txid().into() && kind == payment.kind
+                            ));
                         }
                         other => assert_eq!(other, Err(Error::PayjoinUnresolved), "{run}"),
                     },
@@ -961,7 +998,26 @@ impl Recovery {
     fn install(fault: RecoveryFault, fx: &Fixture, id: &WalletId, relay: &TestRelay) -> Self {
         match fault {
             RecoveryFault::None => Self::None,
-            RecoveryFault::WriteFailsOnce => Self::WriteFailsOnce,
+            RecoveryFault::DamagedCommittedOriginal => {
+                let db = WalletDataDb::new_or_existing(id.clone()).unwrap();
+                let mut saved = db.session().unwrap().unwrap();
+                let payment = TerminalTransaction::committed(saved.clone()).unwrap();
+
+                assert_eq!(payment.kind, PayjoinTransactionKind::Proposal);
+                saved.fallback_tx = vec![0xff].into();
+                db.set_payjoin_sender_session(saved).unwrap();
+
+                let txid = payment.tx.compute_txid();
+                if fx.node.chain().tx(txid).is_some() {
+                    fx.node.chain().confirm(txid);
+                }
+
+                Self::None
+            }
+
+            RecoveryFault::WriteFailsOnce | RecoveryFault::RestartAfterFailedAccounting => {
+                Self::WriteFailsOnce
+            }
 
             RecoveryFault::SigningUnavailable => {
                 let keychain = Keychain::global();
@@ -1023,6 +1079,37 @@ pub(crate) fn refuse_first_broadcast(fx: &Fixture) -> Arc<AtomicBool> {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn damaged_original_after_proposal_commit_recovers_before_and_after_confirmation() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let services = PayjoinServices::start(1).await;
+
+    for stop_after in [6, 5] {
+        CrashRun {
+            answer: Answer::Proposal,
+            fault: RecoveryFault::DamagedCommittedOriginal,
+            stop_after,
+        }
+        .check(&services)
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_proposal_accounting_restarts_without_another_broadcast() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let services = PayjoinServices::start(1).await;
+
+    // stop at the proposal intent, before the node sees the transaction
+    CrashRun {
+        answer: Answer::Proposal,
+        fault: RecoveryFault::RestartAfterFailedAccounting,
+        stop_after: 5,
+    }
+    .check(&services)
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn reused_payjoin_input_reports_normal_payment_without_contacting_receiver() {
     use super::super::payjoin::PayjoinSessionPersister;
 
@@ -1071,4 +1158,45 @@ async fn reused_payjoin_input_reports_normal_payment_without_contacting_receiver
             .any(|status| matches!(status, PayjoinStatus::Negotiating { .. }))
     );
     process.kill("after the normal payment").await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn confirmed_original_settles_a_proposal_with_a_damaged_separate_copy() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let services = PayjoinServices::start(2).await;
+    let mut payment = super::PayjoinPayment::start(&mut fx, &services).await;
+    let original = payment.receiver_gets_the_original().await;
+    let refused = refuse_first_broadcast(&fx);
+    payment.receiver.respond(original).await;
+    let recovery = PayjoinStatus::RecoveryRequired { session_id: Some(payment.session_id.clone()) };
+    payment.screen.until("refused proposal", |message| super::is_status(message, &recovery)).await;
+    assert!(refused.load(Ordering::SeqCst));
+    drain_wallet_requests(&payment.manager.id).await;
+
+    let db = WalletDataDb::new_or_existing(payment.manager.id.clone()).unwrap();
+    let mut saved = db.session().unwrap().unwrap();
+    let proposal = TerminalTransaction::committed(saved.clone()).unwrap();
+    assert_eq!(proposal.kind, PayjoinTransactionKind::Proposal);
+    let signed: Transaction = bitcoin::consensus::deserialize(saved.fallback_tx.as_ref()).unwrap();
+    saved.fallback_tx = vec![0xff].into();
+    db.set_payjoin_sender_session(saved).unwrap();
+
+    // the receiver publishes the signed original instead of the proposal
+    let txid = fx.node.chain().broadcast(signed.clone()).unwrap();
+    fx.node.chain().confirm(txid);
+    payment.manager.force_wallet_scan().await.unwrap();
+    payment.screen.until_scan_settles().await;
+
+    let actor = &payment.manager.actor;
+    let gate = call!(actor.check_payjoin_send_gate_for_test()).await.unwrap();
+    assert_eq!(gate, Err(Error::PayjoinRecorded));
+    assert_eq!(
+        payment.status().await,
+        payment.completed(&signed, PayjoinTransactionKind::Fallback)
+    );
+    payment.assert_session_cleared().await;
+    assert_eq!(call!(actor.check_payjoin_send_gate_for_test()).await.unwrap(), Ok(()));
+    assert_eq!(fx.node.esplora_broadcast_attempts(), vec![proposal.tx]);
+    assert_eq!(fx.node.chain().broadcasts(), vec![signed]);
 }

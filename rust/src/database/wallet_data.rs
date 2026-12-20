@@ -5,10 +5,10 @@ use std::{
     sync::Arc,
 };
 
-use label::LabelsTable;
+use label::{LabelsTable, accounting::Accounting};
 use once_cell::sync::Lazy;
 use parking_lot::{Mutex, RwLock};
-use redb::{ReadOnlyTable, TableDefinition};
+use redb::{ReadOnlyTable, ReadableTable as _, TableDefinition};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -63,6 +63,10 @@ macro_rules! for_each_required_table {
             $body
         }
         {
+            let $table = label::ACCOUNTING_TABLE;
+            $body
+        }
+        {
             let $table = label::TXN_TABLE;
             $body
         }
@@ -87,6 +91,7 @@ pub enum WalletData {
     ScanState(ScanState),
     ReceiveAddressCache(ReceiveAddressCache),
     PayjoinSenderSession(PayjoinSenderSession),
+    PayjoinFees(PayjoinFees),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Enum)]
@@ -94,6 +99,7 @@ pub enum WalletDataKey {
     ScanState(WalletAddressType),
     ReceiveAddressCache,
     PayjoinSenderSession,
+    PayjoinFees,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, uniffi::Enum)]
@@ -147,6 +153,36 @@ pub struct TransactionBytes(Vec<u8>);
 pub enum PendingAction {
     BroadcastFallback,
     BroadcastProposal { transaction: TransactionBytes },
+}
+
+/// Amounts known only while the original and its proposal are available together
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
+pub struct PayjoinAmounts {
+    /// Recipient amount in the verified original
+    #[serde(with = "bitcoin::amount::serde::as_sat")]
+    pub requested: bitcoin::Amount,
+    /// Fee paid by the sender after any extra change
+    #[serde(with = "bitcoin::amount::serde::as_sat")]
+    pub sender_fee: bitcoin::Amount,
+}
+
+/// Local sender accounting for each broadcast proposal
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(transparent)]
+pub struct PayjoinFees(std::collections::BTreeMap<bitcoin::Txid, StoredPayjoinFee>);
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(untagged)]
+enum StoredPayjoinFee {
+    Verified(PayjoinAmounts),
+    Legacy(u64),
+}
+
+/// The verified payment and its exportable transaction facts share one durable write
+#[derive(Debug, Clone)]
+pub(crate) struct ProposalAccounting {
+    pub(crate) amounts: PayjoinAmounts,
+    pub(crate) facts: Accounting,
 }
 
 /// Event log for an in-flight payjoin sender session, allowing it to survive app restarts
@@ -275,13 +311,17 @@ impl WalletDataDb {
     ) -> Result<Self> {
         // opening an existing wallet only needs a read, so the write transaction (and its commit)
         // is reserved for first open or when a required table is missing
-        if !Self::required_tables_exist(&id, &db)? {
-            Self::create_required_tables(&id, &db)?;
-        }
+        let migrated =
+            !Self::required_tables_exist(&id, &db)? && Self::create_required_tables(&id, &db)?;
 
         let labels = LabelsTable::new(id.clone(), db.clone());
+        let wallet = Self { id, db, labels, storage };
+        if migrated {
+            crate::label_manager::LabelManager::new_with_db(wallet.clone())
+                .mark_cloud_backup_dirty();
+        }
 
-        Ok(Self { id, db, labels, storage })
+        Ok(wallet)
     }
 
     fn required_tables_exist(id: &WalletId, db: &redb::Database) -> Result<bool> {
@@ -305,7 +345,8 @@ impl WalletDataDb {
         Ok(true)
     }
 
-    fn create_required_tables(id: &WalletId, db: &redb::Database) -> Result<()> {
+    fn create_required_tables(id: &WalletId, db: &redb::Database) -> Result<bool> {
+        let mut migrated = false;
         let write_txn = db
             .begin_write()
             .map_err_str(|error| WalletDataError::DatabaseAccess { id: id.clone(), error })?;
@@ -316,9 +357,40 @@ impl WalletDataDb {
                 .map_err_str(|error| WalletDataError::TableAccess { id: id.clone(), error })?;
         });
 
+        // migrate the old shares in the same commit that creates the accounting table
+        let legacy = write_txn
+            .open_table(TABLE)
+            .map_err_str(Error::Save)?
+            .get(WalletDataKey::PayjoinFees.as_str())
+            .map_err_str(Error::Save)?
+            .map(|row| row.value());
+
+        if let Some(WalletData::PayjoinFees(fees)) = legacy {
+            let mut table =
+                write_txn.open_table(label::ACCOUNTING_TABLE).map_err_str(Error::Save)?;
+
+            for (id, entry) in fees.0 {
+                let share = match entry {
+                    StoredPayjoinFee::Verified(amounts) => amounts.sender_fee.to_sat(),
+                    StoredPayjoinFee::Legacy(share) => share,
+                };
+
+                // another missing table can trigger setup after full accounting was saved
+                let key = cove_types::TxId::from(id);
+                if table.get(key).map_err_str(Error::Read)?.is_none() {
+                    table
+                        .insert(key, Accounting::legacy_payjoin(share))
+                        .map_err_str(Error::Save)?;
+                    migrated = true;
+                }
+            }
+        }
+
         write_txn
             .commit()
-            .map_err_str(|error| WalletDataError::DatabaseAccess { id: id.clone(), error })
+            .map_err_str(|error| WalletDataError::DatabaseAccess { id: id.clone(), error })?;
+
+        Ok(migrated)
     }
 
     pub(crate) const fn is_in_memory(&self) -> bool {
@@ -418,6 +490,59 @@ impl WalletDataDb {
 
     pub fn delete_payjoin_sender_session(&self) -> Result<()> {
         self.delete(WalletDataKey::PayjoinSenderSession)
+    }
+
+    /// Returns the original payment and sender fee for a known proposal
+    pub(crate) fn payjoin_amounts(&self, txid: bitcoin::Txid) -> Result<Option<PayjoinAmounts>> {
+        Ok(match self.payjoin_fees()?.0.get(&txid) {
+            Some(StoredPayjoinFee::Verified(amounts)) => Some(*amounts),
+            Some(StoredPayjoinFee::Legacy(_)) | None => None,
+        })
+    }
+
+    /// Saves both amounts before the session can be cleared
+    pub(crate) fn save_payjoin_amounts(
+        &self,
+        txid: bitcoin::Txid,
+        proposal: ProposalAccounting,
+    ) -> Result<()> {
+        let _persistence = (!self.is_in_memory())
+            .then(|| {
+                crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
+                    .begin_persistence_operation(self.id.clone())
+            })
+            .transpose()?;
+
+        let write = self.db.begin_write().map_err_str(Error::Save)?;
+        {
+            let mut table = write.open_table(TABLE).map_err_str(Error::Save)?;
+            let key = WalletDataKey::PayjoinFees.as_str();
+            let mut fees = match table.get(key).map_err_str(Error::Read)?.map(|row| row.value()) {
+                Some(WalletData::PayjoinFees(fees)) => fees,
+                None => PayjoinFees::default(),
+                Some(_) => return Err(Error::Read("invalid Payjoin fee record".into())),
+            };
+
+            fees.0.insert(txid, StoredPayjoinFee::Verified(proposal.amounts));
+            table.insert(key, WalletData::PayjoinFees(fees)).map_err_str(Error::Save)?;
+        }
+
+        write
+            .open_table(label::ACCOUNTING_TABLE)
+            .map_err_str(Error::Save)?
+            .insert(cove_types::TxId::from(txid), proposal.facts)
+            .map_err_str(Error::Save)?;
+        write.commit().map_err_str(Error::Save)
+    }
+
+    fn payjoin_fees(&self) -> Result<PayjoinFees> {
+        let value = self.get(WalletDataKey::PayjoinFees)?;
+
+        let Some(WalletData::PayjoinFees(fees)) = value else {
+            return Ok(PayjoinFees::default());
+        };
+
+        Ok(fees)
     }
 
     fn get(&self, key: WalletDataKey) -> Result<Option<WalletData>> {
@@ -766,6 +891,7 @@ impl WalletDataKey {
             Self::ScanState(WalletAddressType::Legacy) => "scan_state_legacy",
             Self::ReceiveAddressCache => "receive_address_cache",
             Self::PayjoinSenderSession => "payjoin_sender_session",
+            Self::PayjoinFees => "payjoin_fees",
         }
     }
 }
@@ -952,6 +1078,26 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_wallet_without_accounting_keeps_its_labels() {
+        let id = WalletId::preview_new_random();
+        let (db, dir) = test_support::new_test_wallet_data_db(id.clone());
+        let original = r#"{"type":"tx","ref":"f91d0a8a78462bc59398f2c5d7a84fcff491c26ba54c4833478b202796c8aafd","label":"Lunch"}"#;
+        db.labels
+            .insert_imported_labels(bip329::Labels::try_from_str_with_metadata(original).unwrap())
+            .unwrap();
+
+        // reproduce the previous schema with a real transaction label
+        let write = db.db.begin_write().unwrap();
+        assert!(write.delete_table(label::ACCOUNTING_TABLE).unwrap());
+        write.commit().unwrap();
+        test_support::clear_wallet_registry_entry(&id);
+        drop(db);
+
+        let reopened = WalletDataDb::new_with_db_location(id, dir.path()).unwrap();
+        assert_eq!(reopened.labels.export_jsonl().unwrap(), original);
+    }
+
+    #[test]
     fn receive_address_cache_round_trips() {
         let wallet_id = WalletId::preview_new_random();
         let (db, _tmp) = test_support::new_test_wallet_data_db(wallet_id.clone());
@@ -1091,6 +1237,102 @@ mod tests {
         db.delete_payjoin_sender_session().unwrap();
 
         assert_eq!(db.get_payjoin_sender_session().unwrap(), None);
+    }
+
+    fn proposal(requested: u64, fee: u64) -> ProposalAccounting {
+        let amounts = amounts(requested, fee);
+        let facts = Accounting::payjoin(None, -((requested + fee) as i64), amounts.sender_fee);
+        ProposalAccounting { amounts, facts }
+    }
+
+    fn amounts(requested: u64, fee: u64) -> PayjoinAmounts {
+        PayjoinAmounts {
+            requested: bitcoin::Amount::from_sat(requested),
+            sender_fee: bitcoin::Amount::from_sat(fee),
+        }
+    }
+
+    #[test]
+    fn payjoin_zero_fee_survives_reopen() {
+        use bitcoin::hashes::Hash as _;
+
+        let id = WalletId::preview_new_random();
+        let txid = bitcoin::Txid::from_byte_array([42; 32]);
+        let tmp = tempfile::tempdir().unwrap();
+        {
+            let db = WalletDataDb::new_with_db_location(id.clone(), tmp.path()).unwrap();
+            db.save_payjoin_amounts(txid, proposal(40_000, 0)).unwrap();
+            WalletDataDb::create_required_tables(&id, &db.db).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_str(&db.labels.export_jsonl().unwrap()).unwrap();
+            assert_eq!(saved["value"], -40_000);
+        }
+
+        test_support::clear_wallet_registry_entry(&id);
+        let reopened = WalletDataDb::new_with_db_location(id, tmp.path()).unwrap();
+        assert_eq!(reopened.payjoin_amounts(txid).unwrap(), Some(amounts(40_000, 0)));
+    }
+
+    /// Each proposal keeps its own fee, and a later save does not drop an earlier one
+    #[test]
+    fn payjoin_fees_are_kept_per_transaction() {
+        use bitcoin::hashes::Hash as _;
+
+        let wallet_id = WalletId::preview_new_random();
+        let (db, _tmp) = test_support::new_test_wallet_data_db(wallet_id);
+        let first = bitcoin::Txid::from_byte_array([1; 32]);
+        let second = bitcoin::Txid::from_byte_array([2; 32]);
+        let unknown = bitcoin::Txid::from_byte_array([3; 32]);
+
+        db.save_payjoin_amounts(first, proposal(40_000, 2_090)).unwrap();
+        db.save_payjoin_amounts(second, proposal(30_000, 1_410)).unwrap();
+
+        assert_eq!(db.payjoin_amounts(first).unwrap(), Some(amounts(40_000, 2_090)));
+        assert_eq!(db.payjoin_amounts(second).unwrap(), Some(amounts(30_000, 1_410)));
+        assert_eq!(db.payjoin_amounts(unknown).unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn legacy_payjoin_fees_become_backup_records_when_opened() {
+        use bitcoin::hashes::Hash as _;
+        use label::accounting::WalletFee;
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        crate::test_support::ensure_tokio_runtime();
+        crate::test_support::init_test_keychain();
+
+        let id = WalletId::preview_new_random();
+        let (db, dir) = test_support::new_test_wallet_data_db(id.clone());
+        let first = bitcoin::Txid::from_byte_array([1; 32]);
+        let second = bitcoin::Txid::from_byte_array([2; 32]);
+        let fees = PayjoinFees(
+            [
+                (first, StoredPayjoinFee::Legacy(2090)),
+                (second, StoredPayjoinFee::Verified(amounts(40_000, 0))),
+            ]
+            .into(),
+        );
+
+        db.set(WalletDataKey::PayjoinFees, WalletData::PayjoinFees(fees)).unwrap();
+        let write = db.db.begin_write().unwrap();
+        assert!(write.delete_table(label::ACCOUNTING_TABLE).unwrap());
+        write.commit().unwrap();
+        test_support::clear_wallet_registry_entry(&id);
+        drop(db);
+
+        let db = WalletDataDb::new_with_db_location(id, dir.path()).unwrap();
+        assert_eq!(db.payjoin_amounts(first).unwrap(), None);
+        assert_eq!(db.payjoin_amounts(second).unwrap(), Some(amounts(40_000, 0)));
+        assert_eq!(
+            db.labels.wallet_fee(first).unwrap(),
+            WalletFee::Share(bitcoin::Amount::from_sat(2090))
+        );
+        assert_eq!(db.labels.wallet_fee(second).unwrap(), WalletFee::Share(bitcoin::Amount::ZERO));
+        let backup = db.labels.export_jsonl().unwrap();
+        assert_eq!(backup.matches(r#""protocol":"payjoin""#).count(), 2);
+        assert!(backup.contains(r#""fee_share":2090"#));
+        assert!(backup.contains(r#""fee_share":0"#));
     }
 
     #[test]

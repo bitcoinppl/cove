@@ -326,7 +326,9 @@ impl RustSendFlowManager {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
+    use act_zero::call;
     use bdk_wallet::KeychainKind;
+    use bitcoin::{FeeRate as BdkFeeRate, Weight};
     use cove_tokio::FutureTimeoutExt as _;
     use cove_types::address::AddressWithNetwork;
 
@@ -334,7 +336,9 @@ mod tests {
         app::{App, AppAction},
         manager::{
             import_wallet_manager::import_mnemonic_with_target,
-            wallet_manager::test_support::funded_preview_wallet_manager_with_metadata,
+            wallet_manager::{
+                payjoin::PayjoinFeeHelp, test_support::funded_preview_wallet_manager_with_metadata,
+            },
         },
         network::Network,
         router::{
@@ -357,6 +361,113 @@ mod tests {
         Action, Message, RustSendFlowManager, SetAmountFocusField,
         address_ownership::SendFlowAddressOwnership, test_support::drain_reconcile_messages,
     };
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn payjoin_maximum_sets_the_fee_limit_and_warning_level() {
+        use super::super::{SendFlowAlertState as Alert, SendFlowWarningKind as Warning};
+        use cove_types::{
+            amount::Amount,
+            fees::{FeeRateOption, FeeRateOptionWithTotalFee, FeeSpeed},
+        };
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::test_support::init_test_keychain();
+        crate::database::test_support::init_test_database();
+        let _restore = crate::database::test_support::RestorePayjoinFeeHelp::capture();
+        App::global().handle_action(AppAction::ChangePayjoinFeeHelp(PayjoinFeeHelp::UpToOneInput));
+
+        #[derive(Debug, PartialEq)]
+        enum Decision {
+            Block,
+            Warn(Warning),
+            Confirm,
+        }
+
+        // the wallet builds a 1,405 sat fee and offers 680 more at 10 sat/vB
+        for (amount, expected) in [
+            (1_800, Decision::Block),
+            (10_425, Decision::Warn(Warning::VeryHighFee)),
+            (10_426, Decision::Warn(Warning::HighFee)),
+            (41_700, Decision::Warn(Warning::HighFee)),
+            (41_701, Decision::Confirm),
+        ] {
+            App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+            let manager = funded_send_flow(Network::Bitcoin);
+            let uri = format!("bitcoin:{MAINNET_ADDRESS}?pj={PJ_V2_ENDPOINT}");
+            let parsed = AddressWithNetwork::try_new(&uri).unwrap();
+            let fee = FeeRateOption::new(FeeSpeed::Custom { duration_mins: 10 }, 10.0);
+            let selected = FeeRateOptionWithTotalFee::new(fee, Amount::from_sat(1_410));
+            {
+                let mut state = manager.state.lock();
+                state.entering_address = uri;
+                state.amount_sats = Some(amount);
+                let _ = state
+                    .set_address(Some(Arc::new(Address::from(parsed.address))), parsed.payjoin);
+                let options = cove_types::fees::FeeRateOptionsWithTotalFee::without_totals(
+                    cove_types::fees::FeeRateOptions::_ffi_preview_new(),
+                );
+                state.fee_selection =
+                    Some(super::super::FeeSelection::new(Arc::new(options), Arc::new(selected)));
+            }
+
+            manager.finalize_and_go_to_next_screen();
+            let mut decision = Decision::Confirm;
+            for attempt in 0..=1 {
+                let mut alert = None;
+                wait_for("a fee decision", || {
+                    alert =
+                        drain_reconcile_messages(&manager).into_iter().find_map(|msg| match msg {
+                            Message::SetAlert(alert) => Some(alert),
+                            _ => None,
+                        });
+
+                    alert.is_some() || pushed_confirm_route().is_some()
+                })
+                .await;
+
+                // the alert can arrive just before the build releases its change
+                wait_for("the build to finish", || manager.saved_draft.try_lock().is_ok()).await;
+                let actor = manager.wallet_actor();
+                let reserved = call!(actor.reserved_change_for_test()).await.unwrap();
+                let expected_change = if alert.is_some() { vec![] } else { vec![0] };
+                assert_eq!(reserved, expected_change, "amount {amount}, attempt {attempt}");
+
+                match alert {
+                    Some(Alert::FeeTooHigh) => {
+                        assert_eq!(expected, Decision::Block);
+                        assert_eq!(attempt, 0);
+                        assert!(pushed_confirm_route().is_none());
+                        break;
+                    }
+                    Some(Alert::Warning(w)) => {
+                        assert_eq!(attempt, 0);
+                        decision = Decision::Warn(w.kind());
+                        assert_eq!(decision, expected);
+                        manager.acknowledge_warning_and_finalize(w.kind());
+                    }
+                    None => {
+                        let confirm = pushed_confirm_route().unwrap();
+                        let SendConfirmationInput::Unsigned {
+                            mode: UnsignedPaymentMode::Payjoin { intent },
+                        } = confirm.input
+                        else {
+                            panic!("expected a Payjoin")
+                        };
+                        let offer = intent.fee_contribution.unwrap();
+                        assert_eq!(confirm.details.fee_total.as_sats(), 1_405);
+                        assert_eq!(offer.max().as_sats(), 680);
+                        assert_eq!(offer.max_fee_total().as_sats(), 2_085);
+                        assert_eq!(decision, expected);
+                        break;
+                    }
+                    other => panic!("unexpected decision {other:?}"),
+                }
+            }
+        }
+
+        App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+    }
 
     const MAINNET_ADDRESS: &str = "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm";
     const P2PKH_MAINNET_ADDRESS: &str = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
@@ -898,5 +1009,64 @@ mod tests {
         };
         assert_eq!(intent.endpoint, endpoint);
         assert_eq!(confirm.details.sending_amount.as_sats(), AMOUNT_SATS);
+    }
+
+    /// The Payjoin fee help setting decides what the confirm screen's payment offers the
+    /// receiver: one P2WPKH input's fee at the payment's rate by default, with the "up to"
+    /// totals the screen shows, and nothing once the user turns it off
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_fee_help_setting_decides_the_confirmed_offer() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::test_support::ensure_tokio_runtime();
+        crate::test_support::init_test_keychain();
+        crate::database::test_support::init_test_database();
+        let _restore = crate::database::test_support::RestorePayjoinFeeHelp::capture();
+        crate::app::reconcile::test_support::init_noop_updater();
+
+        let settings = [(PayjoinFeeHelp::UpToOneInput, true), (PayjoinFeeHelp::DontHelp, false)];
+        for (fee_help, offers) in settings {
+            App::global().handle_action(AppAction::ChangePayjoinFeeHelp(fee_help));
+            App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+
+            let manager = funded_send_flow(Network::Bitcoin);
+            let uri = format!("bitcoin:{MAINNET_ADDRESS}?amount=0.0005&pj={PJ_V2_ENDPOINT}");
+            manager.clone().dispatch(Action::NotifyEnteringAddressChanged(uri));
+
+            wait_for("the fee total", || {
+                manager.selected_fee_rate().is_some_and(|fee| fee.total_fee.is_some())
+            })
+            .await;
+
+            manager.clone().dispatch(Action::FinalizeAndGoToNextScreen);
+            wait_for("the confirm screen", || pushed_confirm_route().is_some()).await;
+
+            let confirm = pushed_confirm_route().expect("confirm route was pushed");
+            App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
+
+            let SendConfirmationInput::Unsigned { mode: UnsignedPaymentMode::Payjoin { intent } } =
+                confirm.input
+            else {
+                panic!("{fee_help:?}: the v2 request confirms as a Payjoin");
+            };
+
+            let details = &confirm.details;
+            match (intent.fee_contribution, offers) {
+                (Some(offer), true) => {
+                    let one_input = BdkFeeRate::from(details.fee_rate)
+                        .checked_mul_by_weight(Weight::from_wu(272))
+                        .expect("a small fee");
+                    let max = offer.max().as_sats();
+
+                    assert_eq!(max, one_input.to_sat(), "one 68 vB input at the payment's rate");
+                    assert_eq!(offer.max_fee_total().as_sats(), details.fee_total.as_sats() + max);
+                    assert_eq!(
+                        offer.max_spending_amount().as_sats(),
+                        details.spending_amount.as_sats() + max
+                    );
+                }
+                (None, false) => {}
+                (offer, _) => panic!("{fee_help:?} confirmed with the offer {offer:?}"),
+            }
+        }
     }
 }
