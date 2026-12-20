@@ -1,12 +1,33 @@
 import SwiftUI
 
+@MainActor
+extension WalletManager {
+    /// SwiftUI can write nil again after the button action or when a route becomes covered
+    func paymentFailureBinding(visibleID: @escaping () -> UUID?) -> Binding<TaggedItem<PaymentFailure>?> {
+        let id = sendFlowErrorAlert?.id
+        func isVisible() -> Bool {
+            id != nil && id == visibleID() && id == self.sendFlowErrorAlert?.id
+        }
+
+        return Binding(
+            get: { isVisible() ? self.sendFlowErrorAlert : nil },
+            set: { value in
+                guard value == nil, let id, isVisible() else { return }
+                self.acknowledgePaymentFailure(id)
+            }
+        )
+    }
+}
+
 enum SendFlowConfirmAlertState: Equatable {
     case sent(WalletId)
-    case broadcastError(String)
+    /// A Payjoin payment that went out as the normal transaction, a normal send and not an error
+    case sentWithoutPayjoin(WalletId)
 }
 
 struct SendFlowErrorAlertContext {
-    let alertState: Binding<TaggedItem<SendFlowErrorAlert>?>
+    let alertState: Binding<TaggedItem<PaymentFailure>?>
+    var isEarlierPayment = false
 
     func dismissAlert() {
         alertState.wrappedValue = nil
@@ -15,11 +36,6 @@ struct SendFlowErrorAlertContext {
 
 struct SendFlowConfirmAlertContext {
     let presenter: SendFlowPresenter
-    let sendState: Binding<SendState>
-
-    func dismissAlert() {
-        presenter.confirmationAlertState = nil
-    }
 }
 
 struct SendFlowAlertContext {
@@ -41,11 +57,11 @@ extension SendFlowAlertState: TaggedAlertPresentable {
     }
 }
 
-extension SendFlowErrorAlert: TaggedAlertPresentable {
+extension PaymentFailure: TaggedAlertPresentable {
     func alert(context: SendFlowErrorAlertContext) -> AnyAlertBuilder {
         AlertBuilder(
-            title: "Error!",
-            message: { Text(localizedMessage) },
+            title: self == .wallet(.signAndBroadcast) ? "Error Broadcasting!" : "Error!",
+            message: { Text(context.isEarlierPayment ? earlierMessage : localizedMessage) },
             actions: {
                 Button("OK") {
                     context.dismissAlert()
@@ -64,20 +80,18 @@ extension SendFlowConfirmAlertState: TaggedAlertPresentable {
                 message: "Transaction was successfully sent!",
                 actions: {
                     Button("OK") {
-                        context.dismissAlert()
                         context.presenter.loadAndReset(to: Route.selectedWallet(walletId))
                     }
                 }
             ).eraseToAny()
 
-        case let .broadcastError(error):
+        case let .sentWithoutPayjoin(walletId):
             AlertBuilder(
-                title: "Error Broadcasting!",
-                message: { Text(error) },
+                title: "Sent!",
+                message: "Transaction was successfully sent, without Payjoin.",
                 actions: {
                     Button("OK") {
-                        context.sendState.wrappedValue = .idle
-                        context.dismissAlert()
+                        context.presenter.loadAndReset(to: Route.selectedWallet(walletId))
                     }
                 }
             ).eraseToAny()

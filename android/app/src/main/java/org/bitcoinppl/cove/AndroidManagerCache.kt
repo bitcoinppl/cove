@@ -65,6 +65,7 @@ internal class AndroidManagerCache(
     private val loadWalletManager: suspend (WalletId) -> WalletManager = { WalletManager.load(it) },
 ) {
     private val tag = "AppManager"
+    internal val paymentSessions = PaymentSessions(mainScope)
     private var walletManagerCacheState = WalletManagerCacheState()
     private val walletManagerLoads = WalletManagerLoadCoordinator<WalletManager>(mainScope)
     private val walletManagerLoadWaiterGroups =
@@ -86,6 +87,9 @@ internal class AndroidManagerCache(
         private set
 
     internal fun setWalletManager(manager: WalletManager) {
+        // a load effect can outlive the manager that triggered it
+        if (!manager.isOpen) return
+
         Log.d(tag, "setting wallet manager for wallet ${manager.id}")
         installWalletManager(manager)
     }
@@ -253,6 +257,7 @@ internal class AndroidManagerCache(
 
                 else -> {
                     clearWalletScopedChildManagers()
+                    manager.attachPayments(paymentSessions.forWallet(manager.id))
                     walletManager = manager
                     walletManagerCacheState = walletManagerCacheState.managerChanged()
                     currentManager?.close()
@@ -379,6 +384,7 @@ internal class AndroidManagerCache(
     }
 
     internal fun clearWalletManager(id: WalletId) {
+        paymentSessions.invalidate(id)
         walletManagerCacheState =
             walletManagerCacheState.invalidate(WalletManagerInvalidation.Wallet(id))
 
@@ -446,6 +452,10 @@ internal class AndroidManagerCache(
     }
 
     internal fun clearInactiveRouteManagers(router: RouterManager) {
+        walletManager?.paymentAttempts?.reconcileOrigin { host ->
+            routeStackContains(router.default, router.routes, host.route)
+        }
+
         clearInactiveSendFlowManager(router)
 
         if (keyTeleportManager != null && !routeStackContainsKeyTeleport(router.default, router.routes)) {

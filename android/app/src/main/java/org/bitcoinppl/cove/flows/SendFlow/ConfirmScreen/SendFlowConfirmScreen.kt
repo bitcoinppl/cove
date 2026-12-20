@@ -44,6 +44,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,7 @@ import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.WalletManager
 import org.bitcoinppl.cove.flows.SendFlow.Common.SendFlowAccountSection
+import org.bitcoinppl.cove.flows.SendFlow.Common.PayjoinWaitingCard
 import org.bitcoinppl.cove.flows.SendFlow.Common.SendFlowAdvancedDetailsView
 import org.bitcoinppl.cove.flows.SendFlow.SendFlowManager
 import org.bitcoinppl.cove.flows.SendFlow.SendState
@@ -63,6 +66,8 @@ import org.bitcoinppl.cove.views.KeyValueRow
 import org.bitcoinppl.cove.views.lockaware.ModalBottomSheet
 import org.bitcoinppl.cove.views.FlexibleSpacer
 import org.bitcoinppl.cove_core.FeeBumpConfirmContext
+import org.bitcoinppl.cove_core.PayjoinSessionId
+import org.bitcoinppl.cove_core.PayjoinStatus
 import org.bitcoinppl.cove_core.WalletManagerAction
 import org.bitcoinppl.cove_core.WalletMetadata
 import org.bitcoinppl.cove_core.types.ConfirmDetails
@@ -94,8 +99,10 @@ fun SendFlowConfirmScreen(
     sendFlowManager: SendFlowManager,
     details: ConfirmDetails,
     sendState: SendState,
+    payjoinWaiting: PayjoinStatus.Negotiating?,
+    onSendWithoutPayjoin: (PayjoinSessionId) -> Unit,
     onBack: () -> Unit,
-    onSwipeToSend: () -> Unit,
+    onSwipeToSend: () -> Boolean,
     feeBump: FeeBumpConfirmContext? = null,
 ) {
     var sheetState by remember { mutableStateOf<SheetState?>(null) }
@@ -216,27 +223,38 @@ fun SendFlowConfirmScreen(
                         FlexibleSpacer()
 
                         Column(Modifier.testTag("sendFlowConfirm.bottomSection")) {
-                            SwipeToSendStub(
-                                text =
-                                    if (feeBump == null) {
-                                        stringResource(R.string.action_swipe_to_send)
-                                    } else {
-                                        "Swipe to confirm new fee"
-                                    },
-                                sendState = sendState,
-                                onComplete = onSwipeToSend,
-                                containerColor = MaterialTheme.coveColors.swipeTrackBg,
-                                targetContainerColor = MaterialTheme.coveColors.midnightBtn,
-                                knobColor = MaterialTheme.coveColors.midnightBtn,
-                                textColor = MaterialTheme.colorScheme.onSurface,
-                                targetTextColor = SWIPE_BUTTON_TEXT_COLOR_TARGET,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .navigationBarsPadding()
-                                        .padding(bottom = 24.dp)
-                                        .testTag("sendFlowConfirm.swipeToSend"),
-                            )
+                            payjoinWaiting?.let { status ->
+                                PayjoinWaitingCard(
+                                    status = status,
+                                    onSendWithoutPayjoin = onSendWithoutPayjoin,
+                                    modifier = Modifier.padding(bottom = 16.dp),
+                                )
+                            }
+
+                            // a drag started before a warning must not submit after dismissal
+                            key(walletManager.sendFlowErrorAlert?.id) {
+                                SwipeToSendStub(
+                                    text =
+                                        if (feeBump == null) {
+                                            stringResource(R.string.action_swipe_to_send)
+                                        } else {
+                                            "Swipe to confirm new fee"
+                                        },
+                                    sendState = sendState,
+                                    onComplete = onSwipeToSend,
+                                    containerColor = MaterialTheme.coveColors.swipeTrackBg,
+                                    targetContainerColor = MaterialTheme.coveColors.midnightBtn,
+                                    knobColor = MaterialTheme.coveColors.midnightBtn,
+                                    textColor = MaterialTheme.colorScheme.onSurface,
+                                    targetTextColor = SWIPE_BUTTON_TEXT_COLOR_TARGET,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .navigationBarsPadding()
+                                            .padding(bottom = 24.dp)
+                                            .testTag("sendFlowConfirm.swipeToSend"),
+                                )
+                            }
 
                             Spacer(
                                 Modifier
@@ -534,7 +552,7 @@ private fun SummaryKeyValueRow(
 private fun SwipeToSendStub(
     text: String,
     sendState: SendState,
-    onComplete: () -> Unit,
+    onComplete: () -> Boolean,
     containerColor: Color,
     targetContainerColor: Color,
     knobColor: Color,
@@ -542,6 +560,30 @@ private fun SwipeToSendStub(
     targetTextColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    if (sendState is SendState.EarlierPaymentPending || sendState is SendState.Handled) {
+        val message = if (sendState is SendState.Handled) {
+            R.string.wallet_send_check_history
+        } else {
+            R.string.wallet_send_earlier_payment_pending
+        }
+
+        Box(
+            modifier = modifier
+                .height(64.dp)
+                .background(containerColor, RoundedCornerShape(32.dp))
+                .semantics { disabled() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(message),
+                color = textColor,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        return
+    }
+
     val density = LocalDensity.current
     val knobSizeDp = 62.dp
     val knobSizePx = with(density) { knobSizeDp.toPx() }
@@ -551,7 +593,11 @@ private fun SwipeToSendStub(
     var rawOffset by remember { mutableFloatStateOf(0f) }
     val animOffset = remember { Animatable(0f) }
     val maxOffsetPx = (trackWidthPx - knobSizePx).coerceAtLeast(0f)
-    val currentOffset = if (isDragging) rawOffset else animOffset.value
+    val currentOffset = when {
+        sendState !is SendState.Idle -> maxOffsetPx
+        isDragging -> rawOffset
+        else -> animOffset.value
+    }
     val progress = if (maxOffsetPx <= 0f) 0f else (currentOffset / maxOffsetPx).coerceIn(0f, 1f)
     val dragState =
         rememberDraggableState { delta ->
@@ -568,13 +614,8 @@ private fun SwipeToSendStub(
         label = "pulseAlpha",
     )
 
-    // snap to full when state changes to non-idle
     LaunchedEffect(sendState) {
-        if (sendState !is SendState.Idle) {
-            animOffset.snapTo(maxOffsetPx)
-            rawOffset = maxOffsetPx
-        } else {
-            // reset when back to idle
+        if (sendState is SendState.Idle) {
             animOffset.snapTo(0f)
             rawOffset = 0f
             completed = false
@@ -611,17 +652,20 @@ private fun SwipeToSendStub(
                     },
                     onDragStopped = {
                         isDragging = false
+                        if (completed) return@draggable
+
+                        // a wallet warning can block the send between touch down and release
+                        val crossedThreshold = maxOffsetPx > 0f && rawOffset >= maxOffsetPx * SWIPE_COMPLETE_THRESHOLD
+                        completed = crossedThreshold && onComplete()
+                        val releasedOffset = rawOffset
+                        if (!completed) rawOffset = 0f
+
                         scope.launch {
-                            animOffset.snapTo(rawOffset)
-                            if (rawOffset >= maxOffsetPx * SWIPE_COMPLETE_THRESHOLD) {
+                            if (completed) {
                                 animOffset.snapTo(maxOffsetPx)
-                                if (!completed) {
-                                    completed = true
-                                    onComplete()
-                                }
                             } else {
+                                animOffset.snapTo(releasedOffset)
                                 animOffset.animateTo(0f, tween(SWIPE_RETURN_DURATION_MS))
-                                rawOffset = 0f
                             }
                         }
                     },
@@ -646,7 +690,7 @@ private fun SwipeToSendStub(
 
         // state overlay - matches iOS SwipeToSendView
         when (sendState) {
-            is SendState.Idle -> Unit // handled above
+            is SendState.Idle, is SendState.EarlierPaymentPending, is SendState.Handled -> Unit // handled above
             is SendState.Sending -> {
                 Row(
                     modifier = Modifier.align(Alignment.Center),

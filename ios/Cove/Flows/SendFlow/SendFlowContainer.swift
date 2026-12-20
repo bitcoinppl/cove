@@ -6,6 +6,7 @@
 //
 import Foundation
 import SwiftUI
+import UIKit
 
 public struct SendFlowContainer: View {
     @Environment(AppManager.self) private var app
@@ -54,8 +55,7 @@ private struct SendFlowLoadedView: View {
                 SendFlowLoadedContent(
                     sendRoute: sendRoute,
                     manager: manager,
-                    sendFlowManager: sendFlowManager,
-                    errorAlert: sendFlowErrorAlert
+                    sendFlowManager: sendFlowManager
                 )
             } else {
                 ProgressView()
@@ -65,13 +65,6 @@ private struct SendFlowLoadedView: View {
         .task(id: ObjectIdentifier(manager)) {
             await ensureSendFlowManagerInitialized()
         }
-    }
-
-    private var sendFlowErrorAlert: Binding<TaggedItem<SendFlowErrorAlert>?> {
-        Binding(
-            get: { manager.sendFlowErrorAlert },
-            set: { manager.sendFlowErrorAlert = $0 }
-        )
     }
 
     private func applyRouteArguments(to sendFlowManager: SendFlowManager) async {
@@ -162,20 +155,58 @@ private struct SendFlowLoadedContent: View {
     let sendRoute: SendRoute
     let manager: WalletManager
     let sendFlowManager: SendFlowManager
-    let errorAlert: Binding<TaggedItem<SendFlowErrorAlert>?>
+    @State private var routeID = UUID()
+    @State private var presentedErrorID: UUID?
 
     private var presenter: SendFlowPresenter {
         sendFlowManager.presenter
     }
 
+    private var pendingErrorID: UUID? {
+        guard AuthManager.shared.lockState == .unlocked,
+              app.currentRoute == .send(sendRoute),
+              presenter.sheetState == nil,
+              presenter.alertState == nil else { return nil }
+
+        return manager.sendFlowErrorAlert?.id
+    }
+
+    private func presentPendingError() async {
+        guard let pending = pendingErrorID else {
+            presentedErrorID = nil
+            return
+        }
+
+        guard pending != presentedErrorID else { return }
+
+        // SwiftUI clears the sheet binding before UIKit finishes dismissing it
+        while !Task.isCancelled, pendingErrorID == pending {
+            if case let .ready(window) = await PresenterIdle.waitUntilReady(),
+               PresenterIdle.canPresentPaymentWarning(in: window)
+            {
+                guard !Task.isCancelled, pendingErrorID == pending else { return }
+
+                presentedErrorID = pending
+                return
+            }
+        }
+    }
+
+    private var errorAlert: Binding<TaggedItem<PaymentFailure>?> {
+        manager.paymentFailureBinding {
+            presentedErrorID == pendingErrorID ? presentedErrorID : nil
+        }
+    }
+
     var body: some View {
-        SendFlowRouteView(sendRoute: sendRoute, manager: manager)
+        SendFlowRouteView(sendRoute: sendRoute, manager: manager, routeID: routeID)
             .environment(presenter)
             .environment(sendFlowManager)
             .onAppear(perform: validateWallet)
+            .task(id: pendingErrorID) { await presentPendingError() }
             .presentingAlert(
                 errorAlert,
-                context: SendFlowErrorAlertContext(alertState: errorAlert),
+                context: SendFlowErrorAlertContext(alertState: errorAlert, isEarlierPayment: manager.isEarlierPayment(on: routeID)),
                 defaultTitle: "Error!"
             )
             .onDisappear(perform: presenter.setDisappearing)
@@ -186,6 +217,12 @@ private struct SendFlowLoadedContent: View {
             app.showInitialScanIncompleteAlert()
             app.popRoute()
             return
+        }
+
+        // only amount entry presents balance errors. A replacement can take its fee from the sent amount
+        switch sendRoute {
+        case .setAmount, .coinControlSetAmount: break
+        case .confirm, .hardwareExport: return
         }
 
         guard manager.balance.spendable().asSats() == 0 else { return }
@@ -205,6 +242,7 @@ private struct SendFlowRouteView: View {
 
     let sendRoute: SendRoute
     let manager: WalletManager
+    let routeID: UUID
 
     var body: some View {
         switch sendRoute {
@@ -215,6 +253,7 @@ private struct SendFlowRouteView: View {
         case let .confirm(confirm):
             SendFlowConfirmScreen(
                 id: confirm.id,
+                confirmationID: routeID,
                 manager: manager,
                 details: confirm.details,
                 input: confirm.input,

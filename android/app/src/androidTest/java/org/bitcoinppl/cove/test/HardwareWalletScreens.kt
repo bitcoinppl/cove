@@ -109,6 +109,12 @@ class HardwareWalletScreens(
         device.pressBack()
         device.waitFor(By.text("Import Signature"))
 
+        // the Android clipboard preview can intercept the next tap and open Quick Share
+        assertTrue(
+            "the clipboard preview still covers the signing screen",
+            device.wait(Until.gone(By.res("com.android.systemui", "clipboard_ui")), 10_000L),
+        )
+
         return psbt
     }
 

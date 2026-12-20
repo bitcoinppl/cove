@@ -239,6 +239,8 @@ Conflicting transaction IDs, a failed repair or loss of both copies keep the ses
 
 When a confirmed spend prevents a stored proposal from settling, both startup and the send gate check the signed Original. They report a completed fallback only for the confirmed Original with its matching session and transaction ID, after the wallet is saved and the session is cleared. If another confirmed transaction spent an input of the Original, the wallet clears the record and warns that the funds were spent. A confirmed spend of only the receiver’s extra input leaves the Original viable. The wallet keeps the committed proposal. It blocks every new unsigned payment from that wallet, even one with different inputs. The hold can last indefinitely. Cancellation, expiry and restart cannot replace the proposal with the Original.
 
+A background warning has no payment ID. Even on a different confirmation screen, both apps show “Another confirmed transaction spent funds needed for a payment. Check your transaction history.” A direct rejection still identifies the blocked payment and the earlier payment.
+
 Recovery or the send gate can clear the hold after the wallet sees the confirmed Original, a confirmed spend of an Original input, or the committed proposal itself if a chain change makes it viable again. Cleanup must save the wallet and delete the session. A failed cleanup retains the record. A send that triggers cleanup still stops before signing. When the wallet has recorded a payment, including an unconfirmed one, the gate asks the user to check transaction history before paying again. Both apps distinguish a blocked new send from recovery of the earlier payment. The native tests are in UniffiErrorTextTests and WalletManagerErrorHandlingTest.
 
 Every new send that finds a payment still in progress reports that the earlier payment may complete. This includes an active negotiation, a pending broadcast, an unsaved fallback, a locked wallet that has yet to sign a stored proposal, and a session the wallet cannot read. A damaged terminal transaction still owns the session. It cannot trigger a new send or an alternate broadcast. Late negotiation replies cannot interrupt cleanup while wallet writes are on hold.
@@ -266,6 +268,53 @@ Before the sender receives an accepted POST response, it can try another relay a
 ```sh
 cd rust && cargo nextest run -p cove -E 'test(payjoin_e2e) | test(payjoin_relay)'
 ```
+
+The screens that show this status have their own Android test, `PayjoinWaitingTest` (`androidTest`). It feeds `PayjoinStatusChanged` messages to a preview wallet manager, with no Payjoin services. On the confirm screen, a status for another session must change nothing. A `Negotiating` status for the screen's own session shows the waiting card and a countdown. Send without Payjoin must dispatch `CancelPayjoin` with that session's id, and `Completed` with the `Fallback` kind must show the result as a normal send. If the route is rebuilt while waiting, as on a rotation, a broadcast error must still reach the user, including one that arrives while the route is gone, when the status has already returned to `Idle`. An earlier payment's error must not come back. On the wallet screen, a `Negotiating` status shows the pending banner, which `Completed` removes. Both screens must show the localized warning if the wallet cannot save a cancellation. The warning stays pending until the user dismisses it, including across screen recreation and before a new send. While the wallet still reports `Negotiating`, the user can cancel even if a clock change takes the countdown to zero. Pass `-e payjoinScreenshots true` to also save both screens to `Pictures/cove-layout-screenshots` on the device.
+
+After a Max send with no change, increase the fee by reducing the recipient amount. A replacement failure must appear once on confirmation even with zero spendable balance. On an empty wallet, opening a payment link must still show Insufficient Funds on amount entry.
+
+On iOS, go back during a pending send and start another confirmation. If the first broadcast fails, dismiss its warning. The second confirmation must stay busy until its own result arrives. A new drag must not submit it again. If a warning prevents a swipe from starting a payment, dismissing the warning must restore the handle at the left edge.
+
+On iOS, check that a broadcast failure from a different confirmation identifies the earlier payment and directs the user to transaction history. If the current payment succeeds while that warning is visible, dismiss the warning and verify that the success alert appears once. Open More Details on the signing screen and deliver a recovery warning. The sheet must stay open until the user closes it. The warning must then appear once.
+
+On the iOS wallet screen, open Speed Up from a pending transaction and wait for the fee options. Deliver an inputs-spent warning. Select another fee and close the sheet without submitting a replacement. The warning must appear only after the sheet closes. Dismiss it and verify that it does not appear again.
+
+Apply a matching Payjoin negotiation and `Idle` in one wallet update before the next screen refresh. The confirmation must return to idle even when the screen never displayed the negotiation. An earlier session end, a different session, or a repeated `Idle` must leave a new attempt in progress.
+
+On Android, drag past the send threshold and deliver a recovery warning before release. Release before dismissal, then repeat with release after dismissal. Neither gesture should start a payment. Only a fresh swipe can do so. `declinedSwipeRequiresANewGesture` checks that a declined gesture resets and an accepted gesture can start only one payment.
+
+Remove the Android task with a send pending, then reopen the app in the same process. Check completion both before and after reopening. A pending payment must block another send. Its success must neither appear on the new confirmation nor block a fresh swipe. A late failure must remain visible until acknowledged. Rotation must preserve the original confirmation.
+
+Repeat with another screen covering the confirmation. Verify that the confirmation has left composition but its route is still present. Remove the task and return to that route in a new task with the same wallet. Complete the old payment. The new confirmation must accept a fresh swipe without claiming the earlier success. Finishing an older task must leave the new payment in progress.
+
+When Android replaces a wallet manager, test both a matching completion from the first status read and a completion update before the manager joins the wallet session. In both cases a detached payment must stop blocking a new confirmation without showing success there. A late read cannot replace an update. An initial Idle status does not identify a payment. Only an observed transition from negotiation or broadcast to Idle can end the matching attempt without a completion.
+
+Remove the Android task while a Payjoin is pending. Reopen the same confirmation in a new task, then complete the original session. The new confirmation must show “Check your transaction history” with the swipe disabled. It must not report success. A matching session restored without a local attempt must show its result once. After acknowledgement, a repeated completion must neither show the result again nor permit another send for that session.
+
+On Android, `PaymentAttemptsTest` checks that the wallet owns one payment attempt across signed and unsigned sends. Restore the confirmation while the wallet checks an earlier payment. Also try Back and open a new confirmation before the check finishes. The new confirmation must show “Earlier payment in progress” and disable the swipe. If the earlier payment succeeds, check that the swipe becomes available and no success dialog appears on the new confirmation. A failure must appear once after unlock and block another send until acknowledgement. If the check fails immediately, dismiss the warning and swipe again. Only this new gesture may start a second attempt. A successful payment belongs to its original confirmation. Leaving Sped Up must release the result.
+
+On Android, release a delayed payment failure as Back returns from confirmation to Set Amount. Both screens can be present during the transition. Only the resumed destination can show or acknowledge the warning. Check for one visible dialog with the earlier payment message. Tap OK once and verify that the warning stays cleared.
+
+On Android, reject a payment after Back and show the warning on a different confirmation. Only the original confirmation can show an error on its swipe control. Other screens must identify an earlier payment and give the correct recovery instructions. Deliver two wallet warnings before acknowledging either one. Dismiss each warning in order. A stale dismissal must not clear the next warning.
+
+Restore the Android confirmation during a signed broadcast. Check that progress remains visible, a second swipe cannot start a second broadcast, and the delayed result appears once. For a fee bump, check that Sped Up uses the signed transaction ID. A signed broadcast must ignore Payjoin session updates.
+
+On Android, cover a pending confirmation with another screen, then open a payment link that replaces the original send flow. The new confirmation must block a second payment until the first call returns. A late success must release the block without showing a success alert on the new confirmation. A late failure must remain visible until acknowledged.
+
+Check both signed and unsigned payments with a warning that arrives as the user releases the handle. The release must not start a payment. Dismiss the warning and verify that only a new swipe can submit the payment. While sending, restore the screen and dismiss an unrelated warning. The handle must stay at the right edge after each layout.
+
+Accepting a Payjoin request can start negotiation or a fallback broadcast. Only completion for the same session can report success. Dismissing an unrelated warning while negotiation is active must not enable a second send. If cancellation cannot save the fallback, the wallet reports Idle but keeps the original. The Rust send gate blocks a new payment while recovery is pending. `standardConfirmationRetainsEarlierPaymentWarningUntilDismissed` covers a separate recovery warning on an idle confirmation.
+
+`setup_failure_before_any_status_reports_only_recovery_warning` stops writes after saving the session. If setup cannot save the fallback intent, the initiating call must fail without a second warning from the wallet. The same storage failure during background recovery must send one warning. Check that the confirmation displays the recovery warning once, waits for acknowledgement and never retries automatically.
+
+On iOS, check the following with a test wallet:
+
+- Start a send and go Back to Set Amount before the result arrives. Check that an earlier payment warning appears there. Deliver a second wallet warning before dismissing the first. Each warning must appear once in order. A late dismissal of the first must leave the second intact. `WalletTransitionTests.testPaymentWarningsSurviveCoverAndStaleDismissal` checks these acknowledgements.
+- Lock the wallet on Set Amount or cover the wallet with Receive. A payment warning must wait until the user unlocks the app or closes the sheet. Dismiss it and return to the wallet. It must not appear again.
+- Open Customize Fee on Set Amount and deliver a recovery warning. Keep the sheet usable until the user closes it. Show the warning once after dismissal and unlock.
+- If both the node connection and payment recovery fail while locked, show each alert once after unlock. Keep the node alert's actions available.
+- If saving a cancellation fails, show the cancellation warning without claiming that broadcast failed. `WalletTransitionTests.testCancellationFailureDoesNotReportABroadcastFailure` checks both titles.
+- During negotiation, drag the send handle back and forward. Check that the wallet received only one request, no failure alert appeared and the waiting screen stayed visible.
 
 ## Planning a release pass
 

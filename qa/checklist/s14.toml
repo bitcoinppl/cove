@@ -568,10 +568,10 @@ paths = [
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsScreen.kt",
 ]
 coverage = [
-    "android-instrumented:android/app/src/androidTest/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsCustomEsploraErrorTest.kt::unreachableCustomEsploraErrorShowsTheEnteredUrl",
+    "android-instrumented:android/app/src/androidTest/java/org/bitcoinppl/cove/flows/SettingsFlow/NodeSettingsCustomEsploraErrorTest.kt::unreachableCustomEsploraKeepsTheUrlInTheFormOnly",
 ]
 # 1.4.0: ios N/A, android HUMAN
-# the test reads the alert text, so it needs no screenshot
+# the test reads the alert and the parsed URL in the form, so it needs no screenshot
 
 [[row]]
 id = "s14-beta-successful-custom-electrum-scan"

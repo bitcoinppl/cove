@@ -3,7 +3,7 @@ package org.bitcoinppl.cove.flows.SettingsFlow
 import android.view.View
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
@@ -12,25 +12,20 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.test.platform.app.InstrumentationRegistry
 import org.bitcoinppl.cove.AppManager
+import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.test.bootstrapRustRuntimeForUiTest
 import org.bitcoinppl.cove.test.coveComposeRule
 import org.bitcoinppl.cove.ui.theme.CoveTheme
 import org.bitcoinppl.cove_core.AppAction
 import org.bitcoinppl.cove_core.types.Network
 import org.junit.After
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
-/**
- * A Custom Esplora node that can't be reached reports the URL the person entered
- *
- * Before the fix the Esplora URL went through the Electrum rules, so `https://host/api` became
- * `ssl://host:50002/api` and the alert named a node nobody typed
- */
 class NodeSettingsCustomEsploraErrorTest {
     @get:Rule
     val compose = coveComposeRule()
@@ -61,35 +56,30 @@ class NodeSettingsCustomEsploraErrorTest {
     }
 
     @Test
-    fun unreachableCustomEsploraErrorShowsTheEnteredUrl() {
-        compose.onNodeWithText("Custom Esplora").performClick()
-        compose
-            .onNode(hasSetTextAction() and hasText("URL"))
-            .performTextReplacement(UNREACHABLE_ESPLORA_URL)
+    fun unreachableCustomEsploraKeepsTheUrlInTheFormOnly() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val urlField = compose.onNode(hasSetTextAction() and hasText(context.getString(R.string.node_url_label)))
+        val failureTitle = context.getString(R.string.node_error_connection_failed)
 
-        // CI's slower emulator has the keyboard fully up by the time the test taps Save, so wait
-        // for it on every machine. The local network section sits above the form, so the keyboard
-        // covers Save until it is scrolled into view, as a person would
+        compose.onNodeWithText(context.getString(R.string.node_custom_esplora)).performClick()
+
+        // the parser removes the default HTTPS port, so unchanged input cannot pass
+        urlField.performTextReplacement("https://127.0.0.1:443/api")
+
+        // the keyboard can cover Save on the CI emulator
         compose.waitUntil(timeoutMillis = 10_000) { isKeyboardShown() }
-        compose.onNodeWithText("Save Custom Node").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.node_save_button)).performScrollTo().performClick()
 
-        // nothing listens on the emulator's own https port, so the check fails fast
+        // the alert must not repeat a node URL, which can contain credentials
         compose.waitUntil(timeoutMillis = 30_000) {
-            compose.onAllNodes(hasText("Connection Failed")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText(failureTitle)).fetchSemanticsNodes().isNotEmpty()
         }
 
-        val message =
-            compose
-                .onNode(hasText("Failed to connect to node", substring = true))
-                .fetchSemanticsNode()
-                .config
-                .getOrNull(SemanticsProperties.Text)
-                .orEmpty()
-                .joinToString(" ")
+        compose.onNodeWithText(context.getString(R.string.node_error_connection_message)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.btn_ok)).performClick()
 
-        assertTrue("the alert should name $UNREACHABLE_ESPLORA_URL, got: $message", UNREACHABLE_ESPLORA_URL in message)
-        assertFalse("the alert should not rewrite the URL as Electrum, got: $message", "ssl://" in message)
-        assertFalse("the alert should not add the Electrum port, got: $message", ":50002" in message)
+        // the form shows the parsed URL, so this also catches an Electrum scheme or default port
+        assertEquals(PARSED_ESPLORA_URL, urlField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
     }
 
     private fun isKeyboardShown(): Boolean =
@@ -103,6 +93,6 @@ class NodeSettingsCustomEsploraErrorTest {
     }
 
     private companion object {
-        const val UNREACHABLE_ESPLORA_URL = "https://127.0.0.1/api"
+        const val PARSED_ESPLORA_URL = "https://127.0.0.1/api"
     }
 }

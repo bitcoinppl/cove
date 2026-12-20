@@ -4,6 +4,18 @@ import XCTest
 
 final class PresenterIdleTests: XCTestCase {
     private let windows = StubWindows()
+    @MainActor
+    func testPaymentWarningWaitsForTheLocalSheetToClose() throws {
+        let root = StubController()
+        let window = try windows.make(root: root)
+        root.stubPresented = StubController()
+
+        XCTAssertTrue(PresenterIdle.isIdle(from: root))
+        XCTAssertFalse(PresenterIdle.canPresentPaymentWarning(in: window))
+
+        root.stubPresented = nil
+        XCTAssertTrue(PresenterIdle.canPresentPaymentWarning(in: window))
+    }
 
     override func tearDown() {
         MainActor.assumeIsolated {

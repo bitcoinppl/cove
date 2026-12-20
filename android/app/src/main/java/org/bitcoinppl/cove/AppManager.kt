@@ -415,6 +415,7 @@ class AppManager private constructor() : FfiReconcile {
     }
 
     private fun clearSessionForReset() {
+        managerCache.paymentSessions.reset()
         // close managers before clearing them
         clearWalletManager()
         clearKeyTeleportManager()
@@ -1007,6 +1008,11 @@ class AppManager private constructor() : FfiReconcile {
     companion object {
         @Volatile
         private var instance: AppManager? = null
+
+        // a task can finish before bootstrap or after its confirmation left composition
+        internal fun onTaskFinished(taskId: Int) {
+            instance?.walletManager?.paymentAttempts?.taskFinished(taskId)
+        }
 
         /**
          * minimum loading indicator visibility duration

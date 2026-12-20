@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import org.bitcoinppl.cove_core.*
 import org.bitcoinppl.cove_core.tapcard.TapSigner
 import org.bitcoinppl.cove_core.types.*
 import java.io.Closeable
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val walletDeletionWarningFallback = UiText.resource(R.string.wallet_delete_warning_backup)
@@ -104,6 +106,71 @@ class WalletManager :
 
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private var payments = PaymentSession(mainScope)
+    internal val paymentAttempts: PaymentAttempts get() = payments.attempts
+    internal val isOpen: Boolean get() = !isClosed.get()
+
+    internal fun attachPayments(session: PaymentSession) {
+        if (payments === session) return
+
+        // recovery deltas may arrive before the cache publishes this manager
+        session.warnings.addAll(payments.warnings)
+        payments = session
+        payjoinUpdates.attach(session.attempts)
+    }
+
+    internal fun sendUnsignedPayment(
+        confirmation: UUID,
+        details: ConfirmDetails,
+        mode: UnsignedPaymentMode,
+        host: PaymentAttempts.Host,
+    ): Boolean {
+        val start = PaymentAttempts.Initiating(confirmation, mode)
+
+        return runPayment(start, host) {
+            initiatePayment(details.psbt(), mode)
+            paymentAttempts.accepted(start)
+        }
+    }
+
+    internal fun sendSignedPayment(
+        confirmation: UUID,
+        transaction: BitcoinTransaction,
+        host: PaymentAttempts.Host,
+    ): Boolean {
+        val start = PaymentAttempts.Broadcasting(confirmation)
+
+        // keep the signed transaction alive until the wallet receives the broadcast result
+        return runPayment(start, host) {
+            broadcastTransaction(transaction)
+            paymentAttempts.broadcasted(start, transaction.txId())
+        }
+    }
+
+    // a failed binding call must also release the attempt and show its warning
+    @Suppress("TooGenericExceptionCaught")
+    private fun runPayment(
+        start: PaymentAttempts.Starting,
+        host: PaymentAttempts.Host,
+        send: suspend () -> Unit,
+    ): Boolean {
+        if (!isOpen || sendFlowErrorAlert != null || paymentAttempts.begin(start, host) == null) return false
+
+        payments.scope.launch {
+            try {
+                send()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logError("Unable to send transaction", e)
+                val mode = (start as? PaymentAttempts.Initiating)?.mode
+                paymentAttempts.rejected(start, e.paymentFailure(mode))
+            }
+        }
+
+        return true
+    }
+
     // one lane keeps actions reaching Rust in the order the UI sent them, as iOS's serial bridge
     // queue does, so an earlier rename keystroke can't be saved after a later one
     private val dispatchLane = Dispatchers.IO.limitedParallelism(1)
@@ -166,14 +233,19 @@ class WalletManager :
         }
 
     // errors
-    var sendFlowErrorAlert by mutableStateOf<TaggedItem<SendFlowErrorAlert>?>(null)
+    private val sendWarnings get() = payments.warnings
+    val sendFlowErrorAlert: TaggedItem<SendFlowErrorAlert>? get() = sendWarnings.firstOrNull()
+
+    internal fun acknowledgeSendError(alert: TaggedItem<SendFlowErrorAlert>) {
+        if (isOpen && !Auth.isLocked && sendFlowErrorAlert?.id == alert.id) sendWarnings.removeAt(0)
+    }
+
     var errorAlert by mutableStateOf<TaggedItem<WalletErrorAlert>?>(null)
     var labelRefreshFailed by mutableStateOf<TaggedItem<Unit>?>(null)
         private set
 
-    // the wallet's payjoin send; each session has its own id, so a new session's status
-    // always differs from the last one's
-    var payjoinStatus by mutableStateOf<PayjoinStatus>(PayjoinStatus.Idle)
+    private val payjoinUpdates = PayjoinUpdates(paymentAttempts)
+    val payjoinStatus: PayjoinStatus get() = payjoinUpdates.status
 
     // cached transaction detail presentations (observable for Compose)
     val transactionDetailsPresentations: SnapshotStateMap<TxId, TransactionDetailsPresentation> =
@@ -287,6 +359,7 @@ class WalletManager :
         this.unsignedTransactions = initialState.unsignedTransactions
 
         rustManager.listenForUpdates(this)
+        loadPayjoinStatus()
     }
 
     companion object {
@@ -946,7 +1019,7 @@ class WalletManager :
             }
 
             is WalletManagerReconcileMessage.SendFlowException -> {
-                sendFlowErrorAlert = TaggedItem(message.v1)
+                sendWarnings.add(TaggedItem(message.v1))
             }
 
             is WalletManagerReconcileMessage.HotWalletKeyMissing -> {
@@ -983,7 +1056,7 @@ class WalletManager :
             }
 
             is WalletManagerReconcileMessage.PayjoinStatusChanged -> {
-                payjoinStatus = message.v1
+                payjoinUpdates.update(message.v1)
             }
         }
     }
@@ -1000,6 +1073,22 @@ class WalletManager :
         mainScope.launch {
             logDebug("reconcile_messages: ${messages.size} messages")
             messages.forEach { apply(it) }
+        }
+    }
+
+    // a session resumed after a relaunch reports no delta until it changes, so the wallet screen
+    // needs this first read to show it
+    private fun loadPayjoinStatus() {
+        mainScope.launch {
+            val status =
+                try {
+                    rustGuard.withHandleOrSuspend<RustWalletManager, PayjoinStatus?>(rust, null) { payjoinStatus() }
+                } catch (e: WalletManagerException) {
+                    logError("Unable to read the payjoin status", e)
+                    null
+                } ?: return@launch
+
+            payjoinUpdates.initial(status)
         }
     }
 
@@ -1055,6 +1144,7 @@ class WalletManager :
     override fun close() {
         rustGuard.closeOnce {
             logDebug("Closing WalletManager for $id")
+            paymentAttempts.reconcileOrigin { false }
             mainScope.cancel()
             rust.close()
         }

@@ -80,6 +80,24 @@ final class FeeBumpFullLaunchUITests: XCTestCase {
         screens.capture("details-bumped")
     }
 
+    func testEmptyWalletShowsBalanceErrorOnAmountEntry() throws {
+        try node.requireHealthy()
+        try node.reset()
+        launchAndImportHotWallet()
+        app.assertBalance(sats: 0, timeout: 120)
+
+        let url = try XCTUnwrap(URL(string: "cove:\(XCUIApplication.externalAddress)"))
+        app.open(url)
+        app.tapButton(named: "Send To Address")
+
+        let alert = app.alerts["Insufficient Funds"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.staticTexts["You do not have any bitcoin in this wallet. Add bitcoin before sending a transaction."].exists)
+        alert.buttons["Go Back"].tap()
+        XCTAssertTrue(app.element("selectedWallet.balance").waitForExistence(timeout: 10))
+        XCTAssertFalse(alert.exists)
+    }
+
     func testMaxSendBumpTakesTheFeeFromTheAmountSent() throws {
         try fundTestWallet()
         launchAndImportHotWallet()

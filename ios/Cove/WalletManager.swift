@@ -167,12 +167,52 @@ enum WalletManagerPreview {
     /// general wallet errors
     var errorAlert: TaggedItem<WalletErrorAlert>? = nil
 
-    /// errors in SendFlow
-    var sendFlowErrorAlert: TaggedItem<SendFlowErrorAlert>? = nil
+    /// The cache keeps this queue for the wallet without retaining its manager
+    @Observable final class PaymentWarnings {
+        fileprivate struct Pending {
+            let alert: TaggedItem<PaymentFailure>
+            let confirmation: UUID?
+        }
+
+        fileprivate var pending: [Pending] = []
+    }
+
+    private var warnings = PaymentWarnings()
+
+    /// a new manager can receive recovery deltas before its load wins the cache slot
+    func attachPaymentWarnings(_ session: PaymentWarnings) {
+        guard session !== warnings else { return }
+
+        session.pending.append(contentsOf: warnings.pending)
+        warnings = session
+    }
+
+    var sendFlowErrorAlert: TaggedItem<PaymentFailure>? { warnings.pending.first?.alert }
+
+    func isEarlierPayment(on confirmation: UUID?) -> Bool {
+        guard let origin = warnings.pending.first?.confirmation else { return false }
+        return origin != confirmation
+    }
+
+    func reportPaymentFailure(_ failure: PaymentFailure, from confirmation: UUID) {
+        warnings.pending.append(.init(alert: TaggedItem(failure), confirmation: confirmation))
+    }
+
+    func acknowledgePaymentFailure(_ id: UUID) {
+        guard canApplyReconcileMessages, warnings.pending.first?.alert.id == id else { return }
+        warnings.pending.removeFirst()
+    }
 
     /// the wallet's payjoin send; each session has its own id, so a new session's status
     /// always differs from the last one's
-    var payjoinStatus: PayjoinStatus = .idle
+    private(set) var payjoinStatus: PayjoinStatus = .idle
+
+    /// SwiftUI can render a whole batch as idle to idle, so retain the session that ended
+    private(set) var endedPayjoin: TaggedItem<PayjoinSessionId>?
+
+    /// Counts applied `payjoinStatusChanged` deltas, so the initial read never overwrites a newer one
+    @ObservationIgnored
+    private var payjoinStatusDeltas = 0
 
     /// cached transaction detail presentations
     var transactionDetailsPresentations: [TxId: TransactionDetailsPresentation] = [:]
@@ -206,6 +246,31 @@ enum WalletManagerPreview {
 
         rustState.withLock { $0.rust = rust }
         rust.listenForUpdates(reconciler: WeakReconciler(self))
+        loadPayjoinStatus()
+    }
+
+    /// A session resumed after a relaunch reports no delta until it changes, so the wallet screen
+    /// needs this first read to show it
+    private func loadPayjoinStatus() {
+        Task { [weak self] in
+            guard let self else { return }
+            let deltasBeforeRead = await MainActor.run { self.payjoinStatusDeltas }
+
+            let status: PayjoinStatus
+            do {
+                status = try await withRustAsync { try await $0.payjoinStatus() }
+            } catch {
+                logger.error("Unable to read the payjoin status: \(error)")
+                return
+            }
+
+            await MainActor.run {
+                // once a delta arrives, later deltas keep the status current, while the read's
+                // answer may predate that delta
+                guard self.payjoinStatusDeltas == deltasBeforeRead else { return }
+                self.payjoinStatus = status
+            }
+        }
     }
 
     convenience init(id: WalletId, delegate: WalletManagerDelegate? = AppManager.shared) throws {
@@ -502,67 +567,6 @@ enum WalletManagerPreview {
         try withRust { try $0.wordValidator() }
     }
 
-    func amountFmt(_ amount: Amount) -> String {
-        amount.fmtString(unit: walletMetadata.selectedUnit)
-    }
-
-    func displayAmount(_ amount: Amount, showUnit: Bool = true) -> String {
-        walletDisplayAmount(metadata: walletMetadata, amount: amount, showUnit: showUnit)
-    }
-
-    func displayAmountPendingFmt(_ amount: Amount) -> String? {
-        walletDisplayAmountPendingFmt(metadata: walletMetadata, amount: amount)
-    }
-
-    func displayAmountWithDirection(
-        _ amount: Amount,
-        direction: TransactionDirection
-    ) -> String {
-        walletDisplayAmountWithDirection(metadata: walletMetadata, amount: amount, direction: direction)
-    }
-
-    func displaySentAndReceivedAmount(_ sentAndReceived: SentAndReceived) -> String {
-        walletDisplaySentAndReceivedAmount(metadata: walletMetadata, sentAndReceived: sentAndReceived)
-    }
-
-    func displayFiatAmount(_ amount: Double, withSuffix: Bool = true) -> String {
-        walletDisplayFiatAmount(metadata: walletMetadata, amount: amount, withSuffix: withSuffix)
-    }
-
-    func displayFiatAmountPendingFmt(
-        _ amount: Double,
-        withSuffix: Bool = true
-    ) -> String? {
-        walletDisplayFiatAmountPendingFmt(metadata: walletMetadata, amount: amount, withSuffix: withSuffix)
-    }
-
-    func displayFiatAmountWithDirection(
-        _ amount: Double,
-        direction: TransactionDirection,
-        withSuffix: Bool = true
-    ) -> String {
-        walletDisplayFiatAmountWithDirection(
-            metadata: walletMetadata,
-            amount: amount,
-            direction: direction,
-            withSuffix: withSuffix
-        )
-    }
-
-    func amountInFiatCached(_ amount: Amount) -> Double? {
-        walletAmountInFiatCached(amount: amount)
-    }
-
-    func displayConfirmationCount(_ confirmations: UInt32) -> String {
-        withRustOr(String(confirmations)) {
-            $0.displayConfirmationCount(confirmations: confirmations)
-        }
-    }
-
-    func amountFmtUnit(_ amount: Amount) -> String {
-        amount.fmtStringWithUnit(unit: walletMetadata.selectedUnit)
-    }
-
     func transactionDetails(for txId: TxId) async throws -> TransactionDetailsPresentation {
         if let presentation = await MainActor.run(
             body: { transactionDetailsPresentations[txId] }
@@ -822,6 +826,69 @@ enum WalletManagerPreview {
 }
 
 extension WalletManager {
+    func amountFmt(_ amount: Amount) -> String {
+        amount.fmtString(unit: walletMetadata.selectedUnit)
+    }
+
+    func displayAmount(_ amount: Amount, showUnit: Bool = true) -> String {
+        walletDisplayAmount(metadata: walletMetadata, amount: amount, showUnit: showUnit)
+    }
+
+    func displayAmountPendingFmt(_ amount: Amount) -> String? {
+        walletDisplayAmountPendingFmt(metadata: walletMetadata, amount: amount)
+    }
+
+    func displayAmountWithDirection(
+        _ amount: Amount,
+        direction: TransactionDirection
+    ) -> String {
+        walletDisplayAmountWithDirection(metadata: walletMetadata, amount: amount, direction: direction)
+    }
+
+    func displaySentAndReceivedAmount(_ sentAndReceived: SentAndReceived) -> String {
+        walletDisplaySentAndReceivedAmount(metadata: walletMetadata, sentAndReceived: sentAndReceived)
+    }
+
+    func displayFiatAmount(_ amount: Double, withSuffix: Bool = true) -> String {
+        walletDisplayFiatAmount(metadata: walletMetadata, amount: amount, withSuffix: withSuffix)
+    }
+
+    func displayFiatAmountPendingFmt(
+        _ amount: Double,
+        withSuffix: Bool = true
+    ) -> String? {
+        walletDisplayFiatAmountPendingFmt(metadata: walletMetadata, amount: amount, withSuffix: withSuffix)
+    }
+
+    func displayFiatAmountWithDirection(
+        _ amount: Double,
+        direction: TransactionDirection,
+        withSuffix: Bool = true
+    ) -> String {
+        walletDisplayFiatAmountWithDirection(
+            metadata: walletMetadata,
+            amount: amount,
+            direction: direction,
+            withSuffix: withSuffix
+        )
+    }
+
+    func amountInFiatCached(_ amount: Amount) -> Double? {
+        walletAmountInFiatCached(amount: amount)
+    }
+
+    func displayConfirmationCount(_ confirmations: UInt32) -> String {
+        withRustOr(String(confirmations)) {
+            $0.displayConfirmationCount(confirmations: confirmations)
+        }
+    }
+
+    func amountFmtUnit(_ amount: Amount) -> String {
+        amount.fmtStringWithUnit(unit: walletMetadata.selectedUnit)
+    }
+}
+
+extension WalletManager {
     private func applyScanLifecycleMessage(_ message: Message) {
         switch message {
         case let .walletScanStatusChanged(status):
@@ -932,17 +999,30 @@ extension WalletManager {
             logger.error("Unknown wallet actor error")
 
         case let .sendFlowError(error):
-            sendFlowErrorAlert = TaggedItem(error)
+            warnings.pending.append(.init(alert: TaggedItem(.wallet(error)), confirmation: nil))
 
         case let .hotWalletKeyMissing(walletId):
             delegate?.showWalletAlert(.hotWalletKeyMissing(walletId: walletId))
 
         case let .payjoinStatusChanged(status):
-            payjoinStatus = status
+            applyPayjoinStatus(status)
 
         default:
             preconditionFailure("Expected a wallet state reconcile message")
         }
+    }
+
+    private func applyPayjoinStatus(_ status: PayjoinStatus) {
+        switch (payjoinStatus, status) {
+        case let (.negotiating(session, _), .idle), let (.broadcasting(session, _, _), .idle):
+            endedPayjoin = TaggedItem(session)
+
+        default:
+            break
+        }
+
+        payjoinStatusDeltas += 1
+        payjoinStatus = status
     }
 
     private func applyReceiveAddressMessage(_ message: Message) {

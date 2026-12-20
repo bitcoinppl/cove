@@ -34,7 +34,6 @@ extension AppManager: SendFlowRouting {}
     var focusField: SetAmountFocusField?
     var sheetState: TaggedItem<SheetState>? = .none
     var alertState: TaggedItem<SendFlowAlertState>? = .none
-    var confirmationAlertState: TaggedItem<SendFlowConfirmAlertState>? = .none
 
     var lastWorkingFeeRate: Float?
     var erroredFeeRate: Float?
@@ -78,13 +77,6 @@ extension AppManager: SendFlowRouting {}
                     self.alertState = newValue
                 }
             }
-        )
-    }
-
-    var confirmationAlertStateBinding: Binding<TaggedItem<SendFlowConfirmAlertState>?> {
-        Binding(
-            get: { self.confirmationAlertState },
-            set: { self.confirmationAlertState = $0 }
         )
     }
 

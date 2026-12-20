@@ -5,7 +5,192 @@ import XCTest
 
 final class WalletTransitionTests: XCTestCase {
     private struct WalletLoadStartTimeout: Error {}
+    @MainActor
+    func testWalletSwitchPreservesQueuedAndLateWarningsInOrder() async throws {
+        let first = WalletManager(preview: .only)
+        var otherMetadata = first.walletMetadata
+        otherMetadata.id = UUID().uuidString
+        let other = WalletManager(preview: .only, otherMetadata)
+        let reopened = WalletManager(preview: .only, first.walletMetadata)
+        var loads = [first, other, reopened]
+        let cache = ManagerCache(
+            backgroundScanTaskHandler: BackgroundScanTaskHandler(),
+            loadWalletManager: { _, _ in loads.removeFirst() }
+        )
+        let delegate = TestWalletManagerDelegate()
+        let origin = UUID()
+        _ = try await cache.ensureWalletManagerLoaded(id: first.id, delegate: delegate)
+        first.apply(.sendFlowError(.payjoinInputsSpent))
+        let queued = try XCTUnwrap(first.sendFlowErrorAlert)
 
+        _ = try await cache.ensureWalletManagerLoaded(id: other.id, delegate: delegate)
+        XCTAssertFalse(first.canApplyReconcileMessages)
+        first.reportPaymentFailure(.earlierPaymentRecorded, from: origin)
+        XCTAssertNil(other.sendFlowErrorAlert)
+
+        reopened.apply(.sendFlowError(.payjoinUnresolved))
+        _ = try await cache.ensureWalletManagerLoaded(id: first.id, delegate: delegate)
+        first.acknowledgePaymentFailure(queued.id)
+        XCTAssertEqual(reopened.sendFlowErrorAlert?.id, queued.id)
+        reopened.acknowledgePaymentFailure(queued.id)
+        let late = try XCTUnwrap(reopened.sendFlowErrorAlert)
+        XCTAssertEqual(late.item, .earlierPaymentRecorded)
+        XCTAssertTrue(reopened.isEarlierPayment(on: UUID()))
+        XCTAssertFalse(reopened.isEarlierPayment(on: origin))
+        reopened.acknowledgePaymentFailure(late.id)
+        XCTAssertEqual(reopened.sendFlowErrorAlert?.item, .wallet(.payjoinUnresolved))
+    }
+
+    @MainActor
+    func testInvalidatedWalletCannotRestoreWarningsFromLateCallbacks() async throws {
+        let first = WalletManager(preview: .only)
+        let replacement = WalletManager(preview: .only, first.walletMetadata)
+        let nextSession = WalletManager(preview: .only, first.walletMetadata)
+        var loads = [first, replacement, nextSession]
+        let cache = ManagerCache(
+            backgroundScanTaskHandler: BackgroundScanTaskHandler(),
+            loadWalletManager: { _, _ in loads.removeFirst() }
+        )
+        let delegate = TestWalletManagerDelegate()
+        _ = try await cache.ensureWalletManagerLoaded(id: first.id, delegate: delegate)
+        first.apply(.sendFlowError(.payjoinInputsSpent))
+        XCTAssertNotNil(first.sendFlowErrorAlert)
+        cache.clearWalletManager(id: first.id)
+        _ = try await cache.ensureWalletManagerLoaded(id: first.id, delegate: delegate)
+        first.reportPaymentFailure(.earlierPaymentRecorded, from: UUID())
+        XCTAssertNil(replacement.sendFlowErrorAlert)
+
+        replacement.apply(.sendFlowError(.payjoinUnresolved))
+        XCTAssertNotNil(replacement.sendFlowErrorAlert)
+        cache.clearPaymentWarnings()
+        cache.clearWalletManager()
+        _ = try await cache.ensureWalletManagerLoaded(id: first.id, delegate: delegate)
+        replacement.reportPaymentFailure(.earlierPaymentRecorded, from: UUID())
+        XCTAssertNil(nextSession.sendFlowErrorAlert)
+        nextSession.apply(.sendFlowError(.payjoinInputsSpent))
+        XCTAssertEqual(nextSession.sendFlowErrorAlert?.item, .wallet(.payjoinInputsSpent))
+    }
+
+    @MainActor
+    func testDirectFailureKeepsItsConfirmationIdentity() throws {
+        let manager = WalletManager(preview: .only)
+        let origin = UUID()
+        manager.reportPaymentFailure(.wallet(.signAndBroadcast), from: origin)
+        manager.apply(.sendFlowError(.recoveryStateNotSaved))
+
+        let first = try XCTUnwrap(manager.sendFlowErrorAlert)
+        XCTAssertFalse(manager.isEarlierPayment(on: origin))
+        XCTAssertTrue(manager.isEarlierPayment(on: UUID()))
+        XCTAssertTrue(manager.isEarlierPayment(on: nil))
+        XCTAssertEqual(first.item.localizedMessage, "Unable to broadcast this transaction. Please try again.")
+        XCTAssertEqual(first.item.earlierMessage, "Unable to broadcast an earlier payment. Check your transaction history.")
+
+        manager.acknowledgePaymentFailure(first.id)
+        XCTAssertFalse(manager.isEarlierPayment(on: origin))
+        XCTAssertEqual(manager.sendFlowErrorAlert?.item, .wallet(.recoveryStateNotSaved))
+    }
+
+    func testEarlierWarningCannotReleaseANewerSend() {
+        var progress = SendState.sending
+        let earlier = TaggedItem(PaymentFailure.wallet(.signAndBroadcast))
+        progress.paymentWarningChanged(earlier)
+        XCTAssertEqual(progress, .sending)
+        progress.paymentWarningChanged(nil)
+        XCTAssertEqual(progress, .sending)
+
+        progress = .error("current failure")
+        progress.paymentWarningChanged(earlier)
+        XCTAssertEqual(progress, .error("current failure"))
+        progress.paymentWarningChanged(nil)
+        XCTAssertEqual(progress, .idle)
+    }
+
+    @MainActor
+    func testOnlyAnActiveMatchingPayjoinCanEndOnIdle() throws {
+        let manager = WalletManager(preview: .only)
+        let active = PayjoinStatus.negotiating(sessionId: "A", expiresAtSecs: 100)
+        manager.apply(.payjoinStatusChanged(active))
+        manager.apply(.payjoinStatusChanged(.idle))
+        manager.apply(.sendFlowError(.recoveryStateNotSaved))
+
+        let ended = try XCTUnwrap(manager.endedPayjoin)
+        XCTAssertEqual(ended.item, "A")
+        XCTAssertEqual(manager.sendFlowErrorAlert?.item, .wallet(.recoveryStateNotSaved))
+
+        var progress = SendState.sending
+        progress.endPayjoinIfNeeded(session: nil, ended: ended, previousEndID: nil, current: .idle)
+        XCTAssertEqual(progress, .sending)
+        progress.endPayjoinIfNeeded(session: "B", ended: ended, previousEndID: nil, current: .idle)
+        XCTAssertEqual(progress, .sending)
+        progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: ended.id, current: .idle)
+        XCTAssertEqual(progress, .sending)
+        progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: nil, current: active)
+        XCTAssertEqual(progress, .sending)
+        progress.endPayjoinIfNeeded(session: "A", ended: ended, previousEndID: nil, current: manager.payjoinStatus)
+        XCTAssertEqual(progress, .idle)
+    }
+
+    @MainActor
+    func testCompletedPaymentAndRepeatedIdleDoNotEndAnotherAttempt() throws {
+        let manager = WalletManager(preview: .only)
+        let txid = confirmDetailsPreviewNew().id()
+        manager.apply(.payjoinStatusChanged(.broadcasting(sessionId: "A", txid: txid, kind: .proposal)))
+        manager.apply(.payjoinStatusChanged(.completed(sessionId: "A", txid: txid, kind: .proposal)))
+        manager.apply(.payjoinStatusChanged(.idle))
+        XCTAssertNil(manager.endedPayjoin)
+
+        manager.apply(.payjoinStatusChanged(.broadcasting(sessionId: "B", txid: txid, kind: .fallback)))
+        manager.apply(.payjoinStatusChanged(.idle))
+        let ended = try XCTUnwrap(manager.endedPayjoin)
+        XCTAssertEqual(ended.item, "B")
+
+        manager.apply(.payjoinStatusChanged(.idle))
+        XCTAssertEqual(manager.endedPayjoin?.id, ended.id)
+    }
+
+    @MainActor
+    func testPaymentWarningsSurviveCoverAndStaleDismissal() throws {
+        let manager = WalletManager(preview: .only)
+        manager.reportPaymentFailure(PaymentFailure(WalletManagerError.PayjoinRecorded), from: UUID())
+        let first = try XCTUnwrap(manager.sendFlowErrorAlert)
+        XCTAssertEqual(first.item, .earlierPaymentRecorded)
+
+        var visible: UUID?
+        let firstBinding = manager.paymentFailureBinding { visible }
+        manager.apply(.sendFlowError(.payjoinInputsSpent))
+        XCTAssertNil(firstBinding.wrappedValue)
+        firstBinding.wrappedValue = nil
+        XCTAssertEqual(manager.sendFlowErrorAlert?.id, first.id)
+
+        visible = first.id
+        XCTAssertEqual(firstBinding.wrappedValue?.id, first.id)
+        firstBinding.wrappedValue = nil
+
+        let second = try XCTUnwrap(manager.sendFlowErrorAlert)
+        XCTAssertEqual(second.item, .wallet(.payjoinInputsSpent))
+        XCTAssertNotEqual(first.id, second.id)
+        visible = second.id
+        firstBinding.wrappedValue = nil
+        XCTAssertEqual(manager.sendFlowErrorAlert?.id, second.id)
+
+        let next = manager.paymentFailureBinding { visible }
+        XCTAssertEqual(next.wrappedValue?.id, second.id)
+        next.wrappedValue = nil
+        XCTAssertNil(manager.sendFlowErrorAlert)
+    }
+
+    @MainActor
+    func testCancellationFailureDoesNotReportABroadcastFailure() {
+        let context = SendFlowErrorAlertContext(alertState: .constant(nil))
+        let cancellation = PaymentFailure.wallet(.payjoinCancellationNotSaved)
+        let broadcast = PaymentFailure.wallet(.signAndBroadcast)
+
+        XCTAssertEqual(cancellation.alert(context: context).title, "Error!")
+        XCTAssertEqual(broadcast.alert(context: context).title, "Error Broadcasting!")
+    }
+}
+
+extension WalletTransitionTests {
     @MainActor
     private func makeSendFlowManager() throws -> (WalletManager, SendFlowManager) {
         let walletManager = WalletManager(preview: .only)

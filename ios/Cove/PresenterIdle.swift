@@ -10,6 +10,13 @@ import UIKit
 /// controller on the dismissing dialog. An ordinary presented sheet does not count as busy, so
 /// work that legitimately runs from inside a sheet is not delayed
 enum PresenterIdle {
+    /// A settled sheet can host its own alerts, but a payment warning belongs to the screen below it
+    @MainActor
+    static func canPresentPaymentWarning(in window: UIWindow) -> Bool {
+        guard let root = window.rootViewController else { return false }
+        return root.presentedViewController == nil
+    }
+
     private static let pollInterval = Duration.milliseconds(50)
 
     /// How long a request waits for a ready presenter, matching Android's
