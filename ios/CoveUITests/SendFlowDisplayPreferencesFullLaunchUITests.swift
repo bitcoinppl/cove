@@ -35,6 +35,94 @@ final class SendFlowDisplayPreferencesFullLaunchUITests: XCTestCase {
         super.tearDown()
     }
 
+    /// Checks the rendered prompt at both sizes on the same ordinary payment, then swipes at maximum size
+    func testSwipePromptFitsAtMaximumTextSizeInDarkMode() throws {
+        let host = HardwareSignerControl()
+        let original = try host.simulatorContentSize()
+        addTeardownBlock { try host.setSimulatorContentSize(original) }
+        try host.setSimulatorAppearance(dark: true)
+        addTeardownBlock { try host.setSimulatorAppearance(dark: false) }
+        try host.setSimulatorContentSize(.large)
+        try app.launchFundedWallet(node: node)
+        app.startSend(to: XCUIApplication.externalAddress)
+        waitForLabel(app.sendUnitSelector, equalTo: "btc", timeout: 10)
+        app.typeSendAmount("0.0002")
+        app.tapNext()
+
+        let normal = captureSwipePrompt("Default")
+        try host.setSimulatorContentSize(.accessibilityExtraExtraExtraLarge)
+        XCTAssertEqual(try host.simulatorContentSize(), .accessibilityExtraExtraExtraLarge)
+        let reach = ScreenReachability(app: app)
+        reach.assertReachable(app.staticTexts.matching(identifier: "sendFlowConfirm.receive"), "They'll receive", needsHit: false)
+        reach.assertReachable(app.staticTexts.matching(identifier: "sendFlowConfirm.total"), "You'll pay", needsHit: false)
+        waitForSwipePromptToGrow(from: normal.labelHeight)
+        let largest = captureSwipePrompt("Accessibility XXXL")
+
+        // run the gesture even when the text is clipped, to distinguish a broken label from a broken send
+        app.swipeToSend()
+        let send = try node.waitForBroadcasts(count: 1)[0]
+        XCTAssertEqual(send.sentToExternal, 20000)
+        XCTAssertGreaterThan(largest.labelHeight, normal.labelHeight, "the prompt did not take the new text size")
+        for prompt in [normal, largest] {
+            XCTAssertGreaterThan(prompt.clearance, 0, "\(prompt.size): the prompt overlaps the handle")
+            XCTAssertEqual(prompt.visibleText.lowercased(), "swipetosend", "\(prompt.size): the entire prompt must be visible")
+        }
+    }
+
+    private struct SwipePrompt {
+        let size: String
+        let labelHeight: CGFloat
+        let clearance: CGFloat
+        let visibleText: String
+    }
+
+    /// Waits for the swipe prompt to grow and settle after a live text-size change
+    private func waitForSwipePromptToGrow(from normalHeight: CGFloat) {
+        let track = app.descendants(matching: .any).matching(identifier: "sendFlowConfirm.swipeToSend").firstMatch
+        let label = track.staticTexts["Swipe to Send"]
+        let deadline = Date().addingTimeInterval(10)
+        var previousHeight: CGFloat = 0
+
+        // live size changes arrive asynchronously and the handle/text layout can take more than one frame to settle
+        repeat {
+            let height = label.exists ? label.frame.height : 0
+            if height > normalHeight, abs(height - previousHeight) < 0.5 { return }
+            previousHeight = height
+
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+    }
+
+    private func captureSwipePrompt(_ size: String) -> SwipePrompt {
+        let track = ScreenReachability(app: app).assertReachable(
+            app.descendants(matching: .any).matching(identifier: "sendFlowConfirm.swipeToSend"),
+            "\(size): swipe track", needsHit: true
+        )
+
+        let screenshot = XCTAttachment(screenshot: track.screenshot())
+        screenshot.name = "\(size) swipe track"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        // the circle fills the track's height at rest; its trailing edge moves when the text grows
+        let label = track.staticTexts["Swipe to Send"]
+        XCTAssertTrue(label.exists)
+        let frame = track.frame
+        let handleEnd = frame.minX + frame.height
+        XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(label.frame))
+
+        // sample the track between the handle and the first letter
+        let window = app.windows.firstMatch.frame
+        let gap = CGPoint(x: (handleEnd + 5) / window.width, y: frame.midY / window.height)
+        XCTAssertTrue(ScreenColor.read(at: gap).isDark, "\(size): expected a dark swipe track")
+
+        // VoiceOver keeps the complete string even when SwiftUI draws an ellipsis
+        return SwipePrompt(
+            size: size, labelHeight: label.frame.height, clearance: label.frame.minX - handleEnd,
+            visibleText: label.visibleTextWithoutSpaces
+        )
+    }
+
     /// The Send header's eye hides the fiat amount under the amount field as well as the balance
     func testHidingAmountsFromTheSendHeaderMasksTheFiatAmount() throws {
         try app.launchFundedWallet(node: node)

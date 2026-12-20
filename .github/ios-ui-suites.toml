@@ -250,6 +250,7 @@ suites = ["CoveCloudBackupUITests/CloudBackupDisableFullAppUITests"]
 [[rule]]
 paths = ["ios/CoveUITests/ScreenColor.swift"]
 suites = [
+    "CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests",
     "CoveUITests/PrivacyCoverFullLaunchUITests",
     "CoveUITests/QrSheetAppearanceFullLaunchUITests",
 ]
@@ -280,6 +281,7 @@ suites = [
 [[rule]]
 paths = ["ios/CoveUITests/KeyTeleportPeer.swift"]
 suites = [
+    "CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests",
     "CoveUITests/WatchOnlyUpgradeFullLaunchUITests",
     "CoveUITests/HardwareSigningFullLaunchUITests",
     "CoveUITests/KeyTeleportReceiveFullLaunchUITests",
@@ -294,6 +296,7 @@ suites = [
 paths = ["ios/CoveUITests/HardwareSignerControl.swift"]
 suites = [
     "CoveUITests/FeeBumpFullLaunchUITests",
+    "CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests",
     "CoveUITests/ReceiveTextSizeFullLaunchUITests",
     "CoveUITests/WatchOnlyUpgradeFullLaunchUITests",
     "CoveUITests/NfcScanPrivacyCoverFullLaunchUITests",

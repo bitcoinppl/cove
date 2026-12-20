@@ -150,8 +150,10 @@ private struct SwipeToSendPrompt: View {
                 Color.clear
                     .frame(width: handleInset)
 
+                // a third line would enlarge the handle and leave even less width for the prompt
                 label
                     .lineLimit(2)
+                    .minimumScaleFactor(0.5)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
