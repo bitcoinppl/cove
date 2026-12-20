@@ -21,7 +21,6 @@ import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.N
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.RESTORE_FIRST
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.TRY_AGAIN
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.TURN_OFF
-import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.TURN_OFF_INCOMPLETE_ROW
 import org.bitcoinppl.cove.test.FullLaunchTestRule
 import org.bitcoinppl.cove.test.ManualFullLaunchTest
 import org.bitcoinppl.cove.test.fullLaunchDevice
@@ -251,11 +250,7 @@ class CloudBackupTurnOffFullLaunchTest {
 
         // finish it from Settings, as a user would, so a finished Turn Off goes back there
         robot.openSettings()
-        robot.clickText(TURN_OFF_INCOMPLETE_ROW)
-        assertTrue(
-            "the finishing panel isn't drawn",
-            device.wait(Until.hasObject(By.res(CloudBackupTags.FINISHING_DISABLE)), 10_000L),
-        )
+        robot.openIncompleteTurnOff()
 
         robot.clickTagged(CloudBackupTags.action(CloudBackupScreenAction.RESUME_DISABLE), scroll = true)
         robot.waitForTurnedOff()

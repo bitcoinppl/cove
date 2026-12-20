@@ -9,7 +9,6 @@ import org.bitcoinppl.cove.cloudbackup.CloudBackupTags
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.LOCAL_MASTER_KEY_ENTRIES
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.NOT_ON_DEVICE_RECORD_IDS
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.TURN_OFF
-import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.TURN_OFF_INCOMPLETE_ROW
 import org.bitcoinppl.cove.flows.cloudbackup.CloudBackupTurnOffRobot.Companion.VERIFY_FIRST
 import org.bitcoinppl.cove.test.FullLaunchTestRule
 import org.bitcoinppl.cove.test.ManualFullLaunchTest
@@ -143,7 +142,7 @@ class CloudBackupTurnOffRelaunchFullLaunchTest {
         robot.waitUntil("Settings should say Turn Off didn't finish") {
             robot.manager.screen.settingsRow == CloudBackupSettingsRowStatus.TurnOffIncomplete
         }
-        robot.waitForText(TURN_OFF_INCOMPLETE_ROW)
+
         // Stop Using is offered only after a failed Try Again, and nobody has tapped one yet
         robot.manager.assertNextActions(
             "the relaunch should still be finishing Turn Off",
@@ -153,11 +152,7 @@ class CloudBackupTurnOffRelaunchFullLaunchTest {
         )
 
         // the panel needs no inventory, which this process never loaded
-        robot.clickText(TURN_OFF_INCOMPLETE_ROW)
-        assertTrue(
-            "the finishing panel isn't drawn",
-            device.wait(Until.hasObject(By.res(CloudBackupTags.FINISHING_DISABLE)), 10_000L),
-        )
+        robot.openIncompleteTurnOff()
         ScriptedCloudStorageAccess.stopFailingNamespaceDeletes()
         robot.clickTagged(CloudBackupTags.action(CloudBackupScreenAction.RESUME_DISABLE), scroll = true)
 

@@ -195,6 +195,17 @@ internal class CloudBackupTurnOffRobot(
 
     // Turn Off
 
+    /** Opens the unfinished Turn Off from its status in Settings */
+    fun openIncompleteTurnOff() {
+        // the row title can be visible while its status is still below the screen
+        device.scrollAndTap(UiTarget.Text(TURN_OFF_INCOMPLETE_ROW))
+
+        assertTrue(
+            "the finishing panel isn't drawn",
+            device.wait(Until.hasObject(By.res(CloudBackupTags.FINISHING_DISABLE)), 10_000L),
+        )
+    }
+
     /** Taps the detail's Turn Off, which must be enabled */
     fun tapTurnOff() {
         manager.assertNextActions("Turn Off is not available", available = setOf(TURN_OFF))
@@ -403,7 +414,7 @@ internal class CloudBackupTurnOffRobot(
         const val RESTORE_FIRST = "Restore Them First"
         const val VERIFY_FIRST = "Verify First"
         const val TRY_AGAIN = "Try Again"
-        const val TURN_OFF_INCOMPLETE_ROW = "Turn off didn't finish — open to finish"
+        private const val TURN_OFF_INCOMPLETE_ROW = "Turn off didn't finish — open to finish"
         const val OFF_ROW = "Off"
         const val CLOUD_BACKUP_ROW = "settings.cloud_backup"
 
