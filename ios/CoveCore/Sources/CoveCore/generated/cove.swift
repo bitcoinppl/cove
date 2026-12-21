@@ -4805,6 +4805,9 @@ public protocol GlobalConfigTableProtocol: AnyObject, Sendable {
 
     func hashedPinCode() throws  -> String
 
+    /**
+     * Hide main-only controls when the mode is unreadable
+     */
     func isInDecoyMode()  -> Bool
 
     func isInMainMode()  -> Bool
@@ -4870,16 +4873,12 @@ public protocol GlobalConfigTableProtocol: AnyObject, Sendable {
      */
     func trickPinNotice()  -> DuplicateTrickPin?
 
-    /**
-     * The wallet mode, or an error when the setting cannot be read
-     *
-     * [`Self::wallet_mode`] reads an unreadable setting as main mode. Code that decides which
-     * mode's wallets a caller may see uses this instead, so a read failure during a decoy
-     * session cannot expose main-mode wallets
-     */
     func tryWalletMode() throws  -> WalletMode
 
-    func walletMode()  -> WalletMode
+    /**
+     * Read the authenticated wallet selection without substituting another mode on failure
+     */
+    func walletMode() throws  -> WalletMode
 
 }
 open class GlobalConfigTable: GlobalConfigTableProtocol, @unchecked Sendable {
@@ -5026,6 +5025,9 @@ open func hashedPinCode()throws  -> String  {
 })
 }
 
+    /**
+     * Hide main-only controls when the mode is unreadable
+     */
 open func isInDecoyMode() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
@@ -5248,13 +5250,6 @@ open func trickPinNotice() -> DuplicateTrickPin?  {
 })
 }
 
-    /**
-     * The wallet mode, or an error when the setting cannot be read
-     *
-     * [`Self::wallet_mode`] reads an unreadable setting as main mode. Code that decides which
-     * mode's wallets a caller may see uses this instead, so a read failure during a decoy
-     * session cannot expose main-mode wallets
-     */
 open func tryWalletMode()throws  -> WalletMode  {
     return try  FfiConverterTypeWalletMode_lift(try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
         uniffiCallStatus in
@@ -5264,8 +5259,11 @@ open func tryWalletMode()throws  -> WalletMode  {
 })
 }
 
-open func walletMode() -> WalletMode  {
-    return try!  FfiConverterTypeWalletMode_lift(try! rustCall() {
+    /**
+     * Read the authenticated wallet selection without substituting another mode on failure
+     */
+open func walletMode()throws  -> WalletMode  {
+    return try  FfiConverterTypeWalletMode_lift(try rustCallWithError(FfiConverterTypeDatabaseError_lift) {
         uniffiCallStatus in
     uniffi_cove_fn_method_globalconfigtable_wallet_mode(
             self.uniffiCloneHandle(),uniffiCallStatus
@@ -7580,6 +7578,316 @@ public func FfiConverterTypePendingWallet_lower(_ value: PendingWallet) -> UInt6
 
 
 
+/**
+ * The dashboard and sidebar share a bounded refresh worker within one unlock
+ */
+public protocol PortfolioManagerProtocol: AnyObject, Sendable {
+
+    /**
+     * Read deltas only for the same generation and base revision, replacing after missed events
+     */
+    func changesSince(revision: UInt64)  -> PortfolioUpdate
+
+    /**
+     * Rebuild from existing local sync results, coalescing concurrent requests
+     */
+    func dispatch(action: PortfolioAction)
+
+    /**
+     * Updates stop on cancellation, handle release or generation revocation
+     */
+    func listenForUpdates(reconciler: PortfolioReconciler)  -> PortfolioSubscription
+
+    /**
+     * Initial snapshot, empty after revocation
+     */
+    func state()  -> PortfolioState
+
+}
+/**
+ * The dashboard and sidebar share a bounded refresh worker within one unlock
+ */
+open class PortfolioManager: PortfolioManagerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cove_fn_clone_portfoliomanager(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cove_fn_free_portfoliomanager(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Read deltas only for the same generation and base revision, replacing after missed events
+     */
+open func changesSince(revision: UInt64) -> PortfolioUpdate  {
+    return try!  FfiConverterTypePortfolioUpdate_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_portfoliomanager_changes_since(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(revision),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Rebuild from existing local sync results, coalescing concurrent requests
+     */
+open func dispatch(action: PortfolioAction)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_portfoliomanager_dispatch(
+            self.uniffiCloneHandle(),
+        FfiConverterTypePortfolioAction_lower(action),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Updates stop on cancellation, handle release or generation revocation
+     */
+open func listenForUpdates(reconciler: PortfolioReconciler) -> PortfolioSubscription  {
+    return try!  FfiConverterTypePortfolioSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_portfoliomanager_listen_for_updates(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfacePortfolioReconciler_lower(reconciler),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Initial snapshot, empty after revocation
+     */
+open func state() -> PortfolioState  {
+    return try!  FfiConverterTypePortfolioState_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_portfoliomanager_state(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioManager: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = PortfolioManager
+
+    public static func lift(_ handle: UInt64) throws -> PortfolioManager {
+        return PortfolioManager(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: PortfolioManager) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioManager {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PortfolioManager, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioManager_lift(_ handle: UInt64) throws -> PortfolioManager {
+    return try FfiConverterTypePortfolioManager.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioManager_lower(_ value: PortfolioManager) -> UInt64 {
+    return FfiConverterTypePortfolioManager.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Keep the subscription while the screen is attached. Dropping the handle stops delivery
+ */
+public protocol PortfolioSubscriptionProtocol: AnyObject, Sendable {
+
+    /**
+     * Release the reconciler without ending the authenticated session
+     */
+    func cancel()
+
+}
+/**
+ * Keep the subscription while the screen is attached. Dropping the handle stops delivery
+ */
+open class PortfolioSubscription: PortfolioSubscriptionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cove_fn_clone_portfoliosubscription(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cove_fn_free_portfoliosubscription(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Release the reconciler without ending the authenticated session
+     */
+open func cancel()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_portfoliosubscription_cancel(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioSubscription: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = PortfolioSubscription
+
+    public static func lift(_ handle: UInt64) throws -> PortfolioSubscription {
+        return PortfolioSubscription(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: PortfolioSubscription) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioSubscription {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PortfolioSubscription, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioSubscription_lift(_ handle: UInt64) throws -> PortfolioSubscription {
+    return try FfiConverterTypePortfolioSubscription.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioSubscription_lower(_ value: PortfolioSubscription) -> UInt64 {
+    return FfiConverterTypePortfolioSubscription.lower(value)
+}
+
+
+
+
+
+
 public protocol PriceResponseProtocol: AnyObject, Sendable {
 
     func get()  -> UInt64
@@ -8452,6 +8760,11 @@ public protocol RustAuthManagerProtocol: AnyObject, Sendable {
     func dispatch(action: AuthManagerAction)
 
     /**
+     * Confirm the authenticated mode and report whether the app must rebuild its wallet screens
+     */
+    func enterWalletMode(mode: WalletMode) throws  -> Bool
+
+    /**
      * Check if decoy pin is enabled, not if the user is in decoy mode
      */
     func isDecoyPinEnabled()  -> Bool
@@ -8485,6 +8798,11 @@ public protocol RustAuthManagerProtocol: AnyObject, Sendable {
      * this lock, or nothing when no authentication is set up
      */
     func lockForSendConfirmation()  -> SendConfirmationLock?
+
+    /**
+     * Return a manager bound to this unlock, or nothing while locked or changing scope
+     */
+    func portfolioManager()  -> PortfolioManager?
 
     /**
      * Skip authentication when the app returns to the foreground right after leaving it,
@@ -8536,16 +8854,6 @@ public protocol RustAuthManagerProtocol: AnyObject, Sendable {
      * Set the wipe data pin
      */
     func setWipeDataPin(pin: String) throws
-
-    /**
-     * Switch from main mode to decoy mode
-     */
-    func switchToDecoyMode()
-
-    /**
-     * Switch from decoy mode to main mode
-     */
-    func switchToMainMode()
 
     /**
      * The trick PINs an unlock turned off for matching the app PIN, for Security Settings to show
@@ -8710,6 +9018,19 @@ open func dispatch(action: AuthManagerAction)  {try! rustCall() {
 }
 
     /**
+     * Confirm the authenticated mode and report whether the app must rebuild its wallet screens
+     */
+open func enterWalletMode(mode: WalletMode)throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeAuthManagerError_lift) {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustauthmanager_enter_wallet_mode(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeWalletMode_lower(mode),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Check if decoy pin is enabled, not if the user is in decoy mode
      */
 open func isDecoyPinEnabled() -> Bool  {
@@ -8789,6 +9110,18 @@ open func lockForSendConfirmation() -> SendConfirmationLock?  {
     return try!  FfiConverterOptionTypeSendConfirmationLock.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_rustauthmanager_lock_for_send_confirmation(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Return a manager bound to this unlock, or nothing while locked or changing scope
+     */
+open func portfolioManager() -> PortfolioManager?  {
+    return try!  FfiConverterOptionTypePortfolioManager.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_method_rustauthmanager_portfolio_manager(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -8906,28 +9239,6 @@ open func setWipeDataPin(pin: String)throws   {try rustCallWithError(FfiConverte
     uniffi_cove_fn_method_rustauthmanager_set_wipe_data_pin(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(pin),uniffiCallStatus
-    )
-}
-}
-
-    /**
-     * Switch from main mode to decoy mode
-     */
-open func switchToDecoyMode()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_rustauthmanager_switch_to_decoy_mode(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
-
-    /**
-     * Switch from decoy mode to main mode
-     */
-open func switchToMainMode()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_rustauthmanager_switch_to_main_mode(
-            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -23262,6 +23573,343 @@ public func FfiConverterTypePendingWalletSaveResult_lift(_ buf: RustBuffer) thro
 #endif
 public func FfiConverterTypePendingWalletSaveResult_lower(_ value: PendingWalletSaveResult) -> RustBuffer {
     return FfiConverterTypePendingWalletSaveResult.lower(value)
+}
+
+
+/**
+ * One canonical transaction across visible wallets, including both ends of a transfer
+ */
+public struct PortfolioActivity {
+    public var txid: TxId
+    public var position: PortfolioPosition
+    public var sources: [WalletId]
+    public var destinations: [WalletId]
+    public var ownedInputsSats: UInt64
+    public var ownedOutputsSats: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(txid: TxId, position: PortfolioPosition, sources: [WalletId], destinations: [WalletId], ownedInputsSats: UInt64, ownedOutputsSats: UInt64) {
+        self.txid = txid
+        self.position = position
+        self.sources = sources
+        self.destinations = destinations
+        self.ownedInputsSats = ownedInputsSats
+        self.ownedOutputsSats = ownedOutputsSats
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioActivity: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioActivity: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioActivity {
+        return
+            try PortfolioActivity(
+                txid: FfiConverterTypeTxId.read(from: &buf),
+                position: FfiConverterTypePortfolioPosition.read(from: &buf),
+                sources: FfiConverterSequenceTypeWalletId.read(from: &buf),
+                destinations: FfiConverterSequenceTypeWalletId.read(from: &buf),
+                ownedInputsSats: FfiConverterUInt64.read(from: &buf),
+                ownedOutputsSats: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortfolioActivity, into buf: inout [UInt8]) {
+        FfiConverterTypeTxId.write(value.txid, into: &buf)
+        FfiConverterTypePortfolioPosition.write(value.position, into: &buf)
+        FfiConverterSequenceTypeWalletId.write(value.sources, into: &buf)
+        FfiConverterSequenceTypeWalletId.write(value.destinations, into: &buf)
+        FfiConverterUInt64.write(value.ownedInputsSats, into: &buf)
+        FfiConverterUInt64.write(value.ownedOutputsSats, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioActivity_lift(_ buf: RustBuffer) throws -> PortfolioActivity {
+    return try FfiConverterTypePortfolioActivity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioActivity_lower(_ value: PortfolioActivity) -> RustBuffer {
+    return FfiConverterTypePortfolioActivity.lower(value)
+}
+
+
+/**
+ * Display categories include funds the wallet cannot currently spend
+ */
+public struct PortfolioBalance: Equatable, Hashable {
+    public var confirmed: UInt64
+    public var trustedPending: UInt64
+    public var untrustedPending: UInt64
+    public var immature: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(confirmed: UInt64, trustedPending: UInt64, untrustedPending: UInt64, immature: UInt64) {
+        self.confirmed = confirmed
+        self.trustedPending = trustedPending
+        self.untrustedPending = untrustedPending
+        self.immature = immature
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioBalance: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioBalance: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioBalance {
+        return
+            try PortfolioBalance(
+                confirmed: FfiConverterUInt64.read(from: &buf),
+                trustedPending: FfiConverterUInt64.read(from: &buf),
+                untrustedPending: FfiConverterUInt64.read(from: &buf),
+                immature: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortfolioBalance, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.confirmed, into: &buf)
+        FfiConverterUInt64.write(value.trustedPending, into: &buf)
+        FfiConverterUInt64.write(value.untrustedPending, into: &buf)
+        FfiConverterUInt64.write(value.immature, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioBalance_lift(_ buf: RustBuffer) throws -> PortfolioBalance {
+    return try FfiConverterTypePortfolioBalance.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioBalance_lower(_ value: PortfolioBalance) -> RustBuffer {
+    return FfiConverterTypePortfolioBalance.lower(value)
+}
+
+
+/**
+ * Visible funds, including cold and watch-only wallets, with explicit coverage
+ */
+public struct PortfolioSummary: Equatable, Hashable {
+    public var visibleBalance: PortfolioBalance
+    public var visibleTotalSats: UInt64
+    public var hiddenWallets: UInt32
+    public var staleWallets: UInt32
+    public var unsyncedWallets: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(visibleBalance: PortfolioBalance, visibleTotalSats: UInt64, hiddenWallets: UInt32, staleWallets: UInt32, unsyncedWallets: UInt32) {
+        self.visibleBalance = visibleBalance
+        self.visibleTotalSats = visibleTotalSats
+        self.hiddenWallets = hiddenWallets
+        self.staleWallets = staleWallets
+        self.unsyncedWallets = unsyncedWallets
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioSummary: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioSummary: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioSummary {
+        return
+            try PortfolioSummary(
+                visibleBalance: FfiConverterTypePortfolioBalance.read(from: &buf),
+                visibleTotalSats: FfiConverterUInt64.read(from: &buf),
+                hiddenWallets: FfiConverterUInt32.read(from: &buf),
+                staleWallets: FfiConverterUInt32.read(from: &buf),
+                unsyncedWallets: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortfolioSummary, into buf: inout [UInt8]) {
+        FfiConverterTypePortfolioBalance.write(value.visibleBalance, into: &buf)
+        FfiConverterUInt64.write(value.visibleTotalSats, into: &buf)
+        FfiConverterUInt32.write(value.hiddenWallets, into: &buf)
+        FfiConverterUInt32.write(value.staleWallets, into: &buf)
+        FfiConverterUInt32.write(value.unsyncedWallets, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioSummary_lift(_ buf: RustBuffer) throws -> PortfolioSummary {
+    return try FfiConverterTypePortfolioSummary.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioSummary_lower(_ value: PortfolioSummary) -> RustBuffer {
+    return FfiConverterTypePortfolioSummary.lower(value)
+}
+
+
+/**
+ * A single revision of the summary, sidebar and unified activity
+ */
+public struct PortfolioView {
+    public var summary: PortfolioSummary
+    public var wallets: [PortfolioWallet]
+    public var activity: [PortfolioActivity]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(summary: PortfolioSummary, wallets: [PortfolioWallet], activity: [PortfolioActivity]) {
+        self.summary = summary
+        self.wallets = wallets
+        self.activity = activity
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioView {
+        return
+            try PortfolioView(
+                summary: FfiConverterTypePortfolioSummary.read(from: &buf),
+                wallets: FfiConverterSequenceTypePortfolioWallet.read(from: &buf),
+                activity: FfiConverterSequenceTypePortfolioActivity.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortfolioView, into buf: inout [UInt8]) {
+        FfiConverterTypePortfolioSummary.write(value.summary, into: &buf)
+        FfiConverterSequenceTypePortfolioWallet.write(value.wallets, into: &buf)
+        FfiConverterSequenceTypePortfolioActivity.write(value.activity, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioView_lift(_ buf: RustBuffer) throws -> PortfolioView {
+    return try FfiConverterTypePortfolioView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioView_lower(_ value: PortfolioView) -> RustBuffer {
+    return FfiConverterTypePortfolioView.lower(value)
+}
+
+
+/**
+ * One wallet in user-defined sidebar order
+ */
+public struct PortfolioWallet: Equatable, Hashable {
+    public var id: WalletId
+    public var name: String
+    public var walletType: WalletType
+    public var freshness: PortfolioFreshness
+    public var amounts: PortfolioAmounts
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: WalletId, name: String, walletType: WalletType, freshness: PortfolioFreshness, amounts: PortfolioAmounts) {
+        self.id = id
+        self.name = name
+        self.walletType = walletType
+        self.freshness = freshness
+        self.amounts = amounts
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioWallet: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioWallet: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioWallet {
+        return
+            try PortfolioWallet(
+                id: FfiConverterTypeWalletId.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                walletType: FfiConverterTypeWalletType.read(from: &buf),
+                freshness: FfiConverterTypePortfolioFreshness.read(from: &buf),
+                amounts: FfiConverterTypePortfolioAmounts.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PortfolioWallet, into buf: inout [UInt8]) {
+        FfiConverterTypeWalletId.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeWalletType.write(value.walletType, into: &buf)
+        FfiConverterTypePortfolioFreshness.write(value.freshness, into: &buf)
+        FfiConverterTypePortfolioAmounts.write(value.amounts, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioWallet_lift(_ buf: RustBuffer) throws -> PortfolioWallet {
+    return try FfiConverterTypePortfolioWallet.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioWallet_lower(_ value: PortfolioWallet) -> RustBuffer {
+    return FfiConverterTypePortfolioWallet.lower(value)
 }
 
 
@@ -47120,6 +47768,557 @@ public func FfiConverterTypePinUpdateFailure_lower(_ value: PinUpdateFailure) ->
 
 
 /**
+ * User intents for the local portfolio
+ */
+
+public enum PortfolioAction: Equatable, Hashable {
+
+    case refresh
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioAction: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .refresh
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioAction, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .refresh:
+            writeInt(&buf, Int32(1))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioAction_lift(_ buf: RustBuffer) throws -> PortfolioAction {
+    return try FfiConverterTypePortfolioAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioAction_lower(_ value: PortfolioAction) -> RustBuffer {
+    return FfiConverterTypePortfolioAction.lower(value)
+}
+
+
+
+/**
+ * A hidden or unreadable wallet never carries an amount
+ */
+
+public enum PortfolioAmounts: Equatable, Hashable {
+
+    case visible(PortfolioBalance
+    )
+    case hidden
+    case unavailable
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioAmounts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioAmounts: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioAmounts
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioAmounts {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .visible(try FfiConverterTypePortfolioBalance.read(from: &buf)
+        )
+
+        case 2: return .hidden
+
+        case 3: return .unavailable
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioAmounts, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .visible(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypePortfolioBalance.write(v1, into: &buf)
+
+
+        case .hidden:
+            writeInt(&buf, Int32(2))
+
+
+        case .unavailable:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioAmounts_lift(_ buf: RustBuffer) throws -> PortfolioAmounts {
+    return try FfiConverterTypePortfolioAmounts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioAmounts_lower(_ value: PortfolioAmounts) -> RustBuffer {
+    return FfiConverterTypePortfolioAmounts.lower(value)
+}
+
+
+
+/**
+ * Status of discovery and the most recent completed sync
+ */
+
+public enum PortfolioFreshness: Equatable, Hashable {
+
+    case synced
+    case partial
+    case stale
+    case neverSynced
+    case unavailable
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioFreshness: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioFreshness: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioFreshness
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioFreshness {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .synced
+
+        case 2: return .partial
+
+        case 3: return .stale
+
+        case 4: return .neverSynced
+
+        case 5: return .unavailable
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioFreshness, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .synced:
+            writeInt(&buf, Int32(1))
+
+
+        case .partial:
+            writeInt(&buf, Int32(2))
+
+
+        case .stale:
+            writeInt(&buf, Int32(3))
+
+
+        case .neverSynced:
+            writeInt(&buf, Int32(4))
+
+
+        case .unavailable:
+            writeInt(&buf, Int32(5))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioFreshness_lift(_ buf: RustBuffer) throws -> PortfolioFreshness {
+    return try FfiConverterTypePortfolioFreshness.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioFreshness_lower(_ value: PortfolioFreshness) -> RustBuffer {
+    return FfiConverterTypePortfolioFreshness.lower(value)
+}
+
+
+
+/**
+ * A confirmation supersedes every pending observation of the same transaction
+ */
+
+public enum PortfolioPosition: Equatable, Hashable {
+
+    case pending(lastSeen: UInt64?
+    )
+    case confirmed(height: UInt32, confirmedAt: UInt64
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioPosition: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioPosition: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioPosition
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioPosition {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .pending(lastSeen: try FfiConverterOptionUInt64.read(from: &buf)
+        )
+
+        case 2: return .confirmed(height: try FfiConverterUInt32.read(from: &buf), confirmedAt: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioPosition, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .pending(lastSeen):
+            writeInt(&buf, Int32(1))
+            FfiConverterOptionUInt64.write(lastSeen, into: &buf)
+
+
+        case let .confirmed(height,confirmedAt):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(height, into: &buf)
+            FfiConverterUInt64.write(confirmedAt, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioPosition_lift(_ buf: RustBuffer) throws -> PortfolioPosition {
+    return try FfiConverterTypePortfolioPosition.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioPosition_lower(_ value: PortfolioPosition) -> RustBuffer {
+    return FfiConverterTypePortfolioPosition.lower(value)
+}
+
+
+
+/**
+ * A callback contains no wallet data and cannot carry old amounts onto a new screen
+ */
+
+public enum PortfolioReconcileMessage: Equatable, Hashable {
+
+    case cleared
+    case changed(revision: UInt64
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioReconcileMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioReconcileMessage: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioReconcileMessage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioReconcileMessage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .cleared
+
+        case 2: return .changed(revision: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioReconcileMessage, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .cleared:
+            writeInt(&buf, Int32(1))
+
+
+        case let .changed(revision):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(revision, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioReconcileMessage_lift(_ buf: RustBuffer) throws -> PortfolioReconcileMessage {
+    return try FfiConverterTypePortfolioReconcileMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioReconcileMessage_lower(_ value: PortfolioReconcileMessage) -> RustBuffer {
+    return FfiConverterTypePortfolioReconcileMessage.lower(value)
+}
+
+
+
+/**
+ * One revision of the portfolio or an explicit absence of presentable data
+ */
+
+public enum PortfolioState {
+
+    case cleared
+    case loading
+    case unavailable
+    case ready(revision: UInt64, view: PortfolioView
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioState: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .cleared
+
+        case 2: return .loading
+
+        case 3: return .unavailable
+
+        case 4: return .ready(revision: try FfiConverterUInt64.read(from: &buf), view: try FfiConverterTypePortfolioView.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioState, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .cleared:
+            writeInt(&buf, Int32(1))
+
+
+        case .loading:
+            writeInt(&buf, Int32(2))
+
+
+        case .unavailable:
+            writeInt(&buf, Int32(3))
+
+
+        case let .ready(revision,view):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt64.write(revision, into: &buf)
+            FfiConverterTypePortfolioView.write(view, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioState_lift(_ buf: RustBuffer) throws -> PortfolioState {
+    return try FfiConverterTypePortfolioState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioState_lower(_ value: PortfolioState) -> RustBuffer {
+    return FfiConverterTypePortfolioState.lower(value)
+}
+
+
+
+/**
+ * Which parts of the last published view have changed
+ */
+
+public enum PortfolioUpdate {
+
+    case unchanged
+    case replace(PortfolioState
+    )
+    case changed(revision: UInt64, summary: PortfolioSummary?, wallets: [PortfolioWallet]?, activity: [PortfolioActivity]?
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PortfolioUpdate: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePortfolioUpdate: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioUpdate
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PortfolioUpdate {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .unchanged
+
+        case 2: return .replace(try FfiConverterTypePortfolioState.read(from: &buf)
+        )
+
+        case 3: return .changed(revision: try FfiConverterUInt64.read(from: &buf), summary: try FfiConverterOptionTypePortfolioSummary.read(from: &buf), wallets: try FfiConverterOptionSequenceTypePortfolioWallet.read(from: &buf), activity: try FfiConverterOptionSequenceTypePortfolioActivity.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PortfolioUpdate, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .unchanged:
+            writeInt(&buf, Int32(1))
+
+
+        case let .replace(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypePortfolioState.write(v1, into: &buf)
+
+
+        case let .changed(revision,summary,wallets,activity):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt64.write(revision, into: &buf)
+            FfiConverterOptionTypePortfolioSummary.write(summary, into: &buf)
+            FfiConverterOptionSequenceTypePortfolioWallet.write(wallets, into: &buf)
+            FfiConverterOptionSequenceTypePortfolioActivity.write(activity, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioUpdate_lift(_ buf: RustBuffer) throws -> PortfolioUpdate {
+    return try FfiConverterTypePortfolioUpdate.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePortfolioUpdate_lower(_ value: PortfolioUpdate) -> RustBuffer {
+    return FfiConverterTypePortfolioUpdate.lower(value)
+}
+
+
+
+/**
  * Why a signed PSBT could not become a transaction ready to broadcast
  *
  * Its text is the body of the finalize alert, so each variant says what the user can do
@@ -58529,6 +59728,143 @@ public func FfiConverterCallbackInterfacePendingWalletManagerReconciler_lower(_ 
 
 
 
+/**
+ * The frontend resolves each notification through its original manager on the UI thread
+ */
+public protocol PortfolioReconciler: AnyObject, Sendable {
+
+    /**
+     * Discard presentation or request the latest changes since the applied revision
+     */
+    func reconcile(message: PortfolioReconcileMessage)
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfacePortfolioReconciler {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfacePortfolioReconciler = UniffiVTableCallbackInterfacePortfolioReconciler(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfacePortfolioReconciler.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface PortfolioReconciler: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfacePortfolioReconciler.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface PortfolioReconciler: handle missing in uniffiClone")
+            }
+        },
+        reconcile: { (
+            uniffiHandle: UInt64,
+            message: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfacePortfolioReconciler.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.reconcile(
+                     message: try FfiConverterTypePortfolioReconcileMessage_lift(message)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfacePortfolioReconciler> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfacePortfolioReconciler>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitPortfolioReconciler() {
+    uniffi_cove_fn_init_callback_vtable_portfolioreconciler(UniffiCallbackInterfacePortfolioReconciler.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfacePortfolioReconciler {
+    fileprivate static let handleMap = UniffiHandleMap<PortfolioReconciler>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfacePortfolioReconciler : FfiConverter {
+    typealias SwiftType = PortfolioReconciler
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfacePortfolioReconciler_lift(_ handle: UInt64) throws -> PortfolioReconciler {
+    return try FfiConverterCallbackInterfacePortfolioReconciler.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfacePortfolioReconciler_lower(_ v: PortfolioReconciler) -> UInt64 {
+    return FfiConverterCallbackInterfacePortfolioReconciler.lower(v)
+}
+
+
+
+
 public protocol SendFlowManagerReconciler: AnyObject, Sendable {
 
     /**
@@ -59479,6 +60815,30 @@ fileprivate struct FfiConverterOptionTypePayjoinFeeContribution: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypePortfolioManager: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioManager?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePortfolioManager.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePortfolioManager.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeTapSignerOperationContinuation: FfiConverterRustBuffer {
     typealias SwiftType = TapSignerOperationContinuation?
 
@@ -60119,6 +61479,30 @@ fileprivate struct FfiConverterOptionTypePayjoinFeePaid: FfiConverterRustBuffer 
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePayjoinFeePaid.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePortfolioSummary: FfiConverterRustBuffer {
+    typealias SwiftType = PortfolioSummary?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePortfolioSummary.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePortfolioSummary.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -60919,6 +62303,54 @@ fileprivate struct FfiConverterOptionTypeNetwork: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionSequenceTypePortfolioActivity: FfiConverterRustBuffer {
+    typealias SwiftType = [PortfolioActivity]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypePortfolioActivity.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypePortfolioActivity.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypePortfolioWallet: FfiConverterRustBuffer {
+    typealias SwiftType = [PortfolioWallet]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypePortfolioWallet.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypePortfolioWallet.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionSequenceTypeUtxo: FfiConverterRustBuffer {
     typealias SwiftType = [Utxo]?
 
@@ -61557,6 +62989,56 @@ fileprivate struct FfiConverterSequenceTypeOwnedAddress: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeOwnedAddress.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePortfolioActivity: FfiConverterRustBuffer {
+    typealias SwiftType = [PortfolioActivity]
+
+    public static func write(_ value: [PortfolioActivity], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePortfolioActivity.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PortfolioActivity] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PortfolioActivity]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePortfolioActivity.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePortfolioWallet: FfiConverterRustBuffer {
+    typealias SwiftType = [PortfolioWallet]
+
+    public static func write(_ value: [PortfolioWallet], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePortfolioWallet.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PortfolioWallet] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PortfolioWallet]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePortfolioWallet.read(from: &buf))
         }
         return seq
     }
@@ -62895,6 +64377,16 @@ public func clearDiagnosticsLogs()throws   {try rustCallWithError(FfiConverterTy
     )
 }
 }
+/**
+ * Whether the apps should show the dashboard and sidebar balances
+ */
+public func unifiedDashboardEnabled() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_cove_fn_func_unified_dashboard_enabled(uniffiCallStatus
+    )
+})
+}
 public func allFiatCurrencies() -> [FiatCurrency]  {
     return try!  FfiConverterSequenceTypeFiatCurrency.lift(try! rustCall() {
         uniffiCallStatus in
@@ -63496,6 +64988,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_func_clear_diagnostics_logs() != 12380) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_func_unified_dashboard_enabled() != 21265) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_func_all_fiat_currencies() != 53482) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -63895,7 +65390,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_globalconfigtable_hashed_pin_code() != 59065) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_is_in_decoy_mode() != 42237) {
+    if (uniffi_cove_checksum_method_globalconfigtable_is_in_decoy_mode() != 8701) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode() != 25736) {
@@ -63958,10 +65453,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_globalconfigtable_trick_pin_notice() != 14611) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_try_wallet_mode() != 65109) {
+    if (uniffi_cove_checksum_method_globalconfigtable_try_wallet_mode() != 12732) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_globalconfigtable_wallet_mode() != 27720) {
+    if (uniffi_cove_checksum_method_globalconfigtable_wallet_mode() != 4090) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_globalflagtable_get() != 19454) {
@@ -64105,6 +65600,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustauthmanager_dispatch() != 34084) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_rustauthmanager_enter_wallet_mode() != 35636) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_rustauthmanager_is_decoy_pin_enabled() != 56755) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -64124,6 +65622,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_lock_for_send_confirmation() != 14355) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_rustauthmanager_portfolio_manager() != 54009) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_release_background_lock_on_foreground() != 55799) {
@@ -64151,12 +65652,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_set_wipe_data_pin() != 47802) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cove_checksum_method_rustauthmanager_switch_to_decoy_mode() != 59870) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cove_checksum_method_rustauthmanager_switch_to_main_mode() != 36755) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_trick_pin_notice() != 51919) {
@@ -64346,6 +65841,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustpendingwalletmanager_save_wallet() != 9073) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_portfoliomanager_changes_since() != 55335) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_portfoliomanager_dispatch() != 16927) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_portfoliomanager_listen_for_updates() != 15038) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_portfoliomanager_state() != 43071) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_method_portfoliosubscription_cancel() != 50440) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustsendflowmanager_check_prefilled_amount() != 29753) {
@@ -65263,6 +66773,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_pendingwalletmanagerreconciler_reconcile() != 62782) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cove_checksum_method_portfolioreconciler_reconcile() != 5378) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cove_checksum_method_sendflowmanagerreconciler_reconcile() != 64042) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -65298,6 +66811,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitNodeDiscoveryManagerReconciler()
     uniffiCallbackInitOnboardingManagerReconciler()
     uniffiCallbackInitPendingWalletManagerReconciler()
+    uniffiCallbackInitPortfolioReconciler()
     uniffiCallbackInitSendFlowManagerReconciler()
     uniffiCallbackInitTapcardTransportProtocol()
     uniffiCallbackInitTorManagerReconciler()
