@@ -9,6 +9,7 @@ mod worker;
 
 use std::sync::{Arc, LazyLock};
 
+use cove_tokio::AbortableTask;
 use cove_util::ResultExt as _;
 use parking_lot::{Condvar, Mutex};
 use tokio::sync::watch;
@@ -69,6 +70,10 @@ enum Worker {
     Idle,
     Running,
     RefreshPending,
+    DataDirty,
+    RetryScheduled {
+        _timer: AbortableTask<()>,
+    },
 }
 
 impl Gate {
@@ -102,6 +107,13 @@ impl Gate {
 pub(crate) struct PortfolioBarrier(());
 
 impl PortfolioBarrier {
+    /// Lock immediately and leave outstanding reads to drain before the next generation
+    pub(crate) fn revoke() {
+        if let Some(mut gate) = hooks() {
+            gate.revoke();
+        }
+    }
+
     pub(crate) fn enter() -> Option<Self> {
         let mut gate = hooks()?;
         gate.transitions += 1;
@@ -155,6 +167,20 @@ pub enum PortfolioReconcileMessage {
 pub trait PortfolioReconciler: Send + Sync {
     /// Discard presentation or request the latest changes since the applied revision
     fn reconcile(&self, message: PortfolioReconcileMessage);
+}
+
+/// Keep the subscription while the screen is attached. Dropping the handle stops delivery
+#[derive(uniffi::Object)]
+pub struct PortfolioSubscription {
+    task: Mutex<Option<AbortableTask<()>>>,
+}
+
+#[uniffi::export]
+impl PortfolioSubscription {
+    /// Release the reconciler without ending the authenticated session
+    pub fn cancel(&self) {
+        self.task.lock().take();
+    }
 }
 
 /// One revision of the portfolio or an explicit absence of presentable data
@@ -272,11 +298,14 @@ impl PortfolioManager {
         }
     }
 
-    /// Subscriptions end when the generation is revoked
-    pub fn listen_for_updates(&self, reconciler: Box<dyn PortfolioReconciler>) {
+    /// Updates stop on cancellation, handle release or generation revocation
+    pub fn listen_for_updates(
+        &self,
+        reconciler: Box<dyn PortfolioReconciler>,
+    ) -> Arc<PortfolioSubscription> {
         let mut changes = self.notifications.clone();
         let session = self.session;
-        cove_tokio::task::spawn(async move {
+        let task = AbortableTask::spawn(async move {
             changes.mark_changed();
             while changes.changed().await.is_ok() {
                 let message = *changes.borrow_and_update();
@@ -290,6 +319,8 @@ impl PortfolioManager {
                 reconciler.reconcile(message);
             }
         });
+
+        Arc::new(PortfolioSubscription { task: Mutex::new(Some(task)) })
     }
 }
 
@@ -335,12 +366,19 @@ impl Active {
     }
 
     fn request(&mut self) {
-        if matches!(self.worker, Worker::Idle) {
-            self.worker = Worker::Running;
-            let session = self.session;
-            cove_tokio::task::spawn_blocking(move || session.run());
-        } else {
-            self.worker = Worker::RefreshPending;
+        match self.worker {
+            Worker::Idle | Worker::RetryScheduled { .. } => {
+                self.start_worker(std::time::Duration::from_millis(250));
+            }
+            Worker::Running => self.worker = Worker::RefreshPending,
+            Worker::RefreshPending | Worker::DataDirty => {}
+        }
+    }
+
+    fn data_changed(&mut self) {
+        match self.worker {
+            Worker::Running | Worker::RefreshPending => self.worker = Worker::DataDirty,
+            _ => self.request(),
         }
     }
 }
@@ -389,7 +427,7 @@ impl Gate {
                 active.publish(Presentation::Loading);
             }
 
-            active.request();
+            active.data_changed();
         }
     }
 }
@@ -398,9 +436,20 @@ impl Gate {
 pub(crate) fn project_open(
     session: PortfolioSession,
     wallet: &crate::wallet::Wallet,
+    inventory: &crate::wallet::metadata::WalletMetadata,
 ) -> Option<Projection> {
     let _read = ReadPermit::acquire(session)?;
-    if wallet.metadata.target() != session.target || !wallet.uses_persistent_storage() {
+    if inventory.target() != session.target
+        || &wallet.metadata != inventory
+        || !wallet.uses_persistent_storage()
+    {
+        return None;
+    }
+
+    let descriptor = wallet.bdk.public_descriptor(bdk_wallet::KeychainKind::External);
+    if crate::wallet::addressing::address_type_for_descriptor_type(descriptor.desc_type())
+        != Some(inventory.address_type)
+    {
         return None;
     }
 

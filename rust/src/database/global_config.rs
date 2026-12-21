@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use parking_lot::Mutex;
-use redb::{ReadableTable as _, TableDefinition};
+use redb::{ReadableTable as _, TableDefinition, TableHandle as _};
 use tracing::warn;
 
 use crate::{
@@ -278,28 +278,32 @@ impl GlobalConfigTable {
     }
 
     /// Switch to decoy mode and restore its selected wallet atomically
-    pub fn set_decoy_mode(&self) -> Result<()> {
+    pub fn set_decoy_mode(&self) -> Result<bool> {
         self.set_wallet_mode(WalletMode::Decoy)
     }
 
     /// Switch to main mode and restore its selected wallet atomically
-    pub fn set_main_mode(&self) -> Result<()> {
+    pub fn set_main_mode(&self) -> Result<bool> {
         self.set_wallet_mode(WalletMode::Main)
     }
 
-    fn set_wallet_mode(&self, mode: WalletMode) -> Result<()> {
+    fn set_wallet_mode(&self, mode: WalletMode) -> Result<bool> {
         let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
+
+        // opening a missing table for writing would recreate it with no PIN or mode settings
+        if !write_txn.list_tables()?.any(|table| table.name() == TABLE.name()) {
+            return Err(GlobalConfigTableError::Read("missing app configuration".into()).into());
+        }
 
         {
             let mut table = write_txn.open_table(TABLE).map_err_str(Error::TableAccess)?;
             let mode_key: &str = GlobalConfigKey::InDecoyMode.into();
             let current =
                 table.get(mode_key).map_err_str(GlobalConfigTableError::Read)?.map(|v| v.value());
-            let is_decoy = parse_mode(current.as_deref())? == WalletMode::Decoy;
-            let target_is_decoy = mode == WalletMode::Decoy;
-            if is_decoy == target_is_decoy {
-                return Ok(());
+            let current = parse_mode(current.as_deref());
+            if matches!(current, Ok(saved) if saved == mode) {
+                return Ok(false);
             }
 
             let (source_key, target_key) = match mode {
@@ -312,40 +316,41 @@ impl GlobalConfigTable {
                 }
             };
 
-            let selected_key: &str = GlobalConfigKey::SelectedWalletId.into();
-            let source_key: &str = source_key.into();
-            let target_key: &str = target_key.into();
-            let selected = table
-                .get(selected_key)
-                .map_err_str(GlobalConfigTableError::Read)?
-                .map(|value| value.value());
-            let target = table
-                .get(target_key)
-                .map_err_str(GlobalConfigTableError::Read)?
-                .map(|value| value.value());
+            let mut copy_selection = |from: GlobalConfigKey, to: GlobalConfigKey| -> Result<()> {
+                let from: &str = from.into();
+                let to: &str = to.into();
+                let selected =
+                    table.get(from).map_err_str(GlobalConfigTableError::Read)?.map(|v| v.value());
 
-            // an empty selection must replace the saved value, not inherit the other mode's wallet
-            for (key, value) in [(source_key, selected), (selected_key, target)] {
-                match value {
+                match selected {
                     Some(value) => {
-                        table.insert(key, value).map_err_str(GlobalConfigTableError::Save)?;
+                        table.insert(to, value).map_err_str(GlobalConfigTableError::Save)?;
                     }
 
                     None => {
-                        table.remove(key).map_err_str(GlobalConfigTableError::Save)?;
+                        table.remove(to).map_err_str(GlobalConfigTableError::Save)?;
                     }
                 }
+
+                Ok(())
+            };
+
+            // a malformed mode leaves the live selection untrusted in both directions
+            if current.is_ok() {
+                copy_selection(GlobalConfigKey::SelectedWalletId, source_key)?;
             }
 
+            copy_selection(target_key, GlobalConfigKey::SelectedWalletId)?;
+
             table
-                .insert(mode_key, target_is_decoy.to_string())
+                .insert(mode_key, (mode == WalletMode::Decoy).to_string())
                 .map_err_str(GlobalConfigTableError::Save)?;
         }
 
         write_txn.commit().map_err_str(Error::DatabaseAccess)?;
         Updater::send_update(Update::DatabaseUpdated);
 
-        Ok(())
+        Ok(true)
     }
 
     /// Drop every selection that still points at a wallet that no longer exists
@@ -542,7 +547,7 @@ impl GlobalConfigTable {
 
     pub fn set_selected_network(&self, network: Network) -> Result<()> {
         let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
-        self.set(GlobalConfigKey::SelectedNetwork, network.to_string())?;
+        self.write_setting(GlobalConfigKey::SelectedNetwork, network.to_string())?;
         Updater::send_update(Update::SelectedNetworkChanged(network));
 
         Ok(())
@@ -761,6 +766,13 @@ impl GlobalConfigTable {
     }
 
     pub(crate) fn set(&self, key: GlobalConfigKey, value: String) -> Result<()> {
+        Self::require_non_scope_key(key)?;
+        self.write_setting(key, value)
+    }
+}
+
+impl GlobalConfigTable {
+    fn write_setting(&self, key: GlobalConfigKey, value: String) -> Result<()> {
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
         {
@@ -777,7 +789,7 @@ impl GlobalConfigTable {
         Ok(())
     }
 
-    pub fn delete(&self, key: GlobalConfigKey) -> Result<()> {
+    fn require_non_scope_key(key: GlobalConfigKey) -> Result<()> {
         if matches!(key, GlobalConfigKey::InDecoyMode | GlobalConfigKey::SelectedNetwork) {
             return Err(GlobalConfigTableError::Save(
                 "wallet scope requires an explicit selection".into(),
@@ -785,6 +797,14 @@ impl GlobalConfigTable {
             .into());
         }
 
+        Ok(())
+    }
+}
+
+#[uniffi::export]
+impl GlobalConfigTable {
+    pub fn delete(&self, key: GlobalConfigKey) -> Result<()> {
+        Self::require_non_scope_key(key)?;
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
         {
@@ -799,6 +819,15 @@ impl GlobalConfigTable {
         Updater::send_update(Update::DatabaseUpdated);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) fn corrupt_mode(config: &GlobalConfigTable) {
+        config.write_setting(GlobalConfigKey::InDecoyMode, "invalid".into()).unwrap();
     }
 }
 
@@ -1458,7 +1487,7 @@ mod tests {
     fn unreadable_or_invalid_scope_never_authorizes_main() {
         crate::app::reconcile::test_support::init_noop_updater();
         let (_tmp, table) = test_table();
-        table.set(super::GlobalConfigKey::InDecoyMode, "invalid".into()).unwrap();
+        super::test_support::corrupt_mode(&table);
         assert!(table.try_wallet_mode().is_err());
         assert!(table.wallet_target().is_err());
         assert!(!table.is_in_main_mode());
@@ -1470,6 +1499,45 @@ mod tests {
         assert!(matches!(table.try_wallet_mode(), Err(super::Error::TableAccess(_))));
         assert!(table.wallet_target().is_err());
         assert!(table.is_in_decoy_mode());
+        assert!(table.set_decoy_mode().is_err());
+        assert!(table.set_main_mode().is_err());
+        assert!(table.try_wallet_mode().is_err());
+    }
+
+    #[test]
+    fn scope_keys_require_a_transition() {
+        let (_tmp, table) = test_table();
+        for key in [super::GlobalConfigKey::InDecoyMode, super::GlobalConfigKey::SelectedNetwork] {
+            assert!(table.set(key, "bad".into()).is_err());
+            assert!(table.delete(key).is_err());
+            assert_eq!(table.get(key).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn recovery_restores_only_the_authenticated_slot() {
+        use super::{GlobalConfigKey::*, WalletMode};
+
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+        table.set(MainSelectedWalletId, "main".into()).unwrap();
+        table.set(DecoySelectedWalletId, "decoy".into()).unwrap();
+
+        for (mode, expected) in [(WalletMode::Main, "main"), (WalletMode::Decoy, "decoy")] {
+            table.set(SelectedWalletId, "untrusted".into()).unwrap();
+            super::test_support::corrupt_mode(&table);
+            assert!(table.set_wallet_mode(mode).unwrap());
+            assert_eq!(table.try_wallet_mode().unwrap(), mode);
+            assert_eq!(table.get(SelectedWalletId).unwrap().as_deref(), Some(expected));
+            assert_eq!(table.get(MainSelectedWalletId).unwrap().as_deref(), Some("main"));
+            assert_eq!(table.get(DecoySelectedWalletId).unwrap().as_deref(), Some("decoy"));
+            assert!(!table.set_wallet_mode(mode).unwrap());
+        }
+
+        table.delete(MainSelectedWalletId).unwrap();
+        super::test_support::corrupt_mode(&table);
+        assert!(table.set_main_mode().unwrap());
+        assert_eq!(table.selected_wallet(), None);
     }
 
     fn test_table() -> (tempfile::TempDir, super::GlobalConfigTable) {

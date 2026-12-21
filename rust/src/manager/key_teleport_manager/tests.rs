@@ -720,14 +720,14 @@ fn receive_ingest_refuses_a_changed_wallet_mode() {
     match original_mode {
         WalletMode::Main => config.set_decoy_mode().unwrap(),
         WalletMode::Decoy => config.set_main_mode().unwrap(),
-    }
+    };
 
     let error = manager.ingest(KeyTeleportInput::Sender(packet));
 
     match original_mode {
         WalletMode::Main => config.set_main_mode().unwrap(),
         WalletMode::Decoy => config.set_decoy_mode().unwrap(),
-    }
+    };
     assert_eq!(error, Err(KeyTeleportAlert::ReceiveSessionScopeChanged));
 }
 

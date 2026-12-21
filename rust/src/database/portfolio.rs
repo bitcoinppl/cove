@@ -10,7 +10,7 @@ use serde::Serialize as _;
 use super::{Error, global_config::SelectedWalletTarget, wallet::WalletsTable};
 use crate::manager::portfolio_manager::Projection;
 
-const SCHEMA: u8 = 1;
+const SCHEMA: u8 = 2;
 type Key<'a> = (&'a str, &'a str, &'a str);
 const TABLE: TableDefinition<Key<'static>, &'static [u8]> = TableDefinition::new("portfolio.cbor");
 

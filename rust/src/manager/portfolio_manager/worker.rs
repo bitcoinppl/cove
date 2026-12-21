@@ -2,18 +2,72 @@ use std::time::Duration;
 
 use act_zero::send;
 use bdk_wallet::Wallet;
+use cove_tokio::AbortableTask;
 use eyre::{ContextCompat as _, Result, ensure};
 
-use super::{GATE, PortfolioSession, PortfolioView, Presentation, Projection, ReadPermit, Worker};
+use super::{
+    Active, GATE, PortfolioSession, PortfolioView, Presentation, Projection, ReadPermit, Worker,
+};
 use crate::{
-    bdk_store::BdkStore,
+    bdk_store::{BdkStore, file_store_data_path},
     database::{Database, portfolio::PortfolioKey},
-    wallet::{addressing::address_type_for_descriptor_type, metadata::WalletMetadata},
-    wallet_lifecycle::{WalletLifecycleCoordinator, WalletStoreWriter},
+    wallet::{
+        addressing::address_type_for_descriptor_type,
+        metadata::{StoreType, WalletMetadata},
+    },
+    wallet_lifecycle::{
+        WalletLifecycleCoordinator, WalletLifecycleFailure, WalletPersistenceOperation,
+        WalletStoreWriter,
+    },
 };
 
+enum ReadFailure {
+    Busy,
+    Unavailable,
+}
+
+impl From<WalletLifecycleFailure> for ReadFailure {
+    fn from(error: WalletLifecycleFailure) -> Self {
+        match error {
+            WalletLifecycleFailure::ConstructionInProgress { .. }
+            | WalletLifecycleFailure::ManagerClosing { .. }
+            | WalletLifecycleFailure::CoordinatorBusy => Self::Busy,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+struct Snapshot {
+    view: PortfolioView,
+    retry: bool,
+}
+
+impl Active {
+    pub(crate) fn start_worker(&mut self, backoff: Duration) {
+        self.worker = Worker::Running;
+        let session = self.session;
+        cove_tokio::task::spawn_blocking(move || session.run(backoff));
+    }
+
+    // at most one timer per session, with no wallet permits or worker threads held while waiting
+    fn retry(&mut self, backoff: Duration) {
+        let session = self.session;
+        let timer = AbortableTask::spawn(async move {
+            tokio::time::sleep(backoff).await;
+            let mut gate = GATE.lock();
+            if let Some(active) = gate.current(session)
+                && matches!(active.worker, Worker::RetryScheduled { .. })
+            {
+                active.start_worker((backoff * 2).min(Duration::from_secs(8)));
+            }
+        });
+
+        self.worker = Worker::RetryScheduled { _timer: timer };
+    }
+}
+
 impl PortfolioSession {
-    pub(crate) fn run(self) {
+    fn run(self, backoff: Duration) {
         let Some(_tick) = ReadPermit::acquire(self) else { return };
 
         loop {
@@ -21,16 +75,33 @@ impl PortfolioSession {
             let mut gate = GATE.lock();
             let Some(active) = gate.current(self) else { return };
 
-            // a wallet changed while we read it, so discard this mixed revision
+            // only changes to the underlying data invalidate a completed snapshot
+            if matches!(active.worker, Worker::DataDirty) {
+                active.worker = Worker::Running;
+                continue;
+            }
+
+            let retry = match result {
+                Ok(Snapshot { view, retry }) => {
+                    active.publish(Presentation::Ready { view, delta: None });
+                    retry
+                }
+
+                Err(_) => {
+                    active.publish(Presentation::Unavailable);
+                    false
+                }
+            };
+
             if matches!(active.worker, Worker::RefreshPending) {
                 active.worker = Worker::Running;
                 continue;
             }
 
-            active.worker = Worker::Idle;
-            match result {
-                Ok(view) => active.publish(Presentation::Ready { view, delta: None }),
-                Err(_) => active.publish(Presentation::Unavailable),
+            if retry {
+                active.retry(backoff);
+            } else {
+                active.worker = Worker::Idle;
             }
 
             return;
@@ -42,45 +113,63 @@ impl PortfolioSession {
         Ok(())
     }
 
-    fn refresh(self) -> Result<PortfolioView> {
+    fn refresh(self) -> Result<Snapshot> {
         self.check()?;
         let wallets = Database::global().wallets.get_all(self.target.network, self.target.mode)?;
         let mut rows = Vec::with_capacity(wallets.len());
+        let mut retry = false;
 
         for metadata in wallets {
             self.check()?;
             ensure!(metadata.target() == self.target, "mismatched wallet scope");
-            let data = self.read_wallet(&metadata).ok();
+            let data = match self.read_wallet(&metadata) {
+                Ok(data) => Some(data),
+                Err(ReadFailure::Unavailable) => None,
+                Err(ReadFailure::Busy) => {
+                    retry = true;
+                    None
+                }
+            };
+
             rows.push((metadata, data));
         }
 
         self.check()?;
-        Ok(PortfolioView::build(&rows, cove_util::time::unix_timestamp_secs_or_zero()))
+        let view = PortfolioView::build(&rows, cove_util::time::unix_timestamp_secs_or_zero());
+        Ok(Snapshot { view, retry })
     }
 
-    fn read_wallet(self, metadata: &WalletMetadata) -> Result<Projection> {
+    fn read_wallet(self, metadata: &WalletMetadata) -> Result<Projection, ReadFailure> {
         let coordinator = WalletLifecycleCoordinator::global();
         match coordinator.begin_store_write(metadata.id.clone())? {
             WalletStoreWriter::Actor(actor) => {
                 let cancelled =
-                    GATE.lock().current(self).context("portfolio session ended")?.cancelled.clone();
+                    GATE.lock().current(self).ok_or(ReadFailure::Unavailable)?.cancelled.clone();
                 let (reply, response) = flume::bounded(1);
-                send!(actor.portfolio_projection(self, reply));
+                let inventory = metadata.clone();
+                send!(actor.portfolio_projection(self, inventory, reply));
 
                 flume::Selector::new()
-                    .recv(&response, |data| data.ok().flatten())
-                    .recv(&cancelled, |_| None)
-                    .wait_timeout(Duration::from_secs(3))?
-                    .context("wallet actor unavailable")
+                    .recv(&response, |data| {
+                        data.map_err(|_| ReadFailure::Busy)?.ok_or(ReadFailure::Unavailable)
+                    })
+                    .recv(&cancelled, |_| Err(ReadFailure::Unavailable))
+                    .wait_timeout(Duration::from_secs(3))
+                    .map_err(|_| ReadFailure::Busy)?
             }
 
-            WalletStoreWriter::Closed(_permit) => self.read_closed(metadata),
+            WalletStoreWriter::Closed(_permit) => {
+                let operation = coordinator.begin_persistence_operation(metadata.id.clone())?;
+                self.read_closed(metadata, &operation).map_err(|_| ReadFailure::Unavailable)
+            }
         }
     }
 
-    fn read_closed(self, metadata: &WalletMetadata) -> Result<Projection> {
-        let operation = WalletLifecycleCoordinator::global()
-            .begin_persistence_operation(metadata.id.clone())?;
+    fn read_closed(
+        self,
+        metadata: &WalletMetadata,
+        operation: &WalletPersistenceOperation,
+    ) -> Result<Projection> {
         self.check()?;
         let db = Database::global();
         let wallets = &db.wallets;
@@ -93,8 +182,15 @@ impl PortfolioSession {
             "wallet changed during refresh"
         );
 
+        // migration creates an empty SQLite wallet before clearing the old scan timestamps
+        ensure!(
+            metadata.internal.store_type == StoreType::Sqlite
+                && !file_store_data_path(&metadata.id).try_exists()?,
+            "wallet migration incomplete"
+        );
+
         self.check()?;
-        let changes = BdkStore::portfolio_changeset(&metadata.id, &operation)?;
+        let changes = BdkStore::portfolio_changeset(&metadata.id, operation)?;
         ensure!(changes.network == Some(self.target.network.into()), "wrong store network");
         let descriptor = changes.descriptor.as_ref().context("missing descriptor")?;
         ensure!(
@@ -103,6 +199,8 @@ impl PortfolioSession {
         );
 
         let revision = key.fingerprint(&changes)?;
+        #[cfg(test)]
+        super::test_support::after_read(&metadata.id);
         self.check()?;
         if let Some(data) = key.read(wallets, revision) {
             return Ok(data);
@@ -113,20 +211,26 @@ impl PortfolioSession {
             .load_wallet_no_persist(changes)?
             .context("missing wallet")?;
         let data = Projection::extract(&wallet);
-        #[cfg(test)]
-        super::test_support::before_commit(&metadata.id);
 
         self.check()?;
-        let write = wallets.redb().begin_write()?;
-        key.write(&write, revision, &data)?;
+        let cache = || -> Result<()> {
+            let write = wallets.redb().begin_write()?;
+            key.write(&write, revision, &data)?;
+            #[cfg(test)]
+            super::test_support::check_commit(&metadata.id)?;
 
-        // serialize the final commit with revocation, never with the rest of the scan
-        {
+            // serialize the final commit with revocation, never with the rest of the scan
             let mut gate = GATE.lock();
             gate.current(self).context("portfolio session ended")?;
             write.commit()?;
+            Ok(())
+        };
+
+        if cache().is_err() {
+            tracing::warn!("Unable to cache portfolio snapshot");
         }
 
+        self.check()?;
         Ok(data)
     }
 }

@@ -806,10 +806,12 @@ impl WalletActor {
     pub(crate) async fn portfolio_projection(
         &mut self,
         session: crate::manager::portfolio_manager::PortfolioSession,
+        inventory: WalletMetadata,
         reply: flume::Sender<Option<crate::manager::portfolio_manager::Projection>>,
     ) -> ActorResult<()> {
         if !reply.is_disconnected() {
-            let projection = crate::manager::portfolio_manager::project_open(session, &self.wallet);
+            let projection =
+                crate::manager::portfolio_manager::project_open(session, &self.wallet, &inventory);
             let _ = reply.try_send(projection);
         }
 

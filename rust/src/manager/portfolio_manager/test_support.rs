@@ -36,10 +36,32 @@ pub(crate) fn pause(id: &WalletId) -> (flume::Receiver<()>, flume::Sender<()>) {
     (wait, release)
 }
 
-pub(crate) fn before_commit(id: &WalletId) {
+pub(crate) fn after_read(id: &WalletId) {
     let pause = PAUSE.lock().take_if(|pause| pause.id == *id);
     if let Some(pause) = pause {
         pause.entered.send(()).unwrap();
         pause.resume.recv_timeout(Duration::from_secs(15)).unwrap();
+    }
+}
+
+static FAIL_COMMIT: Mutex<Option<WalletId>> = Mutex::new(None);
+
+pub(crate) fn fail_commit(id: &WalletId) {
+    *FAIL_COMMIT.lock() = Some(id.clone());
+}
+
+pub(crate) fn check_commit(id: &WalletId) -> eyre::Result<()> {
+    if FAIL_COMMIT.lock().take_if(|next| next == id).is_some() {
+        eyre::bail!("simulated cache failure");
+    }
+
+    Ok(())
+}
+
+pub(crate) fn wait_for_drain() {
+    let mut gate = super::GATE.lock();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while gate.readers != 0 {
+        assert!(!super::DRAINED.wait_until(&mut gate, deadline).timed_out());
     }
 }

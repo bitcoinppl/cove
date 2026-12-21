@@ -92,7 +92,7 @@ pub(crate) fn select_target(network: Network, mode: WalletMode) {
     match mode {
         WalletMode::Main => config.set_main_mode().unwrap(),
         WalletMode::Decoy => config.set_decoy_mode().unwrap(),
-    }
+    };
 }
 
 pub(crate) fn every_scope() -> impl Iterator<Item = (Network, WalletMode)> {

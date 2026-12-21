@@ -506,7 +506,7 @@ fn no_sqlite_store(id: &WalletId) -> Result<Option<PublishedAddressChains>> {
     Ok(None)
 }
 
-fn file_store_data_path(wallet_id: &WalletId) -> PathBuf {
+pub(crate) fn file_store_data_path(wallet_id: &WalletId) -> PathBuf {
     let db = format!("bdk_wallet_{}.db", wallet_id.as_str().to_lowercase());
     ROOT_DATA_DIR.join(db)
 }

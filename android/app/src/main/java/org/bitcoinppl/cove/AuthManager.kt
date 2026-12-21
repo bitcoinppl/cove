@@ -268,7 +268,7 @@ class AuthManager internal constructor(
     }
 
     internal fun completeMainBiometricAuthentication() {
-        if (isInDecoyMode() && !switchToMainMode()) return
+        if (!switchToMainMode()) return
 
         unlockAuthenticated()
     }
@@ -281,7 +281,7 @@ class AuthManager internal constructor(
      * check if in decoy mode
      */
     fun isInDecoyMode(): Boolean =
-        withRustOr(false) {
+        withRustOr(true) {
             isInDecoyMode()
         }
 
@@ -324,37 +324,22 @@ class AuthManager internal constructor(
      */
     suspend fun handleAndReturnUnlockMode(pin: String): UnlockMode =
         when (withRustOr<UnlockPin>(UnlockPin.WRONG) { resolveUnlockPin(pin) }) {
-            UnlockPin.APP -> unlockWithMainPin()
-            UnlockPin.DECOY -> unlockWithDecoyPin()
+            UnlockPin.APP -> unlockInMode(WalletMode.MAIN)
+            UnlockPin.DECOY -> unlockInMode(WalletMode.DECOY)
             UnlockPin.WIPE_DATA -> startWipe(null).await()
             UnlockPin.WRONG -> UnlockMode.LOCKED
         }
 
-    private fun unlockWithMainPin(): UnlockMode {
-        if (Database().globalConfig().isInDecoyMode() && !switchToMainMode()) {
-            return UnlockMode.LOCKED
-        }
+    private fun unlockInMode(mode: WalletMode): UnlockMode {
+        if (!confirmWalletMode(mode)) return UnlockMode.LOCKED
 
         unlockAuthenticated()
-        return UnlockMode.MAIN
-    }
+        if (isLocked) return UnlockMode.LOCKED
 
-    private fun unlockWithDecoyPin(): UnlockMode {
-        // enter decoy mode if not already in decoy mode and reset app and router
-        if (Database().globalConfig().isInMainMode()) {
-            try {
-                withRust {
-                    switchToDecoyMode()
-                }
-                resetAppAndSelectWallet()
-            } catch (e: Exception) {
-                Log.e(tag, "failed to switch to decoy mode", e)
-                return UnlockMode.LOCKED
-            }
+        return when (mode) {
+            WalletMode.MAIN -> UnlockMode.MAIN
+            WalletMode.DECOY -> UnlockMode.DECOY
         }
-
-        unlockAuthenticated()
-        return UnlockMode.DECOY
     }
 
     fun retryWipe(attemptId: ShutdownAttemptId) {
@@ -426,15 +411,15 @@ class AuthManager internal constructor(
      * returns false when the switch failed so callers keep the app locked
      * instead of unlocking into the decoy projection with the main credential
      */
-    fun switchToMainMode(): Boolean =
+    fun switchToMainMode(): Boolean = confirmWalletMode(WalletMode.MAIN)
+
+    private fun confirmWalletMode(mode: WalletMode): Boolean =
         try {
-            withRust {
-                switchToMainMode()
-            }
-            resetAppAndSelectWallet()
+            val changed = withRust { enterWalletMode(mode) }
+            if (changed) resetAppAndSelectWallet()
             true
         } catch (e: Exception) {
-            Log.e(tag, "failed to switch to main mode", e)
+            Log.e(tag, "failed to confirm wallet mode", e)
             false
         }
 

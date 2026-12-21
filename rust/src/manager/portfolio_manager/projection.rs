@@ -1,6 +1,9 @@
 //! Pure BDK reads and portfolio accounting in satoshis
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 use bdk_wallet::{KeychainKind, Wallet, chain::ChainPosition};
 use bitcoin::{OutPoint, Txid, constants::COINBASE_MATURITY};
@@ -78,19 +81,17 @@ pub enum PortfolioAmounts {
 }
 
 /// A confirmation supersedes every pending observation of the same transaction
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, uniffi::Enum,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum PortfolioPosition {
     Pending { last_seen: Option<u64> },
-    Confirmed { confirmed_at: u64 },
+    Confirmed { height: u32, confirmed_at: u64 },
 }
 
 impl PortfolioPosition {
     fn order(self) -> (bool, std::cmp::Reverse<Option<u64>>) {
         match self {
             Self::Pending { last_seen } => (false, std::cmp::Reverse(last_seen)),
-            Self::Confirmed { confirmed_at } => (true, std::cmp::Reverse(Some(confirmed_at))),
+            Self::Confirmed { confirmed_at, .. } => (true, std::cmp::Reverse(Some(confirmed_at))),
         }
     }
 }
@@ -138,7 +139,6 @@ struct Coin {
     outpoint: OutPoint,
     sats: u64,
     category: Category,
-    spent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +146,61 @@ struct Payment {
     txid: Txid,
     inputs: Vec<OutPoint>,
     position: PortfolioPosition,
+}
+
+impl Payment {
+    // different wallet tips can disagree about a replacement or its confirmation
+    fn priority(&self) -> (bool, Reverse<u32>, Option<u64>, Txid) {
+        match self.position {
+            PortfolioPosition::Confirmed { height, confirmed_at } => {
+                (true, Reverse(height), Some(confirmed_at), self.txid)
+            }
+            PortfolioPosition::Pending { last_seen } => (false, Reverse(0), last_seen, self.txid),
+        }
+    }
+}
+
+/// Resolve every observed spend before filtering out private wallet information
+fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<Txid, &Payment> {
+    let mut payments = HashMap::new();
+    for tx in rows.iter().filter_map(|(_, row)| row.as_ref()).flat_map(|row| &row.payments) {
+        let current = payments.entry(tx.txid).or_insert(tx);
+        if tx.priority() > current.priority() {
+            *current = tx;
+        }
+    }
+
+    let mut spenders = HashMap::new();
+    let mut children: HashMap<Txid, Vec<Txid>> = HashMap::new();
+    let mut discarded = Vec::new();
+
+    for &tx in payments.values() {
+        for input in &tx.inputs {
+            children.entry(input.txid).or_default().push(tx.txid);
+            let winner = spenders.entry(*input).or_insert(tx);
+            if winner.txid == tx.txid {
+                continue;
+            }
+
+            if tx.priority() > winner.priority() {
+                discarded.push(winner.txid);
+                *winner = tx;
+            } else {
+                discarded.push(tx.txid);
+            }
+        }
+    }
+
+    // a child cannot keep an output of a discarded transaction alive
+    while let Some(id) = discarded.pop() {
+        if payments.remove(&id).is_some()
+            && let Some(descendants) = children.remove(&id)
+        {
+            discarded.extend(descendants);
+        }
+    }
+
+    payments
 }
 
 /// Only facts recoverable from one BDK graph, independent of preferences and the clock
@@ -169,9 +224,10 @@ impl Projection {
             }
 
             let position = match tx.chain_position {
-                ChainPosition::Confirmed { anchor, .. } => {
-                    PortfolioPosition::Confirmed { confirmed_at: anchor.confirmation_time }
-                }
+                ChainPosition::Confirmed { anchor, .. } => PortfolioPosition::Confirmed {
+                    height: anchor.block_id.height,
+                    confirmed_at: anchor.confirmation_time,
+                },
                 ChainPosition::Unconfirmed { last_seen, .. } => {
                     PortfolioPosition::Pending { last_seen }
                 }
@@ -208,12 +264,7 @@ impl Projection {
                     ChainPosition::Unconfirmed { .. } => Category::UntrustedPending,
                 };
 
-                Coin {
-                    outpoint: output.outpoint,
-                    sats: output.txout.value.to_sat(),
-                    category,
-                    spent: output.is_spent,
-                }
+                Coin { outpoint: output.outpoint, sats: output.txout.value.to_sat(), category }
             })
             .collect();
 
@@ -229,16 +280,9 @@ struct Owned<'a> {
 impl PortfolioView {
     pub(crate) fn build(rows: &[(WalletMetadata, Option<Projection>)], now: u64) -> Self {
         // a destination may already know a spend that the source still lists as unspent
-        let spent: HashSet<_> = rows
-            .iter()
-            .filter_map(|(_, row)| row.as_ref())
-            .flat_map(|row| {
-                row.payments
-                    .iter()
-                    .flat_map(|tx| tx.inputs.iter().copied())
-                    .chain(row.coins.iter().filter(|coin| coin.spent).map(|coin| coin.outpoint))
-            })
-            .collect();
+        let canonical = canonical_payments(rows);
+        let spent: HashSet<_> =
+            canonical.values().flat_map(|tx| tx.inputs.iter().copied()).collect();
 
         let mut wallets = Vec::new();
         let mut owned = BTreeMap::new();
@@ -264,6 +308,10 @@ impl PortfolioView {
             } else if let Some(row) = projection {
                 let mut balance = PortfolioBalance::default();
                 for coin in &row.coins {
+                    if !canonical.contains_key(&coin.outpoint.txid) {
+                        continue;
+                    }
+
                     let entry = owned
                         .entry(coin.outpoint)
                         .or_insert_with(|| Owned { coin, wallets: vec![] });
@@ -278,9 +326,8 @@ impl PortfolioView {
                 }
 
                 for payment in &row.payments {
-                    let current = payments.entry(payment.txid).or_insert(payment);
-                    if payment.position > current.position {
-                        *current = payment;
+                    if let Some(&winner) = canonical.get(&payment.txid) {
+                        payments.insert(payment.txid, winner);
                     }
                 }
 
@@ -346,6 +393,43 @@ fn append_owners(ids: &mut Vec<WalletId>, output: &Owned<'_>) {
     for id in &output.wallets {
         if !ids.contains(id) {
             ids.push(id.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bitcoin::hashes::Hash as _;
+
+    use super::{
+        PortfolioPosition::{Confirmed, Pending},
+        *,
+    };
+
+    #[test]
+    fn conflicts_use_height_then_observation_time_independently_of_wallet_order() {
+        let first = Txid::from_byte_array([1; 32]);
+        let second = Txid::from_byte_array([2; 32]);
+        let shared = OutPoint::new(Txid::from_byte_array([3; 32]), 0);
+        let row = |txid, position| {
+            let payments = vec![Payment { txid, inputs: vec![shared], position }];
+            (WalletMetadata::preview_new(), Some(Projection { coins: vec![], payments }))
+        };
+
+        let recent = Pending { last_seen: Some(200) };
+        let early = Confirmed { height: 1, confirmed_at: 30 };
+        let late = Confirmed { height: 2, confirmed_at: 40 };
+
+        for (a, b, expected) in [
+            (early, late, first),
+            (recent, late, second),
+            (recent, Pending { last_seen: Some(100) }, first),
+            (recent, recent, second),
+        ] {
+            let mut rows = [row(first, a), row(second, b)];
+            assert_eq!(canonical_payments(&rows).into_keys().collect::<Vec<_>>(), [expected]);
+            rows.reverse();
+            assert_eq!(canonical_payments(&rows).into_keys().collect::<Vec<_>>(), [expected]);
         }
     }
 }

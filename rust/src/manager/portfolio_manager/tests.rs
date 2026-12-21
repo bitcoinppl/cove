@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     database::{
-        global_config::GlobalConfigKey,
+        global_config::test_support::corrupt_mode,
         portfolio::test_support::{bytes, replace},
         wallet::{WalletMetadataPatch, WalletUserMetadataPatch},
     },
@@ -50,7 +50,7 @@ fn setup() -> (tokio::sync::MutexGuard<'static, ()>, WalletTargetGuard) {
     (lock, guard)
 }
 
-fn funded(sats: u64) -> Wallet {
+fn wallet_at_first_block() -> Wallet {
     let mut wallet = Wallet::try_new_persisted_from_mnemonic_segwit(
         WalletMetadata::preview_new(),
         random_mnemonic(),
@@ -62,6 +62,11 @@ fn funded(sats: u64) -> Wallet {
         &mut wallet.bdk,
         BlockId { height: 1, hash: BlockHash::from_byte_array([2; 32]) },
     );
+    wallet
+}
+
+fn funded(sats: u64) -> Wallet {
+    let mut wallet = wallet_at_first_block();
     receive_output_in_latest_block(&mut wallet.bdk, Amount::from_sat(sats));
     wallet.persist().unwrap();
     Database::global().wallets.save_restored_wallet_metadata(wallet.metadata.clone()).unwrap();
@@ -185,6 +190,7 @@ fn open_and_closed_reads_do_not_start_watchers_or_node_requests() {
     let (sender, _messages) = flume::unbounded();
     let db =
         crate::database::wallet_data::WalletDataDb::new_or_existing(wallet.id.clone()).unwrap();
+    let inventory = wallet.metadata.clone();
     let snapshot = WalletSnapshot { balance: wallet.balance(), transactions: vec![] };
     let mut actor = WalletActor::new_with_db(
         wallet,
@@ -204,7 +210,7 @@ fn open_and_closed_reads_do_not_start_watchers_or_node_requests() {
     let session = manager.session;
     let projection = task::block_on(async move {
         let (reply, response) = flume::bounded(1);
-        actor.portfolio_projection(session, reply).await.unwrap().await.unwrap();
+        actor.portfolio_projection(session, inventory, reply).await.unwrap().await.unwrap();
         response.try_recv().unwrap().unwrap()
     });
 
@@ -282,12 +288,13 @@ fn switch_drains_a_real_closed_read_and_rejects_queued_callbacks_after_return() 
     let auth = unlocked_with_dashboard();
     let main = auth.portfolio_manager().unwrap();
     let (send, receive) = flume::unbounded();
-    main.listen_for_updates(Box::new(Events(send)));
+    let _subscription = main.listen_for_updates(Box::new(Events(send)));
     entered.recv_timeout(WAIT).unwrap();
     let delayed = receive.recv_timeout(WAIT).unwrap();
     assert_eq!(delayed, PortfolioReconcileMessage::Changed { revision: 0 });
     let switching = auth.clone();
-    let switch = std::thread::spawn(move || switching.switch_to_decoy_mode());
+    let switch =
+        std::thread::spawn(move || switching.enter_wallet_mode(WalletMode::Decoy).unwrap());
     assert_eq!(receive.recv_timeout(WAIT).unwrap(), PortfolioReconcileMessage::Cleared);
     assert!(!switch.is_finished());
     assert!(auth.portfolio_manager().is_none());
@@ -301,20 +308,20 @@ fn switch_drains_a_real_closed_read_and_rejects_queued_callbacks_after_return() 
     assert_eq!(empty.summary.visible_total_sats, 0);
     assert!(empty.wallets.is_empty());
     assert!(Wallet::try_load_persisted(wallet.id.clone(), decoy.session.target).is_err());
-    auth.switch_to_main_mode();
+    auth.enter_wallet_mode(WalletMode::Main).unwrap();
 
     let next = auth.portfolio_manager().unwrap();
     assert_eq!(ready(&next, 0).1.summary.visible_total_sats, 77_000);
     assert_ne!(main.session.generation, next.session.generation);
     assert_eq!(main.changes_since(0), PortfolioUpdate::Replace(PortfolioState::Cleared));
     assert_eq!(decoy.state(), PortfolioState::Cleared);
-    assert!(project_open(main.session, &wallet).is_none());
+    assert!(project_open(main.session, &wallet, &wallet.metadata).is_none());
 
     let config = &Database::global().global_config;
-    config.set(GlobalConfigKey::InDecoyMode, "bad".into()).unwrap();
+    corrupt_mode(config);
     let state = next.state();
     let denied = auth.portfolio_manager().is_none();
-    config.set(GlobalConfigKey::InDecoyMode, "false".into()).unwrap();
+    assert!(auth.enter_wallet_mode(WalletMode::Main).unwrap());
     assert!(denied);
     assert_eq!(state, PortfolioState::Cleared);
     assert_eq!(next.state(), PortfolioState::Cleared);
@@ -368,7 +375,7 @@ fn full_wipe_revokes_before_the_worker_can_commit() {
     let manager = unlocked_with_dashboard().portfolio_manager().unwrap();
     entered.recv_timeout(WAIT).unwrap();
     let (send, receive) = flume::unbounded();
-    manager.listen_for_updates(Box::new(Events(send)));
+    let _subscription = manager.listen_for_updates(Box::new(Events(send)));
     assert_eq!(
         receive.recv_timeout(WAIT).unwrap(),
         PortfolioReconcileMessage::Changed { revision: 0 }
@@ -455,9 +462,9 @@ fn disabled_release_never_opens_the_portfolio_or_touches_cached_rows() {
     wallet.persist().unwrap();
     let db = Database::global();
     db.wallets.replace_wallet_metadata(wallet.metadata.clone()).unwrap();
-    auth.switch_to_decoy_mode();
+    auth.enter_wallet_mode(WalletMode::Decoy).unwrap();
     assert!(auth.portfolio_manager().is_none());
-    auth.switch_to_main_mode();
+    auth.enter_wallet_mode(WalletMode::Main).unwrap();
     db.wallets.delete(&wallet.id).unwrap();
 
     assert_eq!(bytes(&wallet.metadata).unwrap(), b"previous build");
@@ -559,4 +566,277 @@ fn cached_balance_matches_all_four_bdk_categories_at_the_same_tip() {
         key.read(&Database::global().wallets, revision).expect("unchanged snapshot hits the cache");
     let recovered = PortfolioView::build(&[(wallet.metadata.clone(), Some(cached))], 6000);
     assert_eq!(recovered, view);
+}
+
+#[test]
+fn lock_revokes_without_waiting_and_new_generations_wait_for_the_old_read() {
+    use crate::{auth::AuthType, manager::auth_manager::AppLockReason};
+
+    let (_lock, _guard) = setup();
+    let config = &Database::global().global_config;
+    let previous = config.auth_type().unwrap();
+    config.set_auth_type(AuthType::Pin).unwrap();
+
+    let auth = unlocked_with_dashboard();
+    let wallet = funded(42_000);
+    let (entered, release) = pause(&wallet.id);
+    let main = auth.portfolio_manager().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+
+    let (done, result) = flume::bounded(1);
+    let locking = auth.clone();
+    let lock = std::thread::spawn(move || {
+        done.send(locking.lock(AppLockReason::Background)).unwrap();
+    });
+
+    // the background grace period starts while the worker is still paused
+    assert!(result.recv_timeout(Duration::from_secs(1)).unwrap());
+    lock.join().unwrap();
+    assert_eq!(main.state(), PortfolioState::Cleared);
+    assert!(auth.is_locked());
+    std::thread::sleep(Duration::from_millis(2050));
+    assert!(auth.release_background_lock_on_foreground());
+    auth.unlock_authenticated();
+    assert!(auth.portfolio_manager().is_none());
+
+    release.send(()).unwrap();
+    test_support::wait_for_drain();
+    assert_eq!(bytes(&wallet.metadata), None);
+    let next = auth.portfolio_manager().unwrap();
+    assert_ne!(main.session.generation, next.session.generation);
+    assert_eq!(ready(&next, 0).1.summary.visible_total_sats, 42_000);
+
+    let (entered, release) = pause(&wallet.id);
+    next.dispatch(PortfolioAction::Refresh);
+    entered.recv_timeout(WAIT).unwrap();
+    let token = auth.lock_for_send_confirmation().unwrap();
+    assert_eq!(next.state(), PortfolioState::Cleared);
+    assert!(!auth.release_send_confirmation_lock(token));
+    assert!(auth.portfolio_manager().is_none());
+    release.send(()).unwrap();
+    test_support::wait_for_drain();
+    config.set_auth_type(previous).unwrap();
+}
+
+#[test]
+fn busy_wallet_recovers_after_construction_without_a_manual_refresh() {
+    let (_lock, _guard) = setup();
+    let wallet = funded(73_000);
+    let constructing = WalletLifecycleCoordinator::global().begin_construction(wallet.id).unwrap();
+    let manager = unlocked_with_dashboard().portfolio_manager().unwrap();
+
+    let (revision, busy) = ready(&manager, 0);
+    assert_eq!(busy.wallets[0].amounts, PortfolioAmounts::Unavailable);
+    assert_eq!(busy.summary.unsynced_wallets, 1);
+    drop(constructing);
+
+    let (_, recovered) = ready(&manager, revision);
+    assert_eq!(recovered.summary.visible_total_sats, 73_000);
+    assert_eq!(recovered.wallets[0].freshness, PortfolioFreshness::Partial);
+}
+
+#[test]
+fn cache_failure_preserves_the_sqlite_projection() {
+    let (_lock, _guard) = setup();
+    let wallet = funded(19_000);
+    test_support::fail_commit(&wallet.id);
+
+    let manager = unlocked_with_dashboard().portfolio_manager().unwrap();
+    let (_, view) = ready(&manager, 0);
+    assert_eq!(view.summary.visible_total_sats, 19_000);
+    assert_eq!(view.wallets[0].freshness, PortfolioFreshness::Partial);
+    assert_eq!(bytes(&wallet.metadata), None);
+
+    drop(PortfolioBarrier::enter());
+    let next = unlocked_with_dashboard().portfolio_manager().unwrap();
+    assert_eq!(ready(&next, 0).1, view);
+    assert!(bytes(&wallet.metadata).is_some());
+}
+
+#[test]
+fn refresh_burst_publishes_before_the_coalesced_follow_up() {
+    let (_lock, _guard) = setup();
+    let wallet = funded(14_000);
+    let (entered, release) = pause(&wallet.id);
+    let manager = unlocked_with_dashboard().portfolio_manager().unwrap();
+    entered.recv_timeout(WAIT).unwrap();
+
+    for _ in 0..20 {
+        manager.dispatch(PortfolioAction::Refresh);
+    }
+
+    let (second, finish) = pause(&wallet.id);
+    release.send(()).unwrap();
+    second.recv_timeout(WAIT).unwrap();
+    let first = manager.state();
+    finish.send(()).unwrap();
+    test_support::wait_for_drain();
+    assert!(
+        matches!(&first, PortfolioState::Ready { revision: 1, view } if view.summary.visible_total_sats == 14_000)
+    );
+    assert_eq!(manager.state(), first);
+}
+
+#[test]
+fn cancelled_and_dropped_subscriptions_release_their_callbacks_before_lock() {
+    let (_lock, _guard) = setup();
+    let manager = unlocked_with_dashboard().portfolio_manager().unwrap();
+    let (revision, _) = ready(&manager, 0);
+
+    for cancel in [true, false] {
+        let (send, receive) = flume::unbounded();
+        let handle = manager.listen_for_updates(Box::new(Events(send)));
+        assert_eq!(
+            receive.recv_timeout(WAIT).unwrap(),
+            PortfolioReconcileMessage::Changed { revision }
+        );
+
+        if cancel {
+            handle.cancel();
+            handle.cancel();
+            assert_eq!(receive.recv_timeout(WAIT), Err(flume::RecvTimeoutError::Disconnected));
+        } else {
+            drop(handle);
+            assert_eq!(receive.recv_timeout(WAIT), Err(flume::RecvTimeoutError::Disconnected));
+        }
+
+        assert_eq!(manager.changes_since(revision), PortfolioUpdate::Unchanged);
+    }
+}
+
+#[test]
+fn incomplete_migration_never_reuses_a_synced_sqlite_snapshot() {
+    use crate::{bdk_store::file_store_data_path, wallet::metadata::StoreType};
+
+    let (_lock, _guard) = setup();
+    let mut metadata = funded(28_000).metadata;
+    metadata.internal.last_scan_finished =
+        Some(Duration::from_secs(cove_util::time::unix_timestamp_secs_or_zero()));
+    metadata.internal.performed_full_scan_at = Some(1);
+    let db = Database::global();
+    db.wallets.replace_wallet_metadata(metadata.clone()).unwrap();
+    let auth = unlocked_with_dashboard();
+    let manager = auth.portfolio_manager().unwrap();
+    let (revision, view) = ready(&manager, 0);
+    assert_eq!(view.wallets[0].freshness, PortfolioFreshness::Synced);
+
+    let legacy = file_store_data_path(&metadata.id);
+    std::fs::write(&legacy, b"incomplete migration").unwrap();
+    manager.dispatch(PortfolioAction::Refresh);
+    let (revision, blocked) = ready(&manager, revision);
+    assert_eq!(blocked.wallets[0].freshness, PortfolioFreshness::Unavailable);
+    assert_eq!(blocked.summary.unsynced_wallets, 1);
+    std::fs::remove_file(legacy).unwrap();
+
+    drop(PortfolioBarrier::enter());
+    metadata.internal.store_type = StoreType::FileStore;
+    db.wallets.replace_wallet_metadata(metadata.clone()).unwrap();
+    let manager = auth.portfolio_manager().unwrap();
+    let (unavailable, view) = ready(&manager, 0);
+    assert!(revision > 1);
+    assert_eq!(view.wallets[0].amounts, PortfolioAmounts::Unavailable);
+
+    metadata.internal.store_type = StoreType::Sqlite;
+    db.wallets.replace_wallet_metadata(metadata).unwrap();
+    assert_eq!(ready(&manager, unavailable).1.summary.visible_total_sats, 28_000);
+}
+
+#[test]
+fn live_replacement_requires_matching_descriptor_and_inventory() {
+    use crate::wallet::WalletAddressType;
+
+    let (_lock, _guard) = setup();
+    let mut wallet = funded(53_000);
+    let auth = unlocked_with_dashboard();
+    let manager = auth.portfolio_manager().unwrap();
+    let (_, view) = ready(&manager, 0);
+    assert_eq!(view.summary.visible_total_sats, 53_000);
+    let _permit =
+        WalletLifecycleCoordinator::global().begin_construction(wallet.id.clone()).unwrap();
+
+    cove_device::keychain::Keychain::global()
+        .save_wallet_key(&wallet.id, random_mnemonic())
+        .unwrap();
+    wallet.metadata.internal.performed_full_scan_at = Some(1);
+    wallet.metadata.internal.last_scan_finished = Some(Duration::from_secs(5000));
+    let inventory = wallet.metadata.clone();
+    let new_type = WalletAddressType::WrappedSegwit;
+    wallet.switch_private_wallet_to_new_address_type(new_type).unwrap();
+    wallet.metadata = inventory.clone();
+    assert!(project_open(manager.session, &wallet, &inventory).is_none());
+
+    wallet.metadata.address_type = new_type;
+    wallet.metadata.internal.reset_scan_state_for_address_type_switch();
+    let projection = project_open(manager.session, &wallet, &inventory);
+    let view = PortfolioView::build(&[(inventory, projection)], 5001);
+    assert_eq!(view.wallets[0].freshness, PortfolioFreshness::Unavailable);
+    assert_eq!(view.wallets[0].amounts, PortfolioAmounts::Unavailable);
+    assert!(project_open(manager.session, &wallet, &wallet.metadata).is_some());
+}
+
+#[test]
+fn confirmed_replacement_retires_pending_receipts_and_descendants_even_when_hidden() {
+    use bdk_wallet::{chain::ConfirmationBlockTime, test_utils::insert_anchor};
+
+    fn spend(
+        wallet: &mut Wallet,
+        previous_output: bitcoin::OutPoint,
+        sats: u64,
+    ) -> bitcoin::OutPoint {
+        let address = wallet.bdk.next_unused_address(KeychainKind::External);
+        let tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn { previous_output, ..Default::default() }],
+            output: vec![TxOut {
+                value: Amount::from_sat(sats),
+                script_pubkey: address.script_pubkey(),
+            }],
+        };
+
+        let txid = tx.compute_txid();
+        insert_tx(&mut wallet.bdk, tx);
+        bitcoin::OutPoint::new(txid, 0)
+    }
+
+    let (_lock, _guard) = setup();
+    let mut source = funded(100_000);
+    let mut destination = wallet_at_first_block();
+    let input = source.bdk.list_unspent().next().unwrap().outpoint;
+    let replaced = spend(&mut destination, input, 99_000);
+    let winner = spend(&mut source, input, 98_000);
+    let block_id = source.bdk.latest_checkpoint().block_id();
+    insert_anchor(
+        &mut source.bdk,
+        winner.txid,
+        ConfirmationBlockTime { block_id, confirmation_time: 30 },
+    );
+
+    let build = |source: &Wallet, destination: &Wallet| {
+        PortfolioView::build(
+            &[
+                (destination.metadata.clone(), Some(Projection::extract(&destination.bdk))),
+                (source.metadata.clone(), Some(Projection::extract(&source.bdk))),
+            ],
+            100,
+        )
+    };
+
+    let view = build(&source, &destination);
+    assert_eq!(view.summary.visible_total_sats, 98_000);
+    assert_eq!(view.summary.visible_balance.confirmed, 98_000);
+    assert_eq!(view.wallets[0].amounts, PortfolioAmounts::Visible(Default::default()));
+    assert_eq!(view.activity.len(), 2);
+    assert!(view.activity.iter().any(|entry| entry.txid.0 == winner.txid));
+    assert!(!view.activity.iter().any(|entry| entry.txid.0 == replaced.txid));
+
+    let child = spend(&mut destination, replaced, 97_000);
+    spend(&mut destination, child, 96_000);
+    assert_eq!(build(&source, &destination), view);
+
+    source.metadata.sensitive_visible = false;
+    let hidden = build(&source, &destination);
+    assert_eq!(hidden.summary.visible_total_sats, 0);
+    assert_eq!(hidden.summary.hidden_wallets, 1);
+    assert!(hidden.activity.is_empty());
 }
