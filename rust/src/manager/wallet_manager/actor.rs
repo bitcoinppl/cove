@@ -2964,6 +2964,7 @@ mod tests {
 
     fn locked_actor_fixture() -> LockedActorFixture {
         crate::database::test_support::init_test_database();
+        crate::test_support::init_test_keychain();
 
         let mut wallet = Wallet::preview_new_wallet();
         mark_wallet_ledger_ready(&mut wallet);
