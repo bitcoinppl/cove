@@ -34,6 +34,13 @@ pub(crate) struct WalletTargetGuard {
 }
 
 impl WalletTargetGuard {
+    /// Start with both wallet lists empty for tests that compare Main and Decoy
+    pub(crate) fn empty_both_modes(network: Network) -> Self {
+        let guard = Self::new(network, WalletMode::Main);
+        Database::global().wallets.save_all_wallets(network, WalletMode::Decoy, vec![]).unwrap();
+        guard
+    }
+
     pub(crate) fn new(network: Network, mode: WalletMode) -> Self {
         crate::test_support::ensure_tokio_runtime();
 
@@ -41,7 +48,7 @@ impl WalletTargetGuard {
         let config = &database.global_config;
         let guard = Self {
             network: config.selected_network(),
-            mode: config.wallet_mode(),
+            mode: config.try_wallet_mode().unwrap(),
             selections: SELECTION_KEYS.iter().map(|&key| (key, config.get(key).unwrap())).collect(),
             wallets: every_scope()
                 .map(|(network, mode)| (network, mode, wallets_in(network, mode)))

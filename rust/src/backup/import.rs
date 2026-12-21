@@ -816,7 +816,7 @@ fn create_bdk_wallet<D>(
 where
     D: IntoWalletDescriptor + Send + Clone + 'static,
 {
-    let mut store = crate::bdk_store::BdkStore::try_new(&metadata.id, metadata.network)
+    let mut store = crate::bdk_store::BdkStore::try_new(&metadata.id, metadata.target())
         .map_err_prefix("BDK store", BackupError::Restore)?;
 
     bdk_wallet::Wallet::create(external, internal)
@@ -1508,7 +1508,7 @@ mod tests {
 
     /// Loads an imported wallet and returns the origin its stored row then holds
     fn origin_after_first_load(metadata: &WalletMetadata) -> Option<String> {
-        let loaded = crate::wallet::Wallet::try_load_persisted(metadata.id.clone());
+        let loaded = crate::wallet::Wallet::load_for_test(metadata.id.clone());
         let stored = Database::global()
             .wallets
             .get(&metadata.id, metadata.network, metadata.wallet_mode)

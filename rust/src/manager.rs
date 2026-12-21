@@ -10,6 +10,7 @@ pub mod key_teleport_manager;
 pub mod node_discovery_manager;
 pub mod onboarding_manager;
 pub mod pending_wallet_manager;
+pub mod portfolio_manager;
 pub mod reconcile_channel;
 pub mod send_flow_manager;
 pub mod tor_manager;

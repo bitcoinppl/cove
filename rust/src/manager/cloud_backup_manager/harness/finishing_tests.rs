@@ -250,12 +250,11 @@ fn turn_off_review_and_recheck_never_ask_for_provider_consent() {
 /// The wallet has no backup in the namespace yet, so its first upload writes a record the
 /// inventory never read
 fn add_a_hot_wallet(app: &TestApp) {
-    let target = Database::global().global_config.wallet_target();
+    let target = Database::global().global_config.wallet_target().unwrap();
     let mnemonic = NumberOfBip39Words::Twelve.generate_mnemonic();
     let xpub = mnemonic.xpub(target.network.into());
     let fingerprint = Fingerprint::from(xpub.fingerprint());
-    let mut metadata =
-        WalletMetadata::new_imported_from_mnemonic("Imported", target.network, fingerprint);
+    let mut metadata = WalletMetadata::new_imported_from_mnemonic("Imported", target, fingerprint);
     metadata.wallet_mode = target.mode;
 
     let keychain = Keychain::global();

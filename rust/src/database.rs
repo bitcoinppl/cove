@@ -13,6 +13,7 @@ pub mod historical_price;
 pub mod key;
 pub mod macros;
 pub mod migration;
+pub(crate) mod portfolio;
 pub(crate) mod read_health;
 pub mod record;
 pub mod unsigned_transactions;
@@ -321,7 +322,7 @@ pub(crate) mod test_support {
     impl RestoreWalletTarget {
         /// Captures the currently selected network and wallet mode
         pub(crate) fn capture() -> Self {
-            Self(Database::global().global_config.wallet_target())
+            Self(Database::global().global_config.wallet_target().unwrap())
         }
     }
 

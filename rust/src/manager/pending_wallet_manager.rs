@@ -126,7 +126,10 @@ impl RustPendingWalletManager {
             .map_err_str(PendingWalletManagerError::BdkError)?;
         let pending_wallet = self.state.read().wallet.clone();
         let network = pending_wallet.network;
-        let mode = Database::global().global_config.wallet_mode();
+        let mode = Database::global()
+            .global_config
+            .try_wallet_mode()
+            .map_err_str(PendingWalletManagerError::BdkError)?;
 
         // get current number of wallets and add one;
         let number_of_wallets = Database::global().wallets.len(network, mode).unwrap_or(0);
@@ -135,7 +138,11 @@ impl RustPendingWalletManager {
         let fingerprint: Fingerprint =
             pending_wallet.mnemonic.xpub(network.into()).fingerprint().into();
 
-        let wallet_metadata = WalletMetadata::new_cove_created_wallet(name, Some(fingerprint));
+        let wallet_metadata = WalletMetadata::new_cove_created_wallet(
+            crate::database::global_config::SelectedWalletTarget { network, mode },
+            name,
+            Some(fingerprint),
+        );
 
         // create, persist and select the wallet
         let wallet = Wallet::try_new_persisted_and_selected(

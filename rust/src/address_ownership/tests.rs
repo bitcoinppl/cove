@@ -75,7 +75,7 @@ fn isolated_wallets(
 
 /// Reveal one address chain through `index` in the wallet's store, as handing out addresses would
 fn reveal_through(metadata: &WalletMetadata, keychain: KeychainKind, index: u32) {
-    let mut store = BdkStore::try_new(&metadata.id, metadata.network).unwrap();
+    let mut store = BdkStore::try_new(&metadata.id, metadata.target()).unwrap();
     let mut wallet = bdk_wallet::Wallet::load().load_wallet(&mut store.conn).unwrap().unwrap();
     let _revealed: Vec<_> = wallet.reveal_addresses_to(keychain, index).collect();
     wallet.persist(&mut store.conn).unwrap();
@@ -464,7 +464,7 @@ fn a_lookup_leaves_the_wallet_store_untouched() {
 
 /// Run SQL against a wallet's store, as an older or damaged install would have left it
 fn alter_store(metadata: &WalletMetadata, sql: &str) {
-    let store = BdkStore::try_new(&metadata.id, metadata.network).unwrap();
+    let store = BdkStore::try_new(&metadata.id, metadata.target()).unwrap();
     store.conn.execute_batch(sql).unwrap();
 }
 

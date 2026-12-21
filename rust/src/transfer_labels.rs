@@ -231,7 +231,7 @@ mod tests {
     }
 
     fn script(wallet: &WalletMetadata, keychain: KeychainKind, index: u32) -> ScriptBuf {
-        let wallet = Wallet::try_load_persisted(wallet.id.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(wallet.id.clone()).expect("the wallet loads");
         wallet.bdk.peek_address(keychain, index).address.script_pubkey()
     }
 

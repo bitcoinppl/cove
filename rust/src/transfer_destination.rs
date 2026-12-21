@@ -214,7 +214,7 @@ pub(crate) async fn reserve_transfer_address(
         .with_max_delay(Duration::from_millis(500))
         .with_max_times(8);
 
-    let address = (|| reserve_once(destination.clone()))
+    let address = (|| reserve_once(destination.clone(), metadata.target()))
         .retry(backoff)
         .when(TransferAddressError::is_transient)
         .notify(|error, delay| warn!("retrying transfer address in {delay:?}: {error}"))
@@ -231,6 +231,7 @@ enum ClosedOrOpen {
 
 async fn reserve_once(
     destination: WalletId,
+    target: crate::database::global_config::SelectedWalletTarget,
 ) -> Result<AddressInfoWithDerivation, TransferAddressError> {
     // the construction permit is tied to the thread that took it, so the closed-wallet write
     // runs start to finish on one blocking thread
@@ -240,7 +241,7 @@ async fn reserve_once(
     )? {
         WalletStoreWriter::Actor(actor) => Ok(ClosedOrOpen::Open(actor)),
         WalletStoreWriter::Closed(permit) => {
-            reserve_in_closed_wallet(&destination, permit).map(ClosedOrOpen::Reserved)
+            reserve_in_closed_wallet(&destination, target, permit).map(ClosedOrOpen::Reserved)
         }
     })
     .await
@@ -262,9 +263,10 @@ async fn reserve_once(
 /// `_permit` keeps a manager from opening the same store
 fn reserve_in_closed_wallet(
     destination: &WalletId,
+    target: crate::database::global_config::SelectedWalletTarget,
     _permit: WalletConstructionPermit,
 ) -> Result<AddressInfoWithDerivation, TransferAddressError> {
-    let mut wallet = Wallet::try_load_persisted(destination.clone())?;
+    let mut wallet = Wallet::try_load_persisted(destination.clone(), target)?;
 
     // the list read above may be older than the stored wallet, so check the loaded metadata too
     if wallet.metadata.internal.performed_full_scan_at.is_none() {
@@ -352,11 +354,11 @@ mod tests {
     fn main_signet() -> WalletTargetGuard {
         crate::database::test_support::init_test_database();
         crate::test_support::init_test_keychain();
-        WalletTargetGuard::new(Network::Signet, WalletMode::Main)
+        WalletTargetGuard::empty_both_modes(Network::Signet)
     }
 
     fn stored_external_index(wallet: &WalletId) -> Option<u32> {
-        let wallet = Wallet::try_load_persisted(wallet.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(wallet.clone()).expect("the wallet loads");
         wallet.bdk.derivation_index(KeychainKind::External)
     }
 
@@ -433,7 +435,7 @@ mod tests {
         assert_eq!(stored_external_index(&destination.id), Some(1), "the reveals were saved");
 
         // the destination's own Receive screen takes the next address, not one handed out
-        let mut wallet = Wallet::try_load_persisted(destination.id.clone()).unwrap();
+        let mut wallet = Wallet::load_for_test(destination.id.clone()).unwrap();
         let (receive, _) = wallet.get_next_address().unwrap();
         assert_eq!(receive.info.index, 2);
     }
@@ -485,7 +487,7 @@ mod tests {
         mark_scanned(&destination);
 
         {
-            let mut wallet = Wallet::try_load_persisted(destination.id.clone()).unwrap();
+            let mut wallet = Wallet::load_for_test(destination.id.clone()).unwrap();
             for _ in 0..25 {
                 wallet.get_next_address().unwrap();
             }

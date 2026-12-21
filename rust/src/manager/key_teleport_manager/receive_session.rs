@@ -119,7 +119,7 @@ impl ReceiveSessionStore {
             return Err(receive_session_unavailable());
         }
 
-        let session = ActiveReceiveSession::new();
+        let session = ActiveReceiveSession::new()?;
         Self::save_unlocked(&session)?;
 
         Ok(session)
@@ -243,16 +243,16 @@ impl AuthoritativeReceiveSession {
 }
 
 impl ActiveReceiveSession {
-    fn new() -> Self {
-        let scope = ReceiveScope::current();
+    fn new() -> Result<Self, KeyTeleportAlert> {
+        let scope = ReceiveScope::current()?;
 
-        Self {
+        Ok(Self {
             id: ReceiveSessionId::new(),
             receiver: ReceiverSession::new(),
             created_at_secs: cove_util::time::unix_timestamp_secs_or_zero(),
             network: scope.network,
             wallet_mode: scope.wallet_mode,
-        }
+        })
     }
 
     fn restore(persisted: &PersistedReceiveSession) -> Result<Self, KeyTeleportAlert> {
@@ -339,14 +339,13 @@ impl ReceiveSessionId {
 }
 
 impl ReceiveScope {
-    pub(crate) fn current() -> Self {
-        let config = &Database::global().global_config;
-
-        Self { network: config.selected_network(), wallet_mode: config.wallet_mode() }
+    pub(crate) fn current() -> Result<Self, KeyTeleportAlert> {
+        let target = Database::global().global_config.wallet_target()?;
+        Ok(Self { network: target.network, wallet_mode: target.mode })
     }
 
     fn ensure_current(self) -> Result<(), KeyTeleportAlert> {
-        if self == Self::current() {
+        if self == Self::current()? {
             return Ok(());
         }
 

@@ -247,6 +247,8 @@ impl NodeClient {
         options: NodeClientOptions,
         purpose: ClientPurpose,
     ) -> Result<Self, Error> {
+        #[cfg(test)]
+        crate::manager::portfolio_manager::test_support::record_node();
         let route = node.route()?;
         let backend = match node.api_type {
             ApiType::Esplora => {
@@ -311,6 +313,8 @@ impl NodeClient {
         &self,
         call: impl std::future::Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
+        #[cfg(test)]
+        crate::manager::portfolio_manager::test_support::record_node();
         self.ensure_route()?;
 
         // the route is checked first, so a call that becomes ready in the same poll as a route
@@ -500,6 +504,8 @@ impl NodeClient {
     pub async fn broadcast_transaction(&self, txn: Transaction) -> Result<Txid, Error> {
         // one request whose outcome the user needs, so it isn't dropped midway, where it may
         // already have reached the node
+        #[cfg(test)]
+        crate::manager::portfolio_manager::test_support::record_node();
         self.ensure_route()?;
 
         match &self.backend {

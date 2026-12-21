@@ -59,7 +59,7 @@ impl OfflineChain {
             .expect("watch-only wallet imports")
             .id;
 
-        let mut wallet = Wallet::try_load_persisted(id).expect("wallet loads");
+        let mut wallet = Wallet::load_for_test(id).expect("wallet loads");
         let block = BlockId { height: 1, hash: BlockHash::from_byte_array([2; 32]) };
         insert_checkpoint(&mut wallet.bdk, block);
 

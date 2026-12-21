@@ -735,7 +735,7 @@ fn load_origin_less_wallet_with_confirmed_backup(
     );
     database.cloud_blob_sync_states.set(&confirmed).unwrap();
 
-    let loaded = Wallet::try_load_persisted(id.clone());
+    let loaded = Wallet::load_for_test(id.clone());
     let loaded_origin = loaded.as_ref().ok().and_then(|wallet| wallet.metadata.origin.clone());
     let sync_state = database.cloud_blob_sync_states.get(&record_id).unwrap();
 
@@ -829,7 +829,7 @@ fn heal_interrupted_wrapped_segwit_switch_with_confirmed_backup(
     );
     database.cloud_blob_sync_states.set(&confirmed).unwrap();
 
-    let loaded = Wallet::try_load_persisted(id.clone()).map(|_| ()).map_err(|e| e.to_string());
+    let loaded = Wallet::load_for_test(id.clone()).map(|_| ()).map_err(|e| e.to_string());
     let stored = database
         .wallets
         .get(&id, crate::network::Network::Bitcoin, crate::wallet::metadata::WalletMode::Main)

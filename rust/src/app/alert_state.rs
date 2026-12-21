@@ -11,7 +11,6 @@ use crate::{
     address_ownership::{AddressOwnershipError, AddressOwnershipLookup},
     database::Database,
     router::AfterPinAction,
-    wallet::metadata::WalletMode,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -103,11 +102,8 @@ async fn selected_wallet_owner(address: &Address) -> Option<FoundAddressOwner> {
     let database = Database::global();
     let config = &database.global_config;
     let selected = config.selected_wallet()?;
-    let metadata = database
-        .wallets
-        .get(&selected, config.selected_network(), config.wallet_mode())
-        .ok()
-        .flatten()?;
+    let target = config.wallet_target().ok()?;
+    let metadata = database.wallets.get(&selected, target.network, target.mode).ok().flatten()?;
 
     let lookup = AddressOwnershipLookup::for_wallet(&metadata);
     let script = address.script_pubkey();
@@ -137,7 +133,7 @@ impl AppAlertState {
     /// Whether the missing-key recovery instructions may offer Cloud Backup
     pub fn can_offer_cloud_recovery(&self) -> bool {
         matches!(self, Self::HotWalletKeyMissing { .. })
-            && Database::global().global_config.wallet_mode() == WalletMode::Main
+            && Database::global().global_config.is_in_main_mode()
     }
 
     pub fn is_equal(&self, rhs: &Self) -> bool {

@@ -288,15 +288,15 @@ impl GlobalConfigTable {
     }
 
     fn set_wallet_mode(&self, mode: WalletMode) -> Result<()> {
+        let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
         {
             let mut table = write_txn.open_table(TABLE).map_err_str(Error::TableAccess)?;
             let mode_key: &str = GlobalConfigKey::InDecoyMode.into();
-            let is_decoy = table
-                .get(mode_key)
-                .map_err_str(GlobalConfigTableError::Read)?
-                .is_some_and(|value| value.value() == "true");
+            let current =
+                table.get(mode_key).map_err_str(GlobalConfigTableError::Read)?.map(|v| v.value());
+            let is_decoy = parse_mode(current.as_deref())? == WalletMode::Decoy;
             let target_is_decoy = mode == WalletMode::Decoy;
             if is_decoy == target_is_decoy {
                 return Ok(());
@@ -541,6 +541,7 @@ impl GlobalConfigTable {
     }
 
     pub fn set_selected_network(&self, network: Network) -> Result<()> {
+        let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
         self.set(GlobalConfigKey::SelectedNetwork, network.to_string())?;
         Updater::send_update(Update::SelectedNetworkChanged(network));
 
@@ -548,28 +549,21 @@ impl GlobalConfigTable {
     }
 
     pub fn is_in_main_mode(&self) -> bool {
-        !self.is_in_decoy_mode()
+        matches!(self.try_wallet_mode(), Ok(WalletMode::Main))
     }
 
-    pub fn wallet_mode(&self) -> WalletMode {
-        if self.is_in_decoy_mode() { WalletMode::Decoy } else { WalletMode::Main }
+    /// Read the authenticated wallet selection without substituting another mode on failure
+    pub fn wallet_mode(&self) -> Result<WalletMode> {
+        self.try_wallet_mode()
     }
 
-    /// The wallet mode, or an error when the setting cannot be read
-    ///
-    /// [`Self::wallet_mode`] reads an unreadable setting as main mode. Code that decides which
-    /// mode's wallets a caller may see uses this instead, so a read failure during a decoy
-    /// session cannot expose main-mode wallets
     pub(crate) fn try_wallet_mode(&self) -> Result<WalletMode> {
-        let decoy = self.get(GlobalConfigKey::InDecoyMode)?.is_some_and(|value| value == "true");
-
-        Ok(if decoy { WalletMode::Decoy } else { WalletMode::Main })
+        parse_mode(self.get(GlobalConfigKey::InDecoyMode)?.as_deref())
     }
 
+    /// Hide main-only controls when the mode is unreadable
     pub fn is_in_decoy_mode(&self) -> bool {
-        read_health::observe("decoy mode", self.get(GlobalConfigKey::InDecoyMode))
-            .flatten()
-            .is_some_and(|value| value == "true")
+        !self.is_in_main_mode()
     }
 
     /// The trick PINs an unlock turned off for matching the app PIN, until the user dismisses
@@ -784,6 +778,13 @@ impl GlobalConfigTable {
     }
 
     pub fn delete(&self, key: GlobalConfigKey) -> Result<()> {
+        if matches!(key, GlobalConfigKey::InDecoyMode | GlobalConfigKey::SelectedNetwork) {
+            return Err(GlobalConfigTableError::Save(
+                "wallet scope requires an explicit selection".into(),
+            )
+            .into());
+        }
+
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
         {
@@ -1453,6 +1454,24 @@ mod tests {
         assert!(matches!(table.saved_ohttp_relays(), Err(super::Error::Serialization(_))));
     }
 
+    #[test]
+    fn unreadable_or_invalid_scope_never_authorizes_main() {
+        crate::app::reconcile::test_support::init_noop_updater();
+        let (_tmp, table) = test_table();
+        table.set(super::GlobalConfigKey::InDecoyMode, "invalid".into()).unwrap();
+        assert!(table.try_wallet_mode().is_err());
+        assert!(table.wallet_target().is_err());
+        assert!(!table.is_in_main_mode());
+
+        let write = table.db.begin_write().unwrap();
+        assert!(write.delete_table(super::TABLE).unwrap());
+        write.commit().unwrap();
+
+        assert!(matches!(table.try_wallet_mode(), Err(super::Error::TableAccess(_))));
+        assert!(table.wallet_target().is_err());
+        assert!(table.is_in_decoy_mode());
+    }
+
     fn test_table() -> (tempfile::TempDir, super::GlobalConfigTable) {
         let tmp = tempfile::tempdir().unwrap();
         let table = table_at(&tmp.path().join("test.redb"));
@@ -1479,7 +1498,34 @@ pub struct SelectedWalletTarget {
 }
 
 impl GlobalConfigTable {
-    pub fn wallet_target(&self) -> SelectedWalletTarget {
-        SelectedWalletTarget { network: self.selected_network(), mode: self.wallet_mode() }
+    /// Read both halves from the same snapshot so a concurrent change cannot mix selections
+    pub fn wallet_target(&self) -> Result<SelectedWalletTarget> {
+        let read = self.db.begin_read()?;
+        let table = read.open_table(TABLE)?;
+        let get = |key: GlobalConfigKey| {
+            let key: &str = key.into();
+            table
+                .get(key)
+                .map_err_str(GlobalConfigTableError::Read)
+                .map(|item| item.map(|v| v.value()))
+        };
+
+        let mode = parse_mode(get(GlobalConfigKey::InDecoyMode)?.as_deref())?;
+        let network = match get(GlobalConfigKey::SelectedNetwork)? {
+            None => Network::Bitcoin,
+            Some(value) => {
+                Network::try_from(value.as_str()).map_err_str(GlobalConfigTableError::Read)?
+            }
+        };
+
+        Ok(SelectedWalletTarget { network, mode })
+    }
+}
+
+fn parse_mode(value: Option<&str>) -> Result<WalletMode> {
+    match value {
+        None | Some("false") => Ok(WalletMode::Main),
+        Some("true") => Ok(WalletMode::Decoy),
+        Some(_) => Err(GlobalConfigTableError::Read("invalid app lock setting".into()).into()),
     }
 }

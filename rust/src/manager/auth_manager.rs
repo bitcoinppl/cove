@@ -286,6 +286,12 @@ pub enum SecuritySettingsResult {
 pub struct RustAuthManager {
     pub reconciler: ReconcileChannel<AuthManagerReconcileMessage>,
     app_lock: Arc<Mutex<AppLock>>,
+    dashboard_enabled: bool,
+}
+
+/// Keeps the app unlocked until the portfolio capability has been issued
+pub(crate) struct UnlockedApp<'a> {
+    _lock: parking_lot::MutexGuard<'a, AppLock>,
 }
 
 type Action = AuthManagerAction;
@@ -354,9 +360,14 @@ pub enum NewPinError {
 
 impl RustAuthManager {
     fn init() -> Arc<Self> {
+        Self::with_dashboard(crate::feature_flags::UNIFIED_DASHBOARD_ENABLED)
+    }
+
+    fn with_dashboard(dashboard_enabled: bool) -> Arc<Self> {
         Self {
             reconciler: ReconcileChannel::new(1000),
             app_lock: Arc::new(Mutex::new(AppLock::locked_at_startup())),
+            dashboard_enabled,
         }
         .into()
     }
@@ -471,6 +482,24 @@ impl RustAuthManager {
 
     // MARK: APP LOCK
 
+    /// Return a manager bound to this unlock, or nothing while locked or changing scope
+    pub fn portfolio_manager(
+        &self,
+    ) -> Option<Arc<crate::manager::portfolio_manager::PortfolioManager>> {
+        if !self.dashboard_enabled {
+            return None;
+        }
+
+        let lock = self.app_lock.lock();
+        if lock.is_locked() {
+            return None;
+        }
+
+        crate::manager::portfolio_manager::PortfolioManager::authenticated(UnlockedApp {
+            _lock: lock,
+        })
+    }
+
     /// Whether any lock is held on the app
     pub fn is_locked(&self) -> bool {
         self.app_lock.lock().is_locked()
@@ -484,6 +513,7 @@ impl RustAuthManager {
         let mut app_lock = self.app_lock.lock();
 
         if is_auth_enabled {
+            let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
             app_lock.lock(reason, BootTime::now());
         }
 
@@ -497,7 +527,9 @@ impl RustAuthManager {
             return None;
         }
 
-        Some(self.app_lock.lock().lock_for_send_confirmation(BootTime::now()))
+        let mut lock = self.app_lock.lock();
+        let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
+        Some(lock.lock_for_send_confirmation(BootTime::now()))
     }
 
     /// Release the lock a send confirmation screen took, returns whether the app is still
@@ -1029,6 +1061,23 @@ crate::manager::reconcile_channel::impl_reconcile_sink!(
 );
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) fn unlocked_default() -> Arc<RustAuthManager> {
+        let manager = RustAuthManager::init();
+        manager.unlock_authenticated();
+        manager
+    }
+
+    pub(crate) fn unlocked_with_dashboard() -> Arc<RustAuthManager> {
+        let manager = RustAuthManager::with_dashboard(true);
+        manager.unlock_authenticated();
+        manager
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
 
@@ -1093,6 +1142,25 @@ mod tests {
         assert!(!manager.is_locked());
 
         test(manager);
+    }
+
+    #[test]
+    fn portfolio_lock_requires_a_new_authenticated_generation() {
+        with_unlocked_manager(AuthType::Pin, |_| {
+            crate::test_support::ensure_tokio_runtime();
+            let manager = super::test_support::unlocked_with_dashboard();
+            let first = manager.portfolio_manager().unwrap();
+            let send = manager.lock_for_send_confirmation().unwrap();
+            assert!(manager.portfolio_manager().is_none());
+            assert_eq!(first.state(), crate::manager::portfolio_manager::PortfolioState::Cleared);
+            assert!(!manager.release_send_confirmation_lock(send));
+            let second = manager.portfolio_manager().unwrap();
+            assert!(manager.lock(AppLockReason::Reauthentication));
+            assert!(manager.portfolio_manager().is_none());
+            assert_eq!(second.state(), crate::manager::portfolio_manager::PortfolioState::Cleared);
+            manager.unlock_authenticated();
+            assert_eq!(first.state(), crate::manager::portfolio_manager::PortfolioState::Cleared);
+        });
     }
 
     #[test]

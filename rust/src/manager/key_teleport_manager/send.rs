@@ -187,7 +187,7 @@ pub(crate) fn is_send_eligible_wallet_id(wallet_id: &WalletId) -> bool {
 
 fn eligible_wallets() -> Result<Vec<WalletMetadata>, KeyTeleportAlert> {
     let database = Database::global();
-    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target();
+    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target()?;
     let wallets = database.wallets.get_all(network, mode)?;
     let mut eligible = Vec::new();
 
@@ -209,7 +209,7 @@ fn eligible_wallets() -> Result<Vec<WalletMetadata>, KeyTeleportAlert> {
 
 fn eligible_wallet_by_id(wallet_id: &WalletId) -> Result<WalletMetadata, KeyTeleportAlert> {
     let database = Database::global();
-    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target();
+    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target()?;
     let wallet = database
         .wallets
         .get(wallet_id, network, mode)?
@@ -224,7 +224,7 @@ fn eligible_wallet_by_id(wallet_id: &WalletId) -> Result<WalletMetadata, KeyTele
 
 fn current_send_wallet(wallet_id: &WalletId) -> Result<WalletMetadata, KeyTeleportAlert> {
     let database = Database::global();
-    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target();
+    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target()?;
     let wallet = database
         .wallets
         .get(wallet_id, network, mode)?

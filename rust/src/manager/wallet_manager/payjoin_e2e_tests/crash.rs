@@ -708,7 +708,7 @@ impl CrashRun {
         assert_eq!(payment.kind, self.expected_kind(), "{self}: the saved payment kind");
 
         let txid = payment.tx.compute_txid();
-        let wallet = Wallet::try_load_persisted(id.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(id.clone()).expect("the wallet loads");
         assert!(wallet.bdk.get_tx(txid).is_none(), "{self}: the old wallet has not settled");
         assert_eq!(
             fx.node.chain().tx(txid).is_some(),
@@ -766,7 +766,7 @@ impl CrashRun {
     /// no longer counts the coin it spent
     fn assert_wallet_saved(&self, id: &WalletId, sent: Txid, psbt: &Psbt) {
         let sender_coin = psbt.unsigned_tx.input[0].previous_output;
-        let wallet = Wallet::try_load_persisted(id.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(id.clone()).expect("the wallet loads");
         let db = WalletDataDb::new_or_existing(id.clone()).unwrap();
         let backup = db.labels.export_jsonl().unwrap();
 
@@ -822,7 +822,7 @@ impl WalletProcess {
         config: PayjoinConfig,
         session_store: impl FnOnce(WalletDataDb) -> Arc<dyn PayjoinSessionStore>,
     ) -> Self {
-        let wallet = Wallet::try_load_persisted(id.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(id.clone()).expect("the wallet loads");
         let db = WalletDataDb::new_or_existing(id.clone()).expect("the wallet data opens");
         let store = session_store(db.clone());
 

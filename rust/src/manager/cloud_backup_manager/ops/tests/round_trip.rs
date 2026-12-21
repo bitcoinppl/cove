@@ -191,7 +191,7 @@ async fn cloud_round_trip_restores_labels_locks_and_seed_without_scan_state() {
     assert_eq!(restored.internal.performed_full_scan_at, None);
 
     // the restored wallet derives the seed's addresses from an empty chain
-    let mut store = crate::bdk_store::BdkStore::try_new(&restored.id, restored.network).unwrap();
+    let mut store = crate::bdk_store::BdkStore::try_new(&restored.id, restored.target()).unwrap();
     let bdk = bdk_wallet::Wallet::load().load_wallet(&mut store.conn).unwrap().unwrap();
     assert_eq!(
         bdk.peek_address(KeychainKind::External, 0).address.to_string(),

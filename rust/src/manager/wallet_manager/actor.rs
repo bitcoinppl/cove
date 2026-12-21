@@ -802,6 +802,20 @@ impl WalletActor {
         self.unlocked_trusted_spendable_balance_inner()
     }
 
+    /// Read the live graph without starting transaction watchers or pending-send timers
+    pub(crate) async fn portfolio_projection(
+        &mut self,
+        session: crate::manager::portfolio_manager::PortfolioSession,
+        reply: flume::Sender<Option<crate::manager::portfolio_manager::Projection>>,
+    ) -> ActorResult<()> {
+        if !reply.is_disconnected() {
+            let projection = crate::manager::portfolio_manager::project_open(session, &self.wallet);
+            let _ = reply.try_send(projection);
+        }
+
+        Produces::ok(())
+    }
+
     #[act_zero_ext::into_actor_result]
     pub async fn transactions(&mut self) -> Vec<Transaction> {
         let pending_send = PendingSendContext::current(self.fee_bump_wallet());
@@ -1703,7 +1717,7 @@ impl WalletActor {
             return;
         }
 
-        match Wallet::try_load_persisted(self.wallet.id.clone()) {
+        match Wallet::try_load_persisted(self.wallet.id.clone(), self.wallet.metadata.target()) {
             Ok(mut wallet) => {
                 // the actor owns metadata; reloading BDK state must not replace it with a stale row
                 wallet.metadata = self.wallet.metadata.clone();
@@ -4224,7 +4238,7 @@ mod tests {
             .await
             .unwrap();
 
-        let wallet = Wallet::try_load_persisted(metadata.id).unwrap();
+        let wallet = Wallet::load_for_test(metadata.id).unwrap();
         assert!(wallet.bdk.get_tx(txid).is_some());
         server.server.abort();
         restore_default_bitcoin_node();
@@ -5173,7 +5187,7 @@ mod tests {
             .expect("published metadata is persisted");
         drop(wallet);
 
-        let reloaded = Wallet::try_load_persisted(metadata.id.clone())
+        let reloaded = Wallet::load_for_test(metadata.id.clone())
             .expect("wallet reloads from the published store");
         let published_pair = (
             reloaded.bdk.public_descriptor(KeychainKind::External).clone(),
@@ -5493,7 +5507,7 @@ mod tests {
             .wallets
             .save_new_wallet_metadata(metadata.clone())
             .expect("metadata row is restored for reload");
-        let reloaded = Wallet::try_load_persisted(metadata.id.clone())
+        let reloaded = Wallet::load_for_test(metadata.id.clone())
             .expect("wallet reloads from the switched store");
 
         assert_eq!(reloaded.metadata.address_type, WalletAddressType::Legacy);
@@ -5530,7 +5544,7 @@ mod tests {
         // dropping the wallet simulates a process stop before the metadata commit
         drop(wallet);
 
-        let reloaded = Wallet::try_load_persisted(metadata.id.clone())
+        let reloaded = Wallet::load_for_test(metadata.id.clone())
             .expect("wallet reloads from the replacement store");
         let reloaded_address = reloaded.bdk.peek_address(KeychainKind::External, 0).address;
 
@@ -5582,7 +5596,7 @@ mod tests {
 
         drop(wallet);
 
-        let reloaded = Wallet::try_load_persisted(metadata.id.clone())
+        let reloaded = Wallet::load_for_test(metadata.id.clone())
             .expect("wallet reloads from the replacement store");
         let reloaded_address = reloaded.bdk.peek_address(KeychainKind::External, 0).address;
 
@@ -6573,7 +6587,7 @@ mod tests {
         );
 
         drop(actor);
-        let wallet = Wallet::try_load_persisted(id.clone()).unwrap();
+        let wallet = Wallet::load_for_test(id.clone()).unwrap();
         let (sender, _receiver) = flume::bounded(10);
         let mut reopened = new_test_wallet_actor(wallet, sender);
         actor_value(reopened.resume_payjoin_session().await).await;
@@ -6616,7 +6630,7 @@ mod tests {
         server.server.abort();
         restore_default_bitcoin_node();
 
-        let persisted = Wallet::try_load_persisted(id).unwrap();
+        let persisted = Wallet::load_for_test(id).unwrap();
         assert!(persisted.bdk.get_tx(original_id).unwrap().chain_position.is_confirmed());
     }
 

@@ -274,7 +274,9 @@ fn startup_route(database: &Database) -> Route {
         return new_wallet;
     };
 
-    let SelectedWalletTarget { network, mode } = database.global_config.wallet_target();
+    let Ok(SelectedWalletTarget { network, mode }) = database.global_config.wallet_target() else {
+        return new_wallet;
+    };
     match database.wallets.get(&selected_wallet, network, mode) {
         Ok(Some(_)) => return Route::SelectedWallet(selected_wallet),
         Ok(None) => {}
@@ -747,7 +749,8 @@ mod tests {
 
         let route = startup_route(&database);
         let selected = database.global_config.selected_wallet().expect("fallback is selected");
-        let SelectedWalletTarget { network, mode } = database.global_config.wallet_target();
+        let SelectedWalletTarget { network, mode } =
+            database.global_config.wallet_target().unwrap();
         let fallback_exists = matches!(database.wallets.get(&selected, network, mode), Ok(Some(_)));
 
         crate::wallet::test_support::remove_wallet(&wallet.id);

@@ -10,7 +10,7 @@ use tracing::{info, warn};
 
 use crate::{
     app::reconcile::{AppStateReconcileMessage, Updater},
-    database::Database,
+    database::{Database, global_config::SelectedWalletTarget},
     wallet::{
         addressing::PublishedAddressChains,
         metadata::{StoreType, WalletId},
@@ -33,17 +33,17 @@ pub(crate) enum BdkStoreStorage {
 
 impl BdkStore {
     /// Open the persistent BDK wallet store for a real wallet
-    pub fn try_new(id: &WalletId, network: impl Into<Network>) -> Result<Self> {
+    pub fn try_new(id: &WalletId, target: SelectedWalletTarget) -> Result<Self> {
         let _operation = crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
             .begin_persistence_operation(id.clone())
             .map_err(|error| eyre::eyre!(error))?;
-        Self::try_new_with_persistence_operation(id, network, &_operation)
+        Self::try_new_with_persistence_operation(id, target, &_operation)
     }
 
     /// Open a persistent BDK wallet store while the caller retains its persistence permit
     pub(crate) fn try_new_with_persistence_operation(
         id: &WalletId,
-        network: impl Into<Network>,
+        target: SelectedWalletTarget,
         _operation: &crate::wallet_lifecycle::WalletPersistenceOperation,
     ) -> Result<Self> {
         crate::bootstrap::ensure_storage_bootstrapped()
@@ -54,17 +54,30 @@ impl BdkStore {
 
         let mut me = Self {
             id: id.clone(),
-            network: network.into(),
+            network: target.network.into(),
             conn,
             storage: BdkStoreStorage::Persistent,
         };
 
-        if let Err(e) = me.check_and_migrate_from_file_store() {
+        if let Err(e) = me.check_and_migrate_from_file_store(target.mode) {
             tracing::error!("{id} failed to migrate from file store: {e:?}");
             return Err(e);
         }
 
         Ok(me)
+    }
+
+    /// Read one consistent BDK snapshot without migrations, store creation or keychain repair
+    pub(crate) fn portfolio_changeset(
+        id: &WalletId,
+        _operation: &crate::wallet_lifecycle::WalletPersistenceOperation,
+    ) -> Result<bdk_wallet::ChangeSet> {
+        crate::bootstrap::ensure_storage_bootstrapped()
+            .map_err(|e| eyre::eyre!("storage bootstrap failed: {e}"))?;
+
+        let mut conn = open_read_only(&sqlite_data_path(id))?;
+        let transaction = conn.transaction()?;
+        Ok(bdk_wallet::ChangeSet::from_sqlite(&transaction)?)
     }
 
     /// Read a wallet's descriptors and last revealed indexes without changing its store
@@ -82,7 +95,7 @@ impl BdkStore {
         use bdk_wallet::chain::{
             DescriptorExt as _, DescriptorId, Impl, keychain_txout::ChangeSet as IndexChangeSet,
         };
-        use bdk_wallet::rusqlite::{OpenFlags, Transaction, TransactionBehavior};
+        use bdk_wallet::rusqlite::{Transaction, TransactionBehavior};
 
         crate::bootstrap::ensure_storage_bootstrapped()
             .map_err(|e| eyre::eyre!("storage bootstrap failed: {e}"))?;
@@ -94,16 +107,7 @@ impl BdkStore {
             return no_sqlite_store(id);
         }
 
-        let is_plaintext = crate::database::migration::is_plaintext_sqlite(&sqlite_data_path);
-        let conn = bdk_wallet::rusqlite::Connection::open_with_flags(
-            &sqlite_data_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .context("unable to open the wallet store read-only")?;
-
-        if !is_plaintext {
-            apply_encryption_key(&conn)?;
-        }
+        let conn = open_read_only(&sqlite_data_path)?;
 
         // one snapshot for both tables; the transaction only reads, and dropping it rolls back
         let transaction = Transaction::new_unchecked(&conn, TransactionBehavior::Deferred)?;
@@ -160,7 +164,10 @@ impl BdkStore {
 
     // check if we have a file store
     // if we do, migrate to the new SQLite store
-    fn check_and_migrate_from_file_store(&mut self) -> Result<bool> {
+    fn check_and_migrate_from_file_store(
+        &mut self,
+        mode: crate::wallet::metadata::WalletMode,
+    ) -> Result<bool> {
         let id = &self.id;
         let network = self.network;
 
@@ -169,7 +176,6 @@ impl BdkStore {
         }
 
         // get the metadata for the wallet
-        let mode = Database::global().global_config().wallet_mode();
         let cove_network =
             cove_types::Network::try_from(self.network).map_err(|e| eyre::eyre!(e))?;
 
@@ -407,6 +413,23 @@ fn sync_path(path: &Path) -> std::io::Result<()> {
 /// Synchronize the directory that owns every BDK wallet artifact
 pub(crate) fn sync_wallet_store_directory() -> std::io::Result<()> {
     sync_path(&ROOT_DATA_DIR)
+}
+
+fn open_read_only(path: &Path) -> Result<bdk_wallet::rusqlite::Connection> {
+    use bdk_wallet::rusqlite::{Connection, OpenFlags};
+
+    let is_plaintext = crate::database::migration::is_plaintext_sqlite(path);
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .context("unable to open the wallet store read-only")?;
+
+    if !is_plaintext {
+        apply_encryption_key(&conn)?;
+    }
+
+    Ok(conn)
 }
 
 fn open_persistent_connection(sqlite_data_path: &Path) -> Result<bdk_wallet::rusqlite::Connection> {

@@ -599,7 +599,7 @@ impl CloudBackupSupervisor {
             inventory,
             notices,
             provider_hint,
-            wallet_mode: Database::global().global_config.wallet_mode(),
+            show_root_presentations: Database::global().global_config.is_in_main_mode(),
             recovery,
         }
     }

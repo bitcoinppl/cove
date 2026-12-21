@@ -734,12 +734,19 @@ impl RustOnboardingManager {
         let mnemonic = pending_wallet.mnemonic.clone();
         let words = pending_wallet.words();
         let network = pending_wallet.network;
-        let mode = Database::global().global_config.wallet_mode();
+        let mode = Database::global()
+            .global_config
+            .try_wallet_mode()
+            .map_err_str(std::convert::identity)?;
         let number_of_wallets = Database::global().wallets.len(network, mode).unwrap_or(0);
 
         let name = format!("Wallet {}", number_of_wallets + 1);
         let fingerprint: Fingerprint = mnemonic.xpub(network.into()).fingerprint().into();
-        let wallet_metadata = WalletMetadata::new_cove_created_wallet(name, Some(fingerprint));
+        let wallet_metadata = WalletMetadata::new_cove_created_wallet(
+            crate::database::global_config::SelectedWalletTarget { network, mode },
+            name,
+            Some(fingerprint),
+        );
         let wallet =
             Wallet::try_new_persisted_and_selected(wallet_metadata, mnemonic.clone(), None)
                 .map_err_str(std::convert::identity)?;

@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::database::global_config::SelectedWalletTarget;
+use crate::manager::portfolio_manager;
 use redb::{ReadOnlyTable, ReadableTable as _, ReadableTableMetadata, TableDefinition};
 use tracing::{debug, warn};
 
@@ -212,7 +213,7 @@ pub struct WalletsTable {
 impl WalletsTable {
     pub fn is_empty(&self) -> Result<bool, Error> {
         let SelectedWalletTarget { network, mode: wallet_mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target()?;
 
         let table = self.read_table()?;
         if table.is_empty()? {
@@ -251,7 +252,7 @@ impl WalletsTable {
     /// Returns wallets in persisted user-facing display order
     pub fn all(&self) -> Result<Vec<WalletMetadata>, Error> {
         let SelectedWalletTarget { network, mode: wallet_mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target()?;
 
         debug!("getting all wallets for {network}");
         let wallets = self.get_all(network, wallet_mode)?;
@@ -279,7 +280,7 @@ impl WalletsTable {
     /// Cloud restore can only preserve the restored Vec order; reorder is local database state
     pub fn reorder_wallets(&self, wallet_ids: Vec<WalletId>) -> Result<Vec<WalletMetadata>, Error> {
         let SelectedWalletTarget { network, mode: wallet_mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target()?;
 
         self.reorder(network, wallet_mode, wallet_ids)
     }
@@ -360,7 +361,7 @@ impl WalletsTable {
         let mode = wallet.wallet_mode;
         let wallet_for_backup = should_backup_to_cloud.then(|| wallet.clone());
 
-        self.update_wallets(network, mode, |wallets| {
+        self.update_wallets(network, mode, |wallets, _| {
             if wallets.iter().any(|stored| stored.id == wallet.id) {
                 return Err(WalletTableError::WalletAlreadyExists.into());
             }
@@ -453,7 +454,16 @@ impl WalletsTable {
             WalletMetadataPatchResult { before, after }
         };
 
-        write_txn.commit().map_err_str(WalletTableError::SaveError)?;
+        let reset = result.before.address_type != result.after.address_type;
+        if reset {
+            portfolio_manager::remove_projection(&write_txn, result.after.target(), id)?;
+        }
+
+        portfolio_manager::commit_wallets(
+            write_txn,
+            result.after.target(),
+            reset || result.before.sensitive_visible != result.after.sensitive_visible,
+        )?;
         Updater::send_update(AppStateReconcileMessage::DatabaseUpdated);
 
         if patch.affects_wallet_list() {
@@ -517,7 +527,8 @@ impl WalletsTable {
             metadata
         };
 
-        write_txn.commit().map_err_str(WalletTableError::SaveError)?;
+        portfolio_manager::remove_projection(&write_txn, result.target(), &result.id)?;
+        portfolio_manager::commit_wallets(write_txn, result.target(), true)?;
         Updater::send_update(AppStateReconcileMessage::DatabaseUpdated);
 
         Updater::send_update(Update::WalletsChanged);
@@ -527,7 +538,7 @@ impl WalletsTable {
 
     pub fn delete(&self, id: &WalletId) -> Result<(), Error> {
         let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target()?;
 
         self.delete_inner(network, mode, id)
     }
@@ -557,7 +568,12 @@ impl WalletsTable {
         mode: WalletMode,
         id: &WalletId,
     ) -> Result<bool, Error> {
-        self.update_wallets(network, mode, |wallets| {
+        self.update_wallets(network, mode, |wallets, write| {
+            portfolio_manager::remove_projection(
+                write,
+                SelectedWalletTarget { network, mode },
+                id,
+            )?;
             let before = wallets.len();
             wallets.retain(|wallet| &wallet.id != id);
 
@@ -641,7 +657,11 @@ impl WalletsTable {
             reordered
         };
 
-        write_txn.commit().map_err_str(WalletTableError::SaveError)?;
+        portfolio_manager::commit_wallets(
+            write_txn,
+            SelectedWalletTarget { network, mode },
+            false,
+        )?;
 
         Updater::send_update(AppStateReconcileMessage::DatabaseUpdated);
         Updater::send_update(Update::WalletsChanged);
@@ -661,7 +681,7 @@ impl WalletsTable {
         &self,
         network: Network,
         mode: WalletMode,
-        update: impl FnOnce(&mut Vec<WalletMetadata>) -> Result<T, Error>,
+        update: impl FnOnce(&mut Vec<WalletMetadata>, &redb::WriteTransaction) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let write_txn = self.db.begin_write()?;
 
@@ -673,13 +693,13 @@ impl WalletsTable {
                 .map_err_str(WalletTableError::ReadError)?
                 .map(|value| value.value())
                 .unwrap_or_default();
-            let result = update(&mut wallets)?;
+            let result = update(&mut wallets, &write_txn)?;
 
             table.insert(&*key, wallets).map_err_str(WalletTableError::SaveError)?;
             result
         };
 
-        write_txn.commit().map_err_str(WalletTableError::SaveError)?;
+        portfolio_manager::commit_wallets(write_txn, SelectedWalletTarget { network, mode }, true)?;
         Updater::send_update(AppStateReconcileMessage::DatabaseUpdated);
 
         Ok(result)
