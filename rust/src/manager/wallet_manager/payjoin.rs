@@ -450,7 +450,7 @@ impl PayjoinSessionPersister {
     /// Inputs are never cleaned up, even after fallback or cancellation, because a
     /// malicious receiver has already seen them and could probe again on retry
     pub(crate) fn record_offered_inputs(&self, inputs: &[bitcoin::OutPoint]) -> Result<()> {
-        let _persistence = (!self.store.input_history().is_in_memory())
+        let _persistence = (!self.store.input_history().is_isolated())
             .then(|| {
                 crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
                     .begin_persistence_operation(self.store.input_history().id.clone())

@@ -1689,6 +1689,20 @@ pub(crate) mod test_support {
         }
     }
 
+    /// Use a private lifecycle for the sender simulation so concurrent wipes cannot interfere
+    pub(crate) fn begin_simulated_deletion(
+        wallet_id: WalletId,
+    ) -> (TerminalPayjoinPersistenceAuthority, TerminalPreparation) {
+        static COORDINATOR: std::sync::LazyLock<WalletLifecycleCoordinator> =
+            std::sync::LazyLock::new(WalletLifecycleCoordinator::default);
+        enter_wallet_deletion(&COORDINATOR, wallet_id.clone(), ShutdownDeadlineTier::Initial, None)
+            .expect("simulated deletion starts");
+        (
+            COORDINATOR.terminal_payjoin_authority(wallet_id),
+            TerminalPreparation { coordinator: &COORDINATOR },
+        )
+    }
+
     pub(crate) fn begin_wallet_deletion(
         wallet_id: WalletId,
     ) -> (TerminalPayjoinPersistenceAuthority, TerminalPreparation) {

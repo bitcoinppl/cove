@@ -362,7 +362,7 @@ impl LabelManager {
     }
 
     pub(crate) fn mark_cloud_backup_dirty(&self) {
-        if self.db.is_in_memory() {
+        if self.db.is_isolated() {
             return;
         }
 
