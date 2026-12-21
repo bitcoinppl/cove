@@ -55,6 +55,7 @@ use bitcoin::{
     Amount, OutPoint, Transaction as BdkTransaction, Txid, constants::COINBASE_MATURITY,
 };
 use cove_bdk_progressive_scan::ScanUpdate;
+use cove_spend::output::{Output, unlocked_balance};
 use cove_tokio::AbortableTask;
 use cove_tokio::task::spawn_actor;
 use cove_util::result_ext::ResultExt as _;
@@ -2022,21 +2023,25 @@ fn trusted_spendable_output(
     is_coinbase: bool,
     chain_tip_height: u32,
 ) -> bool {
-    // keep this in lockstep with bdk's trusted_spendable balance categories
-    match output.chain_position {
+    const _: () = assert!(COINBASE_MATURITY == cove_spend::output::COINBASE_MATURITY);
+    let category = match output.chain_position {
         ChainPosition::Confirmed { anchor, .. } if is_coinbase => {
-            let age = chain_tip_height.saturating_sub(anchor.block_id.height);
-
-            // bdk counts the confirmation block itself in coinbase maturity
-            age + 1 >= COINBASE_MATURITY
+            Output::Coinbase { height: Some(anchor.block_id.height), tip: chain_tip_height }
         }
-        ChainPosition::Confirmed { .. } => true,
-        ChainPosition::Unconfirmed { .. } => output.keychain == KeychainKind::Internal,
-    }
+        ChainPosition::Confirmed { .. } => Output::Confirmed,
+        ChainPosition::Unconfirmed { .. } if is_coinbase => {
+            Output::Coinbase { height: None, tip: chain_tip_height }
+        }
+        ChainPosition::Unconfirmed { .. } => {
+            Output::Unconfirmed { internal: output.keychain == KeychainKind::Internal }
+        }
+    };
+
+    category.trusted()
 }
 
 fn unlocked_spendable_amount(spendable: Amount, locked_amount: Amount) -> Amount {
-    spendable.checked_sub(locked_amount).unwrap_or(Amount::ZERO)
+    Amount::from_sat(unlocked_balance(spendable.to_sat(), locked_amount.to_sat()))
 }
 
 fn lock_state_for_outpoints(
@@ -2096,8 +2101,7 @@ fn exclude_locked_outpoints<Cs>(
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 struct SpendPolicy {
-    locked_outpoints: HashSet<OutPoint>,
-    unconfirmed_external_outpoints: HashSet<OutPoint>,
+    unspendable: HashSet<OutPoint>,
 }
 
 impl SpendPolicy {
@@ -2105,35 +2109,33 @@ impl SpendPolicy {
         outputs: impl IntoIterator<Item = LocalOutput>,
         locked_outpoints: impl IntoIterator<Item = OutPoint>,
     ) -> Self {
-        let unconfirmed_external_outpoints = outputs
-            .into_iter()
-            .filter(|output| {
-                output.keychain == KeychainKind::External
-                    && matches!(output.chain_position, ChainPosition::Unconfirmed { .. })
-            })
-            .map(|output| output.outpoint)
-            .collect();
+        let mut unspendable: HashSet<_> = locked_outpoints.into_iter().collect();
 
-        Self {
-            locked_outpoints: locked_outpoints.into_iter().collect(),
-            unconfirmed_external_outpoints,
+        // bdk checks maturity against the height used to build the transaction
+        for output in outputs {
+            if matches!(output.chain_position, ChainPosition::Unconfirmed { .. }) {
+                let category =
+                    Output::Unconfirmed { internal: output.keychain == KeychainKind::Internal };
+                if !category.is_spendable(unspendable.contains(&output.outpoint)) {
+                    unspendable.insert(output.outpoint);
+                }
+            }
         }
+
+        Self { unspendable }
     }
 
     /// The same policy with `outpoints` spendable, for inputs a replacement must keep
     fn allowing(mut self, outpoints: &[OutPoint]) -> Self {
         for outpoint in outpoints {
-            self.locked_outpoints.remove(outpoint);
-            self.unconfirmed_external_outpoints.remove(outpoint);
+            self.unspendable.remove(outpoint);
         }
 
         self
     }
 
     fn apply<Cs>(&self, tx_builder: &mut TxBuilder<'_, Cs>) {
-        let mut unspendable = self.locked_outpoints.iter().copied().collect::<Vec<_>>();
-        unspendable.extend(self.unconfirmed_external_outpoints.iter().copied());
-        tx_builder.unspendable(unspendable);
+        tx_builder.unspendable(self.unspendable.iter().copied().collect());
     }
 }
 

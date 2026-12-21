@@ -1741,6 +1741,7 @@ dependencies = [
  "cove-http",
  "cove-macros",
  "cove-nfc",
+ "cove-spend",
  "cove-tap-card",
  "cove-tokio",
  "cove-tor",
@@ -1967,6 +1968,10 @@ dependencies = [
  "uniffi",
  "winnow 1.0.2",
 ]
+
+[[package]]
+name = "cove-spend"
+version = "0.1.0"
 
 [[package]]
 name = "cove-tap-card"

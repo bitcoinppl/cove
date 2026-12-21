@@ -1,3 +1,8 @@
+use cove_spend::balance::{Shortfall, shortfall};
+pub(crate) use cove_spend::balance::{
+    SpendableBalanceCheck, amount_exceeds_spendable_balance, spendable_balance_check,
+};
+
 use super::{EnterMode, SendFlowAlertState, SendFlowError};
 
 /// How a failed amount check reaches the user
@@ -25,76 +30,6 @@ impl From<bool> for AmountAlert {
     fn from(display_alert: bool) -> Self {
         if display_alert { Self::Shown } else { Self::Silent }
     }
-}
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum SpendableBalanceCheck {
-    WithinBalance,
-    ExceedsBalance,
-    MissingFeeTotal,
-}
-
-pub(crate) fn amount_exceeds_spendable_balance(
-    amount: Option<u64>,
-    total_fee_sats: Option<u64>,
-    spendable_balance: Option<u64>,
-) -> bool {
-    let amount = amount.unwrap_or(0);
-    if amount == 0 {
-        return false;
-    }
-
-    let Some(spendable) = spendable_balance else {
-        return false;
-    };
-
-    match spendable_balance_check(amount, total_fee_sats, spendable) {
-        SpendableBalanceCheck::WithinBalance => false,
-        SpendableBalanceCheck::ExceedsBalance => true,
-        SpendableBalanceCheck::MissingFeeTotal => amount >= spendable,
-    }
-}
-
-pub(crate) fn spendable_balance_check(
-    amount: u64,
-    total_fee_sats: Option<u64>,
-    spendable_balance: u64,
-) -> SpendableBalanceCheck {
-    if amount > spendable_balance {
-        return SpendableBalanceCheck::ExceedsBalance;
-    }
-
-    let Some(total_fee_sats) = total_fee_sats else {
-        return SpendableBalanceCheck::MissingFeeTotal;
-    };
-
-    if total_spend_sats(amount, total_fee_sats) > spendable_balance {
-        return SpendableBalanceCheck::ExceedsBalance;
-    }
-
-    SpendableBalanceCheck::WithinBalance
-}
-
-/// The error for a spend over the spendable balance; until the fee total is known only the
-/// amount's excess is exact, so it is reported without claiming to include the fee
-pub(crate) fn spend_over_balance_error(
-    amount: u64,
-    total_fee_sats: Option<u64>,
-    spendable_balance: u64,
-) -> SendFlowError {
-    match total_fee_sats {
-        Some(total_fee_sats) => SendFlowError::SpendExceedsBalance {
-            shortfall_sats: total_spend_sats(amount, total_fee_sats)
-                .saturating_sub(spendable_balance),
-        },
-        None => SendFlowError::AmountExceedsBalance {
-            excess_sats: amount.saturating_sub(spendable_balance),
-        },
-    }
-}
-
-pub(crate) fn total_spend_sats(amount: u64, total_fee_sats: u64) -> u64 {
-    amount.saturating_add(total_fee_sats)
 }
 
 pub(crate) fn spendable_balance_limit(
@@ -136,8 +71,30 @@ pub(crate) fn missing_fee_total_alert() -> SendFlowAlertState {
     SendFlowAlertState::FeeEstimateStillLoading
 }
 
+/// Only the displayed deficit is limited to the UniFFI field width
+pub(crate) fn spend_over_balance_error(
+    amount: u64,
+    total_fee_sats: Option<u64>,
+    spendable_balance: u64,
+) -> SendFlowError {
+    match shortfall(amount, total_fee_sats, spendable_balance) {
+        Shortfall::Spend(sats) => SendFlowError::SpendExceedsBalance {
+            shortfall_sats: u64::try_from(sats).unwrap_or(u64::MAX),
+        },
+        Shortfall::Amount(excess_sats) => SendFlowError::AmountExceedsBalance { excess_sats },
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reports_the_exact_deficit_when_the_total_exceeds_u64() {
+        assert!(matches!(
+            super::spend_over_balance_error(u64::MAX, Some(1), u64::MAX),
+            super::SendFlowError::SpendExceedsBalance { shortfall_sats: 1 }
+        ));
+    }
+
     #[test]
     fn amount_exceeds_spendable_balance_uses_unlocked_balance() {
         assert!(super::amount_exceeds_spendable_balance(Some(6_000), Some(1), Some(5_000)));

@@ -37,6 +37,7 @@
 - `cove-fake-node` - Fake Esplora and Electrum node for tests and UI test runs; a dev-dependency only, never linked into the app
 - `cove-macros` - Common Macros used by the other crates
 - `cove-nfc` - NFC communication protocols
+- `cove-spend` - Wallet arithmetic, backup framing and cloud write policy with [Kani proofs](docs/formal/README.md#kani-checks-of-production-rust)
 - `cove-tap-card` - TAPSIGNER/SATSCARD integration
 - `cove-tor` - Built-in Tor client (Arti) behind a loopback SOCKS5 server
 - `cove-types` - Shared type definitions
