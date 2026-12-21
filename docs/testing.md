@@ -227,7 +227,11 @@ PAYJOIN_DST_SEEDS=256 cargo test --offline --locked --lib payjoin_dst -- --nocap
 
 Each seed runs twice with separate temporary redb files. The test compares the terminal transaction kind, transaction ID, ordered relay requests and elapsed simulated time. A failure prints the seed and replay command. The seed selects a fault schedule, relay order, delays and receiver input position. The peers still generate fresh encryption keys.
 
-The sender actor and BIP 77 receiver exchange OHTTP messages through an in-memory directory. The test controls request completion and advances the clock without sockets or sleeps. A restart drops the actor and its outstanding work, then replays the stored session through a new persister. The test checks the relay choice and the saved transaction after each step. It stops at the wallet’s broadcast decision. The tests below also exercise node requests and wallet settlement.
+The sender actor and BIP 77 receiver exchange OHTTP messages through an in-memory directory without sockets or sleeps. The test controls request completion. Its simulated clock drives Cove’s sender deadlines and poll retry timers. The receiver expiry checks in rust-payjoin and the timestamps in `record_offered_inputs` still use system time.
+
+The temporary redb files stay outside the process wallet registry. Isolated storage skips the lifecycle permission checks, which the wallet lifecycle tests cover. A simulated restart drops the actor and its outstanding work, then replaces the actor and persister as needed to recover the session from the same open redb file. This does not simulate OS termination or power loss.
+
+The test checks the relay choice and the saved transaction after each step. It stops at the wallet’s broadcast decision. The tests below also exercise node requests and wallet settlement.
 
 ### Full wallet tests
 

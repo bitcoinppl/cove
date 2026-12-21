@@ -43,7 +43,6 @@ enum Fault {
     Timeout,
     BadGateway,
     Garbled,
-    LostReply,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +50,7 @@ enum Case {
     Immediate,
     Delayed,
     Post(Fault),
+    LostPostReply,
     Poll(Fault),
     DirectoryUnavailable,
     InvalidEnvelope,
@@ -84,7 +84,7 @@ const CASES: &[Case] = &[
     Case::Post(Fault::Timeout),
     Case::Post(Fault::BadGateway),
     Case::Post(Fault::Garbled),
-    Case::Post(Fault::LostReply),
+    Case::LostPostReply,
     Case::DirectoryUnavailable,
     Case::Poll(Fault::BadGateway),
     Case::Poll(Fault::Timeout),
@@ -298,10 +298,6 @@ impl Simulation {
             Fault::Connection => Err(eyre::eyre!("connection refused")),
             Fault::BadGateway => Err(eyre::eyre!("relay returned status 502")),
             Fault::Garbled => Ok(b"broken OHTTP".to_vec()),
-            Fault::LostReply => {
-                self.directory.answer(pending.request, b"POST", None);
-                Err(eyre::eyre!("relay dropped the accepted POST reply"))
-            }
         };
 
         pending.respond.send(response).unwrap();
@@ -530,6 +526,14 @@ fn run(db: &WalletDataDb, seed: u64, case: Case) -> Outcome {
             assert_eq!(sim.posts.len(), 1);
             sim.deliver(Kind::Fallback, case);
             return sim.finish(Kind::Fallback);
+        }
+
+        Case::LostPostReply => {
+            let pending = sim.take();
+            sim.directory.answer(pending.request, b"POST", None);
+            let error = eyre::eyre!("relay dropped the accepted POST reply");
+            pending.respond.send(Err(error)).unwrap();
+            sim.step();
         }
 
         Case::Post(fault) => sim.fail(fault),

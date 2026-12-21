@@ -1690,6 +1690,9 @@ pub(crate) mod test_support {
     }
 
     /// Use a private lifecycle for the sender simulation so concurrent wipes cannot interfere
+    ///
+    /// Isolated storage skips `authority.begin`, so this exercises how the actor handles
+    /// shutdown while the lifecycle tests cover permission checks
     pub(crate) fn begin_simulated_deletion(
         wallet_id: WalletId,
     ) -> (TerminalPayjoinPersistenceAuthority, TerminalPreparation) {
