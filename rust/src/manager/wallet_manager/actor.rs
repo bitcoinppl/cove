@@ -27,6 +27,7 @@ use crate::{
     },
 };
 pub(crate) mod fee_bump;
+mod graph;
 mod node;
 mod payjoin_broadcast;
 mod pending_send;
@@ -67,6 +68,7 @@ use std::{
 };
 use tracing::{debug, error, warn};
 
+use self::graph::ActorWallet;
 use self::scan::{
     EMPTY_WALLET_SCAN_PROGRESS_DELAY, FullScanType, PreparedProgressiveScan,
     RETURNING_WALLET_SCAN_PROGRESS_DELAY, RunningScan, ScanProgressStart, ScanRequestOrder,
@@ -78,7 +80,7 @@ use super::{WalletManagerReconcileMessage, live_metadata::LiveWalletMetadata};
 pub(crate) struct WalletActor {
     pub addr: WeakAddr<Self>,
     pub reconciler: MessageSender<WalletManagerReconcileMessage>,
-    pub wallet: Wallet,
+    pub wallet: ActorWallet,
     node_client: Option<NodeClient>,
 
     pub db: WalletDataDb,
@@ -610,7 +612,7 @@ impl WalletActor {
             addr: Default::default(),
             reconciler,
             seed,
-            wallet,
+            wallet: wallet.into(),
             node_client: None,
             last_scan_finished: None,
             last_height_fetched: None,
@@ -1578,30 +1580,14 @@ impl WalletActor {
 
     fn apply_scan_update(&mut self, update: impl Into<bdk_wallet::Update>) -> Result<()> {
         self.flush_broadcasts()?;
-        self.commit_graph_update(update.into(), Wallet::persist)
+        self.commit_graph_update(update.into(), ActorWallet::persist)
     }
 
     fn flush_broadcasts(&mut self) -> Result<()> {
         while let Some(update) = self.pending_broadcasts.front().cloned() {
-            self.commit_graph_update(update, Wallet::persist)?;
+            self.commit_graph_update(update, ActorWallet::persist)?;
             self.pending_broadcasts.pop_front();
         }
-
-        Ok(())
-    }
-
-    fn commit_graph_update(
-        &mut self,
-        update: bdk_wallet::Update,
-        persist: impl FnOnce(&mut Wallet) -> Result<(), crate::wallet::WalletError>,
-    ) -> Result<()> {
-        // do not stage the update until every required redb lock is durable
-        let replacements = self.prepare_replacements(&update)?;
-        self.wallet.bdk.apply_update(update)?;
-
-        // after a restart the persisted replacements will already be listed
-        self.carry_replacement_labels(replacements);
-        persist(&mut self.wallet)?;
 
         Ok(())
     }
@@ -1747,7 +1733,7 @@ impl WalletActor {
                 wallet.retain_change_reservations(&self.wallet);
                 // the actor owns metadata; reloading BDK state must not replace it with a stale row
                 wallet.metadata = self.wallet.metadata.clone();
-                self.wallet = wallet;
+                self.wallet = wallet.into();
             }
             Err(error) => error!("failed to reload wallet: {error:?}"),
         }
@@ -3493,7 +3479,7 @@ mod tests {
         drop(actor);
         clear_wallet_registry_entry(&id);
 
-        let wallet = Wallet::try_load_persisted(id.clone()).unwrap();
+        let wallet = Wallet::load_for_test(id.clone()).unwrap();
         let (sender, _) = flume::bounded(10);
         let mut actor = new_test_wallet_actor(wallet, sender);
         assert!(actor.wallet.bdk.get_utxo(replacement).is_some());
@@ -3576,6 +3562,111 @@ mod tests {
         update.tx_update.seen_ats.insert((tx.compute_txid(), time));
         update.tx_update.txs.push(Arc::new(tx));
         update
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn ordinary_scan_batches_skip_replacement_previews_even_with_an_old_conflict() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let first = payment(&actor, fixture.unlocked, 75_000);
+        let replacement = payment(&actor, fixture.unlocked, 70_000);
+        let mut receipt = payment(&actor, fixture.locked, 60_000);
+
+        for height in 2..=5 {
+            if height == 4 {
+                actor.apply_scan_update(seen(first.clone(), 1)).unwrap();
+                let bump = seen(replacement.clone(), 2);
+                assert!(actor.wallet.replacement_preview(&bump).unwrap().is_some());
+                actor.apply_scan_update(bump).unwrap();
+            }
+
+            receipt.input[0].previous_output =
+                OutPoint::new(Txid::from_byte_array([7; 32]), height);
+            let id = receipt.compute_txid();
+            let mut update = seen(receipt.clone(), 3);
+            let block = BlockId { height, hash: BlockHash::from_byte_array([3; 32]) };
+            let tip = actor.wallet.bdk.local_chain().tip().push(block).unwrap();
+            update.chain = Some(tip.clone());
+            let anchor = ConfirmationBlockTime { block_id: block, confirmation_time: 4 };
+            update.tx_update.anchors.insert((anchor, id));
+
+            let mut chain = actor.wallet.bdk.local_chain().clone();
+            let _ = chain.apply_update(tip).unwrap();
+            assert!(actor.prepare_replacements(&update, &chain).unwrap().is_empty());
+            assert!(actor.wallet.replacement_preview(&update).unwrap().is_none());
+            actor.apply_scan_update(update).unwrap();
+            assert!(actor.wallet.bdk.get_tx(id).unwrap().chain_position.is_confirmed());
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tip_extension_promotes_a_known_replacement_through_its_child() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let first = payment(&actor, fixture.unlocked, 75_000);
+        let replacement = payment(&actor, fixture.unlocked, 70_000);
+        let original = OutPoint::new(first.compute_txid(), 0);
+        let destination = OutPoint::new(replacement.compute_txid(), 0);
+        let mut child = payment(&actor, fixture.unlocked, 65_000);
+        child.input[0].previous_output = destination;
+        let block = BlockId { height: 2, hash: BlockHash::from_byte_array([3; 32]) };
+        let anchor = ConfirmationBlockTime { block_id: block, confirmation_time: 4 };
+
+        // the child is anchored outside the current chain and arrives before its parent
+        let mut batch = seen(first, 3);
+        batch.tx_update.anchors.insert((anchor, child.compute_txid()));
+        batch.tx_update.txs.extend([Arc::new(child), Arc::new(replacement)]);
+        assert!(actor.wallet.replacement_preview(&batch).unwrap().is_some());
+        actor.apply_scan_update(batch).unwrap();
+        assert!(actor.wallet.bdk.get_utxo(original).is_some());
+        lock_output(&actor, original);
+        crate::label_manager::LabelManager::new_with_db(actor.db.clone())
+            .label_transaction_if_unlabeled(original.txid.into(), "Rent".into())
+            .unwrap();
+
+        let tip = actor.wallet.bdk.local_chain().tip().push(block).unwrap();
+        let extension = bdk_wallet::Update { chain: Some(tip), ..Default::default() };
+        assert!(actor.wallet.replacement_preview(&extension).unwrap().is_some());
+        actor.apply_scan_update(extension).unwrap();
+
+        assert!(actor.wallet.bdk.get_tx(destination.txid).unwrap().chain_position.is_confirmed());
+        assert!(actor.db.labels.locked_output_outpoints().unwrap().contains(&destination));
+        let label = actor.db.labels.get_txn_label_record(destination.txid).unwrap();
+        assert_eq!(label.and_then(|record| record.item.label).as_deref(), Some("Rent"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn observation_only_updates_follow_conflicts_after_a_failed_save() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let first = payment(&actor, fixture.unlocked, 75_000);
+        let other = payment(&actor, fixture.unlocked, 70_000);
+        let original = OutPoint::new(first.compute_txid(), 0);
+        let destination = OutPoint::new(other.compute_txid(), 0);
+        actor.apply_scan_update(seen(first, 2)).unwrap();
+        lock_output(&actor, original);
+
+        // a failed save still leaves the losing transaction staged in the live graph
+        let result = actor.commit_graph_update(seen(other, 1), |_| {
+            Err(crate::wallet::WalletError::PersistError("save failed".into()))
+        });
+        assert!(result.is_err());
+        assert!(actor.wallet.bdk.get_utxo(original).is_some());
+
+        let mut evicted = bdk_wallet::Update::default();
+        evicted.tx_update.evicted_ats.insert((original.txid, 3));
+        actor.apply_scan_update(evicted).unwrap();
+        assert!(actor.wallet.bdk.get_utxo(destination).is_some());
+        assert!(actor.db.labels.locked_output_outpoints().unwrap().contains(&destination));
+
+        let mut seen_again = bdk_wallet::Update::default();
+        seen_again.tx_update.seen_ats.insert((original.txid, 4));
+        assert!(actor.wallet.replacement_preview(&seen_again).unwrap().is_some());
+        actor.apply_scan_update(seen_again).unwrap();
+        assert!(actor.wallet.bdk.get_utxo(original).is_some());
     }
 
     #[tokio::test(flavor = "current_thread")]

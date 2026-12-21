@@ -490,7 +490,16 @@ impl Projection {
                     height: anchor.block_id.height,
                     confirmed_at: anchor.confirmation_time,
                 },
-                ChainPosition::Unconfirmed { last_seen, .. } => {
+                ChainPosition::Unconfirmed { .. } => {
+                    // BDK can assign a child's observation to its ancestors. Only a
+                    // direct observation after the last eviction can rank this spend
+                    let last_seen = tx.tx_node.last_seen.filter(|&seen| {
+                        wallet
+                            .tx_graph()
+                            .get_last_evicted(txid)
+                            .is_none_or(|evicted| seen > evicted)
+                    });
+
                     PortfolioPosition::Pending { last_seen }
                 }
             };
@@ -807,6 +816,52 @@ mod tests {
             &[a],
             1,
         );
+    }
+
+    #[test]
+    fn pending_child_does_not_refresh_its_parent_across_wallets() {
+        use bdk_wallet::test_utils::{get_funded_wallet_wpkh, new_tx};
+        use bitcoin::{Amount, TxIn, TxOut};
+
+        let (mut first, funding) = get_funded_wallet_wpkh();
+        let (mut second, _) = get_funded_wallet_wpkh();
+        let script = first.peek_address(KeychainKind::External, 0).script_pubkey();
+        let payment = |previous_output, sats| {
+            let mut tx = new_tx(0);
+            tx.input.push(TxIn { previous_output, ..Default::default() });
+            tx.output.push(TxOut { value: Amount::from_sat(sats), script_pubkey: script.clone() });
+            tx
+        };
+
+        let input = OutPoint::new(funding, 0);
+        let parent = payment(input, 49_000);
+        let parent_id = parent.compute_txid();
+        let child = payment(OutPoint::new(parent_id, 0), 48_000);
+        let replacement = payment(input, 47_000);
+        let winner = replacement.compute_txid();
+        first.apply_unconfirmed_txs([(parent, 10), (child, 30)]);
+        second.apply_unconfirmed_txs([(replacement, 20)]);
+
+        let check = |source: &Wallet| {
+            let mut rows = [source, &second]
+                .map(|wallet| (WalletMetadata::preview_new(), Some(Projection::extract(wallet))));
+
+            for _ in 0..2 {
+                let view = PortfolioView::build(&rows, 100);
+                assert_eq!(view.summary.visible_total_sats, 47_000);
+                assert_eq!(view.activity[0].txid.0, winner);
+                rows.reverse();
+            }
+        };
+
+        check(&first);
+
+        // an evicted observation no longer outranks the replacement either
+        let mut update = bdk_wallet::Update::default();
+        update.tx_update.seen_ats.insert((parent_id, 25));
+        update.tx_update.evicted_ats.insert((parent_id, 25));
+        first.apply_update(update).unwrap();
+        check(&first);
     }
 
     #[test]
