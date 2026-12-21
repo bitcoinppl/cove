@@ -82,6 +82,11 @@ counts outputs. This includes change that one wallet omitted from its
 local transaction list. The latest direct observation wins between
 pending spends. An eviction cancels observations at or before that time
 in every wallet. A pending child cannot make its parent more recent.
+A payment with no current observation can enter the portfolio only
+with a winning descendant. If two such parents spend the same input,
+the portfolio compares their observed descendants. It checks that all
+required ancestors can spend their inputs together before it accepts
+any of them.
 A confirmed child establishes its parent only if the child wins.
 Ties use a deterministic transaction ID order. The view excludes replaced
 transactions and all their descendants, including when a hidden wallet

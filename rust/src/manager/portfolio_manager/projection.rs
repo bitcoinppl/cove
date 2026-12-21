@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use bdk_wallet::{KeychainKind, Wallet, chain::Indexer as _};
@@ -11,6 +11,8 @@ use cove_types::WalletId;
 use serde::{Deserialize, Serialize};
 
 use crate::wallet::metadata::{WalletMetadata, WalletType};
+
+mod pending;
 
 /// Display categories include funds the wallet cannot currently spend
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
@@ -232,252 +234,12 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
         }
     }
 
-    // an evicted body cannot compete by itself or survive the loss of its last child
-    retain_observed_packages(&mut payments, &rejected);
-    resolve_pending_payments(&payments, &mut accepted, &mut rejected, &mut claimed_inputs);
-    payments.retain(|id, _| accepted.contains_key(id));
-    retain_observed_packages(&mut payments, &rejected);
+    pending::resolve_pending_payments(&payments, &mut accepted, &mut rejected, &mut claimed_inputs);
 
-    payments
+    accepted
         .into_iter()
-        .map(|(id, tx)| (id, Payment { inputs: tx.inputs, position: accepted[&id] }))
+        .map(|(id, position)| (id, Payment { inputs: payments[&id].inputs, position }))
         .collect()
-}
-
-/// Drop transactions without direct evidence or a live descendant
-fn retain_observed_packages(payments: &mut HashMap<Txid, Candidate<'_>>, rejected: &HashSet<Txid>) {
-    if payments.values().all(|tx| tx.direct.is_some()) {
-        return;
-    }
-
-    let mut stack: Vec<_> = payments
-        .values()
-        .filter(|tx| tx.direct.is_some() && !rejected.contains(&tx.txid))
-        .map(|tx| tx.txid)
-        .collect();
-    let mut supported = HashSet::new();
-    while let Some(id) = stack.pop() {
-        if supported.insert(id)
-            && let Some(tx) = payments.get(&id)
-        {
-            stack.extend(tx.inputs.iter().map(|input| input.txid));
-        }
-    }
-
-    payments.retain(|id, _| supported.contains(id));
-}
-
-/// Per-input pending spenders ordered from highest to lowest priority
-struct InputQueue {
-    spenders: Vec<Txid>,
-    top: usize,
-}
-
-/// Resolve pending transactions without letting a newer child pull a losing parent ahead of its replacement
-fn resolve_pending_payments(
-    payments: &HashMap<Txid, Candidate>,
-    accepted: &mut HashMap<Txid, PortfolioPosition>,
-    rejected: &mut HashSet<Txid>,
-    claimed_inputs: &mut HashSet<OutPoint>,
-) {
-    let mut pending: HashMap<Txid, &Candidate> = HashMap::new();
-    let mut children: HashMap<Txid, Vec<Txid>> = HashMap::new();
-    let mut remaining_parents: HashMap<Txid, usize> = HashMap::new();
-    let mut input_spenders: HashMap<OutPoint, Vec<Txid>> = HashMap::new();
-    let mut initial_rejects = Vec::new();
-
-    for (&txid, tx) in payments {
-        if accepted.contains_key(&txid) || rejected.contains(&txid) {
-            continue;
-        }
-
-        pending.insert(txid, tx);
-        let mut seen_inputs = HashSet::new();
-        let mut seen_parents = HashSet::new();
-        let mut invalid = false;
-
-        for &input in tx.inputs {
-            if !seen_inputs.insert(input) || claimed_inputs.contains(&input) {
-                invalid = true;
-            }
-            input_spenders.entry(input).or_default().push(txid);
-
-            if payments.contains_key(&input.txid) && !accepted.contains_key(&input.txid) {
-                if rejected.contains(&input.txid) || input.txid == txid {
-                    invalid = true;
-                } else if seen_parents.insert(input.txid) {
-                    children.entry(input.txid).or_default().push(txid);
-                }
-            }
-        }
-
-        remaining_parents.insert(txid, seen_parents.len());
-        if invalid {
-            initial_rejects.push(txid);
-        }
-    }
-
-    let reject_cascade = |seeds: Vec<Txid>,
-                          pending: &mut HashMap<Txid, &Candidate>,
-                          rejected: &mut HashSet<Txid>,
-                          children: &HashMap<Txid, Vec<Txid>>|
-     -> Vec<OutPoint> {
-        let mut stack = seeds;
-        let mut touched_inputs = Vec::new();
-        while let Some(txid) = stack.pop() {
-            let Some(tx) = pending.remove(&txid) else {
-                continue;
-            };
-            rejected.insert(txid);
-            touched_inputs.extend(tx.inputs.iter().copied());
-            if let Some(dependents) = children.get(&txid) {
-                stack.extend(dependents.iter().copied());
-            }
-        }
-        touched_inputs
-    };
-
-    reject_cascade(initial_rejects, &mut pending, rejected, &children);
-
-    // prune pending cycles upfront so unreachable vertices cannot contest live inputs
-    let mut topo_remaining = remaining_parents.clone();
-    let mut acyclic = HashSet::new();
-    let mut queue: Vec<Txid> = pending
-        .keys()
-        .copied()
-        .filter(|txid| topo_remaining.get(txid).copied().unwrap_or(0) == 0)
-        .collect();
-    while let Some(txid) = queue.pop() {
-        if !acyclic.insert(txid) {
-            continue;
-        }
-        if let Some(dependents) = children.get(&txid) {
-            for &child in dependents {
-                if !pending.contains_key(&child) {
-                    continue;
-                }
-                if let Some(count) = topo_remaining.get_mut(&child) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        queue.push(child);
-                    }
-                }
-            }
-        }
-    }
-
-    let cyclic: Vec<Txid> =
-        pending.keys().copied().filter(|txid| !acyclic.contains(txid)).collect();
-    reject_cascade(cyclic, &mut pending, rejected, &children);
-
-    // every surviving pending transaction has distinct inputs, so track how many
-    // of its inputs still have a higher-priority live competitor in O((V + E) log V)
-    let mut unwon_inputs: HashMap<Txid, usize> =
-        pending.iter().map(|(&txid, &tx)| (txid, tx.inputs.len())).collect();
-    let mut input_queues: HashMap<OutPoint, InputQueue> = HashMap::new();
-    for (input, mut spenders) in input_spenders {
-        spenders.retain(|txid| pending.contains_key(txid));
-        if spenders.is_empty() {
-            continue;
-        }
-        spenders.sort_unstable_by_key(|txid| Reverse(pending[txid].priority()));
-        if let Some(count) = unwon_inputs.get_mut(&spenders[0]) {
-            *count = count.saturating_sub(1);
-        }
-        input_queues.insert(input, InputQueue { spenders, top: 0 });
-    }
-
-    let mut dominant_ready = BinaryHeap::new();
-    let mut all_ready = BinaryHeap::new();
-    for (&txid, &tx) in &pending {
-        if remaining_parents.get(&txid).copied().unwrap_or(0) == 0 {
-            let entry = tx.priority();
-            all_ready.push(entry);
-            if unwon_inputs.get(&txid).copied().unwrap_or(0) == 0 {
-                dominant_ready.push(entry);
-            }
-        }
-    }
-
-    loop {
-        // prefer a ready transaction with no higher-priority live competitor on any input
-        let winner_id = loop {
-            match dominant_ready.pop() {
-                Some((_, txid)) if pending.contains_key(&txid) => break Some(txid),
-                Some(_) => continue,
-                None => break None,
-            }
-        }
-        .or_else(|| {
-            loop {
-                match all_ready.pop() {
-                    Some((_, txid)) if pending.contains_key(&txid) => break Some(txid),
-                    Some(_) => continue,
-                    None => break None,
-                }
-            }
-        });
-
-        let Some(winner_id) = winner_id else { break };
-        let Some(winner) = pending.remove(&winner_id) else { continue };
-
-        accepted.insert(
-            winner_id,
-            winner.direct.unwrap_or(PortfolioPosition::Pending { last_seen: None }),
-        );
-
-        let mut losers = Vec::new();
-        for &input in winner.inputs {
-            claimed_inputs.insert(input);
-            if let Some(queue) = input_queues.remove(&input) {
-                losers.extend(
-                    queue.spenders.into_iter().filter(|&other_id| {
-                        other_id != winner_id && pending.contains_key(&other_id)
-                    }),
-                );
-            }
-        }
-
-        let touched_inputs = reject_cascade(losers, &mut pending, rejected, &children);
-        for input in touched_inputs {
-            let Some(queue) = input_queues.get_mut(&input) else { continue };
-            if queue.top >= queue.spenders.len() || pending.contains_key(&queue.spenders[queue.top])
-            {
-                continue;
-            }
-            while queue.top < queue.spenders.len()
-                && !pending.contains_key(&queue.spenders[queue.top])
-            {
-                queue.top += 1;
-            }
-            if let Some(&new_top) = queue.spenders.get(queue.top)
-                && let Some(count) = unwon_inputs.get_mut(&new_top)
-            {
-                *count = count.saturating_sub(1);
-                if *count == 0 && remaining_parents.get(&new_top).copied().unwrap_or(0) == 0 {
-                    dominant_ready.push(pending[&new_top].priority());
-                }
-            }
-        }
-
-        if let Some(dependents) = children.get(&winner_id) {
-            for &child in dependents {
-                if !pending.contains_key(&child) {
-                    continue;
-                }
-                if let Some(count) = remaining_parents.get_mut(&child) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        let entry = pending[&child].priority();
-                        all_ready.push(entry);
-                        if unwon_inputs.get(&child).copied().unwrap_or(0) == 0 {
-                            dominant_ready.push(entry);
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Tentative transactions and inputs for one candidate and its unaccepted ancestors
@@ -808,6 +570,7 @@ fn append_owners(ids: &mut Vec<WalletId>, output: &Owned) {
 #[cfg(test)]
 mod tests {
     mod graphs;
+    mod pending;
 
     use bitcoin::hashes::Hash as _;
     use itertools::Itertools as _;
