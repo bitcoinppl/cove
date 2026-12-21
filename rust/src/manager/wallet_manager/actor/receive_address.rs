@@ -19,7 +19,7 @@ use crate::{
     database::{Database, wallet_data::ReceiveAddressCache},
     manager::wallet_manager::{
         Error, WalletManagerReconcileMessage,
-        actor::{WalletActor, scan::RunningScan},
+        actor::{WalletActor, WalletScanGeneration, scan::RunningScan},
         receive_address::{
             ReceiveAddressPresentation, ReceiveAddressRefreshState, ReceiveAddressState,
             ReceiveAddressStatus, RefreshExpiredAddressDecision, cache_window,
@@ -121,6 +121,7 @@ impl WalletActor {
         now: u64,
         derivation_index: u32,
     ) -> Produces<()> {
+        let generation = self.scan_generation;
         let (node, graph, sync_request) = self.receive_address_sync_inputs(derivation_index);
         let address =
             self.wallet.bdk.peek_address(KeychainKind::External, derivation_index).address;
@@ -162,6 +163,7 @@ impl WalletActor {
             };
 
             let _ = call!(addr.finish_open_receive_address_after_activity_check(
+                generation,
                 cache,
                 request_id,
                 now,
@@ -177,13 +179,14 @@ impl WalletActor {
 
     async fn finish_open_receive_address_after_activity_check(
         &mut self,
+        generation: WalletScanGeneration,
         cache: ReceiveAddressCache,
         request_id: u64,
         now: u64,
         derivation_index: u32,
         sync_result: Option<Result<SyncResponse, Error>>,
     ) -> ActorResult<()> {
-        if !self.receive_address.is_current(request_id) {
+        if generation != self.scan_generation || !self.receive_address.is_current(request_id) {
             return Produces::ok(());
         }
 
@@ -638,6 +641,7 @@ impl WalletActor {
     }
 
     fn start_targeted_receive_address_sync(&mut self, request_id: u64, derivation_index: u32) {
+        let generation = self.scan_generation;
         let (node, graph, sync_request) = self.receive_address_sync_inputs(derivation_index);
         self.addr.send_fut_with(|addr| async move {
             let result = match NodeClient::new(&node).await {
@@ -645,7 +649,12 @@ impl WalletActor {
                 Err(error) => Err(error),
             };
 
-            send!(addr.handle_receive_address_sync_result(request_id, derivation_index, result));
+            send!(addr.handle_receive_address_sync_result(
+                generation,
+                request_id,
+                derivation_index,
+                result
+            ));
         });
     }
 
@@ -654,12 +663,10 @@ impl WalletActor {
         derivation_index: u32,
         sync_result: SyncResponse,
     ) -> Result<(), Error> {
-        self.wallet.bdk.apply_update(sync_result).map_err_str(Error::ReceiveAddressError)?;
+        self.apply_scan_update(sync_result).map_err_str(Error::ReceiveAddressError)?;
 
         if self.wallet.receive_address_is_unused(derivation_index) {
             self.wallet.mark_receive_address_used(derivation_index)?;
-        } else {
-            self.wallet.persist()?;
         }
 
         self.notify_wallet_balance_and_transactions().await;
@@ -687,12 +694,17 @@ impl WalletActor {
         (node, graph, sync_request)
     }
 
-    async fn handle_receive_address_sync_result(
+    pub(crate) async fn handle_receive_address_sync_result(
         &mut self,
+        generation: WalletScanGeneration,
         request_id: u64,
         derivation_index: u32,
         result: Result<SyncResponse, NodeError>,
     ) -> ActorResult<()> {
+        if generation != self.scan_generation || !self.receive_address.is_current(request_id) {
+            return Produces::ok(());
+        }
+
         let sync_result = result
             .inspect_err(|error| {
                 warn!("Address sync failed index={derivation_index}: {error}");
@@ -703,14 +715,7 @@ impl WalletActor {
             })
             .map_err_str(Error::ReceiveAddressError)?;
 
-        self.wallet.bdk.apply_update(sync_result)?;
-
-        if !self.receive_address.is_current(request_id) {
-            self.wallet.persist()?;
-            self.notify_wallet_balance_and_transactions().await;
-
-            return Produces::ok(());
-        }
+        self.apply_scan_update(sync_result)?;
 
         if let Some(state) = self.receive_address.visible_state()
             && state.address.info.index == derivation_index
@@ -719,8 +724,6 @@ impl WalletActor {
         {
             self.wallet.mark_receive_address_used(state.address.info.index)?;
         }
-
-        self.wallet.persist()?;
 
         self.update_visible_receive_address_payment_status(Some(derivation_index));
         self.notify_wallet_balance_and_transactions().await;

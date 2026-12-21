@@ -296,7 +296,7 @@ paths = [
 coverage = [
     "agent",
     "rust:rust/src/manager/wallet_manager/transaction_locks.rs::toggling_a_mixed_transaction_locks_then_unlocks_every_unspent_output",
-    "rust:rust/src/manager/wallet_manager/transaction_locks.rs::transaction_lock_toggle_uses_current_outpoints_for_bulk_label_update",
+    "rust:rust/src/manager/wallet_manager/transaction_locks.rs::formal_two_pending_toggles_cancel_each_other",
     "rust:rust/src/manager/wallet_manager/actor.rs::lock_state_for_outpoints_returns_mixed_when_some_outputs_are_locked",
 ]
 # 1.4.0: ios BLOCKED, android PASS
@@ -376,7 +376,6 @@ paths = [
 ]
 coverage = [
     "rust:rust/src/manager/wallet_manager/transaction_locks.rs::toggling_a_transaction_lock_leaves_its_spent_outputs_labels_and_locks_alone",
-    "rust:rust/src/manager/wallet_manager/transaction_locks.rs::transaction_lock_toggle_uses_current_outpoints_for_bulk_label_update",
     "rust:rust/src/database/wallet_data/label.rs::bulk_spendability_update_only_changes_requested_outpoints",
 ]
 # 1.4.0: ios BLOCKED, android PASS

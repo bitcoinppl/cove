@@ -46,10 +46,54 @@ pub struct UnsignedTransactionRecord {
     pub confirm_details: ConfirmDetails,
     pub created_at: u64,
 
+    /// Older drafts have no owner that can replace them from an active send
+    #[serde(default)]
+    pub(crate) draft_id: Option<DraftId>,
+
     /// The pending send this draft replaces when it is a fee bump; records saved before fee
     /// bumps existed have none
     #[serde(default)]
     pub fee_bump: Option<FeeBumpConfirmContext>,
+}
+
+/// Identity of one insertion, independent of the transaction and its timestamp
+#[derive(Debug, Clone, Copy, Hash, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DraftId([u8; 16]);
+
+impl DraftId {
+    pub(crate) fn new() -> Self {
+        Self(rand::random())
+    }
+}
+
+/// Distinguish an ownership conflict from a storage failure before crossing the FFI boundary
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DraftSaveError {
+    #[error("another wallet owns this transaction")]
+    WalletConflict,
+    #[error(transparent)]
+    Database(#[from] Error),
+    #[error(transparent)]
+    Table(#[from] UnsignedTransactionsTableError),
+}
+
+impl From<DraftSaveError> for Error {
+    fn from(error: DraftSaveError) -> Self {
+        match error {
+            DraftSaveError::Database(error) => error,
+            DraftSaveError::Table(error) => error.into(),
+            DraftSaveError::WalletConflict => {
+                UnsignedTransactionsTableError::Save(error.to_string()).into()
+            }
+        }
+    }
+}
+
+/// Whether the caller created this draft and owns its replacement
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DraftSave {
+    New(DraftId),
+    Existing(Option<DraftId>),
 }
 
 impl UnsignedTransactionsTable {
@@ -70,10 +114,28 @@ impl UnsignedTransactionsTable {
     ///
     /// Wallet actor pruning deletes records concurrently with send flow saves, so the index
     /// read and write must not span separate transactions
-    pub fn save_tx(&self, tx_id: TxId, record: UnsignedTransactionRecord) -> Result<(), Error> {
+    pub(crate) fn save_tx(
+        &self,
+        mut record: UnsignedTransactionRecord,
+    ) -> Result<DraftSave, DraftSaveError> {
+        let tx_id = record.tx_id;
+        let id = DraftId::new();
+        record.draft_id = Some(id);
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
         {
+            let mut main = write_txn.open_table(MAIN_TABLE).map_err_str(Error::TableAccess)?;
+            if let Some(existing) =
+                main.get(tx_id).map_err_str(UnsignedTransactionsTableError::Read)?
+            {
+                let existing = existing.value();
+                if existing.wallet_id != record.wallet_id {
+                    return Err(DraftSaveError::WalletConflict);
+                }
+
+                return Ok(DraftSave::Existing(existing.draft_id));
+            }
+
             let mut by_wallet =
                 write_txn.open_table(BY_WALLET_TABLE).map_err_str(Error::TableAccess)?;
 
@@ -90,33 +152,59 @@ impl UnsignedTransactionsTable {
             by_wallet
                 .insert(&record.wallet_id, wallet_tx_ids)
                 .map_err_str(UnsignedTransactionsTableError::Save)?;
-        }
 
-        {
-            let mut main = write_txn.open_table(MAIN_TABLE).map_err_str(Error::TableAccess)?;
             main.insert(tx_id, record).map_err_str(UnsignedTransactionsTableError::Save)?;
         }
 
         write_txn.commit().map_err_str(Error::DatabaseAccess)?;
 
-        Ok(())
+        Ok(DraftSave::New(id))
     }
 
-    /// Delete a record and remove it from its wallet's index in one write transaction
-    pub fn delete_tx(&self, tx_id: &TxId) -> Result<UnsignedTransactionRecord, Error> {
+    /// Delete only the exact row a send or a prune inspected
+    pub(crate) fn delete_draft(
+        &self,
+        wallet: &WalletId,
+        tx_id: &TxId,
+        id: Option<DraftId>,
+    ) -> Result<Option<UnsignedTransactionRecord>, Error> {
+        self.remove_matching(tx_id, |row| &row.wallet_id == wallet && row.draft_id == id)
+    }
+
+    /// Delete a draft explicitly selected by the user in this wallet
+    pub(crate) fn delete_for_wallet(
+        &self,
+        wallet: &WalletId,
+        tx_id: &TxId,
+    ) -> Result<UnsignedTransactionRecord, Error> {
+        self.remove_matching(tx_id, |row| &row.wallet_id == wallet)?
+            .ok_or_else(|| UnsignedTransactionsTableError::NoRecordFound.into())
+    }
+
+    fn remove_matching(
+        &self,
+        tx_id: &TxId,
+        matches: impl FnOnce(&UnsignedTransactionRecord) -> bool,
+    ) -> Result<Option<UnsignedTransactionRecord>, Error> {
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
         let removed = {
             let mut main = write_txn.open_table(MAIN_TABLE).map_err_str(Error::TableAccess)?;
 
-            main.remove(tx_id)
-                .map_err_str(UnsignedTransactionsTableError::Save)?
-                .map(|value| value.value())
-        };
+            let Some(record) = main
+                .get(tx_id)
+                .map_err_str(UnsignedTransactionsTableError::Read)?
+                .map(|row| row.value())
+            else {
+                return Ok(None);
+            };
 
-        let Some(record) = removed else {
-            write_txn.abort().map_err_str(Error::DatabaseAccess)?;
-            return Err(UnsignedTransactionsTableError::NoRecordFound.into());
+            if !matches(&record) {
+                return Ok(None);
+            }
+
+            main.remove(tx_id).map_err_str(UnsignedTransactionsTableError::Save)?;
+            record
         };
 
         {
@@ -124,37 +212,44 @@ impl UnsignedTransactionsTable {
                 write_txn.open_table(BY_WALLET_TABLE).map_err_str(Error::TableAccess)?;
 
             let mut wallet_tx_ids = by_wallet
-                .get(&record.wallet_id)
+                .get(&removed.wallet_id)
                 .map_err_str(UnsignedTransactionsTableError::Read)?
                 .map(|value| value.value())
                 .unwrap_or_default();
 
             wallet_tx_ids.retain(|id| id != tx_id);
             by_wallet
-                .insert(&record.wallet_id, wallet_tx_ids)
+                .insert(&removed.wallet_id, wallet_tx_ids)
                 .map_err_str(UnsignedTransactionsTableError::Save)?;
         }
 
         write_txn.commit().map_err_str(Error::DatabaseAccess)?;
 
-        Ok(record)
+        Ok(Some(removed))
     }
 
     pub fn get_by_wallet_id(
         &self,
         key: &WalletId,
     ) -> Result<Vec<UnsignedTransactionRecord>, Error> {
-        let ids = self.get_tx_ids_for_wallet_id(key)?;
+        // a concurrent prune or save cannot change the rows between index and record reads
+        let read = self.db.begin_read().map_err_str(Error::DatabaseAccess)?;
+        let by_wallet = read.open_table(BY_WALLET_TABLE).map_err_str(Error::TableAccess)?;
+        let main = read.open_table(MAIN_TABLE).map_err_str(Error::TableAccess)?;
+        let Some(ids) = by_wallet.get(key).map_err_str(UnsignedTransactionsTableError::Read)?
+        else {
+            return Ok(Vec::new());
+        };
 
-        let records = ids
-            .into_iter()
-            .map(|id| self.get(&id))
-            .filter_map(|record| match record {
-                Ok(Some(record)) => Some(Ok(record)),
-                Ok(None) => None,
-                Err(e) => Some(Err(e)),
-            })
-            .collect::<Result<Vec<UnsignedTransactionRecord>, _>>()?;
+        let mut records = Vec::new();
+        for id in ids.value() {
+            if let Some(row) = main.get(id).map_err_str(UnsignedTransactionsTableError::Read)? {
+                let record = row.value();
+                if &record.wallet_id == key {
+                    records.push(record);
+                }
+            }
+        }
 
         Ok(records)
     }
@@ -183,7 +278,13 @@ impl UnsignedTransactionsTable {
         {
             let mut main = write_txn.open_table(MAIN_TABLE).map_err_str(Error::TableAccess)?;
             for tx_id in &tx_ids {
-                main.remove(tx_id).map_err_str(UnsignedTransactionsTableError::Save)?;
+                let owned = main
+                    .get(tx_id)
+                    .map_err_str(UnsignedTransactionsTableError::Read)?
+                    .is_some_and(|row| &row.value().wallet_id == wallet_id);
+                if owned {
+                    main.remove(tx_id).map_err_str(UnsignedTransactionsTableError::Save)?;
+                }
             }
         }
 
@@ -203,20 +304,6 @@ impl UnsignedTransactionsTable {
             .map(|value| value.value());
 
         Ok(value)
-    }
-
-    fn get_tx_ids_for_wallet_id(&self, key: &WalletId) -> Result<Vec<TxId>, Error> {
-        let read_txn = self.db.begin_read().map_err_str(Error::DatabaseAccess)?;
-
-        let table = read_txn.open_table(BY_WALLET_TABLE).map_err_str(Error::TableAccess)?;
-
-        let ids = table
-            .get(key)
-            .map_err_str(UnsignedTransactionsTableError::Read)?
-            .map(|value| value.value())
-            .unwrap_or_default();
-
-        Ok(ids)
     }
 }
 
@@ -280,7 +367,7 @@ impl UnsignedTransactionRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{UnsignedTransactionRecord, UnsignedTransactionsTable};
+    use super::{DraftSave, UnsignedTransactionRecord, UnsignedTransactionsTable};
     use crate::transaction::TxId;
     use cove_types::WalletId;
 
@@ -294,14 +381,150 @@ mod tests {
         (tmp, table)
     }
 
+    fn insert(table: &UnsignedTransactionsTable, draft: &mut UnsignedTransactionRecord) {
+        let DraftSave::New(id) = table.save_tx(draft.clone()).unwrap() else {
+            panic!("draft must be new");
+        };
+        draft.draft_id = Some(id);
+    }
+
+    #[test]
+    fn formal_only_the_current_lifetime_can_remove_a_draft() {
+        let (_tmp, table) = test_table();
+        let mut draft = record(&WalletId::preview_new_random());
+        insert(&table, &mut draft);
+        let original = draft.draft_id;
+        assert_eq!(table.save_tx(draft.clone()).unwrap(), DraftSave::Existing(original));
+        table.delete_for_wallet(&draft.wallet_id, &draft.tx_id).unwrap();
+        insert(&table, &mut draft);
+        assert_ne!(draft.draft_id, original);
+        assert!(table.delete_draft(&draft.wallet_id, &draft.tx_id, original).unwrap().is_none());
+        assert_eq!(table.get_tx(&draft.tx_id).unwrap(), Some(draft));
+    }
+
     fn record(wallet_id: &WalletId) -> UnsignedTransactionRecord {
         UnsignedTransactionRecord {
             wallet_id: wallet_id.clone(),
             tx_id: TxId::preview_new(),
             confirm_details: cove_types::confirm::confirm_details_preview_new(),
+            draft_id: None,
             created_at: 0,
             fee_bump: None,
         }
+    }
+
+    #[test]
+    fn formal_draft_encodings_preserve_fee_bumps_and_psbts() {
+        use crate::database::cbor::Cbor;
+        use crate::transaction::{Amount, FeeRate, fee_bump::FeeBumpConfirmContext};
+        use cove_types::{psbt::Psbt, redb::Json};
+        use redb::Value as _;
+
+        let (_tmp, table) = test_table();
+        let wallet = WalletId::preview_new_random();
+
+        for (index, created_at) in [0, 1, u32::MAX.into(), u64::MAX].into_iter().enumerate() {
+            let mut draft = record(&wallet);
+            draft.created_at = created_at;
+            let psbt = &mut draft.confirm_details.psbt;
+            psbt.0.unsigned_tx.input[0].previous_output.vout = index.try_into().unwrap();
+            draft.tx_id = psbt.tx_id();
+            assert_eq!(Psbt::decode(&psbt.0.serialize()).unwrap(), *psbt);
+            assert_eq!(TxId::from_bytes(TxId::as_bytes(&draft.tx_id)), draft.tx_id);
+
+            if index > 0 {
+                draft.fee_bump = Some(FeeBumpConfirmContext {
+                    replaces: TxId::preview_new().into(),
+                    previous_fee: Amount::from_sat(500).into(),
+                    previous_fee_rate: FeeRate::from_sat_per_vb(2.5).into(),
+                    recipient_receives_less: (index > 1).then(|| Amount::ONE_SAT.into()),
+                });
+            }
+
+            insert(&table, &mut draft);
+            type Stored = Json<UnsignedTransactionRecord>;
+            assert_eq!(Stored::from_bytes(&Stored::as_bytes(&draft)), draft);
+            type Binary = Cbor<UnsignedTransactionRecord>;
+            assert_eq!(Binary::from_bytes(&Binary::as_bytes(&draft)), draft);
+            assert_eq!(table.get_tx(&draft.tx_id).unwrap().as_ref(), Some(&draft));
+        }
+
+        assert_eq!(table.get_by_wallet_id(&wallet).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn formal_outpoint_and_lock_encodings() {
+        use crate::database::{Record, cbor::Cbor, key::OutPointKey, record::Timestamps};
+        use bip329::OutputRecord;
+        use bitcoin::{OutPoint, Txid, hashes::Hash as _};
+        use cove_types::redb::Json;
+        use redb::Value as _;
+
+        for fill in [0, 1, 127, 128, 255] {
+            for vout in [0, 1, 255, 256, 65_535, 65_536, u32::MAX] {
+                let outpoint = OutPoint { txid: Txid::from_byte_array([fill; 32]), vout };
+                let key = OutPointKey::from(outpoint);
+                let bytes = OutPointKey::as_bytes(&key);
+                assert_eq!(bytes.as_slice(), bitcoin::consensus::serialize(&outpoint));
+                assert_eq!(OutPointKey::from_bytes(&bytes), key);
+                assert_eq!(OutPoint::from(cove_types::OutPoint::from(outpoint)), outpoint);
+
+                for spendable in [None, Some(false), Some(true)] {
+                    for label in [None, Some("change 👛".to_owned())] {
+                        let row = Record::with_timestamps(
+                            OutputRecord { ref_: outpoint, label, spendable },
+                            Timestamps::new(0, u64::MAX),
+                        );
+
+                        type Stored = Cbor<Record<OutputRecord>>;
+                        type Export = Json<Record<OutputRecord>>;
+                        assert_eq!(Stored::from_bytes(&Stored::as_bytes(&row)), row);
+                        assert_eq!(Export::from_bytes(&Export::as_bytes(&row)), row);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn formal_two_saves_that_observed_absence_keep_only_the_first_owner() {
+        let (_tmp, table) = test_table();
+        let mut first = record(&WalletId::preview_new_random());
+        let second = UnsignedTransactionRecord {
+            wallet_id: WalletId::preview_new_random(),
+            created_at: 1,
+            ..first.clone()
+        };
+
+        assert_eq!(table.get_tx(&first.tx_id).unwrap(), None);
+        assert_eq!(table.get_tx(&second.tx_id).unwrap(), None);
+        insert(&table, &mut first);
+        assert!(matches!(
+            table.save_tx(second.clone()),
+            Err(super::DraftSaveError::WalletConflict)
+        ));
+
+        assert_eq!(table.get_by_wallet_id(&first.wallet_id).unwrap(), [first]);
+        assert!(table.get_by_wallet_id(&second.wallet_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn formal_stale_wallet_index_cannot_remove_another_wallets_draft() {
+        let (_tmp, table) = test_table();
+        let mut first = record(&WalletId::preview_new_random());
+        let other = WalletId::preview_new_random();
+        insert(&table, &mut first);
+        let write = table.db.begin_write().unwrap();
+        write
+            .open_table(super::BY_WALLET_TABLE)
+            .unwrap()
+            .insert(&other, vec![first.tx_id])
+            .unwrap();
+        write.commit().unwrap();
+
+        table.delete_by_wallet_id(&other).unwrap();
+        assert_eq!(table.get_tx(&first.tx_id).unwrap(), Some(first));
+        assert!(table.get_by_wallet_id(&other).unwrap().is_empty());
     }
 
     #[test]
@@ -309,10 +532,12 @@ mod tests {
         let saved = record(&WalletId::preview_new_random());
         let mut json = serde_json::to_value(&saved).unwrap();
         json.as_object_mut().unwrap().remove("fee_bump").expect("the field is written");
+        json.as_object_mut().unwrap().remove("draft_id");
 
         let loaded: UnsignedTransactionRecord = serde_json::from_value(json).unwrap();
 
         assert_eq!(loaded.fee_bump, None);
+        assert_eq!(loaded.draft_id, None);
         assert_eq!(loaded.confirm_details, saved.confirm_details);
     }
 
@@ -320,15 +545,15 @@ mod tests {
     fn delete_tx_removes_the_record_and_its_wallet_index_entry() {
         let (_tmp, table) = test_table();
         let wallet_id = WalletId::preview_new_random();
-        let deleted = record(&wallet_id);
-        let kept = record(&wallet_id);
+        let mut deleted = record(&wallet_id);
+        let mut kept = record(&wallet_id);
 
-        table.save_tx(deleted.tx_id, deleted.clone()).unwrap();
-        table.save_tx(kept.tx_id, kept.clone()).unwrap();
+        insert(&table, &mut deleted);
+        insert(&table, &mut kept);
 
-        assert_eq!(table.delete_tx(&deleted.tx_id).unwrap(), deleted);
+        assert_eq!(table.delete_for_wallet(&wallet_id, &deleted.tx_id).unwrap(), deleted);
         assert_eq!(table.get_by_wallet_id(&wallet_id).unwrap(), vec![kept]);
-        assert!(table.delete_tx(&deleted.tx_id).is_err());
+        assert!(table.delete_for_wallet(&wallet_id, &deleted.tx_id).is_err());
     }
 
     #[test]
@@ -339,10 +564,10 @@ mod tests {
 
         let deleted_records = [record(&deleted), record(&deleted)];
         for record in &deleted_records {
-            table.save_tx(record.tx_id, record.clone()).unwrap();
+            table.save_tx(record.clone()).unwrap();
         }
-        let kept_record = record(&kept);
-        table.save_tx(kept_record.tx_id, kept_record.clone()).unwrap();
+        let mut kept_record = record(&kept);
+        insert(&table, &mut kept_record);
 
         table.delete_by_wallet_id(&deleted).unwrap();
 
@@ -358,8 +583,8 @@ mod tests {
     fn delete_by_wallet_id_is_a_no_op_for_unknown_wallets() {
         let (_tmp, table) = test_table();
         let kept = WalletId::preview_new_random();
-        let kept_record = record(&kept);
-        table.save_tx(kept_record.tx_id, kept_record.clone()).unwrap();
+        let mut kept_record = record(&kept);
+        insert(&table, &mut kept_record);
 
         table.delete_by_wallet_id(&WalletId::preview_new_random()).unwrap();
 

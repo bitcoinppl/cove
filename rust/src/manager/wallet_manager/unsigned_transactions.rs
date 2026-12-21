@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
+use crate::{
+    database::unsigned_transactions::DraftId, wallet_lifecycle::WalletLifecycleCoordinator,
+};
 use act_zero::{call, send};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, warn};
 
 use crate::{
     database::{
@@ -15,20 +18,11 @@ use cove_types::confirm::ConfirmDetails;
 
 use super::{Error, Message, RustWalletManager, unsigned_transactions_for_wallet};
 
-/// What saving a draft did
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DraftSave {
-    /// Stored the transaction as a new draft, or nothing for a wallet that keeps no drafts
-    New,
-
-    /// Found the same transaction already saved, such as by an earlier send of the same coins
-    Existing,
-}
+pub(crate) use crate::database::unsigned_transactions::DraftSave;
 
 impl RustWalletManager {
     /// Saves a draft for a hardware wallet to sign, telling a send whether the draft is its own
     pub(crate) fn save_draft(&self, details: Arc<ConfirmDetails>) -> Result<DraftSave, Error> {
-        self.ensure_active()?;
         self.save_unsigned_transaction_internal(details, None)
     }
 
@@ -37,8 +31,13 @@ impl RustWalletManager {
         details: Arc<ConfirmDetails>,
         fee_bump: Option<FeeBumpConfirmContext>,
     ) -> Result<DraftSave, Error> {
+        // deletion waits for this operation even when an actor already owns the open store
+        let _operation = WalletLifecycleCoordinator::global()
+            .begin_persistence_operation(self.id.clone())
+            .map_err(|error| Error::SaveUnsignedTransactionError(error.into()))?;
+        self.ensure_active()?;
         if self.unsigned_transactions.is_in_memory() {
-            return Ok(DraftSave::New);
+            return Ok(DraftSave::New(DraftId::new()));
         }
 
         let wallet_id = self.id.clone();
@@ -49,36 +48,27 @@ impl RustWalletManager {
 
         let db = db.unsigned_transactions();
 
-        let existing = db.get_tx(&tx_id).map_err(|error| {
-            error!("failed to check for an existing unsigned transaction: {error}");
-            Error::SaveUnsignedTransactionError(error)
-        })?;
+        let saved = db
+            .save_tx(
+                UnsignedTransaction {
+                    wallet_id,
+                    tx_id,
+                    confirm_details,
+                    created_at: jiff::Timestamp::now().as_second() as u64,
+                    fee_bump,
+                }
+                .into(),
+            )
+            .map_err(|error| {
+                error!("failed to save unsigned transaction: {error}");
+                Error::SaveUnsignedTransactionError(error.into())
+            })?;
 
-        if existing.is_some() {
-            warn!("tx {} already exists", tx_id.0.to_raw_hash().to_string());
-            return Ok(DraftSave::Existing);
+        if matches!(saved, DraftSave::New(_)) {
+            self.reconciler.send(Message::UnsignedTransactionsChanged);
         }
 
-        // save the tx to the database
-        db.save_tx(
-            tx_id,
-            UnsignedTransaction {
-                wallet_id,
-                tx_id,
-                confirm_details,
-                created_at: jiff::Timestamp::now().as_second() as u64,
-                fee_bump,
-            }
-            .into(),
-        )
-        .map_err(|error| {
-            error!("failed to save unsigned transaction: {error}");
-            Error::SaveUnsignedTransactionError(error)
-        })?;
-
-        self.reconciler.send(Message::UnsignedTransactionsChanged);
-
-        Ok(DraftSave::New)
+        Ok(saved)
     }
 
     /// Reopens a saved send only while its inputs remain available
@@ -99,22 +89,26 @@ impl RustWalletManager {
 
     /// Delete a draft that a newer build of the same send replaced, unless it is already gone,
     /// such as after the user deleted it from the hardware screen before building again
-    pub(crate) fn delete_replaced_unsigned_transaction(&self, tx_id: TxId) -> Result<(), Error> {
+    pub(crate) fn delete_replaced_unsigned_transaction(
+        &self,
+        tx_id: TxId,
+        draft_id: DraftId,
+    ) -> Result<(), Error> {
         if self.unsigned_transactions.is_in_memory() {
             return Ok(());
         }
 
-        let saved = Database::global()
+        let removed = Database::global()
             .unsigned_transactions()
-            .get_tx(&tx_id)
+            .delete_draft(&self.id, &tx_id, Some(draft_id))
             .map_err(Error::DeleteUnsignedTransactionError)?;
 
-        if saved.is_none() {
-            return Ok(());
+        if let Some(txn) = removed {
+            send!(self.actor.cancel_txn(txn.confirm_details.psbt.0.unsigned_tx));
+            self.reconciler.send(Message::UnsignedTransactionsChanged);
         }
 
-        info!("deleting a draft its send replaced: {tx_id}");
-        self.delete_unsigned_transaction_internal(Arc::new(tx_id))
+        Ok(())
     }
 
     pub(crate) fn delete_unsigned_transaction_internal(
@@ -128,19 +122,21 @@ impl RustWalletManager {
         debug!("deleting unsigned transaction: {tx_id:?}");
         let db = Database::global();
 
-        let txn = db.unsigned_transactions().delete_tx(tx_id.as_ref()).map_err(|error| {
-            // a draft already deleted by another screen is a user race, not a storage fault
-            match &error {
-                DatabaseError::UnsignedTransactions(
-                    UnsignedTransactionsTableError::NoRecordFound,
-                ) => {
-                    warn!("unsigned transaction to delete was already gone");
+        let txn = db.unsigned_transactions().delete_for_wallet(&self.id, tx_id.as_ref()).map_err(
+            |error| {
+                // a draft already deleted by another screen is a user race, not a storage fault
+                match &error {
+                    DatabaseError::UnsignedTransactions(
+                        UnsignedTransactionsTableError::NoRecordFound,
+                    ) => {
+                        warn!("unsigned transaction to delete was already gone");
+                    }
+                    _ => error!("failed to delete unsigned transaction: {error}"),
                 }
-                _ => error!("failed to delete unsigned transaction: {error}"),
-            }
 
-            Error::DeleteUnsignedTransactionError(error)
-        })?;
+                Error::DeleteUnsignedTransactionError(error)
+            },
+        )?;
 
         send!(self.actor.cancel_txn(txn.confirm_details.psbt.0.unsigned_tx));
 

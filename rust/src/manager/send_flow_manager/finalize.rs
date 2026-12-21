@@ -5,6 +5,7 @@ use bitcoin::Transaction;
 
 use crate::{
     app::AppAction,
+    database::unsigned_transactions::DraftId,
     manager::{
         deferred_dispatch::DeferredDispatch,
         wallet_manager::{
@@ -61,7 +62,7 @@ struct DraftRequest {
 
 #[derive(Debug)]
 enum DraftOwnership {
-    Owned,
+    Owned(DraftId),
     Shared,
 }
 
@@ -309,8 +310,13 @@ impl RustSendFlowManager {
                         Err(error) => return me.send_alert_async(error).await,
                     };
 
-                    if is_hardware {
-                        me.save_hardware_draft(&mut saved_draft, request, details.clone()).await;
+                    if is_hardware
+                        && me
+                            .save_hardware_draft(&mut saved_draft, request, details.clone())
+                            .await
+                            .is_err()
+                    {
+                        return;
                     }
 
                     details
@@ -419,37 +425,42 @@ impl RustSendFlowManager {
         saved_draft: &mut Option<SessionDraft>,
         request: DraftRequest,
         details: Arc<ConfirmDetails>,
-    ) {
+    ) -> Result<(), ()> {
         let tx_id = details.psbt.tx_id();
         let save = match self.wallet_manager.save_draft(details.clone()) {
             Ok(save) => save,
             Err(error) => {
+                let abandoned = details.psbt.0.unsigned_tx.clone();
+                send!(self.wallet_manager.actor.cancel_txn(abandoned));
                 let error = SendFlowError::unable_to_save_unsigned_transaction(error);
-                return self.send_alert_async(error).await;
+                self.send_alert_async(error).await;
+                return Err(());
             }
         };
 
-        let previous = saved_draft
-            .as_ref()
-            .filter(|draft| matches!(draft.ownership, DraftOwnership::Owned))
-            .map(|draft| draft.tx_id);
+        let previous = saved_draft.as_ref().and_then(|draft| match draft.ownership {
+            DraftOwnership::Owned(id) => Some((draft.tx_id, id)),
+            DraftOwnership::Shared => None,
+        });
 
         let ownership = match save {
-            DraftSave::New => DraftOwnership::Owned,
-            DraftSave::Existing if previous == Some(tx_id) => DraftOwnership::Owned,
-            DraftSave::Existing => DraftOwnership::Shared,
+            DraftSave::New(id) => DraftOwnership::Owned(id),
+            DraftSave::Existing(Some(id)) if previous == Some((tx_id, id)) => {
+                DraftOwnership::Owned(id)
+            }
+            DraftSave::Existing(_) => DraftOwnership::Shared,
         };
 
         *saved_draft = Some(SessionDraft { request, tx_id, ownership });
 
-        // a rebuild with the same coins and no change, such as Max, makes the same draft again
-        let Some(replaced) = previous.filter(|replaced| *replaced != tx_id) else {
-            return;
-        };
-
-        if let Err(error) = self.wallet_manager.delete_replaced_unsigned_transaction(replaced) {
+        if let Some((replaced, id)) = previous.filter(|(old, _)| *old != tx_id)
+            && let Err(error) =
+                self.wallet_manager.delete_replaced_unsigned_transaction(replaced, id)
+        {
             warn!("failed to delete the draft a rebuilt send replaced: {error}");
         }
+
+        Ok(())
     }
 
     fn finalize_snapshot_matches(&self, snapshot: &FinalizeSnapshot) -> bool {
