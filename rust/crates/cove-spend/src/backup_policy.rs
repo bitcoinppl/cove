@@ -287,7 +287,7 @@ mod proofs {
     use PolicyBody as B;
 
     // only identity and set membership enter the table, not the contents of a claim or consent
-    type Body = PolicyBody<u64, u64, bool>;
+    type Body = PolicyBody<u64, u64, Option<u64>>;
     type Command = CommandClass<u64, u64, u64, ()>;
 
     #[kani::proof]
@@ -295,7 +295,8 @@ mod proofs {
         let body: Body = kani::any();
         let command: Command = kani::any();
         let current = kani::any();
-        let decision: Decision<()> = body.decide(current, &command, |member, _| *member);
+        let decision: Decision<()> =
+            body.decide(current, &command, |other, target| *other == Some(*target));
         let runs = decision == Run;
 
         if let C::Ordinary { generation } | C::SourceCleanup { generation } = command {
@@ -343,14 +344,41 @@ mod proofs {
             B::FinishingDisable { namespace_id, other_namespace_ids, op } => op.is_some_and(|id| {
                 command == C::Operation(id)
                     || matches!(command, C::TurnOffDelete { claim, namespace_id: target }
-                        if claim == id && (target == namespace_id || other_namespace_ids))
+                        if claim == id && (target == namespace_id || other_namespace_ids == Some(target)))
             }),
         };
 
         assert!(decision == if allowed { Run } else { Stale });
         kani::cover!(runs && matches!(command, C::RowDelete { .. }));
         kani::cover!(runs && matches!(command, C::OtherBackupDelete(_)));
-        kani::cover!(runs && matches!(command, C::TurnOffDelete { .. }));
+        kani::cover!(
+            runs && matches!(
+                (&body, &command),
+                (
+                    B::FinishingDisable { namespace_id, .. },
+                    C::TurnOffDelete { namespace_id: target, .. }
+                ) if target == namespace_id
+            )
+        );
+        kani::cover!(
+            runs && matches!(
+                (&body, &command),
+                (
+                    B::FinishingDisable { namespace_id, other_namespace_ids, .. },
+                    C::TurnOffDelete { namespace_id: target, .. }
+                ) if target != namespace_id && *other_namespace_ids == Some(*target)
+            )
+        );
+        kani::cover!(
+            !runs
+                && matches!(
+                    (&body, &command),
+                    (
+                        B::FinishingDisable { namespace_id, other_namespace_ids, op: Some(id) },
+                        C::TurnOffDelete { claim, namespace_id: target }
+                    ) if claim == id && target != namespace_id && *other_namespace_ids == Some(*namespace_id)
+                )
+        );
         kani::cover!(runs && matches!(command, C::EnableDiscard(_)));
         kani::cover!(runs && matches!(command, C::Operation(_)));
         kani::cover!(!runs && matches!(body, B::Closed(_)));

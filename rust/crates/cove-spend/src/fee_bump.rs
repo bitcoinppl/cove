@@ -15,17 +15,27 @@ fn rounded_quotient(whole: u128, remainder: u128) -> u64 {
     floor.saturating_add(u64::from(remainder != 0))
 }
 
+fn fee_for_rate_wide(rate: u64, weight: u64) -> u128 {
+    let product = u128::from(rate) * u128::from(weight);
+    product / 1000 + u128::from(product % 1000 != 0)
+}
+
+fn fee_rate_covering_wide(fee: u128, weight: u64) -> u64 {
+    let divisor = u128::from(weight.max(1));
+    let Some(scaled) = fee.checked_mul(1000) else {
+        return u64::MAX;
+    };
+    rounded_quotient(scaled / divisor, scaled % divisor)
+}
+
 /// The fee for a rate in sat/kwu, rounded up to whole satoshis
 pub fn fee_for_rate(rate: u64, weight: u64) -> u64 {
-    let product = u128::from(rate) * u128::from(weight);
-    rounded_quotient(product / 1000, product % 1000)
+    u64::try_from(fee_for_rate_wide(rate, weight)).unwrap_or(u64::MAX)
 }
 
 /// The fee per kwu rounded up to cover the requested fee
 pub fn fee_rate_covering(fee: u64, weight: u64) -> u64 {
-    let divisor = u128::from(weight.max(1));
-    let scaled = u128::from(fee) * 1000;
-    rounded_quotient(scaled / divisor, scaled % divisor)
+    fee_rate_covering_wide(u128::from(fee), weight)
 }
 
 /// Round up to a displayable rate, saturating if the next step is out of range
@@ -33,9 +43,13 @@ pub fn round_up_to_step(rate: u64) -> u64 {
     rate.checked_next_multiple_of(STEP).unwrap_or(u64::MAX)
 }
 
+fn minimum_fee_wide(fee: u64, replacement_weight: u64) -> u128 {
+    u128::from(fee) + fee_for_rate_wide(RELAY, replacement_weight)
+}
+
 /// The original fee plus relay for the replacement
 pub fn minimum_fee(fee: u64, replacement_weight: u64) -> u64 {
-    fee.saturating_add(fee_for_rate(RELAY, replacement_weight))
+    u64::try_from(minimum_fee_wide(fee, replacement_weight)).unwrap_or(u64::MAX)
 }
 
 /// The first displayable rate at least one relay increment above the original
@@ -49,8 +63,8 @@ fn starting_from_rate(original: u64) -> u64 {
 
 /// Meet both the original rate increment and the replacement's absolute fee floor
 pub fn minimum_fee_rate(fee: u64, weight: u64, replacement_weight: u64) -> u64 {
-    let required = minimum_fee(fee, replacement_weight);
-    let covering = fee_rate_covering(required, replacement_weight);
+    let required = minimum_fee_wide(fee, replacement_weight);
+    let covering = fee_rate_covering_wide(required, replacement_weight);
     replacement_floor(starting_fee_rate(fee, weight), covering)
 }
 
@@ -64,13 +78,53 @@ mod proofs {
 
     #[kani::proof]
     fn replacement_bounds() {
-        let fee = kani::any();
-        let weight = kani::any();
-        let original = kani::any();
+        let fee: u64 = kani::any();
+        let original: u64 = kani::any();
+        let weight: u64 = kani::any();
         let rate = minimum_fee_rate(fee, original, weight);
         assert!(rate >= RELAY);
-        kani::cover!(fee == 1410 && original == 564 && weight == 440);
-        kani::cover!(fee == u64::MAX && original == 0 && weight == u64::MAX);
+        kani::cover!(fee == 1410 && original == 564 && weight == 440 && rate == 3475);
+        kani::cover!(fee == 1410 && original == 440 && weight == 564 && rate == 3475);
+        kani::cover!(
+            fee == u64::MAX && original == u64::MAX && weight == (1 << 63) && rate == 2250
+        );
+        kani::cover!(fee == u64::MAX && original == 0 && weight == u64::MAX && rate == u64::MAX);
+    }
+
+    #[kani::proof]
+    fn wide_minimum_fee() {
+        let fee: u64 = kani::any();
+        let weight: u64 = kani::any();
+        let required = minimum_fee_wide(fee, weight);
+        assert!(required >= u128::from(fee));
+        assert!(weight != 0 || required == u128::from(fee));
+        assert!(weight != 1 || required == u128::from(fee) + 1);
+        assert!(
+            fee != u64::MAX
+                || weight != u64::MAX
+                || required == u128::from(u64::MAX) + (1u128 << 62)
+        );
+        kani::cover!(required > u128::from(u64::MAX));
+        kani::cover!(weight == 0 && required == u128::from(fee));
+    }
+
+    #[kani::proof]
+    fn replacement_floors_exact() {
+        let fee = u64::from(kani::any::<u8>());
+        let original = u64::from(kani::any::<u8>());
+        let weight = u64::from(kani::any::<u8>());
+        kani::assume(fee <= 15 && original <= 15 && weight <= 15);
+        let rate = minimum_fee_rate(fee, original, weight);
+        let orig_w = original.max(1);
+        let rep_w = weight.max(1);
+        let required = fee + weight.div_ceil(4);
+
+        assert!(rate >= RELAY);
+        assert!((rate - RELAY) * orig_w >= fee * 1000);
+        assert!(rate * rep_w >= required * 1000);
+        kani::cover!(fee == 15 && original == 15 && weight == 1);
+        kani::cover!(fee == 15 && original == 1 && weight == 15);
+        kani::cover!(fee == 0 && original == 0 && weight == 0 && rate == RELAY);
     }
 
     #[kani::proof]
@@ -79,7 +133,7 @@ mod proofs {
         let covering = kani::any();
         let start = starting_from_rate(original);
         let result = replacement_floor(start, covering);
-        assert!(start >= original.saturating_add(250));
+        assert!(start >= original.saturating_add(RELAY));
         assert!(result >= start);
         assert!(result >= covering);
         kani::cover!(result > start);

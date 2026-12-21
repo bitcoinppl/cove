@@ -29,8 +29,8 @@ cargo fmt --all -- --check
 cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 ```
 
-Expect 18 successful harnesses, no failed or unreachable checks and all
-48 cover properties satisfied. The cover properties check that the inputs
+Expect 20 successful harnesses, no failed or unreachable checks and all
+57 cover properties satisfied. The cover properties check that the inputs
 can reach both sides of important decisions. To print a counterexample
 after a change, use the following command.
 
@@ -61,25 +61,28 @@ cargo nextest run --offline --locked -p cove --lib -- \
   and trusted change. BDK still selects coins and checks maturity at build time.
 * [Replacement fees](../../rust/crates/cove-spend/src/fee_bump.rs) use
   satoshis and weight units. The starting rate adds 250 sat/kwu. The
-  replacement must also cover the original fee plus its own relay fee.
+  replacement must also cover the original fee plus its own relay fee,
+  keeping the intermediate fee in `u128` before computing the covering rate.
   Rates round up to a 25 sat/kwu step. Only final values saturate. A result
   above `u64::MAX` cannot guarantee coverage or step alignment. A zero
   weight uses one unit for rate calculation and pays zero relay fee.
 * [Cloud Backup](../../rust/crates/cove-spend/src/backup_policy.rs) checks
   the [write table](../cloud_backup.md) for every body, command, writer,
-  generation and claim match. The proof uses arbitrary identities and both
-  outcomes of namespace membership. A stale generation cannot write or
-  clean up a source. Closed policies run nothing. While off, only a matching
-  Enable, Restore or Discard claim can run its permitted command. Row
-  consent, inventory checks, generation allocation and remote I/O stay in Cove.
+  generation, lookup key (`Option<u64>`), and claim match. The proof uses
+  arbitrary identities and both outcomes of namespace membership. A stale
+  generation cannot write or clean up a source. Closed policies run nothing.
+  While off, only a matching Enable, Restore or Discard claim can run its
+  permitted command. Row consent, inventory checks, generation allocation
+  and remote I/O stay in Cove.
 * [Backup framing](../../rust/crates/cove-spend/src/backup.rs) checks all
-  salt, nonce and length fields, little-endian encoding, file version 4
-  and payload versions 1 and 2. The parser receives arbitrary files of
-  0 to 65 bytes. The byte comparison loops have an unwind bound of 50
-  with unwinding assertions enabled. Separate checks cover all `u32`
-  declared lengths and `u64` remaining lengths, including the 32-bit size
-  limit on a 64-bit host. Decoding never adds an untrusted offset.
-  Encryption, compression and JSON parsing are outside the proofs.
+  salt, nonce and length fields, exact v4 header wire offsets for salt and
+  nonce, little-endian encoding, file version 4 and payload versions 1 and 2.
+  The parser receives arbitrary files of 0 to 65 bytes. The byte comparison
+  loops have an unwind bound of 50 with unwinding assertions enabled.
+  Separate checks cover all `u32` declared lengths and `u64` remaining
+  lengths, including the 32-bit size limit on a 64-bit host. Decoding never
+  adds an untrusted offset. Encryption, compression and JSON parsing are
+  outside the proofs.
 
 The fee proof uses the quotient and remainder laws of unsigned Rust division.
 For numerator `q*d + r` with `0 <= r < d`, the production rounding function
@@ -87,11 +90,16 @@ must return a quote such that `0 <= (quote - q)*d - r < d` when representable.
 This checks every `u128` quotient and every positive `u64` divisor. For a
 requested fee scaled by 1,000, the difference is the excess in thousandths
 of a satoshi. Rounding the covered amount back to satoshis cannot reduce the
-fee. A separate proof checks monotonicity for ordered quotients and remainders.
-The direct two-function check uses fees 0–255 and weights 1–255 to limit
-solver time. The arithmetic safety and floor checks use full-width inputs.
-The [regression tests](../../rust/crates/cove-spend/tests/regressions.rs)
-also run the conversions together at large values.
+fee. Separate full-width proofs check monotonicity for ordered quotients and
+remainders, `u128` intermediate replacement fees (`wide_minimum_fee`), floor
+composition (`rate_floors`), display-step rounding (`display_step`), and
+arithmetic safety with concrete witnesses across both floor-dominating regimes
+(`replacement_bounds`). Direct multi-function proofs bound the input domain
+to limit solver time: `rate_covers_fee` checks fees 0–255 and weights 1–255,
+and `replacement_floors_exact` checks both independent BIP 125 floor
+inequalities directly on `minimum_fee_rate` for inputs 0–15. The
+[regression tests](../../rust/crates/cove-spend/tests/regressions.rs) also
+run the conversions together at large values.
 
 ### Negative checks
 

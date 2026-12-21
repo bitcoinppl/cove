@@ -31,6 +31,7 @@ fn rates_saturate_only_after_scaling_and_division() {
     assert_eq!(round_up_to_step(u64::MAX - 1), u64::MAX);
     assert_eq!(fee_rate_covering(1, 0), 1000);
     assert_eq!(minimum_fee_rate(1410, 564, 440), 3475);
+    assert_eq!(minimum_fee_rate(u64::MAX, u64::MAX, 1 << 63), 2250);
 }
 
 #[test]
@@ -81,6 +82,19 @@ fn write_lane_requires_current_generation_and_matching_delete_authority() {
 
     let closed: PolicyBody<u64, u64, ()> = PolicyBody::Closed(PauseReason::LocalReset);
     assert_eq!(closed.decide(11, &delete(55), |_, _| false), Decision::<()>::Stale);
+
+    let finishing = PolicyBody::FinishingDisable {
+        namespace_id: 1,
+        other_namespace_ids: vec![2],
+        op: Some(55),
+    };
+    let turn_off = |namespace_id| Command::TurnOffDelete { claim: 55, namespace_id };
+    assert_eq!(finishing.decide(11, &turn_off(1), |ids, id| ids.contains(id)), Decision::<()>::Run);
+    assert_eq!(finishing.decide(11, &turn_off(2), |ids, id| ids.contains(id)), Decision::<()>::Run);
+    assert_eq!(
+        finishing.decide(11, &turn_off(3), |ids, id| ids.contains(id)),
+        Decision::<()>::Stale
+    );
 }
 
 #[test]
@@ -90,6 +104,8 @@ fn framing_rejects_short_and_trailing_payloads() {
     header.payload_len = 1;
     let mut bytes = header.encode().to_vec();
     assert_eq!(&bytes[..5], b"COVB\x04");
+    assert_eq!(&bytes[5..21], &[7; 16]);
+    assert_eq!(&bytes[21..45], &[8; 24]);
     assert_eq!(&bytes[45..], &[1, 0, 0, 0]);
     bytes.push(9);
     assert_eq!(parse(&bytes), Ok((header, &[9][..])));

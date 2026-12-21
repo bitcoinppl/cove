@@ -116,6 +116,8 @@ mod proofs {
         assert!(len == 49 + u64::from(header.payload_len));
         assert!(u32::try_from(len).is_ok() == (header.payload_len <= u32::MAX - 49));
         assert!(bytes.first_chunk() == Some(b"COVB\x04"));
+        assert!(bytes[5..21] == header.salt);
+        assert!(bytes[21..45] == header.nonce);
         assert!(bytes[45..].first_chunk() == Some(&header.payload_len.to_le_bytes()));
         assert!(Header::decode(&bytes) == Ok(header));
         kani::cover!(bytes[45..].first_chunk() == Some(&[255; 4]));
@@ -135,6 +137,9 @@ mod proofs {
         assert!(result.is_ok() == valid);
 
         if let Ok((header, payload)) = result {
+            assert!(header.salt == bytes[5..21]);
+            assert!(header.nonce == bytes[21..45]);
+            assert!(header.payload_len == declared);
             assert!(Some(&header.encode()) == bytes.first_chunk());
             assert!(Some(payload) == bytes.get(49..len));
         }
