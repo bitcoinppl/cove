@@ -199,3 +199,76 @@ fn a_second_confirmed_child_can_still_establish_the_parent() {
         assert_eq!(parent.position, PortfolioPosition::Confirmed { height: 30, confirmed_at: 30 });
     }
 }
+
+#[test]
+fn eviction_cancels_a_detached_anchor_across_wallets() {
+    let [mut first, mut second] = wallets();
+    let tx = payment(&[input(1)], vec![output(&first, KeychainKind::External, 49_000)]);
+    let id = tx.compute_txid();
+
+    let fork_block = BlockId { height: 10, hash: BlockHash::from_byte_array([9; 32]) };
+    let anchor = ConfirmationBlockTime { block_id: fork_block, confirmation_time: 10 };
+    let mut detached = Update::default();
+    detached.tx_update.anchors.insert((anchor, id));
+    detached.tx_update.txs.push(Arc::new(tx));
+    first.apply_update(detached).unwrap();
+
+    // detached without eviction remains visible as pending
+    for view in views(&[&first, &second]) {
+        assert_eq!(view.summary.visible_total_sats, 49_000);
+        assert_eq!(view.activity.len(), 1);
+    }
+
+    // eviction reported by another wallet cancels the detached anchor
+    let mut evicted = Update::default();
+    evicted.tx_update.evicted_ats.insert((id, 25));
+    second.apply_update(evicted).unwrap();
+
+    for view in views(&[&first, &second]) {
+        assert_eq!(view.summary.visible_total_sats, 0);
+        assert!(view.activity.is_empty());
+    }
+
+    // a sighting strictly after the eviction restores the payment
+    let mut seen_again = Update::default();
+    seen_again.tx_update.seen_ats.insert((id, 26));
+    first.apply_update(seen_again).unwrap();
+
+    for view in views(&[&first, &second]) {
+        assert_eq!(view.summary.visible_total_sats, 49_000);
+        assert_eq!(view.activity.len(), 1);
+    }
+}
+
+#[test]
+fn floating_txout_survives_when_another_wallet_has_the_full_payment() {
+    let [mut first, mut second] = wallets();
+    let shared_output = output(&first, KeychainKind::External, 40_000);
+    let funding = payment(
+        &[input(1)],
+        vec![shared_output.clone(), output(&second, KeychainKind::External, 10_000)],
+    );
+    let funding_id = funding.compute_txid();
+    let owned_point = OutPoint::new(funding_id, 0);
+
+    // wallet A knows its output only as a floating prevout while wallet B has the full funding tx
+    let mut prevout_only = Update::default();
+    prevout_only.tx_update.txouts.insert(owned_point, shared_output);
+    first.apply_update(prevout_only).unwrap();
+    confirm(&mut second, funding, 10);
+
+    // wallet A's spend of that output loses to a competing spend on a second input
+    let losing_spend =
+        payment(&[owned_point, input(2)], vec![output(&first, KeychainKind::External, 39_000)]);
+    let winning_conflict =
+        payment(&[input(2)], vec![output(&second, KeychainKind::External, 5_000)]);
+    first.apply_unconfirmed_txs([(losing_spend, 10)]);
+    confirm(&mut second, winning_conflict, 11);
+
+    assert!(first.tx_graph().get_tx(funding_id).is_none());
+    for view in views(&[&first, &second]) {
+        assert_eq!(view.summary.visible_total_sats, 55_000);
+        assert_eq!(view.summary.visible_balance.confirmed, 55_000);
+        assert!(view.activity.iter().any(|tx| tx.txid.0 == funding_id));
+    }
+}

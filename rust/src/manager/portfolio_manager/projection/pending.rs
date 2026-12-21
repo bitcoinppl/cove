@@ -113,7 +113,7 @@ struct PendingGraph<'a> {
     inputs: HashMap<OutPoint, InputQueue>,
     conflicts: Conflicts,
     dominant_ready: BinaryHeap<(Priority, Txid)>,
-    all_ready: BinaryHeap<(bool, (Priority, Txid))>,
+    all_ready: BinaryHeap<(Priority, Txid)>,
 }
 
 #[derive(Clone, Copy)]
@@ -241,7 +241,7 @@ impl<'a> PendingGraph<'a> {
 
         for node in self.nodes.values() {
             if node.tx.direct.is_some() && node.unready_parents == 0 {
-                self.all_ready.push((node.remaining_parents == 0, node.tx.priority()));
+                self.all_ready.push(node.tx.priority());
                 if node.missing_wins == 0 {
                     self.dominant_ready.push(node.tx.priority());
                 }
@@ -262,8 +262,8 @@ impl<'a> PendingGraph<'a> {
             }
         }
 
-        // break dependency ties with independent spends first, then observed package priority
-        while let Some((_, (_, id))) = self.all_ready.pop() {
+        // break dependency ties by observed priority
+        while let Some((_, id)) = self.all_ready.pop() {
             if self.nodes.contains_key(&id) {
                 return Some(id);
             }
@@ -324,14 +324,6 @@ impl<'a> PendingGraph<'a> {
             let Some(dependent) = self.nodes.get_mut(&child) else { continue };
             dependent.remaining_parents -= 1;
 
-            // accepting a shared ancestor promotes an already ready sibling in the fallback heap
-            if dependent.remaining_parents == 0
-                && dependent.unready_parents == 0
-                && dependent.tx.direct.is_some()
-            {
-                self.all_ready.push((true, dependent.tx.priority()));
-            }
-
             if node.tx.direct.is_some() {
                 progress.push((child, Progress::ParentReady));
             } else if node.missing_wins != 0 {
@@ -358,7 +350,7 @@ impl<'a> PendingGraph<'a> {
                 progress.extend(node.children.iter().map(|&child| (child, change)));
             } else if node.unready_parents == 0 {
                 if matches!(change, Progress::ParentReady) {
-                    self.all_ready.push((node.remaining_parents == 0, node.tx.priority()));
+                    self.all_ready.push(node.tx.priority());
                 }
 
                 if node.missing_wins == 0 {

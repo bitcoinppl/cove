@@ -10,17 +10,17 @@ use bitcoin::{OutPoint, Txid};
 use super::super::test_support;
 use super::PendingGraph;
 
-enum AncestorSummary {
-    Empty,
-    Alias(Txid),
-    Owned(OwnerMap),
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct SummaryId(usize);
 
 /// Only a fallback spend with unaccepted parents can need a conflict check
 #[derive(Default)]
 pub(crate) struct Conflicts {
-    summaries: HashMap<Txid, AncestorSummary>,
-    incompatible_by_root: HashMap<Txid, HashSet<Txid>>,
+    maps: Vec<OwnerMap>,
+    live_refs: Vec<usize>,
+    summaries: HashMap<Txid, Option<SummaryId>>,
+    joins: HashMap<Vec<SummaryId>, SummaryId>,
+    incompatible_by_summary: HashMap<SummaryId, HashSet<SummaryId>>,
     input_ids: HashMap<OutPoint, u32>,
 }
 
@@ -51,14 +51,10 @@ impl PendingGraph<'_> {
                 .parents
                 .iter()
                 .filter(|&p| nodes.contains_key(p))
-                .filter_map(|p| match conflicts.summaries[p] {
-                    AncestorSummary::Empty => None,
-                    AncestorSummary::Alias(root) => nodes.contains_key(&root).then_some(root),
-                    AncestorSummary::Owned(_) => Some(*p),
-                })
+                .filter_map(|p| conflicts.summaries[p])
                 .collect();
 
-            roots.sort_unstable_by_key(|root| (conflicts.owners(root).len, *root));
+            roots.sort_unstable_by_key(|&sid| (conflicts.owners(sid).len, sid));
             roots.dedup();
 
             if conflicts.incompatible(&roots) {
@@ -75,61 +71,105 @@ impl PendingGraph<'_> {
                 .map(|&input| conflicts.input_id(input))
                 .collect();
 
-            let Some(base) = roots.pop() else {
+            if roots.is_empty() {
                 if id != candidate {
-                    let mut owners = OwnerMap::default();
-                    for key in own {
-                        owners.insert(key, id);
-                    }
-
-                    let summary = if owners.len == 0 {
-                        AncestorSummary::Empty
-                    } else {
-                        AncestorSummary::Owned(owners)
-                    };
-
-                    conflicts.summaries.insert(id, summary);
+                    let summary = (!own.is_empty()).then(|| {
+                        let mut owners = OwnerMap::default();
+                        for key in own {
+                            owners.insert(key, id);
+                        }
+                        conflicts.push_map(owners)
+                    });
+                    conflicts.set_summary(id, summary);
                 }
 
                 continue;
+            }
+
+            // reuse an existing single root or cached multi-root join directly
+            let existing = if roots.len() == 1 {
+                Some(roots[0])
+            } else {
+                conflicts.joins.get(&roots).copied()
             };
 
+            if let Some(joined) = existing {
+                if own.iter().any(|&key| conflicts.owners(joined).get(key).is_some()) {
+                    return Err(id);
+                }
+
+                if id != candidate {
+                    let summary = if own.is_empty() {
+                        joined
+                    } else {
+                        let mut owners = conflicts.owners(joined).clone();
+                        for key in own {
+                            owners.insert(key, id);
+                        }
+                        conflicts.push_map(owners)
+                    };
+                    conflicts.set_summary(id, Some(summary));
+                }
+
+                continue;
+            }
+
+            let join_key = (id != candidate).then(|| roots.clone());
+            let base = roots.pop().expect("at least two roots");
+
             // a repeated invalid child can often fail on one input before a large join
-            let merge_work: usize = roots.iter().map(|root| conflicts.owners(root).len).sum();
+            let merge_work: usize = roots.iter().map(|&sid| conflicts.owners(sid).len).sum();
             let check_first =
                 !own.is_empty() && own.len().saturating_mul(roots.len() + 1) <= merge_work;
 
             if check_first
                 && own.iter().any(|&key| {
-                    conflicts.owners(&base).get(key).is_some()
-                        || roots.iter().any(|root| conflicts.owners(root).get(key).is_some())
+                    conflicts.owners(base).get(key).is_some()
+                        || roots.iter().any(|&sid| conflicts.owners(sid).get(key).is_some())
                 })
             {
                 return Err(id);
             }
 
-            let mut extra = match conflicts.merge_smaller(base, &roots) {
+            let extra = match conflicts.merge_smaller(base, &roots) {
                 Ok(extra) => extra,
                 Err((a, b)) => {
-                    conflicts.incompatible_by_root.entry(a).or_default().insert(b);
-                    conflicts.incompatible_by_root.entry(b).or_default().insert(a);
+                    conflicts.incompatible_by_summary.entry(a).or_default().insert(b);
+                    conflicts.incompatible_by_summary.entry(b).or_default().insert(a);
                     return Err(id);
                 }
             };
 
-            for key in own {
-                if !check_first
-                    && (conflicts.owners(&base).get(key).is_some() || extra.contains_key(&key))
-                {
-                    return Err(id);
-                }
-
-                extra.insert(key, id);
+            if !check_first
+                && own.iter().any(|&key| {
+                    conflicts.owners(base).get(key).is_some() || extra.contains_key(&key)
+                })
+            {
+                return Err(id);
             }
 
-            if id != candidate {
-                let summary = conflicts.extend(base, extra);
-                conflicts.summaries.insert(id, summary);
+            if let Some(join_key) = join_key {
+                let joined = if extra.is_empty() {
+                    base
+                } else {
+                    let mut joined_owners = conflicts.owners(base).clone();
+                    for (key, owner) in extra {
+                        joined_owners.insert(key, owner);
+                    }
+                    conflicts.push_map(joined_owners)
+                };
+                conflicts.joins.insert(join_key, joined);
+
+                let summary = if own.is_empty() {
+                    joined
+                } else {
+                    let mut owners = conflicts.owners(joined).clone();
+                    for key in own {
+                        owners.insert(key, id);
+                    }
+                    conflicts.push_map(owners)
+                };
+                conflicts.set_summary(id, Some(summary));
             }
         }
 
@@ -146,40 +186,55 @@ impl Conflicts {
             .or_insert_with(|| u32::try_from(next).expect("contested input count exceeds u32"))
     }
 
-    fn owners(&self, root: &Txid) -> &OwnerMap {
-        let AncestorSummary::Owned(owners) = &self.summaries[root] else {
-            unreachable!("aliases point directly to an owner map");
-        };
-
-        owners
+    fn owners(&self, sid: SummaryId) -> &OwnerMap {
+        &self.maps[sid.0]
     }
 
-    /// Release a resolved root and its links without leaving empty peer sets
-    pub(crate) fn remove(&mut self, id: Txid) {
-        self.summaries.remove(&id);
-        let Some(peers) = self.incompatible_by_root.remove(&id) else { return };
+    fn push_map(&mut self, owners: OwnerMap) -> SummaryId {
+        let sid = SummaryId(self.maps.len());
+        self.maps.push(owners);
+        self.live_refs.push(0);
+        sid
+    }
 
+    fn set_summary(&mut self, id: Txid, summary: Option<SummaryId>) {
+        if let Some(sid) = summary {
+            self.live_refs[sid.0] += 1;
+        }
+        let previous = self.summaries.insert(id, summary);
+        debug_assert!(previous.is_none());
+    }
+
+    /// Release a resolved node and prune incompatibility links once no live node uses its summary
+    pub(crate) fn remove(&mut self, id: Txid) {
+        let Some(Some(sid)) = self.summaries.remove(&id) else { return };
+        self.live_refs[sid.0] -= 1;
+        if self.live_refs[sid.0] != 0 {
+            return;
+        }
+
+        let Some(peers) = self.incompatible_by_summary.remove(&sid) else { return };
         for peer in peers {
-            if let Some(others) = self.incompatible_by_root.get_mut(&peer) {
-                others.remove(&id);
+            if let Some(others) = self.incompatible_by_summary.get_mut(&peer) {
+                others.remove(&sid);
                 if others.is_empty() {
-                    self.incompatible_by_root.remove(&peer);
+                    self.incompatible_by_summary.remove(&peer);
                 }
             }
         }
     }
 
-    fn incompatible(&self, roots: &[Txid]) -> bool {
+    fn incompatible(&self, roots: &[SummaryId]) -> bool {
         test_support::visit(roots.len());
-        if !roots.iter().any(|id| self.incompatible_by_root.contains_key(id)) {
+        if !roots.iter().any(|sid| self.incompatible_by_summary.contains_key(sid)) {
             return false;
         }
 
         let root_set: HashSet<_> = roots.iter().copied().collect();
 
-        for id in roots {
+        for sid in roots {
             test_support::visit(1);
-            let Some(peers) = self.incompatible_by_root.get(id) else { continue };
+            let Some(peers) = self.incompatible_by_summary.get(sid) else { continue };
             let (smaller, larger) =
                 if peers.len() < roots.len() { (peers, &root_set) } else { (&root_set, peers) };
 
@@ -197,14 +252,14 @@ impl Conflicts {
     /// Compare each smaller map against the largest and the other inputs seen so far
     fn merge_smaller(
         &self,
-        base: Txid,
-        roots: &[Txid],
-    ) -> Result<HashMap<u32, Txid>, (Txid, Txid)> {
+        base: SummaryId,
+        roots: &[SummaryId],
+    ) -> Result<HashMap<u32, Txid>, (SummaryId, SummaryId)> {
         let mut sources = HashMap::new();
 
         for &root in roots {
-            for (key, owner) in self.owners(&root).iter() {
-                let (other, previous) = if let Some(previous) = self.owners(&base).get(key) {
+            for (key, owner) in self.owners(root).iter() {
+                let (other, previous) = if let Some(previous) = self.owners(base).get(key) {
                     (base, previous)
                 } else if let Some(&source) = sources.get(&key) {
                     source
@@ -221,20 +276,6 @@ impl Conflicts {
         }
 
         Ok(sources.into_iter().map(|(key, (_, owner))| (key, owner)).collect())
-    }
-
-    fn extend(&self, base: Txid, extra: HashMap<u32, Txid>) -> AncestorSummary {
-        if extra.is_empty() {
-            return AncestorSummary::Alias(base);
-        }
-
-        let mut owners = self.owners(&base).clone();
-
-        for (key, owner) in extra {
-            owners.insert(key, owner);
-        }
-
-        AncestorSummary::Owned(owners)
     }
 }
 

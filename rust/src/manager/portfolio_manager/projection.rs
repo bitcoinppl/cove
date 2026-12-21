@@ -148,6 +148,7 @@ struct Candidate<'a> {
     txid: Txid,
     inputs: &'a [OutPoint],
     direct: Option<PortfolioPosition>,
+    coinbase: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -174,6 +175,7 @@ impl Candidate<'_> {
 struct Payment<'a> {
     inputs: &'a [OutPoint],
     position: PortfolioPosition,
+    coinbase: bool,
 }
 
 /// Resolve every observed spend before filtering out private wallet information
@@ -192,7 +194,7 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
         payments.entry(txid).or_insert_with(|| {
             let direct =
                 observations.get(&txid).and_then(|observation| observation.position(tx.coinbase));
-            Candidate { txid, inputs: &tx.inputs, direct }
+            Candidate { txid, inputs: &tx.inputs, direct, coinbase: tx.coinbase }
         });
     }
 
@@ -238,7 +240,10 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
 
     accepted
         .into_iter()
-        .map(|(id, position)| (id, Payment { inputs: payments[&id].inputs, position }))
+        .map(|(id, position)| {
+            let candidate = &payments[&id];
+            (id, Payment { inputs: candidate.inputs, position, coinbase: candidate.coinbase })
+        })
         .collect()
 }
 
@@ -328,8 +333,9 @@ impl Observation {
             return Some(PortfolioPosition::Pending { last_seen: self.last_seen });
         }
 
-        // BDK considers detached non-coinbase transactions after mempool observations
-        self.detached.then_some(PortfolioPosition::Pending { last_seen: None })
+        // match BDK canonicalization: any eviction cancels a detached anchor until re-seen later
+        (self.detached && self.last_evicted.is_none())
+            .then_some(PortfolioPosition::Pending { last_seen: None })
     }
 }
 
@@ -346,16 +352,16 @@ struct WalletOutput {
     outpoint: OutPoint,
     sats: u64,
     change: bool,
-    coinbase_tip: Option<u32>,
 }
 
 impl WalletOutput {
-    fn coin(&self, position: PortfolioPosition) -> Coin {
+    fn coin(&self, position: PortfolioPosition, coinbase: bool, tip_height: u32) -> Coin {
         let category = match position {
             PortfolioPosition::Confirmed { height, .. }
-                if self
-                    .coinbase_tip
-                    .is_some_and(|tip| tip.saturating_sub(height) < COINBASE_MATURITY - 1) =>
+                if coinbase
+                    && tip_height
+                        .checked_sub(height)
+                        .is_none_or(|age| age < COINBASE_MATURITY - 1) =>
             {
                 Category::Immature
             }
@@ -372,6 +378,7 @@ impl WalletOutput {
 /// Only facts recoverable from one BDK graph, independent of preferences and the clock
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Projection {
+    tip_height: u32,
     coins: Vec<WalletOutput>,
     transactions: Vec<TransactionBody>,
     observations: HashMap<Txid, Observation>,
@@ -387,7 +394,7 @@ impl Projection {
         // get_last_evicted requires a known ID. The change set also includes
         // evictions for transactions whose bodies only another wallet has
         let changes = wallet.tx_graph().initial_changeset();
-        let mut row = Self::default();
+        let mut row = Self { tip_height: tip.height(), ..Self::default() };
         for (id, time) in changes.last_seen {
             row.observations.entry(id).or_default().last_seen = Some(time);
         }
@@ -422,16 +429,15 @@ impl Projection {
                 relevant,
                 coinbase: tx.is_coinbase(),
             });
+        }
 
-            let coinbase_tip = tx.is_coinbase().then_some(tip.height());
-            for ((keychain, _), (outpoint, output)) in index.txouts_in_tx(txid) {
-                row.coins.push(WalletOutput {
-                    outpoint,
-                    sats: output.value.to_sat(),
-                    change: keychain == KeychainKind::Internal,
-                    coinbase_tip,
-                });
-            }
+        // index.txouts includes floating outputs learned without a full funding transaction
+        for ((keychain, _), (outpoint, output)) in index.txouts() {
+            row.coins.push(WalletOutput {
+                outpoint,
+                sats: output.value.to_sat(),
+                change: keychain == KeychainKind::Internal,
+            });
         }
 
         row
@@ -462,7 +468,8 @@ impl PortfolioView {
                 let active = row
                     .transactions
                     .iter()
-                    .any(|tx| tx.relevant && canonical.contains_key(&tx.txid));
+                    .any(|tx| tx.relevant && canonical.contains_key(&tx.txid))
+                    || row.coins.iter().any(|coin| canonical.contains_key(&coin.outpoint.txid));
                 PortfolioFreshness::of(metadata, now, active)
             });
 
@@ -482,7 +489,8 @@ impl PortfolioView {
                         continue;
                     };
 
-                    let coin = output.coin(tx.position);
+                    payments.insert(output.outpoint.txid, tx);
+                    let coin = output.coin(tx.position, tx.coinbase, row.tip_height);
                     let entry = owned
                         .entry(coin.outpoint)
                         .or_insert_with(|| Owned { coin, wallets: vec![] });
@@ -625,12 +633,8 @@ mod tests {
         let expected: HashSet<_> = winners.iter().map(|point| point.txid).collect();
         let count = payments.len();
         let wallets = payments.into_iter().map(|tx| {
-            let coin = WalletOutput {
-                outpoint: OutPoint::new(tx.txid, 0),
-                sats: 100,
-                change: false,
-                coinbase_tip: None,
-            };
+            let coin =
+                WalletOutput { outpoint: OutPoint::new(tx.txid, 0), sats: 100, change: false };
 
             let mut projection = projection(vec![tx]);
             projection.coins.push(coin);

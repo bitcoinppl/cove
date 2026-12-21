@@ -44,6 +44,22 @@ fn losing_the_last_child_releases_the_ancestor_input() {
 }
 
 #[test]
+fn newer_package_beats_older_independent_spend_in_a_tie() {
+    let [x, y, a, q, c, b, e] = [1, 2, 4, 3, 5, 6, 7].map(output);
+    assert_winners(
+        vec![
+            ancestor(a, &[x]),
+            ancestor(q, &[x]),
+            observed(c, 30, &[a, y]),
+            observed(b, 20, &[y]),
+            observed(e, 25, &[q]),
+        ],
+        &[a, c],
+        1,
+    );
+}
+
+#[test]
 fn newer_child_wins_between_unobserved_parents_regardless_of_parent_id() {
     let [x, a, q, c, e] = [1, 3, 2, 4, 5].map(output);
     for (older, newer) in [(a, q), (q, a)] {
@@ -390,5 +406,56 @@ mod scaling {
         }
 
         check(transactions, expected);
+    }
+
+    #[test]
+    fn repeated_joins_reuse_cached_ancestor_maps() {
+        let count = 256u32;
+        let left_inputs: Vec<_> = (1..=count).map(point).collect();
+        let right_inputs: Vec<_> = (count + 1..=2 * count).map(point).collect();
+        let all_inputs: Vec<_> = left_inputs.iter().chain(&right_inputs).copied().collect();
+
+        let left = point(10_000);
+        let right = point(10_001);
+        let rival = point(10_002);
+        let other = point(10_003);
+        let good = point(10_004);
+
+        let mut transactions = vec![
+            ancestor(left, &left_inputs),
+            ancestor(right, &right_inputs),
+            ancestor(rival, &all_inputs),
+            observed(other, 1, &[rival]),
+        ];
+        let mut expected = vec![left, right, good];
+        let mut children = Vec::with_capacity(count as usize);
+
+        for i in 0..count {
+            let child = point(20_000 + i);
+            transactions.push(ancestor(
+                child,
+                &[OutPoint::new(left.txid, i), OutPoint::new(right.txid, i)],
+            ));
+            children.push(child);
+            expected.push(child);
+        }
+
+        transactions.push(observed(good, 2, &children));
+        let rows = [(WalletMetadata::preview_new(), Some(projection(transactions)))];
+        let expected: HashSet<_> = expected.into_iter().map(|point| point.txid).collect();
+
+        test_support::take_work();
+        test_support::take_allocations();
+        let actual: HashSet<_> = canonical_payments(&rows).into_keys().collect();
+        let work = test_support::take_work();
+        let allocations = test_support::take_allocations();
+
+        assert_eq!(actual, expected);
+        // without join caching, N children merging N-input parents allocate Theta(N^2) nodes
+        assert!(
+            allocations <= 8 * count as usize,
+            "{allocations} trie nodes for {count} repeated joins"
+        );
+        assert!(work <= 64 * count as usize, "{work} steps for {count} repeated joins");
     }
 }
