@@ -147,7 +147,7 @@ impl WalletHistory {
 
         // the scan persists what it found, which is what the next launch loads
         let metadata = manager.wallet_metadata();
-        let mut store = crate::bdk_store::BdkStore::try_new(&metadata.id, metadata.network)
+        let mut store = crate::bdk_store::BdkStore::try_new(&metadata.id, metadata.target())
             .expect("the wallet's store opens");
         let bdk = bdk_wallet::Wallet::load()
             .load_wallet(&mut store.conn)

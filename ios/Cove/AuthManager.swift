@@ -146,22 +146,19 @@ private enum WipeCallResult: Sendable {
         setLocked(rust.unlockIfAuthDisabled())
     }
 
-    /// Unlock after the lock screen verified the user with biometrics
-    private func completeBiometricAuthentication() {
-        unlockAuthenticated()
-    }
-
     /// Lock state binding for the app lock screen
     ///
     /// The lock screen only reports unlocked after verifying a PIN or biometrics. A PIN has already
     /// unlocked through `handleAndReturnUnlockMode`, so only a still-locked state completes the
     /// biometric unlock here
+    @MainActor
     var appLockState: Binding<LockState> {
         Binding(
             get: { self.lockState },
             set: { newValue in
                 guard newValue == .unlocked, self.lockState == .locked else { return }
-                self.completeBiometricAuthentication()
+                guard self.switchToMainMode() else { return }
+                self.unlockAuthenticated()
             }
         )
     }
@@ -218,12 +215,13 @@ private enum WipeCallResult: Sendable {
     public func handleAndReturnUnlockMode(_ pin: String) async -> UnlockMode {
         switch rust.resolveUnlockPin(pin: pin) {
         case .app:
-            if Database().globalConfig().isInDecoyMode() { switchToMainMode() }
+            guard switchToMainMode() else { return .locked }
             unlockAuthenticated()
             return .main
 
         case .decoy:
-            unlockWithDecoyPin()
+            guard confirmWalletMode(.decoy) else { return .locked }
+            unlockAuthenticated()
             return .decoy
 
         case .wipeData:
@@ -235,13 +233,15 @@ private enum WipeCallResult: Sendable {
         }
     }
 
-    /// Enters decoy mode, if not already in it, and resets the app and router
+    /// Only the authenticated mode can supply the wallet shown after unlock
     @MainActor
-    private func unlockWithDecoyPin() {
-        guard Database().globalConfig().isInMainMode() else { return }
-
-        rust.switchToDecoyMode()
-        unlockAuthenticated()
+    private func confirmWalletMode(_ mode: WalletMode) -> Bool {
+        do {
+            guard try rust.enterWalletMode(mode: mode) else { return true }
+        } catch {
+            logger.error("Failed to confirm wallet mode")
+            return false
+        }
 
         let app = AppManager.shared
         app.reset()
@@ -252,13 +252,15 @@ private enum WipeCallResult: Sendable {
             do {
                 try app.selectWalletOrThrow(selectedWalletId)
             } catch {
-                logger.error("Failed to select decoy wallet after auth fallback: \(error)")
+                logger.error("Failed to select wallet after authentication: \(error)")
                 app.isLoading = false
                 app.loadAndReset(to: RouteFactory().newWalletSelect())
             }
         } else {
             app.loadAndReset(to: RouteFactory().newWalletSelect())
         }
+
+        return true
     }
 
     @MainActor
@@ -337,25 +339,9 @@ private enum WipeCallResult: Sendable {
     }
 
     @MainActor
-    public func switchToMainMode() {
-        rust.switchToMainMode()
-
-        let app = AppManager.shared
-        app.reset()
-        app.isLoading = true
-
-        let db = Database()
-        if let selectedWalletId = db.globalConfig().selectedWallet() {
-            do {
-                try app.selectWalletOrThrow(selectedWalletId)
-            } catch {
-                logger.error("Failed to select main wallet after auth fallback: \(error)")
-                app.isLoading = false
-                app.loadAndReset(to: RouteFactory().newWalletSelect())
-            }
-        } else {
-            app.loadAndReset(to: RouteFactory().newWalletSelect())
-        }
+    @discardableResult
+    public func switchToMainMode() -> Bool {
+        confirmWalletMode(.main)
     }
 
     public func checkWipeDataPin(_ pin: String) -> Bool {

@@ -184,7 +184,7 @@ impl PayjoinSessionStore for CrashingStore {
         // read from a separate connection before even a refused delete can run
         let session = self.session()?.expect("the first process still owns its session");
         let terminal = TerminalTransaction::committed(session).expect("a saved payment marker");
-        let wallet = Wallet::try_load_persisted(self.db.id.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(self.db.id.clone()).expect("the wallet loads");
         let txid = terminal.tx.compute_txid();
         assert!(wallet.bdk.get_tx(txid).is_some(), "disk missing {txid} before session deletion");
 

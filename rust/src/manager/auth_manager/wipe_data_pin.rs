@@ -28,7 +28,9 @@ impl WipeDataPinBlocker {
     /// Finds what keeps the Wipe Data PIN off, if anything does
     pub(crate) fn find() -> Option<Self> {
         let database = Database::global();
-        let target = database.global_config.wallet_target();
+        let Ok(target) = database.global_config.wallet_target() else {
+            return Some(Self::WalletsUnreadable);
+        };
         let coverage = CloudBackupRecoveryCoverage::load();
 
         let load = |mode, first| database.wallets.all_networks(mode, first);

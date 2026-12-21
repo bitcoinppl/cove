@@ -133,7 +133,7 @@ impl SendWalletFixture {
         let database = Database::global();
         let mut wallet = WalletMetadata::preview_new();
         wallet.network = database.global_config.selected_network();
-        wallet.wallet_mode = database.global_config.wallet_mode();
+        wallet.wallet_mode = database.global_config.try_wallet_mode().unwrap();
         wallet.master_fingerprint =
             Some(Arc::new(secret.xpub(wallet.network).fingerprint().into()));
         let original_wallets =
@@ -223,7 +223,7 @@ fn legacy_receive_session_json_is_migrated_without_changing_the_request() {
     let _guard = crate::test_support::global_state_test_lock().blocking_lock();
     init_globals();
     let receiver = ReceiverSession::from_private_key_bytes([21; 32]).unwrap();
-    let scope = ReceiveScope::current();
+    let scope = ReceiveScope::current().unwrap();
     let legacy = serde_json::json!({
         "private_key_hex": hex::encode(receiver.private_key_bytes()),
         "created_at_secs": now_secs(),
@@ -250,7 +250,7 @@ fn failed_legacy_receive_session_upgrade_keeps_the_request() {
     let _guard = crate::test_support::global_state_test_lock().blocking_lock();
     init_globals();
     let receiver = ReceiverSession::from_private_key_bytes([22; 32]).unwrap();
-    let scope = ReceiveScope::current();
+    let scope = ReceiveScope::current().unwrap();
     let legacy = serde_json::json!({
         "private_key_hex": hex::encode(receiver.private_key_bytes()),
         "created_at_secs": now_secs(),
@@ -610,7 +610,7 @@ fn expired_receive_session_is_deleted_and_not_resumed() {
         "private_key_hex": hex::encode(session.private_key_bytes()),
         "created_at_secs": now_secs() - (24 * 60 * 60) - 1,
         "network": Database::global().global_config.selected_network(),
-        "wallet_mode": Database::global().global_config.wallet_mode(),
+        "wallet_mode": Database::global().global_config.try_wallet_mode().unwrap(),
     });
 
     Keychain::global().save_key_teleport_receive_session(&persisted.to_string()).unwrap();
@@ -667,7 +667,7 @@ fn restarting_receive_after_expiry_clears_the_expired_session_alert() {
         "private_key_hex": hex::encode(session.private_key_bytes()),
         "created_at_secs": now_secs() - (24 * 60 * 60) - 1,
         "network": Database::global().global_config.selected_network(),
-        "wallet_mode": Database::global().global_config.wallet_mode(),
+        "wallet_mode": Database::global().global_config.try_wallet_mode().unwrap(),
     });
 
     Keychain::global().save_key_teleport_receive_session(&persisted.to_string()).unwrap();
@@ -713,21 +713,21 @@ fn receive_ingest_refuses_a_changed_wallet_mode() {
     let _guard = crate::test_support::global_state_test_lock().blocking_lock();
     init_globals();
     let config = &Database::global().global_config;
-    let original_mode = config.wallet_mode();
+    let original_mode = config.try_wallet_mode().unwrap();
     let manager = RustKeyTeleportManager::new();
     manager.start_receive().unwrap();
     let packet = sender_packet(&receive_request(&manager));
     match original_mode {
         WalletMode::Main => config.set_decoy_mode().unwrap(),
         WalletMode::Decoy => config.set_main_mode().unwrap(),
-    }
+    };
 
     let error = manager.ingest(KeyTeleportInput::Sender(packet));
 
     match original_mode {
         WalletMode::Main => config.set_main_mode().unwrap(),
         WalletMode::Decoy => config.set_decoy_mode().unwrap(),
-    }
+    };
     assert_eq!(error, Err(KeyTeleportAlert::ReceiveSessionScopeChanged));
 }
 

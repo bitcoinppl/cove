@@ -75,7 +75,7 @@ impl FakeAccount {
         // real encrypted backups of distinct wallets, so the detail inventory loads and sorts
         // them as it does for a user: each local wallet backs up its own record, and each record
         // not on this device matches no local wallet
-        let target = Database::global().global_config.wallet_target();
+        let target = Database::global().global_config.wallet_target().unwrap();
         let local: Vec<_> =
             (0..self.local_wallets).map(|_| DistinctWallet::new(target.network)).collect();
         let elsewhere: Vec<_> =
@@ -132,7 +132,7 @@ pub(crate) fn seed_undecryptable_records(
     count: usize,
 ) -> Vec<String> {
     let other_key = cove_cspp::master_key::MasterKey::generate();
-    let target = Database::global().global_config.wallet_target();
+    let target = Database::global().global_config.wallet_target().unwrap();
     let mut record_ids = Vec::with_capacity(count);
     for _ in 0..count {
         let wallet = DistinctWallet::new(target.network);
@@ -201,7 +201,7 @@ pub(crate) fn seed_wallet_backup_elsewhere(
     namespace: &str,
     master_key: &cove_cspp::master_key::MasterKey,
 ) {
-    let target = Database::global().global_config.wallet_target();
+    let target = Database::global().global_config.wallet_target().unwrap();
     let wallet = DistinctWallet::new(target.network);
     let record_id = wallet_record_id(wallet.metadata.id.as_ref());
     let mut entry = wallet_entry_with_labels(&wallet.metadata, None);
@@ -407,7 +407,7 @@ pub(crate) fn seed_unreadable_records(
     namespace: &str,
 ) -> Vec<(String, UnreadableSeed)> {
     let other_key = cove_cspp::master_key::MasterKey::generate();
-    let network = Database::global().global_config.wallet_target().network;
+    let network = Database::global().global_config.wallet_target().unwrap().network;
     let mut files =
         app.cloud.inner.durable_contents().wallet_files.remove(namespace).unwrap_or_default();
 
@@ -449,7 +449,7 @@ pub(crate) fn seed_other_namespace(app: &TestApp) -> (String, WalletId) {
     let namespace = master_key.namespace_id();
 
     let mut wallet = xpub_only_wallet_metadata();
-    wallet.network = Database::global().global_config.wallet_target().network;
+    wallet.network = Database::global().global_config.wallet_target().unwrap().network;
     let record_id = wallet_record_id(wallet.id.as_ref());
     let entry = wallet_entry_with_labels(&wallet, None);
     let backup = encrypted_wallet_backup_bytes_for_entry(&entry, &master_key, 1);

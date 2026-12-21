@@ -219,7 +219,7 @@ pub(crate) fn external_recipient() -> Address {
 /// Spend-side wallet calls refuse to run before the first full scan, so this also records
 /// that scan as done, which is what a real scan of the same chain would leave behind
 pub(crate) fn fund_offline(id: &WalletId, amounts_sats: &[u64]) {
-    let mut wallet = Wallet::try_load_persisted(id.clone()).expect("wallet loads");
+    let mut wallet = Wallet::load_for_test(id.clone()).expect("wallet loads");
     insert_checkpoint(
         &mut wallet.bdk,
         BlockId { height: 1, hash: BlockHash::from_byte_array([2; 32]) },

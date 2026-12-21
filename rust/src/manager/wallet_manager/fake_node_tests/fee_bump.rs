@@ -671,7 +671,7 @@ async fn a_sped_up_transfer_keeps_the_labels_the_user_left_on_each_side() {
     let savings =
         import_mnemonic_with_target(fresh_mnemonic(), fx.network, WalletMode::Main).unwrap();
     let _savings = RemoveWallet(savings.id.clone());
-    let to_savings = Wallet::try_load_persisted(savings.id.clone())
+    let to_savings = Wallet::load_for_test(savings.id.clone())
         .expect("the savings wallet loads")
         .bdk
         .peek_address(KeychainKind::External, 0)

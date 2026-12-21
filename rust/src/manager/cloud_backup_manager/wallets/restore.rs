@@ -1053,7 +1053,7 @@ mod tests {
         let outcome = session.restore(&wallet).unwrap();
         assert!(matches!(outcome, WalletRestoreOutcome::Restored { labels_warning: None, .. }));
 
-        let loaded = crate::wallet::Wallet::try_load_persisted(metadata.id.clone())
+        let loaded = crate::wallet::Wallet::load_for_test(metadata.id.clone())
             .map(|_| ())
             .map_err(|error| error.to_string());
         let stored = Database::global()
@@ -1099,7 +1099,7 @@ mod tests {
         let outcome = session.restore(&wallet).unwrap();
         assert!(matches!(outcome, WalletRestoreOutcome::Restored { labels_warning: None, .. }));
 
-        let loaded = crate::wallet::Wallet::try_load_persisted(metadata.id.clone())
+        let loaded = crate::wallet::Wallet::load_for_test(metadata.id.clone())
             .map(|_| ())
             .map_err(|error| error.to_string());
         let stored = Database::global()

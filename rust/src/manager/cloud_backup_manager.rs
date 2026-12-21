@@ -1316,9 +1316,9 @@ impl RustCloudBackupManager {
     /// Only in main mode with Cloud Backup on: decoy mode hides Cloud Backup, so the button would
     /// lead out of the decoy
     pub fn missing_key_alert_offers_cloud_backup(&self) -> bool {
-        let wallet_mode = Database::global().global_config.wallet_mode();
+        let wallet_mode = Database::global().global_config.try_wallet_mode();
 
-        wallet_mode == LocalWalletMode::Main && self.is_cloud_backup_enabled()
+        matches!(wallet_mode, Ok(LocalWalletMode::Main)) && self.is_cloud_backup_enabled()
     }
 
     /// Reports whether onboarding may recover a lost enable-completion event from durable state

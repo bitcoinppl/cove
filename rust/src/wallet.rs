@@ -234,28 +234,34 @@ impl Wallet {
     }
 
     /// Try to load an existing wallet from the persisted bdk wallet filestore
-    pub fn try_load_persisted(id: WalletId) -> Result<Self, WalletError> {
-        let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+    pub fn try_load_persisted(
+        id: WalletId,
+        target: SelectedWalletTarget,
+    ) -> Result<Self, WalletError> {
+        let SelectedWalletTarget { network, mode } = target;
 
         // keep deletion from starting between the store load and descriptor healing
         let operation = crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
             .begin_persistence_operation(id.clone())
             .map_err_str(WalletError::LoadError)?;
-        let mut store = crate::bdk_store::BdkStore::try_new_with_persistence_operation(
-            &id, network, &operation,
-        )
-        .map_err_str(WalletError::LoadError)?;
+        let wallets = Database::global().wallets();
+        wallets
+            .get(&id, network, mode)?
+            .filter(|m| m.target() == target)
+            .ok_or(WalletError::WalletNotFound)?;
+
+        let mut store =
+            crate::bdk_store::BdkStore::try_new_with_persistence_operation(&id, target, &operation)
+                .map_err_str(WalletError::LoadError)?;
 
         let wallet = bdk_wallet::Wallet::load()
+            .check_network(network.into())
             .load_wallet(&mut store.conn)
             .map_err(WalletError::from)?
             .ok_or(WalletError::WalletNotFound)?;
 
-        let mut metadata = Database::global()
-            .wallets
-            .get(&id, network, mode)?
-            .ok_or(WalletError::WalletNotFound)?;
+        // legacy migration may have reset the durable scan state while opening the store
+        let mut metadata = wallets.get(&id, network, mode)?.ok_or(WalletError::WalletNotFound)?;
 
         // an interrupted address-type switch replaces the store before metadata
         // commits; the store is the durable truth, so metadata follows it
@@ -331,10 +337,14 @@ impl Wallet {
         let _operation = crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
             .begin_persistence_operation(self.id.clone())
             .map_err_str(WalletError::PersistError)?;
-        self.bdk
+        let changed = self
+            .bdk
             .persist(&mut self.storage.connection().lock())
             .map_err_str(WalletError::PersistError)?;
 
+        if changed && self.uses_persistent_storage() {
+            crate::manager::portfolio_manager::wallets_changed(self.metadata.target(), false);
+        }
         Ok(())
     }
 
@@ -490,7 +500,7 @@ pub(crate) mod test_support {
         global_config.select_wallet(wallet.id.clone()).expect("wallet selects");
 
         // the wallet is real on mainnet, so only the network switch can make it stale
-        let mode = global_config.wallet_mode();
+        let mode = global_config.try_wallet_mode().unwrap();
         let on_mainnet = database.wallets.get(&wallet.id, Network::Bitcoin, mode);
         assert!(matches!(on_mainnet, Ok(Some(_))), "wallet row exists on mainnet");
 
@@ -540,6 +550,10 @@ pub(crate) mod test_support {
     }
 
     impl Wallet {
+        pub(crate) fn load_for_test(id: WalletId) -> Result<Self, WalletError> {
+            Self::try_load_persisted(id, Database::global().global_config.wallet_target()?)
+        }
+
         pub(crate) fn try_new_persisted_from_mnemonic_segwit(
             metadata: WalletMetadata,
             mnemonic: Mnemonic,

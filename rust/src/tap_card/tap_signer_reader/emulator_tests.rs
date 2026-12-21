@@ -164,7 +164,7 @@ async fn setup_with_default_and_advanced_chain_codes_imports_the_card_account() 
         assert_wrong_pin(tap(&card, TapSignerCmd::Derive { cvc: cvc(FACTORY_CVC) }).await);
 
         let id = import_wallet(&card, &setup).await;
-        let wallet = Wallet::try_load_persisted(id).expect("imported wallet loads");
+        let wallet = Wallet::load_for_test(id).expect("imported wallet loads");
 
         assert_eq!(
             wallet.metadata.master_fingerprint.as_deref(),

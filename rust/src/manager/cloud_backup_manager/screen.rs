@@ -92,8 +92,8 @@ pub(crate) struct ScreenInputs {
     /// Where this device's passkey was created, read from the keychain only while the screen
     /// draws something from it
     pub(crate) provider_hint: Option<PasskeyProviderHint>,
-    /// Whether the app shows the main or the decoy wallets; root prompts show in main mode only
-    pub(crate) wallet_mode: WalletMode,
+    /// Only a confirmed main-mode selection permits app-wide prompts
+    pub(crate) show_root_presentations: bool,
     /// What Cloud Backup can restore, sent beside the screen rather than drawn on it, and read
     /// from the same record as the notices
     pub(crate) recovery: CloudBackupRecovery,
@@ -244,8 +244,7 @@ impl RustCloudBackupManager {
 
         // entering decoy mode saves the mode before it takes this lock to hide the root
         // presentations, so a projection from main-mode inputs read before that never undoes it
-        let is_decoy = Database::global().global_config.wallet_mode() == WalletMode::Decoy;
-        if is_decoy && inputs.wallet_mode != WalletMode::Decoy {
+        if inputs.show_root_presentations && !Database::global().global_config.is_in_main_mode() {
             next.hide_root_presentations();
         }
 

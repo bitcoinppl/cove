@@ -47,7 +47,6 @@ use crate::manager::cloud_backup_manager::{
     CloudBackupSettingsRowStatus, CloudBackupStateReducer, CloudBackupSyncState,
     CloudBackupVerificationSource, CloudBackupVerificationState, DeepVerificationFailure,
 };
-use crate::wallet::metadata::WalletMode;
 use cove_cspp::backup_data::PasskeyProviderHint;
 
 /// The screen for the runtime, the presentation and the other inputs as they stand
@@ -69,17 +68,17 @@ pub(crate) fn project(
         inventory,
         notices,
         provider_hint,
-        wallet_mode,
+        show_root_presentations,
         recovery: _,
     } = inputs;
 
-    let (configuration, wallet_mode) = (*configuration, *wallet_mode);
+    let (configuration, show_root_presentations) = (*configuration, *show_root_presentations);
     let provider_hint = provider_hint.as_ref();
     let inventory = inventory.view();
     let consents = inventory.delete_consents(configuration);
     let body = body(runtime, admission, presentation, &inventory, &consents, provider_hint);
     let settings_row = settings_row(&body, notices, presentation);
-    let root_prompt = root_prompt(&body, presentation, wallet_mode);
+    let root_prompt = root_prompt(&body, presentation, show_root_presentations);
     let actions = global_actions(&body, &root_prompt, notices, admission, &consents);
 
     let mut screen = CloudBackupScreen {
@@ -91,7 +90,7 @@ pub(crate) fn project(
         actions,
     };
 
-    if wallet_mode == WalletMode::Decoy {
+    if !show_root_presentations {
         screen.hide_root_presentations();
     }
 
@@ -105,9 +104,9 @@ pub(crate) fn project(
 fn root_prompt(
     body: &CloudBackupScreenBody,
     presentation: &CloudBackupStateReducer,
-    wallet_mode: WalletMode,
+    show_root_presentations: bool,
 ) -> CloudBackupRootPrompt {
-    if wallet_mode == WalletMode::Decoy {
+    if !show_root_presentations {
         return CloudBackupRootPrompt::None;
     }
 

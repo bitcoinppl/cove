@@ -810,6 +810,9 @@ internal interface UniffiCallbackInterfaceOnboardingManagerReconcilerMethod0 : c
 internal interface UniffiCallbackInterfacePendingWalletManagerReconcilerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfacePortfolioReconcilerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceSendFlowManagerReconcilerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -1023,6 +1026,25 @@ internal open class UniffiVTableCallbackInterfacePendingWalletManagerReconciler(
     }
 
 }
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "reconcile")
+internal open class UniffiVTableCallbackInterfacePortfolioReconciler(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `reconcile`: UniffiCallbackInterfacePortfolioReconcilerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `reconcile`: UniffiCallbackInterfacePortfolioReconcilerMethod0? = null,
+    ): UniffiVTableCallbackInterfacePortfolioReconciler(`uniffiFree`,`uniffiClone`,`reconcile`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfacePortfolioReconciler) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `reconcile` = other.`reconcile`
+    }
+
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "reconcile", "reconcileMany")
 internal open class UniffiVTableCallbackInterfaceSendFlowManagerReconciler(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -1183,6 +1205,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_func_build_diagnostics_report(
     ): Short
     external fun uniffi_cove_checksum_func_clear_diagnostics_logs(
+    ): Short
+    external fun uniffi_cove_checksum_func_unified_dashboard_enabled(
     ): Short
     external fun uniffi_cove_checksum_func_all_fiat_currencies(
     ): Short
@@ -1590,6 +1614,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_dispatch(
     ): Short
+    external fun uniffi_cove_checksum_method_rustauthmanager_enter_wallet_mode(
+    ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_is_decoy_pin_enabled(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_is_in_decoy_mode(
@@ -1603,6 +1629,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_rustauthmanager_lock(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_lock_for_send_confirmation(
+    ): Short
+    external fun uniffi_cove_checksum_method_rustauthmanager_portfolio_manager(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_release_background_lock_on_foreground(
     ): Short
@@ -1621,10 +1649,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_rustauthmanager_set_pin(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_set_wipe_data_pin(
-    ): Short
-    external fun uniffi_cove_checksum_method_rustauthmanager_switch_to_decoy_mode(
-    ): Short
-    external fun uniffi_cove_checksum_method_rustauthmanager_switch_to_main_mode(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_trick_pin_notice(
     ): Short
@@ -1751,6 +1775,16 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_rustpendingwalletmanager_listen_for_updates(
     ): Short
     external fun uniffi_cove_checksum_method_rustpendingwalletmanager_save_wallet(
+    ): Short
+    external fun uniffi_cove_checksum_method_portfoliomanager_changes_since(
+    ): Short
+    external fun uniffi_cove_checksum_method_portfoliomanager_dispatch(
+    ): Short
+    external fun uniffi_cove_checksum_method_portfoliomanager_listen_for_updates(
+    ): Short
+    external fun uniffi_cove_checksum_method_portfoliomanager_state(
+    ): Short
+    external fun uniffi_cove_checksum_method_portfoliosubscription_cancel(
     ): Short
     external fun uniffi_cove_checksum_method_rustsendflowmanager_check_prefilled_amount(
     ): Short
@@ -2362,6 +2396,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_pendingwalletmanagerreconciler_reconcile(
     ): Short
+    external fun uniffi_cove_checksum_method_portfolioreconciler_reconcile(
+    ): Short
     external fun uniffi_cove_checksum_method_sendflowmanagerreconciler_reconcile(
     ): Short
     external fun uniffi_cove_checksum_method_sendflowmanagerreconciler_reconcile_many(
@@ -2404,6 +2440,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceNodeDiscoveryManagerReconciler.register(this)
         uniffiCallbackInterfaceOnboardingManagerReconciler.register(this)
         uniffiCallbackInterfacePendingWalletManagerReconciler.register(this)
+        uniffiCallbackInterfacePortfolioReconciler.register(this)
         uniffiCallbackInterfaceSendFlowManagerReconciler.register(this)
         uniffiCallbackInterfaceTapcardTransportProtocol.register(this)
         uniffiCallbackInterfaceTorManagerReconciler.register(this)
@@ -2853,6 +2890,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_rustauthmanager_dispatch(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_cove_fn_method_rustauthmanager_enter_wallet_mode(`ptr`: Long,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_cove_fn_method_rustauthmanager_is_decoy_pin_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_cove_fn_method_rustauthmanager_is_in_decoy_mode(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -2866,6 +2905,8 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_rustauthmanager_lock(`ptr`: Long,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_cove_fn_method_rustauthmanager_lock_for_send_confirmation(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_rustauthmanager_portfolio_manager(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustauthmanager_release_background_lock_on_foreground(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
@@ -2884,10 +2925,6 @@ internal object UniffiLib {
     external fun uniffi_cove_fn_method_rustauthmanager_set_pin(`ptr`: Long,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_cove_fn_method_rustauthmanager_set_wipe_data_pin(`ptr`: Long,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): Unit
-    external fun uniffi_cove_fn_method_rustauthmanager_switch_to_decoy_mode(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
-    ): Unit
-    external fun uniffi_cove_fn_method_rustauthmanager_switch_to_main_mode(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_cove_fn_method_rustauthmanager_trick_pin_notice(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
@@ -3081,6 +3118,24 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_rustpendingwalletmanager_save_wallet(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_clone_portfoliomanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_cove_fn_free_portfoliomanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_fn_method_portfoliomanager_changes_since(`ptr`: Long,`revision`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_method_portfoliomanager_dispatch(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_fn_method_portfoliomanager_listen_for_updates(`ptr`: Long,`reconciler`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_cove_fn_method_portfoliomanager_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_cove_fn_clone_portfoliosubscription(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_cove_fn_free_portfoliosubscription(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_cove_fn_method_portfoliosubscription_cancel(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_cove_fn_clone_rustsendflowmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_cove_fn_free_rustsendflowmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -3781,6 +3836,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_init_callback_vtable_pendingwalletmanagerreconciler(`vtable`: UniffiVTableCallbackInterfacePendingWalletManagerReconciler,
     ): Unit
+    external fun uniffi_cove_fn_init_callback_vtable_portfolioreconciler(`vtable`: UniffiVTableCallbackInterfacePortfolioReconciler,
+    ): Unit
     external fun uniffi_cove_fn_init_callback_vtable_sendflowmanagerreconciler(`vtable`: UniffiVTableCallbackInterfaceSendFlowManagerReconciler,
     ): Unit
     external fun uniffi_cove_fn_init_callback_vtable_tormanagerreconciler(`vtable`: UniffiVTableCallbackInterfaceTorManagerReconciler,
@@ -4061,6 +4118,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_func_clear_diagnostics_logs(uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_cove_fn_func_unified_dashboard_enabled(uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_cove_fn_func_all_fiat_currencies(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_prices_are_equal(`lhs`: Long,`rhs`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -4338,6 +4397,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_clear_diagnostics_logs() != 12380.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_unified_dashboard_enabled() != 21265.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_all_fiat_currencies() != 53482.toShort()) {
@@ -4739,7 +4801,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_globalconfigtable_hashed_pin_code() != 59065.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_is_in_decoy_mode() != 42237.toShort()) {
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_is_in_decoy_mode() != 8701.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_globalconfigtable_is_in_main_mode() != 25736.toShort()) {
@@ -4802,10 +4864,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_globalconfigtable_trick_pin_notice() != 14611.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_try_wallet_mode() != 65109.toShort()) {
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_try_wallet_mode() != 12732.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_globalconfigtable_wallet_mode() != 27720.toShort()) {
+    if (lib.uniffi_cove_checksum_method_globalconfigtable_wallet_mode() != 4090.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_globalflagtable_get() != 19454.toShort()) {
@@ -4949,6 +5011,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustauthmanager_dispatch() != 34084.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_cove_checksum_method_rustauthmanager_enter_wallet_mode() != 35636.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_is_decoy_pin_enabled() != 56755.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -4968,6 +5033,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_lock_for_send_confirmation() != 14355.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_rustauthmanager_portfolio_manager() != 54009.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_release_background_lock_on_foreground() != 55799.toShort()) {
@@ -4995,12 +5063,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_set_wipe_data_pin() != 47802.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_cove_checksum_method_rustauthmanager_switch_to_decoy_mode() != 59870.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_cove_checksum_method_rustauthmanager_switch_to_main_mode() != 36755.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_trick_pin_notice() != 51919.toShort()) {
@@ -5190,6 +5252,21 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustpendingwalletmanager_save_wallet() != 9073.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_portfoliomanager_changes_since() != 55335.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_portfoliomanager_dispatch() != 16927.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_portfoliomanager_listen_for_updates() != 15038.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_portfoliomanager_state() != 43071.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_portfoliosubscription_cancel() != 50440.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustsendflowmanager_check_prefilled_amount() != 29753.toShort()) {
@@ -6105,6 +6182,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_pendingwalletmanagerreconciler_reconcile() != 62782.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_method_portfolioreconciler_reconcile() != 5378.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_sendflowmanagerreconciler_reconcile() != 64042.toShort()) {
@@ -14513,6 +14593,9 @@ public interface GlobalConfigTableInterface {
 
     fun `hashedPinCode`(): kotlin.String
 
+    /**
+     * Hide main-only controls when the mode is unreadable
+     */
     fun `isInDecoyMode`(): kotlin.Boolean
 
     fun `isInMainMode`(): kotlin.Boolean
@@ -14578,15 +14661,11 @@ public interface GlobalConfigTableInterface {
      */
     fun `trickPinNotice`(): DuplicateTrickPin?
 
-    /**
-     * The wallet mode, or an error when the setting cannot be read
-     *
-     * [`Self::wallet_mode`] reads an unreadable setting as main mode. Code that decides which
-     * mode's wallets a caller may see uses this instead, so a read failure during a decoy
-     * session cannot expose main-mode wallets
-     */
     fun `tryWalletMode`(): WalletMode
 
+    /**
+     * Read the authenticated wallet selection without substituting another mode on failure
+     */
     fun `walletMode`(): WalletMode
 
     companion object
@@ -14830,7 +14909,10 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
     }
 
 
-    override fun `isInDecoyMode`(): kotlin.Boolean {
+
+    /**
+     * Hide main-only controls when the mode is unreadable
+     */override fun `isInDecoyMode`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -15148,13 +15230,6 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
 
 
 
-    /**
-     * The wallet mode, or an error when the setting cannot be read
-     *
-     * [`Self::wallet_mode`] reads an unreadable setting as main mode. Code that decides which
-     * mode's wallets a caller may see uses this instead, so a read failure during a decoy
-     * session cannot expose main-mode wallets
-     */
     @Throws(DatabaseException::class)override fun `tryWalletMode`(): WalletMode {
             return FfiConverterTypeWalletMode.lift(
     callWithHandle {
@@ -15168,10 +15243,14 @@ open class GlobalConfigTable: Disposable, AutoCloseable, GlobalConfigTableInterf
     }
 
 
-    override fun `walletMode`(): WalletMode {
+
+    /**
+     * Read the authenticated wallet selection without substituting another mode on failure
+     */
+    @Throws(DatabaseException::class)override fun `walletMode`(): WalletMode {
             return FfiConverterTypeWalletMode.lift(
     callWithHandle {
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(DatabaseException) { _status ->
     UniffiLib.uniffi_cove_fn_method_globalconfigtable_wallet_mode(
         it,
         _status)
@@ -19768,6 +19847,604 @@ public object FfiConverterTypePendingWallet: FfiConverter<PendingWallet, Long> {
 //
 
 
+/**
+ * The dashboard and sidebar share a bounded refresh worker within one unlock
+ */
+public interface PortfolioManagerInterface {
+
+    /**
+     * Read deltas only for the same generation and base revision, replacing after missed events
+     */
+    fun `changesSince`(`revision`: kotlin.ULong): PortfolioUpdate
+
+    /**
+     * Rebuild from existing local sync results, coalescing concurrent requests
+     */
+    fun `dispatch`(`action`: PortfolioAction)
+
+    /**
+     * Updates stop on cancellation, handle release or generation revocation
+     */
+    fun `listenForUpdates`(`reconciler`: PortfolioReconciler): PortfolioSubscription
+
+    /**
+     * Initial snapshot, empty after revocation
+     */
+    fun `state`(): PortfolioState
+
+    companion object
+}
+
+/**
+ * The dashboard and sidebar share a bounded refresh worker within one unlock
+ */
+open class PortfolioManager: Disposable, AutoCloseable, PortfolioManagerInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_cove_fn_free_portfoliomanager(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_cove_fn_clone_portfoliomanager(handle, status)
+        }
+    }
+
+
+    /**
+     * Read deltas only for the same generation and base revision, replacing after missed events
+     */override fun `changesSince`(`revision`: kotlin.ULong): PortfolioUpdate {
+            return FfiConverterTypePortfolioUpdate.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_portfoliomanager_changes_since(
+        it,
+
+        FfiConverterULong.lower(`revision`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Rebuild from existing local sync results, coalescing concurrent requests
+     */override fun `dispatch`(`action`: PortfolioAction)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_portfoliomanager_dispatch(
+        it,
+
+        FfiConverterTypePortfolioAction.lower(`action`),_status)
+}
+    }
+
+
+
+
+    /**
+     * Updates stop on cancellation, handle release or generation revocation
+     */override fun `listenForUpdates`(`reconciler`: PortfolioReconciler): PortfolioSubscription {
+            return FfiConverterTypePortfolioSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_portfoliomanager_listen_for_updates(
+        it,
+
+        FfiConverterTypePortfolioReconciler.lower(`reconciler`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Initial snapshot, empty after revocation
+     */override fun `state`(): PortfolioState {
+            return FfiConverterTypePortfolioState.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_portfoliomanager_state(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+
+
+
+
+
+
+    /**
+     * @suppress
+     */
+    companion object
+
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioManager: FfiConverter<PortfolioManager, Long> {
+    override fun lower(value: PortfolioManager): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): PortfolioManager {
+        return PortfolioManager(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): PortfolioManager {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: PortfolioManager) = 8UL
+
+    override fun write(value: PortfolioManager, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Keep the subscription while the screen is attached. Dropping the handle stops delivery
+ */
+public interface PortfolioSubscriptionInterface {
+
+    /**
+     * Release the reconciler without ending the authenticated session
+     */
+    fun `cancel`()
+
+    companion object
+}
+
+/**
+ * Keep the subscription while the screen is attached. Dropping the handle stops delivery
+ */
+open class PortfolioSubscription: Disposable, AutoCloseable, PortfolioSubscriptionInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_cove_fn_free_portfoliosubscription(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_cove_fn_clone_portfoliosubscription(handle, status)
+        }
+    }
+
+
+    /**
+     * Release the reconciler without ending the authenticated session
+     */override fun `cancel`()
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_portfoliosubscription_cancel(
+        it,
+        _status)
+}
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * @suppress
+     */
+    companion object
+
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioSubscription: FfiConverter<PortfolioSubscription, Long> {
+    override fun lower(value: PortfolioSubscription): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): PortfolioSubscription {
+        return PortfolioSubscription(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): PortfolioSubscription {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: PortfolioSubscription) = 8UL
+
+    override fun write(value: PortfolioSubscription, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
 public interface PriceResponseInterface {
 
     fun `get`(): kotlin.ULong
@@ -21285,6 +21962,11 @@ public interface RustAuthManagerInterface {
     fun `dispatch`(`action`: AuthManagerAction)
 
     /**
+     * Confirm the authenticated mode and report whether the app must rebuild its wallet screens
+     */
+    fun `enterWalletMode`(`mode`: WalletMode): kotlin.Boolean
+
+    /**
      * Check if decoy pin is enabled, not if the user is in decoy mode
      */
     fun `isDecoyPinEnabled`(): kotlin.Boolean
@@ -21318,6 +22000,11 @@ public interface RustAuthManagerInterface {
      * this lock, or nothing when no authentication is set up
      */
     fun `lockForSendConfirmation`(): SendConfirmationLock?
+
+    /**
+     * Return a manager bound to this unlock, or nothing while locked or changing scope
+     */
+    fun `portfolioManager`(): PortfolioManager?
 
     /**
      * Skip authentication when the app returns to the foreground right after leaving it,
@@ -21369,16 +22056,6 @@ public interface RustAuthManagerInterface {
      * Set the wipe data pin
      */
     fun `setWipeDataPin`(`pin`: kotlin.String)
-
-    /**
-     * Switch from main mode to decoy mode
-     */
-    fun `switchToDecoyMode`()
-
-    /**
-     * Switch from decoy mode to main mode
-     */
-    fun `switchToMainMode`()
 
     /**
      * The trick PINs an unlock turned off for matching the app PIN, for Security Settings to show
@@ -21618,6 +22295,24 @@ open class RustAuthManager: Disposable, AutoCloseable, RustAuthManagerInterface
 
 
     /**
+     * Confirm the authenticated mode and report whether the app must rebuild its wallet screens
+     */
+    @Throws(AuthManagerException::class)override fun `enterWalletMode`(`mode`: WalletMode): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(AuthManagerException) { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustauthmanager_enter_wallet_mode(
+        it,
+
+        FfiConverterTypeWalletMode.lower(`mode`),_status)
+}
+    }
+    )
+    }
+
+
+
+    /**
      * Check if decoy pin is enabled, not if the user is in decoy mode
      */override fun `isDecoyPinEnabled`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -21721,6 +22416,22 @@ open class RustAuthManager: Disposable, AutoCloseable, RustAuthManagerInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_rustauthmanager_lock_for_send_confirmation(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
+    /**
+     * Return a manager bound to this unlock, or nothing while locked or changing scope
+     */override fun `portfolioManager`(): PortfolioManager? {
+            return FfiConverterOptionalTypePortfolioManager.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_method_rustauthmanager_portfolio_manager(
         it,
         _status)
 }
@@ -21879,36 +22590,6 @@ open class RustAuthManager: Disposable, AutoCloseable, RustAuthManagerInterface
         it,
 
         FfiConverterString.lower(`pin`),_status)
-}
-    }
-
-
-
-
-    /**
-     * Switch from main mode to decoy mode
-     */override fun `switchToDecoyMode`()
-        =
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_rustauthmanager_switch_to_decoy_mode(
-        it,
-        _status)
-}
-    }
-
-
-
-
-    /**
-     * Switch from decoy mode to main mode
-     */override fun `switchToMainMode`()
-        =
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_rustauthmanager_switch_to_main_mode(
-        it,
-        _status)
 }
     }
 
@@ -40140,6 +40821,299 @@ public object FfiConverterTypePendingWalletSaveResult: FfiConverterRustBuffer<Pe
     override fun write(value: PendingWalletSaveResult, buf: ByteBuffer) {
             FfiConverterTypeWalletMetadata.write(value.`metadata`, buf)
             FfiConverterSequenceTypeRoute.write(value.`routes`, buf)
+    }
+}
+
+
+
+/**
+ * One canonical transaction across visible wallets, including both ends of a transfer
+ */
+data class PortfolioActivity (
+    var `txid`: TxId
+    ,
+    var `position`: PortfolioPosition
+    ,
+    var `sources`: List<WalletId>
+    ,
+    var `destinations`: List<WalletId>
+    ,
+    var `ownedInputsSats`: kotlin.ULong
+    ,
+    var `ownedOutputsSats`: kotlin.ULong
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`txid`,
+        this.`position`,
+        this.`sources`,
+        this.`destinations`,
+        this.`ownedInputsSats`,
+        this.`ownedOutputsSats`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioActivity: FfiConverterRustBuffer<PortfolioActivity> {
+    override fun read(buf: ByteBuffer): PortfolioActivity {
+        return PortfolioActivity(
+            FfiConverterTypeTxId.read(buf),
+            FfiConverterTypePortfolioPosition.read(buf),
+            FfiConverterSequenceTypeWalletId.read(buf),
+            FfiConverterSequenceTypeWalletId.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PortfolioActivity) = (
+            FfiConverterTypeTxId.allocationSize(value.`txid`) +
+            FfiConverterTypePortfolioPosition.allocationSize(value.`position`) +
+            FfiConverterSequenceTypeWalletId.allocationSize(value.`sources`) +
+            FfiConverterSequenceTypeWalletId.allocationSize(value.`destinations`) +
+            FfiConverterULong.allocationSize(value.`ownedInputsSats`) +
+            FfiConverterULong.allocationSize(value.`ownedOutputsSats`)
+    )
+
+    override fun write(value: PortfolioActivity, buf: ByteBuffer) {
+            FfiConverterTypeTxId.write(value.`txid`, buf)
+            FfiConverterTypePortfolioPosition.write(value.`position`, buf)
+            FfiConverterSequenceTypeWalletId.write(value.`sources`, buf)
+            FfiConverterSequenceTypeWalletId.write(value.`destinations`, buf)
+            FfiConverterULong.write(value.`ownedInputsSats`, buf)
+            FfiConverterULong.write(value.`ownedOutputsSats`, buf)
+    }
+}
+
+
+
+/**
+ * Display categories include funds the wallet cannot currently spend
+ */
+data class PortfolioBalance (
+    var `confirmed`: kotlin.ULong
+    ,
+    var `trustedPending`: kotlin.ULong
+    ,
+    var `untrustedPending`: kotlin.ULong
+    ,
+    var `immature`: kotlin.ULong
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioBalance: FfiConverterRustBuffer<PortfolioBalance> {
+    override fun read(buf: ByteBuffer): PortfolioBalance {
+        return PortfolioBalance(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PortfolioBalance) = (
+            FfiConverterULong.allocationSize(value.`confirmed`) +
+            FfiConverterULong.allocationSize(value.`trustedPending`) +
+            FfiConverterULong.allocationSize(value.`untrustedPending`) +
+            FfiConverterULong.allocationSize(value.`immature`)
+    )
+
+    override fun write(value: PortfolioBalance, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`confirmed`, buf)
+            FfiConverterULong.write(value.`trustedPending`, buf)
+            FfiConverterULong.write(value.`untrustedPending`, buf)
+            FfiConverterULong.write(value.`immature`, buf)
+    }
+}
+
+
+
+/**
+ * Visible funds, including cold and watch-only wallets, with explicit coverage
+ */
+data class PortfolioSummary (
+    var `visibleBalance`: PortfolioBalance
+    ,
+    var `visibleTotalSats`: kotlin.ULong
+    ,
+    var `hiddenWallets`: kotlin.UInt
+    ,
+    var `staleWallets`: kotlin.UInt
+    ,
+    var `unsyncedWallets`: kotlin.UInt
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioSummary: FfiConverterRustBuffer<PortfolioSummary> {
+    override fun read(buf: ByteBuffer): PortfolioSummary {
+        return PortfolioSummary(
+            FfiConverterTypePortfolioBalance.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PortfolioSummary) = (
+            FfiConverterTypePortfolioBalance.allocationSize(value.`visibleBalance`) +
+            FfiConverterULong.allocationSize(value.`visibleTotalSats`) +
+            FfiConverterUInt.allocationSize(value.`hiddenWallets`) +
+            FfiConverterUInt.allocationSize(value.`staleWallets`) +
+            FfiConverterUInt.allocationSize(value.`unsyncedWallets`)
+    )
+
+    override fun write(value: PortfolioSummary, buf: ByteBuffer) {
+            FfiConverterTypePortfolioBalance.write(value.`visibleBalance`, buf)
+            FfiConverterULong.write(value.`visibleTotalSats`, buf)
+            FfiConverterUInt.write(value.`hiddenWallets`, buf)
+            FfiConverterUInt.write(value.`staleWallets`, buf)
+            FfiConverterUInt.write(value.`unsyncedWallets`, buf)
+    }
+}
+
+
+
+/**
+ * A single revision of the summary, sidebar and unified activity
+ */
+data class PortfolioView (
+    var `summary`: PortfolioSummary
+    ,
+    var `wallets`: List<PortfolioWallet>
+    ,
+    var `activity`: List<PortfolioActivity>
+
+): Disposable{
+
+
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+
+    Disposable.destroy(
+        this.`summary`,
+        this.`wallets`,
+        this.`activity`
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioView: FfiConverterRustBuffer<PortfolioView> {
+    override fun read(buf: ByteBuffer): PortfolioView {
+        return PortfolioView(
+            FfiConverterTypePortfolioSummary.read(buf),
+            FfiConverterSequenceTypePortfolioWallet.read(buf),
+            FfiConverterSequenceTypePortfolioActivity.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PortfolioView) = (
+            FfiConverterTypePortfolioSummary.allocationSize(value.`summary`) +
+            FfiConverterSequenceTypePortfolioWallet.allocationSize(value.`wallets`) +
+            FfiConverterSequenceTypePortfolioActivity.allocationSize(value.`activity`)
+    )
+
+    override fun write(value: PortfolioView, buf: ByteBuffer) {
+            FfiConverterTypePortfolioSummary.write(value.`summary`, buf)
+            FfiConverterSequenceTypePortfolioWallet.write(value.`wallets`, buf)
+            FfiConverterSequenceTypePortfolioActivity.write(value.`activity`, buf)
+    }
+}
+
+
+
+/**
+ * One wallet in user-defined sidebar order
+ */
+data class PortfolioWallet (
+    var `id`: WalletId
+    ,
+    var `name`: kotlin.String
+    ,
+    var `walletType`: WalletType
+    ,
+    var `freshness`: PortfolioFreshness
+    ,
+    var `amounts`: PortfolioAmounts
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioWallet: FfiConverterRustBuffer<PortfolioWallet> {
+    override fun read(buf: ByteBuffer): PortfolioWallet {
+        return PortfolioWallet(
+            FfiConverterTypeWalletId.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeWalletType.read(buf),
+            FfiConverterTypePortfolioFreshness.read(buf),
+            FfiConverterTypePortfolioAmounts.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PortfolioWallet) = (
+            FfiConverterTypeWalletId.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeWalletType.allocationSize(value.`walletType`) +
+            FfiConverterTypePortfolioFreshness.allocationSize(value.`freshness`) +
+            FfiConverterTypePortfolioAmounts.allocationSize(value.`amounts`)
+    )
+
+    override fun write(value: PortfolioWallet, buf: ByteBuffer) {
+            FfiConverterTypeWalletId.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeWalletType.write(value.`walletType`, buf)
+            FfiConverterTypePortfolioFreshness.write(value.`freshness`, buf)
+            FfiConverterTypePortfolioAmounts.write(value.`amounts`, buf)
     }
 }
 
@@ -67239,6 +68213,603 @@ public object FfiConverterTypePinUpdateFailure: FfiConverterRustBuffer<PinUpdate
 
 
 /**
+ * User intents for the local portfolio
+ */
+
+enum class PortfolioAction {
+
+    REFRESH;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioAction: FfiConverterRustBuffer<PortfolioAction> {
+    override fun read(buf: ByteBuffer) = try {
+        PortfolioAction.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PortfolioAction) = 4UL
+
+    override fun write(value: PortfolioAction, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * A hidden or unreadable wallet never carries an amount
+ */
+sealed class PortfolioAmounts {
+
+    data class Visible(
+        val v1: org.bitcoinppl.cove_core.PortfolioBalance) : PortfolioAmounts()
+
+    {
+
+
+        companion object
+    }
+
+    object Hidden : PortfolioAmounts()
+
+
+    object Unavailable : PortfolioAmounts()
+
+
+
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioAmounts : FfiConverterRustBuffer<PortfolioAmounts>{
+    override fun read(buf: ByteBuffer): PortfolioAmounts {
+        return when(buf.getInt()) {
+            1 -> PortfolioAmounts.Visible(
+                FfiConverterTypePortfolioBalance.read(buf),
+                )
+            2 -> PortfolioAmounts.Hidden
+            3 -> PortfolioAmounts.Unavailable
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: PortfolioAmounts): ULong = when(value) {
+        is PortfolioAmounts.Visible -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypePortfolioBalance.allocationSize(value.v1)
+            )
+        }
+        is PortfolioAmounts.Hidden -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PortfolioAmounts.Unavailable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: PortfolioAmounts, buf: ByteBuffer) {
+        when(value) {
+            is PortfolioAmounts.Visible -> {
+                buf.putInt(1)
+                FfiConverterTypePortfolioBalance.write(value.v1, buf)
+                Unit
+            }
+            is PortfolioAmounts.Hidden -> {
+                buf.putInt(2)
+                Unit
+            }
+            is PortfolioAmounts.Unavailable -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Status of discovery and the most recent completed sync
+ */
+
+enum class PortfolioFreshness {
+
+    SYNCED,
+    PARTIAL,
+    STALE,
+    NEVER_SYNCED,
+    UNAVAILABLE;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioFreshness: FfiConverterRustBuffer<PortfolioFreshness> {
+    override fun read(buf: ByteBuffer) = try {
+        PortfolioFreshness.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PortfolioFreshness) = 4UL
+
+    override fun write(value: PortfolioFreshness, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * A confirmation supersedes every pending observation of the same transaction
+ */
+sealed class PortfolioPosition {
+
+    data class Pending(
+        val `lastSeen`: kotlin.ULong?) : PortfolioPosition()
+
+    {
+
+
+        companion object
+    }
+
+    data class Confirmed(
+        val `height`: kotlin.UInt,
+        val `confirmedAt`: kotlin.ULong) : PortfolioPosition()
+
+    {
+
+
+        companion object
+    }
+
+
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioPosition : FfiConverterRustBuffer<PortfolioPosition>{
+    override fun read(buf: ByteBuffer): PortfolioPosition {
+        return when(buf.getInt()) {
+            1 -> PortfolioPosition.Pending(
+                FfiConverterOptionalULong.read(buf),
+                )
+            2 -> PortfolioPosition.Confirmed(
+                FfiConverterUInt.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: PortfolioPosition): ULong = when(value) {
+        is PortfolioPosition.Pending -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalULong.allocationSize(value.`lastSeen`)
+            )
+        }
+        is PortfolioPosition.Confirmed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`height`)
+                + FfiConverterULong.allocationSize(value.`confirmedAt`)
+            )
+        }
+    }
+
+    override fun write(value: PortfolioPosition, buf: ByteBuffer) {
+        when(value) {
+            is PortfolioPosition.Pending -> {
+                buf.putInt(1)
+                FfiConverterOptionalULong.write(value.`lastSeen`, buf)
+                Unit
+            }
+            is PortfolioPosition.Confirmed -> {
+                buf.putInt(2)
+                FfiConverterUInt.write(value.`height`, buf)
+                FfiConverterULong.write(value.`confirmedAt`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * A callback contains no wallet data and cannot carry old amounts onto a new screen
+ */
+sealed class PortfolioReconcileMessage {
+
+    object Cleared : PortfolioReconcileMessage()
+
+
+    data class Changed(
+        val `revision`: kotlin.ULong) : PortfolioReconcileMessage()
+
+    {
+
+
+        companion object
+    }
+
+
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioReconcileMessage : FfiConverterRustBuffer<PortfolioReconcileMessage>{
+    override fun read(buf: ByteBuffer): PortfolioReconcileMessage {
+        return when(buf.getInt()) {
+            1 -> PortfolioReconcileMessage.Cleared
+            2 -> PortfolioReconcileMessage.Changed(
+                FfiConverterULong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: PortfolioReconcileMessage): ULong = when(value) {
+        is PortfolioReconcileMessage.Cleared -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PortfolioReconcileMessage.Changed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`revision`)
+            )
+        }
+    }
+
+    override fun write(value: PortfolioReconcileMessage, buf: ByteBuffer) {
+        when(value) {
+            is PortfolioReconcileMessage.Cleared -> {
+                buf.putInt(1)
+                Unit
+            }
+            is PortfolioReconcileMessage.Changed -> {
+                buf.putInt(2)
+                FfiConverterULong.write(value.`revision`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * One revision of the portfolio or an explicit absence of presentable data
+ */
+sealed class PortfolioState: Disposable  {
+
+    object Cleared : PortfolioState()
+
+
+    object Loading : PortfolioState()
+
+
+    object Unavailable : PortfolioState()
+
+
+    data class Ready(
+        val `revision`: kotlin.ULong,
+        val `view`: org.bitcoinppl.cove_core.PortfolioView) : PortfolioState()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is PortfolioState.Cleared -> {// Nothing to destroy
+            }
+            is PortfolioState.Loading -> {// Nothing to destroy
+            }
+            is PortfolioState.Unavailable -> {// Nothing to destroy
+            }
+            is PortfolioState.Ready -> {
+
+    Disposable.destroy(
+        this.`revision`,
+        this.`view`
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioState : FfiConverterRustBuffer<PortfolioState>{
+    override fun read(buf: ByteBuffer): PortfolioState {
+        return when(buf.getInt()) {
+            1 -> PortfolioState.Cleared
+            2 -> PortfolioState.Loading
+            3 -> PortfolioState.Unavailable
+            4 -> PortfolioState.Ready(
+                FfiConverterULong.read(buf),
+                FfiConverterTypePortfolioView.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: PortfolioState): ULong = when(value) {
+        is PortfolioState.Cleared -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PortfolioState.Loading -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PortfolioState.Unavailable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PortfolioState.Ready -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`revision`)
+                + FfiConverterTypePortfolioView.allocationSize(value.`view`)
+            )
+        }
+    }
+
+    override fun write(value: PortfolioState, buf: ByteBuffer) {
+        when(value) {
+            is PortfolioState.Cleared -> {
+                buf.putInt(1)
+                Unit
+            }
+            is PortfolioState.Loading -> {
+                buf.putInt(2)
+                Unit
+            }
+            is PortfolioState.Unavailable -> {
+                buf.putInt(3)
+                Unit
+            }
+            is PortfolioState.Ready -> {
+                buf.putInt(4)
+                FfiConverterULong.write(value.`revision`, buf)
+                FfiConverterTypePortfolioView.write(value.`view`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Which parts of the last published view have changed
+ */
+sealed class PortfolioUpdate: Disposable  {
+
+    object Unchanged : PortfolioUpdate()
+
+
+    data class Replace(
+        val v1: org.bitcoinppl.cove_core.PortfolioState) : PortfolioUpdate()
+
+    {
+
+
+        companion object
+    }
+
+    data class Changed(
+        val `revision`: kotlin.ULong,
+        val `summary`: org.bitcoinppl.cove_core.PortfolioSummary?,
+        val `wallets`: List<org.bitcoinppl.cove_core.PortfolioWallet>?,
+        val `activity`: List<org.bitcoinppl.cove_core.PortfolioActivity>?) : PortfolioUpdate()
+
+    {
+
+
+        companion object
+    }
+
+
+
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is PortfolioUpdate.Unchanged -> {// Nothing to destroy
+            }
+            is PortfolioUpdate.Replace -> {
+
+    Disposable.destroy(
+        this.v1
+    )
+
+            }
+            is PortfolioUpdate.Changed -> {
+
+    Disposable.destroy(
+        this.`revision`,
+        this.`summary`,
+        this.`wallets`,
+        this.`activity`
+    )
+
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePortfolioUpdate : FfiConverterRustBuffer<PortfolioUpdate>{
+    override fun read(buf: ByteBuffer): PortfolioUpdate {
+        return when(buf.getInt()) {
+            1 -> PortfolioUpdate.Unchanged
+            2 -> PortfolioUpdate.Replace(
+                FfiConverterTypePortfolioState.read(buf),
+                )
+            3 -> PortfolioUpdate.Changed(
+                FfiConverterULong.read(buf),
+                FfiConverterOptionalTypePortfolioSummary.read(buf),
+                FfiConverterOptionalSequenceTypePortfolioWallet.read(buf),
+                FfiConverterOptionalSequenceTypePortfolioActivity.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: PortfolioUpdate): ULong = when(value) {
+        is PortfolioUpdate.Unchanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PortfolioUpdate.Replace -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypePortfolioState.allocationSize(value.v1)
+            )
+        }
+        is PortfolioUpdate.Changed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`revision`)
+                + FfiConverterOptionalTypePortfolioSummary.allocationSize(value.`summary`)
+                + FfiConverterOptionalSequenceTypePortfolioWallet.allocationSize(value.`wallets`)
+                + FfiConverterOptionalSequenceTypePortfolioActivity.allocationSize(value.`activity`)
+            )
+        }
+    }
+
+    override fun write(value: PortfolioUpdate, buf: ByteBuffer) {
+        when(value) {
+            is PortfolioUpdate.Unchanged -> {
+                buf.putInt(1)
+                Unit
+            }
+            is PortfolioUpdate.Replace -> {
+                buf.putInt(2)
+                FfiConverterTypePortfolioState.write(value.v1, buf)
+                Unit
+            }
+            is PortfolioUpdate.Changed -> {
+                buf.putInt(3)
+                FfiConverterULong.write(value.`revision`, buf)
+                FfiConverterOptionalTypePortfolioSummary.write(value.`summary`, buf)
+                FfiConverterOptionalSequenceTypePortfolioWallet.write(value.`wallets`, buf)
+                FfiConverterOptionalSequenceTypePortfolioActivity.write(value.`activity`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
  * Why a signed PSBT could not become a transaction ready to broadcast
  *
  * Its text is the body of the finalize alert, so each variant says what the user can do
@@ -81132,6 +82703,72 @@ public object FfiConverterTypePendingWalletManagerReconciler: FfiConverterCallba
 
 
 
+/**
+ * The frontend resolves each notification through its original manager on the UI thread
+ */
+public interface PortfolioReconciler {
+
+    /**
+     * Discard presentation or request the latest changes since the applied revision
+     */
+    fun `reconcile`(`message`: PortfolioReconcileMessage)
+
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfacePortfolioReconciler {
+    internal object `reconcile`: UniffiCallbackInterfacePortfolioReconcilerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePortfolioReconciler.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`reconcile`(
+                    FfiConverterTypePortfolioReconcileMessage.lift(`message`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypePortfolioReconciler.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypePortfolioReconciler.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfacePortfolioReconciler.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `reconcile`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_cove_fn_init_callback_vtable_portfolioreconciler(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypePortfolioReconciler: FfiConverterCallbackInterface<PortfolioReconciler>()
+
+
+
+
+
 public interface SendFlowManagerReconciler {
 
     /**
@@ -81845,6 +83482,38 @@ public object FfiConverterOptionalTypePayjoinFeeContribution: FfiConverterRustBu
         } else {
             buf.put(1)
             FfiConverterTypePayjoinFeeContribution.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePortfolioManager: FfiConverterRustBuffer<PortfolioManager?> {
+    override fun read(buf: ByteBuffer): PortfolioManager? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePortfolioManager.read(buf)
+    }
+
+    override fun allocationSize(value: PortfolioManager?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePortfolioManager.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PortfolioManager?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePortfolioManager.write(value, buf)
         }
     }
 }
@@ -82709,6 +84378,38 @@ public object FfiConverterOptionalTypePayjoinFeePaid: FfiConverterRustBuffer<Pay
         } else {
             buf.put(1)
             FfiConverterTypePayjoinFeePaid.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePortfolioSummary: FfiConverterRustBuffer<PortfolioSummary?> {
+    override fun read(buf: ByteBuffer): PortfolioSummary? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePortfolioSummary.read(buf)
+    }
+
+    override fun allocationSize(value: PortfolioSummary?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePortfolioSummary.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PortfolioSummary?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePortfolioSummary.write(value, buf)
         }
     }
 }
@@ -83775,6 +85476,70 @@ public object FfiConverterOptionalTypeNetwork: FfiConverterRustBuffer<Network?> 
 /**
  * @suppress
  */
+public object FfiConverterOptionalSequenceTypePortfolioActivity: FfiConverterRustBuffer<List<PortfolioActivity>?> {
+    override fun read(buf: ByteBuffer): List<PortfolioActivity>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypePortfolioActivity.read(buf)
+    }
+
+    override fun allocationSize(value: List<PortfolioActivity>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypePortfolioActivity.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<PortfolioActivity>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypePortfolioActivity.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceTypePortfolioWallet: FfiConverterRustBuffer<List<PortfolioWallet>?> {
+    override fun read(buf: ByteBuffer): List<PortfolioWallet>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypePortfolioWallet.read(buf)
+    }
+
+    override fun allocationSize(value: List<PortfolioWallet>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypePortfolioWallet.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<PortfolioWallet>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypePortfolioWallet.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalSequenceTypeUtxo: FfiConverterRustBuffer<List<Utxo>?> {
     override fun read(buf: ByteBuffer): List<Utxo>? {
         if (buf.get().toInt() == 0) {
@@ -84509,6 +86274,62 @@ public object FfiConverterSequenceTypeOwnedAddress: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeOwnedAddress.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePortfolioActivity: FfiConverterRustBuffer<List<PortfolioActivity>> {
+    override fun read(buf: ByteBuffer): List<PortfolioActivity> {
+        val len = buf.getInt()
+        return List<PortfolioActivity>(len) {
+            FfiConverterTypePortfolioActivity.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PortfolioActivity>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePortfolioActivity.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PortfolioActivity>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePortfolioActivity.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePortfolioWallet: FfiConverterRustBuffer<List<PortfolioWallet>> {
+    override fun read(buf: ByteBuffer): List<PortfolioWallet> {
+        val len = buf.getInt()
+        return List<PortfolioWallet>(len) {
+            FfiConverterTypePortfolioWallet.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PortfolioWallet>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePortfolioWallet.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PortfolioWallet>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePortfolioWallet.write(it, buf)
         }
     }
 }
@@ -85793,6 +87614,19 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
         _status)
 }
 
+
+
+        /**
+         * Whether the apps should show the dashboard and sidebar balances
+         */ fun `unifiedDashboardEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cove_fn_func_unified_dashboard_enabled(
+
+        _status)
+}
+    )
+    }
 
  fun `allFiatCurrencies`(): List<FiatCurrency> {
             return FfiConverterSequenceTypeFiatCurrency.lift(

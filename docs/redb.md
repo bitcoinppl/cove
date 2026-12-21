@@ -49,3 +49,18 @@ Creation copies shares from both historical `payjoin_fees` encodings
 (satoshis or a requested amount and sender fee) into the new table.
 Verified local amounts remain available for transaction details. New writes
 save both records in one transaction. Existing label tables do not change.
+
+## Portfolio
+
+The new `portfolio.cbor` table has no previous definition. Its redb key is
+`(&str, &str, &str)` for network, wallet mode and wallet ID. The value is
+`&[u8]`. Existing table names, types and encodings are unchanged. The first enabled
+projection write or invalidation creates the table. Disabled builds leave it untouched.
+
+The bytes contain a SHA-256 checksum followed by CBOR for the schema version,
+the fingerprint of the scoped BDK SQLite change set, and the projection.
+A missing row, decode failure, checksum error, schema change or fingerprint
+mismatch triggers reconstruction from SQLite. The cache cannot advance
+sync or supply a checkpoint. Deleting wallet metadata or changing address
+type removes the corresponding row in the same redb transaction. A full
+wipe replaces the entire database. See [portfolio semantics](portfolio.md).

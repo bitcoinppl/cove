@@ -987,7 +987,7 @@ impl RustWalletManager {
             return Ok(None);
         }
 
-        Ok(wallet_account_number(&self.id).filter(|account| *account != 0))
+        Ok(wallet_account_number(&self.wallet_metadata_internal()).filter(|account| *account != 0))
     }
 
     /// Returns the number of confirmation steps required to delete this wallet
@@ -1379,10 +1379,11 @@ fn downgrade_and_notify_if_needed(
     Ok(updated)
 }
 
-fn wallet_account_number(id: &WalletId) -> Option<u32> {
+fn wallet_account_number(metadata: &WalletMetadata) -> Option<u32> {
     use cove_bdk::descriptor_ext::DescriptorExt as _;
 
-    match Wallet::try_load_persisted(id.clone()) {
+    let id = &metadata.id;
+    match Wallet::try_load_persisted(id.clone(), metadata.target()) {
         Ok(wallet) => {
             wallet.bdk.public_descriptor(bdk_wallet::KeychainKind::External).account_index()
         }
@@ -1793,7 +1794,7 @@ mod tests {
         // the closed manager releases its wallet asynchronously, so the retry loads the store
         // directly through the same repair
         drop(result);
-        let reloaded = crate::wallet::Wallet::try_load_persisted(id.clone());
+        let reloaded = crate::wallet::Wallet::load_for_test(id.clone());
         let repaired =
             (reloaded.as_ref().ok().map(|wallet| wallet.metadata.origin.clone()), stored_origin());
 

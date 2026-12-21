@@ -51,6 +51,7 @@ mod converter;
 mod custom_block_explorer;
 mod diagnostics;
 mod discovery_scanner;
+mod feature_flags;
 mod fee_client;
 mod fiat;
 mod file_handler;

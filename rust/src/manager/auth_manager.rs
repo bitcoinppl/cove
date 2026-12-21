@@ -286,6 +286,12 @@ pub enum SecuritySettingsResult {
 pub struct RustAuthManager {
     pub reconciler: ReconcileChannel<AuthManagerReconcileMessage>,
     app_lock: Arc<Mutex<AppLock>>,
+    dashboard_enabled: bool,
+}
+
+/// Keeps the app unlocked until the portfolio capability has been issued
+pub(crate) struct UnlockedApp<'a> {
+    _lock: parking_lot::MutexGuard<'a, AppLock>,
 }
 
 type Action = AuthManagerAction;
@@ -354,9 +360,14 @@ pub enum NewPinError {
 
 impl RustAuthManager {
     fn init() -> Arc<Self> {
+        Self::with_dashboard(crate::feature_flags::UNIFIED_DASHBOARD_ENABLED)
+    }
+
+    fn with_dashboard(dashboard_enabled: bool) -> Arc<Self> {
         Self {
             reconciler: ReconcileChannel::new(1000),
             app_lock: Arc::new(Mutex::new(AppLock::locked_at_startup())),
+            dashboard_enabled,
         }
         .into()
     }
@@ -471,6 +482,24 @@ impl RustAuthManager {
 
     // MARK: APP LOCK
 
+    /// Return a manager bound to this unlock, or nothing while locked or changing scope
+    pub fn portfolio_manager(
+        &self,
+    ) -> Option<Arc<crate::manager::portfolio_manager::PortfolioManager>> {
+        if !self.dashboard_enabled {
+            return None;
+        }
+
+        let lock = self.app_lock.lock();
+        if lock.is_locked() {
+            return None;
+        }
+
+        crate::manager::portfolio_manager::PortfolioManager::authenticated(UnlockedApp {
+            _lock: lock,
+        })
+    }
+
     /// Whether any lock is held on the app
     pub fn is_locked(&self) -> bool {
         self.app_lock.lock().is_locked()
@@ -480,11 +509,13 @@ impl RustAuthManager {
     ///
     /// Does nothing when no authentication is set up
     pub fn lock(&self, reason: AppLockReason) -> bool {
+        let now = BootTime::now();
         let is_auth_enabled = !self.is_auth_known_disabled();
         let mut app_lock = self.app_lock.lock();
 
         if is_auth_enabled {
-            app_lock.lock(reason, BootTime::now());
+            app_lock.lock(reason, now);
+            crate::manager::portfolio_manager::PortfolioBarrier::revoke();
         }
 
         app_lock.is_locked()
@@ -493,11 +524,15 @@ impl RustAuthManager {
     /// Lock the app for a send confirmation screen, returns the token that releases only
     /// this lock, or nothing when no authentication is set up
     pub fn lock_for_send_confirmation(&self) -> Option<SendConfirmationLock> {
+        let now = BootTime::now();
         if self.is_auth_known_disabled() {
             return None;
         }
 
-        Some(self.app_lock.lock().lock_for_send_confirmation(BootTime::now()))
+        let mut lock = self.app_lock.lock();
+        let token = lock.lock_for_send_confirmation(now);
+        crate::manager::portfolio_manager::PortfolioBarrier::revoke();
+        Some(token)
     }
 
     /// Release the lock a send confirmation screen took, returns whether the app is still
@@ -607,22 +642,26 @@ impl RustAuthManager {
         Ok(())
     }
 
-    /// Switch from main mode to decoy mode
-    pub fn switch_to_decoy_mode(&self) {
-        Database::global().global_config.set_decoy_mode().expect("failed to set decoy mode");
-        self.republish_cloud_backup_screen(WalletMode::Decoy);
-        self.send(Message::TrickPinNoticeChanged(None));
+    /// Confirm the authenticated mode and report whether the app must rebuild its wallet screens
+    pub fn enter_wallet_mode(&self, mode: WalletMode) -> Result<bool> {
+        let config = &Database::global().global_config;
+        let changed = match mode {
+            WalletMode::Main => config.set_main_mode()?,
+            WalletMode::Decoy => config.set_decoy_mode()?,
+        };
 
-        Updater::send_update(AppStateReconcileMessage::WalletModeChanged(WalletMode::Decoy));
-    }
+        if changed {
+            self.republish_cloud_backup_screen(mode);
+            let notice = match mode {
+                WalletMode::Main => self.trick_pin_notice(),
+                WalletMode::Decoy => None,
+            };
 
-    /// Switch from decoy mode to main mode
-    pub fn switch_to_main_mode(&self) {
-        Database::global().global_config.set_main_mode().expect("failed to set main mode");
-        self.republish_cloud_backup_screen(WalletMode::Main);
-        self.send(Message::TrickPinNoticeChanged(self.trick_pin_notice()));
+            self.send(Message::TrickPinNoticeChanged(notice));
+            Updater::send_update(AppStateReconcileMessage::WalletModeChanged(mode));
+        }
 
-        Updater::send_update(AppStateReconcileMessage::WalletModeChanged(WalletMode::Main));
+        Ok(changed)
     }
 
     // MARK: WIPE DATA PIN
@@ -1029,6 +1068,23 @@ crate::manager::reconcile_channel::impl_reconcile_sink!(
 );
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub(crate) fn unlocked_default() -> Arc<RustAuthManager> {
+        let manager = RustAuthManager::init();
+        manager.unlock_authenticated();
+        manager
+    }
+
+    pub(crate) fn unlocked_with_dashboard() -> Arc<RustAuthManager> {
+        let manager = RustAuthManager::with_dashboard(true);
+        manager.unlock_authenticated();
+        manager
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
 
@@ -1093,6 +1149,26 @@ mod tests {
         assert!(!manager.is_locked());
 
         test(manager);
+    }
+
+    #[test]
+    fn portfolio_lock_requires_a_new_authenticated_generation() {
+        with_unlocked_manager(AuthType::Pin, |_| {
+            crate::test_support::ensure_tokio_runtime();
+            let manager = super::test_support::unlocked_with_dashboard();
+            let first = manager.portfolio_manager().unwrap();
+            let send = manager.lock_for_send_confirmation().unwrap();
+            assert!(manager.portfolio_manager().is_none());
+            assert_eq!(first.state(), crate::manager::portfolio_manager::PortfolioState::Cleared);
+            assert!(!manager.release_send_confirmation_lock(send));
+            crate::manager::portfolio_manager::test_support::wait_for_drain();
+            let second = manager.portfolio_manager().unwrap();
+            assert!(manager.lock(AppLockReason::Reauthentication));
+            assert!(manager.portfolio_manager().is_none());
+            assert_eq!(second.state(), crate::manager::portfolio_manager::PortfolioState::Cleared);
+            manager.unlock_authenticated();
+            assert_eq!(first.state(), crate::manager::portfolio_manager::PortfolioState::Cleared);
+        });
     }
 
     #[test]
@@ -1496,19 +1572,19 @@ mod tests {
             assert_eq!(manager.trick_pin_notice(), Some(DuplicateTrickPin::Decoy));
 
             // decoy mode never shows it
-            manager.switch_to_decoy_mode();
+            manager.enter_wallet_mode(WalletMode::Decoy).unwrap();
             assert_eq!(manager.trick_pin_notice(), None, "decoy mode showed the notice");
             assert_eq!(manager.settings().trick_pin_notice, None);
-            manager.switch_to_main_mode();
+            manager.enter_wallet_mode(WalletMode::Main).unwrap();
             assert_eq!(manager.trick_pin_notice(), Some(DuplicateTrickPin::Decoy));
 
             // a new decoy PIN answers the notice and opens the decoy wallets again
             manager.set_decoy_pin("222222".to_string()).expect("a new decoy PIN saves");
             assert_eq!(manager.trick_pin_notice(), None, "the notice still asks for a new PIN");
             assert_eq!(manager.resolve_unlock_pin("222222".to_string()), UnlockPin::Decoy);
-            manager.switch_to_decoy_mode();
+            manager.enter_wallet_mode(WalletMode::Decoy).unwrap();
             assert_eq!(visible_wallet_ids(), vec![decoy], "the decoy wallets didn't come back");
-            manager.switch_to_main_mode();
+            manager.enter_wallet_mode(WalletMode::Main).unwrap();
         });
     }
 
@@ -1603,7 +1679,7 @@ mod tests {
             assert!(!manager._check_decoy_pin(String::new()));
 
             let tap = AppUpdateTap::open();
-            manager.switch_to_decoy_mode();
+            manager.enter_wallet_mode(WalletMode::Decoy).unwrap();
             assert_eq!(wallet_mode_changes(&tap), vec![WalletMode::Decoy]);
             assert!(manager.is_in_decoy_mode());
             assert!(visible_wallet_ids().is_empty(), "decoy mode lists no main wallet");
@@ -1616,14 +1692,14 @@ mod tests {
 
             // the app pin in decoy mode switches back to main
             assert!(main_pin.check("111111"));
-            manager.switch_to_main_mode();
+            manager.enter_wallet_mode(WalletMode::Main).unwrap();
             assert_eq!(wallet_mode_changes(&tap), vec![WalletMode::Main]);
             assert!(!manager.is_in_decoy_mode());
             assert_eq!(visible_wallet_ids(), main_before);
             assert_eq!(config.selected_wallet(), Some(main));
 
             // re-entering decoy mode restores its own wallet and selection
-            manager.switch_to_decoy_mode();
+            manager.enter_wallet_mode(WalletMode::Decoy).unwrap();
             assert_eq!(wallet_mode_changes(&tap), vec![WalletMode::Decoy]);
             assert_eq!(visible_wallet_ids(), vec![decoy.clone()]);
             assert_eq!(config.selected_wallet(), Some(decoy));

@@ -76,8 +76,10 @@ impl RustWalletManager {
         let construction = WalletLifecycleCoordinator::global().begin_construction(id.clone())?;
         let channel = ReconcileChannel::new(10);
 
-        let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+        let target @ SelectedWalletTarget { network, mode } = Database::global()
+            .global_config
+            .wallet_target()
+            .map_err_str(Error::GetSelectedWalletError)?;
 
         let mut deferred = channel.deferred_sender();
 
@@ -92,7 +94,7 @@ impl RustWalletManager {
             return Err(Error::WalletDoesNotExist);
         }
 
-        let mut wallet = Wallet::try_load_persisted(id.clone())?;
+        let mut wallet = Wallet::try_load_persisted(id.clone(), target)?;
         wallet.metadata = downgrade_and_notify_if_needed(wallet.metadata, &mut deferred)?;
 
         // read after loading, which can heal metadata, and after any watch-only downgrade
@@ -145,6 +147,7 @@ impl RustWalletManager {
 
         let (actor_registration, lifecycle) =
             construction.register(id.clone(), actor.clone(), discovery_scanner.clone());
+        crate::manager::portfolio_manager::wallets_changed(target, false);
         let label_manager = label_manager
             .with_lifecycle(lifecycle.clone())
             .with_wallet_actor(actor.downgrade())
@@ -176,6 +179,7 @@ impl RustWalletManager {
         let wallet = Wallet::try_new_persisted_from_xpub(xpub)?;
         let id = wallet.id.clone();
         let metadata = wallet.metadata.clone();
+        let target = metadata.target();
         let shared_metadata = Arc::new(LiveWalletMetadata::new(metadata.clone()));
         let wallet_snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
         let unsigned_transactions = WalletBootstrapUnsignedTransactions::database(id.clone());
@@ -197,6 +201,7 @@ impl RustWalletManager {
             start_discovery_scanner(metadata, actor.clone(), channel.sender().clone());
         let (actor_registration, lifecycle) =
             construction.register(id.clone(), actor.clone(), discovery_scanner.clone());
+        crate::manager::portfolio_manager::wallets_changed(target, false);
         let label_manager = label_manager
             .with_lifecycle(lifecycle.clone())
             .with_wallet_actor(actor.downgrade())
@@ -233,6 +238,7 @@ impl RustWalletManager {
 
         let id = wallet.id.clone();
         let metadata = wallet.metadata.clone();
+        let target = metadata.target();
         let shared_metadata = Arc::new(LiveWalletMetadata::new(metadata));
         let wallet_snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
         let unsigned_transactions = WalletBootstrapUnsignedTransactions::database(id.clone());
@@ -256,6 +262,7 @@ impl RustWalletManager {
         let actor = task::spawn_actor(wallet_actor);
         let (actor_registration, lifecycle) =
             construction.register(id.clone(), actor.clone(), None);
+        crate::manager::portfolio_manager::wallets_changed(target, false);
         let label_manager = label_manager
             .with_lifecycle(lifecycle.clone())
             .with_wallet_actor(actor.downgrade())

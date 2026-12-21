@@ -128,7 +128,7 @@ impl ExpectedWallet {
         assert_eq!(wallet.master_fingerprint.as_deref(), Some(&self.fingerprint));
         assert_eq!(wallet.wallet_type, WalletType::Hot);
 
-        let loaded = Wallet::try_load_persisted(wallet.id.clone()).unwrap();
+        let loaded = Wallet::load_for_test(wallet.id.clone()).unwrap();
         let first_address = loaded.bdk.peek_address(KeychainKind::External, 0).address;
         assert_eq!(loaded.network, self.network, "persisted wallet network");
         assert_eq!(first_address.to_string(), self.first_address, "first receive address");

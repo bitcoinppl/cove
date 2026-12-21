@@ -201,10 +201,11 @@ impl WalletBuilder {
         let _import = PUBLIC_WALLET_IMPORT.lock();
         let keychain = Keychain::global();
         let database = Database::global();
-        let SelectedWalletTarget { network, mode } = database.global_config.wallet_target();
+        let target @ SelectedWalletTarget { network, mode } =
+            database.global_config.wallet_target()?;
 
         let id = WalletId::new();
-        let mut metadata = WalletMetadata::new_for_hardware(id.clone(), "", None);
+        let mut metadata = WalletMetadata::new_for_hardware(target, id.clone(), "", None);
 
         let pubport_descriptors = match pubport {
             Format::Descriptor(descriptors) => descriptors,
@@ -271,7 +272,7 @@ impl WalletBuilder {
             }
         }
 
-        let mut store = BdkStore::try_new(&id, network).map_err_str(WalletError::LoadError)?;
+        let mut store = BdkStore::try_new(&id, target).map_err_str(WalletError::LoadError)?;
 
         let fingerprint = fingerprint.map(|s| s.to_string());
 
@@ -331,13 +332,13 @@ impl WalletBuilder {
         let _import = PUBLIC_WALLET_IMPORT.lock();
         let keychain = Keychain::global();
         let database = Database::global();
-        let mode = database.global_config.wallet_mode();
-        let network = database.global_config.selected_network();
+        let target @ SelectedWalletTarget { network, mode } =
+            database.global_config.wallet_target()?;
         assert!(network == derive.network);
 
         let id = WalletId::new();
 
-        let mut store = BdkStore::try_new(&id, network).map_err_str(WalletError::LoadError)?;
+        let mut store = BdkStore::try_new(&id, target).map_err_str(WalletError::LoadError)?;
 
         let descriptors = Descriptors::new_from_tap_signer(&derive)
             .map_err_str(WalletError::DescriptorKeyParseError)?;
@@ -345,9 +346,8 @@ impl WalletBuilder {
         let fingerprint = Fingerprint::from(derive.master_fingerprint());
 
         // set metadata
-        let mut metadata = WalletMetadata::new_for_hardware(id.clone(), "", None);
+        let mut metadata = WalletMetadata::new_for_hardware(target, id.clone(), "", None);
         metadata.name = "TAPSIGNER".to_string();
-        metadata.wallet_mode = mode;
         metadata.hardware_metadata = Some(HardwareWalletMetadata::TapSigner(tap_signer));
         metadata.origin = descriptors.origin().ok();
         metadata.master_fingerprint = Some(Arc::new(fingerprint));
@@ -400,10 +400,9 @@ impl WalletBuilder {
         passphrase: Option<String>,
         address_type: WalletAddressType,
     ) -> Result<Wallet, WalletError> {
-        let network = metadata.network;
-
         let id = metadata.id.clone();
-        let store = BdkStore::try_new(&id, network).map_err_str(WalletError::LoadError)?;
+        let store =
+            BdkStore::try_new(&id, metadata.target()).map_err_str(WalletError::LoadError)?;
 
         Self::build_from_mnemonic_with_store(metadata, mnemonic, passphrase, address_type, store)
     }
@@ -451,7 +450,8 @@ impl WalletBuilder {
     ) -> Result<Wallet, WalletError> {
         let network = metadata.network;
         let id = metadata.id.clone();
-        let mut store = BdkStore::try_new(&id, network).map_err_str(WalletError::LoadError)?;
+        let mut store =
+            BdkStore::try_new(&id, metadata.target()).map_err_str(WalletError::LoadError)?;
         let descriptors = WalletSecret::Xpriv(xpriv).into_descriptors(network, address_type);
 
         metadata.master_fingerprint =
@@ -496,12 +496,13 @@ impl WalletBuilder {
             descriptors.internal.extended_descriptor,
         )?;
 
+        let target = metadata.target();
         database.wallets.update_wallet_metadata(metadata)?;
         database.global_config.select_wallet(id.clone())?;
 
         Updater::send_update(Update::ClearCachedWalletManager(id.clone()));
         CLOUD_BACKUP_MANAGER.handle_wallet_backup_change_and_reverify(id.clone());
-        Wallet::try_load_persisted(id)
+        Wallet::try_load_persisted(id, target)
     }
 }
 
@@ -1016,7 +1017,7 @@ mod tests {
         Database::global().wallets.replace_wallet_metadata(origin_less).unwrap();
         drop(wallet);
 
-        let loaded = Wallet::try_load_persisted(id.clone());
+        let loaded = Wallet::load_for_test(id.clone());
         let loaded_origin = loaded.as_ref().ok().and_then(|wallet| wallet.metadata.origin.clone());
         let stored = stored_origin(&id);
 
@@ -1041,7 +1042,7 @@ mod tests {
         Database::global().wallets.replace_wallet_metadata(stale).unwrap();
         drop(wallet);
 
-        let loaded = Wallet::try_load_persisted(id.clone());
+        let loaded = Wallet::load_for_test(id.clone());
         let loaded_origin = loaded.as_ref().ok().and_then(|wallet| wallet.metadata.origin.clone());
         let stored = stored_origin(&id);
 
@@ -1073,7 +1074,7 @@ mod tests {
         Database::global().wallets.replace_wallet_metadata(old_format).unwrap();
         drop(wallet);
 
-        let loaded = Wallet::try_load_persisted(id.clone());
+        let loaded = Wallet::load_for_test(id.clone());
         let repaired = stored_origin(&id);
 
         drop(loaded);
@@ -1097,7 +1098,7 @@ mod tests {
     }
 
     fn wallet_count(network: Network) -> usize {
-        let mode = Database::global().global_config.wallet_target().mode;
+        let mode = Database::global().global_config.wallet_target().unwrap().mode;
 
         Database::global().wallets.get_all(network, mode).unwrap().len()
     }
@@ -1305,7 +1306,7 @@ mod tests {
     /// The transactions and balance a wallet's store holds, which the transaction list and
     /// balance show
     fn stored_history(id: &WalletId) -> (Vec<bdk_wallet::bitcoin::Txid>, bdk_wallet::Balance) {
-        let wallet = Wallet::try_load_persisted(id.clone()).expect("the wallet loads");
+        let wallet = Wallet::load_for_test(id.clone()).expect("the wallet loads");
         let mut txids = wallet.bdk.transactions().map(|tx| tx.tx_node.txid).collect::<Vec<_>>();
         txids.sort();
 
@@ -1404,7 +1405,7 @@ mod tests {
         // the global database handle outlives delete_database, so count relative to the start
         let wallet_count = || {
             let SelectedWalletTarget { network, mode } =
-                Database::global().global_config.wallet_target();
+                Database::global().global_config.wallet_target().unwrap();
 
             Database::global().wallets.get_all(network, mode).expect("wallets load").len()
         };
@@ -1429,7 +1430,7 @@ mod tests {
 
     /// Signet wallets in the current mode, as the sidebar and All Wallets list them
     fn signet_wallet_ids() -> Vec<WalletId> {
-        let mode = Database::global().global_config.wallet_target().mode;
+        let mode = Database::global().global_config.wallet_target().unwrap().mode;
         let wallets = Database::global().wallets.get_all(Network::Signet, mode).unwrap();
 
         wallets.into_iter().map(|wallet| wallet.id).collect()

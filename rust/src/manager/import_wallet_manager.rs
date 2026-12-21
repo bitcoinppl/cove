@@ -107,7 +107,7 @@ impl RustImportWalletManager {
             .map_err_str(ImportWalletError::InvalidWordGroup)?;
 
         let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target()?;
 
         import_mnemonic_with_target(mnemonic, network, mode)
     }
@@ -188,16 +188,18 @@ fn create_new_wallet(
         .map_err_str(ImportWalletError::WalletImportError)?;
     let number_of_wallets = database.wallets.len(network, mode)?;
     let name = default_name.resolve(fingerprint, number_of_wallets);
-    let mut metadata = match &secret {
-        WalletSecret::Mnemonic(_) => {
-            WalletMetadata::new_imported_from_mnemonic(name, network, fingerprint)
-        }
-        WalletSecret::Xpriv(_) => {
-            WalletMetadata::new_imported_from_xpriv(name, network, fingerprint)
-        }
+    let metadata = match &secret {
+        WalletSecret::Mnemonic(_) => WalletMetadata::new_imported_from_mnemonic(
+            name,
+            SelectedWalletTarget { network, mode },
+            fingerprint,
+        ),
+        WalletSecret::Xpriv(_) => WalletMetadata::new_imported_from_xpriv(
+            name,
+            SelectedWalletTarget { network, mode },
+            fingerprint,
+        ),
     };
-
-    metadata.wallet_mode = mode;
 
     // the build derives fields such as the origin and saves its own copy, so the metadata moves in
     // and only the built copy comes back out

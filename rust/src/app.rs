@@ -395,7 +395,7 @@ impl FfiApp {
     ) -> Option<WalletMetadata> {
         let ident = &tap_signer.card_ident;
         let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target().ok()?;
 
         match Database::global().wallets().find_by_tap_signer_ident(ident, network, mode) {
             Ok(result) => result,
@@ -477,8 +477,11 @@ impl FfiApp {
 
     /// Number of wallets
     pub fn num_wallets(&self) -> u16 {
-        let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+        let Ok(SelectedWalletTarget { network, mode }) =
+            Database::global().global_config.wallet_target()
+        else {
+            return 0;
+        };
         read_health::observe("wallet count", Database::global().wallets().len(network, mode))
             .unwrap_or(0)
     }
@@ -705,6 +708,7 @@ async fn wipe_all_data_with_tier(
     tier: ShutdownDeadlineTier,
     retry: Option<ShutdownAttemptId>,
 ) -> Result<FullWipeCompletion, AppError> {
+    let _portfolio = crate::manager::portfolio_manager::PortfolioBarrier::enter();
     let database = Database::global();
 
     // a failed bucket read must stop before actor shutdown or destructive work
@@ -1023,7 +1027,7 @@ impl FfiApp {
         // a wallet on another network loads only once that network is selected, as Settings
         // selects a wallet after changing the network
         let SelectedWalletTarget { network, mode } =
-            Database::global().global_config.wallet_target();
+            Database::global().global_config.wallet_target()?;
         if let Some(wallet_network) = Database::global().wallets().network_of(&id, mode)?
             && wallet_network != network
         {

@@ -78,6 +78,8 @@ impl TransactionWatcher {
         options: NodeClientOptions,
         network: Network,
     ) -> Self {
+        #[cfg(test)]
+        crate::manager::portfolio_manager::test_support::record_watcher();
         debug!("creating transaction watcher for {tx_id}");
         Self {
             wallet_actor,

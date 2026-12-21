@@ -544,7 +544,7 @@ mod tests {
         mark_scanned(&destination);
 
         let receive_address = |index| {
-            let wallet = Wallet::try_load_persisted(destination.id.clone()).unwrap();
+            let wallet = Wallet::load_for_test(destination.id.clone()).unwrap();
             wallet.bdk.peek_address(KeychainKind::External, index).address.to_string()
         };
         let first = receive_address(0);
@@ -605,7 +605,7 @@ mod tests {
             Some(SetAmountFocusField::Amount),
             "picking the same wallet again left the address field focused"
         );
-        let wallet = Wallet::try_load_persisted(destination.id.clone()).unwrap();
+        let wallet = Wallet::load_for_test(destination.id.clone()).unwrap();
         assert_eq!(wallet.bdk.derivation_index(KeychainKind::External), Some(0));
 
         // the field writing back the same text keeps the pick
@@ -654,11 +654,11 @@ mod tests {
         mark_scanned(&quick);
 
         let stored_index = |wallet: &WalletMetadata| {
-            let wallet = Wallet::try_load_persisted(wallet.id.clone()).unwrap();
+            let wallet = Wallet::load_for_test(wallet.id.clone()).unwrap();
             wallet.bdk.derivation_index(KeychainKind::External)
         };
         let receive_address = |wallet: &WalletMetadata, index| {
-            let wallet = Wallet::try_load_persisted(wallet.id.clone()).unwrap();
+            let wallet = Wallet::load_for_test(wallet.id.clone()).unwrap();
             wallet.bdk.peek_address(KeychainKind::External, index).address.to_string()
         };
 

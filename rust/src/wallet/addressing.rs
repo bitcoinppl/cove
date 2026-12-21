@@ -104,7 +104,7 @@ pub(crate) fn authoritative_public_descriptor_mirror(
 
     match load_persistent_store_with_persistence_operation(
         &metadata.id,
-        metadata.network,
+        metadata.target(),
         &operation,
     ) {
         Ok((wallet, _storage)) => {
@@ -216,7 +216,7 @@ fn descriptor_pair_matches_address_type(
 }
 
 /// The Cove address type a descriptor produces, when Cove supports it
-fn address_type_for_descriptor_type(
+pub(crate) fn address_type_for_descriptor_type(
     descriptor_type: bdk_wallet::miniscript::descriptor::DescriptorType,
 ) -> Option<WalletAddressType> {
     use bdk_wallet::miniscript::descriptor::DescriptorType;
@@ -312,7 +312,7 @@ impl Wallet {
 
         match activation {
             StoreReplacementActivation::NotPublished(error) => {
-                match load_persistent_store(&self.id, self.network) {
+                match load_persistent_store(&self.id, self.metadata.target()) {
                     Ok((bdk, storage)) => {
                         self.bdk = bdk;
                         self.storage = storage;
@@ -327,8 +327,9 @@ impl Wallet {
                 Err(WalletError::PersistError(error.to_string()))
             }
             StoreReplacementActivation::Published { durability_error } => {
+                crate::manager::portfolio_manager::wallets_changed(self.metadata.target(), true);
                 let mut durability_error = durability_error.map(|error| error.to_string());
-                let reloaded_store = load_persistent_store(&self.id, self.network);
+                let reloaded_store = load_persistent_store(&self.id, self.metadata.target());
                 let store_reload_error = self.apply_published_store_reload(
                     reloaded_store,
                     (new_placeholder_bdk, new_placeholder_storage),
@@ -547,24 +548,24 @@ fn in_memory_wallet(
 
 fn load_persistent_store(
     id: &super::metadata::WalletId,
-    network: cove_types::Network,
+    target: crate::database::global_config::SelectedWalletTarget,
 ) -> Result<
     (bdk_wallet::PersistedWallet<bdk_wallet::rusqlite::Connection>, WalletStorage),
     WalletError,
 > {
-    let store = BdkStore::try_new(id, network).map_err_str(WalletError::LoadError)?;
+    let store = BdkStore::try_new(id, target).map_err_str(WalletError::LoadError)?;
     load_wallet_from_store(store)
 }
 
 fn load_persistent_store_with_persistence_operation(
     id: &super::metadata::WalletId,
-    network: cove_types::Network,
+    target: crate::database::global_config::SelectedWalletTarget,
     operation: &WalletPersistenceOperation,
 ) -> Result<
     (bdk_wallet::PersistedWallet<bdk_wallet::rusqlite::Connection>, WalletStorage),
     WalletError,
 > {
-    let store = BdkStore::try_new_with_persistence_operation(id, network, operation)
+    let store = BdkStore::try_new_with_persistence_operation(id, target, operation)
         .map_err_str(WalletError::LoadError)?;
     load_wallet_from_store(store)
 }
