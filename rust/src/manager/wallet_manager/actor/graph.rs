@@ -126,13 +126,22 @@ impl ConflictIndex {
 
     fn affected_by(&self, graph: &TxGraph<ConfirmationBlockTime>, update: &Update) -> bool {
         let changes = &update.tx_update;
-        if changes.anchors.iter().any(|(_, id)| self.transactions.contains(id))
-            || changes
-                .seen_ats
-                .iter()
-                .chain(&changes.evicted_ats)
-                .any(|(id, _)| self.transactions.contains(id))
-        {
+
+        // repeat scans report the same history. BDK unions anchors and uses only
+        // the greatest sighting and eviction times for canonical selection
+        if changes.anchors.iter().any(|(anchor, id)| {
+            self.transactions.contains(id)
+                && !graph.all_anchors().get(id).is_some_and(|known| known.contains(anchor))
+        }) || changes.seen_ats.iter().any(|&(id, time)| {
+            self.transactions.contains(&id)
+                && graph
+                    .get_tx_node(id)
+                    .and_then(|node| node.last_seen)
+                    .is_none_or(|last| time > last)
+        }) || changes.evicted_ats.iter().any(|&(id, time)| {
+            self.transactions.contains(&id)
+                && graph.get_last_evicted(id).is_none_or(|last| time > last)
+        }) {
             return true;
         }
 

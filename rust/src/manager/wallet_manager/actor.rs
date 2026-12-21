@@ -3565,7 +3565,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn ordinary_scan_batches_skip_replacement_previews_even_with_an_old_conflict() {
+    async fn formal_ordinary_scan_batches_skip_replacement_previews_even_with_an_old_conflict() {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         let fixture = locked_actor_fixture();
         let mut actor = fixture.actor;
@@ -3601,7 +3601,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn tip_extension_promotes_a_known_replacement_through_its_child() {
+    async fn formal_tip_extension_promotes_a_known_replacement_through_its_child() {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         let fixture = locked_actor_fixture();
         let mut actor = fixture.actor;
@@ -3638,7 +3638,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn observation_only_updates_follow_conflicts_after_a_failed_save() {
+    async fn formal_observation_only_updates_follow_conflicts_after_a_failed_save() {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         let fixture = locked_actor_fixture();
         let mut actor = fixture.actor;
@@ -3667,6 +3667,50 @@ mod tests {
         assert!(actor.wallet.replacement_preview(&seen_again).unwrap().is_some());
         actor.apply_scan_update(seen_again).unwrap();
         assert!(actor.wallet.bdk.get_utxo(original).is_some());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn formal_repeat_scan_skips_unchanged_conflict_observations() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fixture = locked_actor_fixture();
+        let mut actor = fixture.actor;
+        let first = payment(&actor, fixture.unlocked, 75_000);
+        let replacement = payment(&actor, fixture.unlocked, 70_000);
+        let id = replacement.compute_txid();
+        let mut child = payment(&actor, fixture.unlocked, 65_000);
+        child.input[0].previous_output = OutPoint::new(id, 0);
+        let child_id = child.compute_txid();
+        let anchor = ConfirmationBlockTime {
+            block_id: actor.wallet.bdk.latest_checkpoint().block_id(),
+            confirmation_time: 4,
+        };
+
+        actor.apply_scan_update(seen(first, 1)).unwrap();
+        let mut history = seen(replacement, 3);
+        history.tx_update.txs.push(Arc::new(child));
+        history.tx_update.anchors.insert((anchor, child_id));
+        history.tx_update.evicted_ats.insert((id, 2));
+        actor.apply_scan_update(history.clone()).unwrap();
+        assert!(actor.wallet.bdk.get_tx(id).unwrap().chain_position.is_confirmed());
+        assert!(actor.wallet.replacement_preview(&history).unwrap().is_none());
+        actor.apply_scan_update(history).unwrap();
+
+        let mut update = bdk_wallet::Update::default();
+        update.tx_update.anchors.insert((anchor, id));
+        assert!(actor.wallet.replacement_preview(&update).unwrap().is_some());
+        actor.apply_scan_update(update).unwrap();
+
+        let mut update = bdk_wallet::Update::default();
+        update.tx_update.seen_ats.insert((id, 5));
+        assert!(actor.wallet.replacement_preview(&update).unwrap().is_some());
+        actor.apply_scan_update(update).unwrap();
+
+        let mut update = bdk_wallet::Update::default();
+        update.tx_update.seen_ats.insert((id, 4));
+        update.tx_update.evicted_ats.insert((id, 1));
+        assert!(actor.wallet.replacement_preview(&update).unwrap().is_none());
+        update.tx_update.evicted_ats.insert((id, 6));
+        assert!(actor.wallet.replacement_preview(&update).unwrap().is_some());
     }
 
     #[tokio::test(flavor = "current_thread")]
