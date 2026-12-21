@@ -252,12 +252,21 @@ locks when a replacement combined two payments.
 [receive sync](../../rust/src/manager/wallet_manager/actor/receive_address.rs#L661),
 [regular broadcasts](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1359)
 and [Payjoin](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1634)
-use the [same commit path](../../rust/src/manager/wallet_manager/actor.rs#L1577).
-The actor [previews the update](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L349)
+use the [same commit path](../../rust/src/manager/wallet_manager/actor/graph.rs#L74).
+The actor tracks competing spenders, their descendants and the heights
+of their anchors. A descendant can select its ancestors. Even a tip
+extension can bring a known anchor into the chain. The actor checks new
+inputs against BDK and the rest of the batch. It skips the preview only
+when the update leaves all conflicts and their selection unchanged.
+Repeated anchors and observations can skip the preview. A new anchor,
+a later sighting or eviction, or a change at a tracked block height still
+requires a comparison.
+
+Otherwise the actor [previews the update](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L352)
 on copies of the BDK graph and chain. It compares the newly selected
 transactions with the previous canonical wallet list. For each direct
 conflict, matching scripts inherit locks. Locked internal change can
-move to a new internal script. The [batch](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L406)
+move to a new internal script. The [batch](../../rust/src/manager/wallet_manager/actor/fee_bump.rs#L405)
 includes every listed predecessor. An unlisted historical version cannot
 undo a subsequent unlock.
 
@@ -267,7 +276,7 @@ could extend the range of known scripts to include a second output.
 The preview now follows BDK's `Wallet::apply_update` and
 `IndexedTxGraph::apply_update`. After revealing the reported indices, it
 indexes the graph's added transactions, then its added individual outputs.
-The [lookahead test](../../rust/src/manager/wallet_manager/actor.rs#L3565)
+The [lookahead test](../../rust/src/manager/wallet_manager/actor.rs#L3717)
 checks that both change outputs inherit the lock.
 
 **Lost label after restart.** A stop after SQLite committed used to skip
@@ -288,13 +297,17 @@ The queue is in memory. After a process exit a scan or Payjoin replay
 must rediscover the transaction. Redb can commit first and leave a lock
 on a future outpoint. Reapplying that lock is safe.
 
-[Commit interruption](../../rust/src/manager/wallet_manager/actor.rs#L3451)
+[Commit interruption](../../rust/src/manager/wallet_manager/actor.rs#L3454)
 stops just after the SQLite commit, closes the actor, clears the redb
 connection cache and verifies the lock and label after reopening both
 stores. Other tests cover
-[two predecessors](../../rust/src/manager/wallet_manager/actor.rs#L3623),
-[a fork without another transaction body](../../rust/src/manager/wallet_manager/actor.rs#L3643)
-and [failed transfer with retry](../../rust/src/manager/wallet_manager/actor.rs#L3675).
+[ordinary scan batches](../../rust/src/manager/wallet_manager/actor.rs#L3568),
+[a child's anchor on a new tip](../../rust/src/manager/wallet_manager/actor.rs#L3604),
+[a failed save](../../rust/src/manager/wallet_manager/actor.rs#L3641),
+[repeated observations](../../rust/src/manager/wallet_manager/actor.rs#L3673),
+[two predecessors](../../rust/src/manager/wallet_manager/actor.rs#L3775),
+[a fork without another transaction body](../../rust/src/manager/wallet_manager/actor.rs#L3795)
+and [failed transfer with retry](../../rust/src/manager/wallet_manager/actor.rs#L3827).
 
 [Electrum](../../rust/crates/cove-bdk-progressive-scan/src/electrum.rs#L88)
 and [Esplora](../../rust/crates/cove-bdk-progressive-scan/src/esplora.rs#L143)

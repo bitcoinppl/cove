@@ -77,9 +77,20 @@ to an external recipient.
 
 When wallet graphs disagree on a spend, a confirmed transaction wins over a
 pending one. Earlier confirmation heights win between confirmed spends.
-The latest observation wins between pending spends. Ties use a deterministic
-transaction ID order. The view excludes replaced transactions and all their
-descendants, including when a hidden wallet observed the replacement.
+The portfolio compares competing spends across all wallets before it
+counts outputs. This includes change that one wallet omitted from its
+local transaction list. The latest direct observation wins between
+pending spends. An eviction cancels observations at or before that time
+in every wallet. A pending child cannot make its parent more recent.
+A payment with no current observation can enter the portfolio only
+with a winning descendant. If two such parents spend the same input,
+the portfolio compares their observed descendants. It checks that all
+required ancestors can spend their inputs together before it accepts
+any of them.
+A confirmed child establishes its parent only if the child wins.
+Ties use a deterministic transaction ID order. The view excludes replaced
+transactions and all their descendants, including when a hidden wallet
+observed the replacement.
 
 Hidden wallets carry no amounts. Their coins and wallet associations are
 excluded from the visible total and activity. Their known spends can still

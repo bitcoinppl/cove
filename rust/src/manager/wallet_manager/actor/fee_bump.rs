@@ -5,7 +5,10 @@ use std::{collections::BTreeSet, sync::Arc};
 use act_zero_ext::into_actor_result;
 use bdk_wallet::{
     KeychainKind, TxOrdering,
-    chain::{ChainPosition, ConfirmationBlockTime, Indexer as _, bitcoin::Psbt, tx_graph},
+    chain::{
+        ChainPosition, ConfirmationBlockTime, Indexer as _, bitcoin::Psbt, local_chain::LocalChain,
+        tx_graph,
+    },
 };
 use bitcoin::{
     FeeRate as BdkFeeRate, OutPoint, ScriptBuf, Transaction as BdkTransaction, Txid, Weight,
@@ -349,6 +352,7 @@ impl WalletActor {
     pub(crate) fn prepare_replacements(
         &self,
         update: &bdk_wallet::Update,
+        chain: &LocalChain,
     ) -> eyre::Result<Vec<Replacement>> {
         let bdk = &self.wallet.bdk;
         let listed = bdk.transactions().map(|tx| tx.tx_node.txid).collect::<BTreeSet<_>>();
@@ -356,16 +360,11 @@ impl WalletActor {
             return Ok(Vec::new());
         }
 
-        let mut chain = bdk.local_chain().clone();
-        if let Some(tip) = &update.chain {
-            let _ = chain.apply_update(tip.clone())?;
-        }
-
         let mut graph = bdk.tx_graph().clone();
         let changes = graph.apply_update(update.tx_update.clone());
         let mut replacements = Vec::new();
 
-        for selected in graph.list_canonical_txs(&chain, chain.tip().block_id(), Default::default())
+        for selected in graph.list_canonical_txs(chain, chain.tip().block_id(), Default::default())
         {
             let tx = selected.tx_node.tx;
             if listed.contains(&selected.tx_node.txid) || tx.is_coinbase() {
