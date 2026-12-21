@@ -921,10 +921,19 @@ mod test_support {
 
     thread_local! {
         static WORK: Cell<usize> = const { Cell::new(0) };
+        static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(crate) fn visit(steps: usize) {
         WORK.set(WORK.get() + steps);
+    }
+
+    pub(crate) fn allocate(count: usize) {
+        ALLOCATIONS.set(ALLOCATIONS.get() + count);
+    }
+
+    pub(crate) fn take_allocations() -> usize {
+        ALLOCATIONS.take()
     }
 
     pub(crate) fn take_work() -> usize {
@@ -935,4 +944,5 @@ mod test_support {
 #[cfg(not(test))]
 mod test_support {
     pub(crate) fn visit(_: usize) {}
+    pub(crate) fn allocate(_: usize) {}
 }

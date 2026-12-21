@@ -159,12 +159,21 @@ mod scaling {
         let size = transactions.len();
         let rows = [(WalletMetadata::preview_new(), Some(projection(transactions)))];
         let expected: HashSet<_> = expected.into_iter().map(|point| point.txid).collect();
+
         test_support::take_work();
+        test_support::take_allocations();
         let actual: HashSet<_> = canonical_payments(&rows).into_keys().collect();
         let work = test_support::take_work();
+        let allocations = test_support::take_allocations();
 
         assert_eq!(actual, expected);
-        assert!(work <= 12 * size, "{work} steps for {size} transactions");
+
+        // bound storage separately so copying prefixes cannot raise the traversal budget
+        assert!(
+            (1..=4 * size).contains(&allocations),
+            "{allocations} trie nodes for {size} transactions"
+        );
+        assert!(work <= 12 * size + 4 * allocations, "{work} steps for {size} transactions");
         work
     }
 
@@ -285,5 +294,101 @@ mod scaling {
         ];
 
         check(transactions, vec![root, branch, first, second, left]);
+    }
+
+    #[test]
+    fn branching_chain_shares_its_contested_prefixes() {
+        let length = 1_000;
+        let mut transactions = Vec::new();
+        let mut expected = Vec::new();
+
+        for i in 1..=length {
+            let input = point(2 * length + i);
+            let previous = if i == 1 { point(5_000) } else { point(length + i - 1) };
+            let parent = point(i);
+            let side = point(3 * length + i);
+            transactions.push(ancestor(parent, &[point(i - 1), input]));
+            transactions.push(ancestor(point(length + i), &[previous, input]));
+            transactions.push(observed(side, 2, &[OutPoint::new(parent.txid, 1)]));
+            expected.extend([parent, side]);
+        }
+
+        // each side payment keeps an earlier version of the summary alive
+        let tip = point(5_001);
+        transactions.push(observed(point(5_002), 1, &[point(2 * length)]));
+        transactions.push(observed(tip, 3, &[point(length)]));
+        expected.push(tip);
+        check(transactions, expected);
+    }
+
+    fn wide_package(keep_peers: bool) {
+        let [x, a, b, bad, left, right, rival, other, good] =
+            [0, 1, 2, 3, 4, 5, 6, 7, 8].map(point);
+        let mut transactions =
+            vec![ancestor(a, &[x]), ancestor(b, &[x]), observed(bad, 50, &[a, b])];
+        let mut expected = vec![good];
+
+        if keep_peers {
+            transactions.push(observed(left, 20, &[a]));
+            transactions.push(observed(right, 10, &[b]));
+            expected.extend([a, left]);
+        }
+
+        let inputs: Vec<_> = (1_000..1_500).map(point).collect();
+        let parents: Vec<_> = (2_000..2_500).map(point).collect();
+
+        for (&parent, &input) in parents.iter().zip(&inputs) {
+            transactions.push(ancestor(parent, &[input]));
+        }
+
+        // the rival forces a check of all parents after the unrelated bad spend fails
+        transactions.push(ancestor(rival, &inputs));
+        transactions.push(observed(other, 1, &[rival]));
+        transactions.push(observed(good, 40, &parents));
+        expected.extend(parents);
+        check(transactions, expected);
+    }
+
+    #[test]
+    fn wide_package_skips_unrelated_live_conflicts() {
+        wide_package(true);
+    }
+
+    #[test]
+    fn wide_package_skips_pruned_conflicts() {
+        wide_package(false);
+    }
+
+    #[test]
+    fn child_conflict_precedes_merging_compatible_chains() {
+        let length = 500;
+        let mut transactions = Vec::new();
+        let mut expected = Vec::new();
+        let mut contested = Vec::new();
+
+        for i in 1..=2 * length {
+            let previous = if i == length + 1 { point(5_000) } else { point(i - 1) };
+            let input = point(2 * length + i);
+            contested.push(input);
+            transactions.push(ancestor(point(i), &[previous, input]));
+            expected.push(point(i));
+        }
+
+        let parents = [point(length), point(2 * length)];
+        let [rival, other, good] = [5_001, 5_002, 5_003].map(point);
+        transactions.push(ancestor(rival, &contested));
+        transactions.push(observed(other, 1, &[rival]));
+        transactions.push(observed(good, 2, &parents));
+        expected.push(good);
+
+        for i in 1..=length {
+            transactions.push(observed(
+                point(4 * length + i),
+                3,
+                &[parents[0], parents[1], contested[0]],
+            ));
+        }
+
+        check(transactions, expected);
     }
 }

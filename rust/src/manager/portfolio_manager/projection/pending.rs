@@ -278,6 +278,7 @@ impl<'a> PendingGraph<'a> {
 
         while let Some(id) = stack.pop() {
             let Some(node) = self.nodes.remove(&id) else { continue };
+            self.conflicts.remove(id);
             rejected.insert(id);
             stack.extend(node.children);
 
@@ -316,6 +317,7 @@ impl<'a> PendingGraph<'a> {
 
     fn accept(&mut self, id: Txid, progress: &mut Vec<(Txid, Progress)>) {
         let node = self.nodes.remove(&id).expect("each package member is pending");
+        self.conflicts.remove(id);
         debug_assert_eq!(node.unready_parents, 0);
 
         for child in node.children {
