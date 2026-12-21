@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use cove_types::amount::Amount;
 
 use super::PayjoinFeeContribution;
+use super::io::{PayjoinClock, SystemPayjoinClock};
 use crate::transaction::TxId;
 
 /// Identifies one Payjoin payment attempt, from its confirm screen to its broadcast
@@ -134,20 +135,28 @@ impl PayjoinDeadline {
     ///
     /// A record from before creation times were stored starts its wait over from now
     pub(crate) fn for_session(created_at_secs: Option<u64>, session_timeout: Duration) -> Self {
+        Self::with_clock(created_at_secs, session_timeout, &SystemPayjoinClock)
+    }
+
+    pub(crate) fn with_clock(
+        created_at_secs: Option<u64>,
+        session_timeout: Duration,
+        clock: &dyn PayjoinClock,
+    ) -> Self {
         // a clock rollback must not extend a restored session beyond its full timeout
-        let now = unix_now_secs();
+        let now = clock.unix_now_secs();
         let start = created_at_secs.unwrap_or(now).min(now);
         let expires_at_secs = start.saturating_add(session_timeout.as_secs());
         let remaining = Duration::from_secs(expires_at_secs.saturating_sub(now));
-        Self { expires_at_secs, instant: Instant::now() + remaining }
+        Self { expires_at_secs, instant: clock.now() + remaining }
     }
 
     pub(crate) const fn expires_at_secs(self) -> u64 {
         self.expires_at_secs
     }
 
-    pub(crate) fn has_passed(self) -> bool {
-        Instant::now() >= self.instant
+    pub(crate) fn has_passed(self, clock: &dyn PayjoinClock) -> bool {
+        clock.now() >= self.instant
     }
 
     /// The deadline on the monotonic clock, so a later wall clock change cannot move it
@@ -183,7 +192,7 @@ mod tests {
         let deadline = PayjoinDeadline::for_session(Some(now - 700), Duration::from_secs(600));
 
         assert_eq!(deadline.expires_at_secs(), now - 100);
-        assert!(deadline.has_passed());
+        assert!(deadline.has_passed(&SystemPayjoinClock));
         assert!(deadline.instant() <= Instant::now());
     }
 }

@@ -215,6 +215,26 @@ A flaky or hanging test can absorb hours. Debug it under these rules:
 
 ## Payjoin end-to-end tests
 
+### Deterministic sender simulation
+
+Run these commands in `rust/`. The first runs seeds 0 through 63. The second replays one seed. The third runs a larger sweep.
+
+```sh
+cargo test --offline --locked --lib payjoin_dst
+PAYJOIN_DST_SEED=8 cargo test --offline --locked --lib payjoin_dst -- --nocapture
+PAYJOIN_DST_SEEDS=256 cargo test --offline --locked --lib payjoin_dst -- --nocapture
+```
+
+Each seed runs twice with separate temporary redb files. The test compares the terminal transaction kind, transaction ID, ordered relay requests and elapsed simulated time. A failure prints the seed and replay command. The seed selects a fault schedule, relay order, delays and receiver input position. The peers still generate fresh encryption keys.
+
+The sender actor and BIP 77 receiver exchange OHTTP messages through an in-memory directory without sockets or sleeps. The test controls request completion. Its simulated clock drives Cove’s sender deadlines and poll retry timers. The receiver expiry checks in rust-payjoin and the timestamps in `record_offered_inputs` still use system time.
+
+The temporary redb files stay outside the process wallet registry. Isolated storage skips the lifecycle permission checks, which the wallet lifecycle tests cover. A simulated restart drops the actor and its outstanding work, then replaces the actor and persister as needed to recover the session from the same open redb file. This does not simulate OS termination or power loss.
+
+The test checks the relay choice and the saved transaction after each step. It stops at the wallet’s broadcast decision. The tests below also exercise node requests and wallet settlement.
+
+### Full wallet tests
+
 `rust/src/manager/wallet_manager/payjoin_e2e_tests.rs` pays a BIP 77 receiver through Cove's real Payjoin sender, with every service running inside the test process. It needs no Docker, no bitcoind and no network access.
 
 The signed original sets the sender’s spending limit. The receiver pays for its added input. The joined transaction must preserve the sender’s change. A drain without change must still join, and a rejected proposal must leave the original transaction unchanged.

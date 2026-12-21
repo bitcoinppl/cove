@@ -249,7 +249,8 @@ pub struct WalletDataDb {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum WalletDataStorage {
     Persistent,
-    InMemory,
+    /// Private to one caller, outside the process wallet registry and lifecycle
+    Isolated,
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -292,7 +293,7 @@ impl WalletDataDb {
                 error: error.to_string(),
             })?;
 
-        Self::new_with_db(id, Arc::new(db), WalletDataStorage::InMemory)
+        Self::new_with_db(id, Arc::new(db), WalletDataStorage::Isolated)
     }
 
     fn new_with_db_location(id: WalletId, db_location: &Path) -> Result<Self> {
@@ -393,8 +394,8 @@ impl WalletDataDb {
         Ok(migrated)
     }
 
-    pub(crate) const fn is_in_memory(&self) -> bool {
-        matches!(self.storage, WalletDataStorage::InMemory)
+    pub(crate) const fn is_isolated(&self) -> bool {
+        matches!(self.storage, WalletDataStorage::Isolated)
     }
 
     pub fn get_scan_state(&self, address_type: WalletAddressType) -> Result<Option<ScanState>> {
@@ -480,7 +481,7 @@ impl WalletDataDb {
         session: PayjoinSenderSession,
         authority: &crate::wallet_lifecycle::TerminalPayjoinPersistenceAuthority,
     ) -> Result<()> {
-        let _persistence = (!self.is_in_memory()).then(|| authority.begin(&self.id)).transpose()?;
+        let _persistence = (!self.is_isolated()).then(|| authority.begin(&self.id)).transpose()?;
 
         self.set_without_lifecycle(
             WalletDataKey::PayjoinSenderSession,
@@ -506,7 +507,7 @@ impl WalletDataDb {
         txid: bitcoin::Txid,
         proposal: ProposalAccounting,
     ) -> Result<()> {
-        let _persistence = (!self.is_in_memory())
+        let _persistence = (!self.is_isolated())
             .then(|| {
                 crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
                     .begin_persistence_operation(self.id.clone())
@@ -554,7 +555,7 @@ impl WalletDataDb {
     }
 
     fn set(&self, key: WalletDataKey, value: WalletData) -> Result<()> {
-        let _persistence = (!self.is_in_memory())
+        let _persistence = (!self.is_isolated())
             .then(|| {
                 crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
                     .begin_persistence_operation(self.id.clone())
@@ -588,7 +589,7 @@ impl WalletDataDb {
     }
 
     fn delete(&self, key: WalletDataKey) -> Result<()> {
-        let _persistence = (!self.is_in_memory())
+        let _persistence = (!self.is_isolated())
             .then(|| {
                 crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
                     .begin_persistence_operation(self.id.clone())
@@ -911,6 +912,12 @@ impl From<ScanningInfo> for ScanState {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
+
+    /// Open a private file without registering a process wallet
+    pub(crate) fn isolated_file(id: WalletId, path: &Path) -> WalletDataDb {
+        let db = redb::Database::create(path).expect("open isolated wallet data");
+        WalletDataDb::new_with_db(id, Arc::new(db), WalletDataStorage::Isolated).unwrap()
+    }
 
     pub(crate) fn new_test_wallet_data_db(id: WalletId) -> (WalletDataDb, tempfile::TempDir) {
         clear_wallet_registry_entry(&id);

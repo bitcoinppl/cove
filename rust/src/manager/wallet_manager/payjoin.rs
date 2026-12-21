@@ -38,12 +38,14 @@ use super::actor::WalletActor;
 
 mod config;
 mod fee_contribution;
+pub(crate) mod io;
 mod status;
 #[cfg(debug_assertions)]
 mod ui_test_relay;
 
 pub(crate) use config::PayjoinConfig;
 pub use fee_contribution::{PayjoinFeeContribution, PayjoinFeeHelp};
+use io::{PayjoinClock, PayjoinIo, PayjoinTransport, TransportFactory};
 pub(crate) use status::{PayjoinDeadline, unix_now_secs};
 pub use status::{
     PayjoinFeePaid, PayjoinIntent, PayjoinSessionId, PayjoinStatus, PayjoinTransactionKind,
@@ -448,7 +450,7 @@ impl PayjoinSessionPersister {
     /// Inputs are never cleaned up, even after fallback or cancellation, because a
     /// malicious receiver has already seen them and could probe again on retry
     pub(crate) fn record_offered_inputs(&self, inputs: &[bitcoin::OutPoint]) -> Result<()> {
-        let _persistence = (!self.store.input_history().is_in_memory())
+        let _persistence = (!self.store.input_history().is_isolated())
             .then(|| {
                 crate::wallet_lifecycle::WalletLifecycleCoordinator::global()
                     .begin_persistence_operation(self.store.input_history().id.clone())
@@ -699,7 +701,7 @@ enum RelayRoundError<E> {
 // tries each candidate relay in order until one carries the request and its answer passes
 // `process_response`, returning that relay with the processed result
 async fn send_through_relays<C, T, E>(
-    client: &reqwest::Client,
+    transport: &dyn PayjoinTransport,
     candidates: &[Url],
     timeout: Duration,
     build_request: impl Fn(&str) -> Result<(payjoin::Request, C), CreateRequestError>,
@@ -724,7 +726,7 @@ async fn send_through_relays<C, T, E>(
             }
         };
 
-        let body = match http_post(client, req, timeout).await {
+        let body = match transport.post(req, timeout).await {
             Ok(body) => body,
             Err(e) => {
                 debug!("payjoin: relay {relay} request failed: {e:?}");
@@ -868,12 +870,13 @@ fn routed_client() -> Result<reqwest::Client, String> {
 
 // polls the payjoin directory for a receiver proposal; called from begin_poll via send_fut_with
 async fn do_poll(
+    transport: TransportFactory,
     addr: WeakAddr<PayjoinActor>,
     polling_sender: V2Sender<PollingForProposal>,
     persister: PayjoinSessionPersister,
     relay: Url,
 ) {
-    let client = match routed_client() {
+    let client = match transport() {
         Ok(c) => c,
         Err(e) => {
             warn!("payjoin poll: failed to create HTTP client: {e}");
@@ -887,7 +890,7 @@ async fn do_poll(
     // the server-side timeout to avoid racing it. Every poll goes through the session's
     // relay alone, even after it fails, since another relay would also learn the sender's IP
     let round = send_through_relays(
-        &client,
+        client.as_ref(),
         std::slice::from_ref(&relay),
         Duration::from_secs(35),
         |relay| polling_sender.create_poll_request(relay),
@@ -997,7 +1000,7 @@ enum PollFailure {
 
 pub(crate) struct PayjoinActor {
     addr: WeakAddr<Self>,
-    wallet_addr: WeakAddr<WalletActor>,
+    io: PayjoinIo,
     persister: PayjoinSessionPersister,
     config: PayjoinConfig,
     session_id: PayjoinSessionId,
@@ -1011,7 +1014,7 @@ pub(crate) struct PayjoinActor {
 
 impl PayjoinActor {
     pub(crate) fn new(
-        wallet_addr: WeakAddr<WalletActor>,
+        io: impl Into<PayjoinIo>,
         persister: PayjoinSessionPersister,
         config: PayjoinConfig,
         session_id: PayjoinSessionId,
@@ -1020,13 +1023,13 @@ impl PayjoinActor {
         fallback_tx: BdkTransaction,
     ) -> Self {
         let session = PayjoinSession::PrePost { sender };
-        Self::in_session(wallet_addr, persister, config, session_id, deadline, fallback_tx, session)
+        Self::in_session(io.into(), persister, config, session_id, deadline, fallback_tx, session)
     }
 
     /// Builds the actor for `session`, either a new session about to POST or a replayed one
     /// that was already polling for a proposal
     fn in_session(
-        wallet_addr: WeakAddr<WalletActor>,
+        io: PayjoinIo,
         persister: PayjoinSessionPersister,
         config: PayjoinConfig,
         session_id: PayjoinSessionId,
@@ -1036,7 +1039,7 @@ impl PayjoinActor {
     ) -> Self {
         Self {
             addr: WeakAddr::default(),
-            wallet_addr,
+            io,
             persister,
             config,
             session_id,
@@ -1068,9 +1071,10 @@ impl Actor for PayjoinActor {
 
         // a POST or long poll can run well past the deadline, so the deadline the screens
         // count down to ends the wait by itself instead of waiting for that request
-        let deadline = tokio::time::Instant::from_std(self.deadline.instant());
+        let deadline = self.deadline.instant();
+        let clock = self.io.clock.clone();
         self.addr.send_fut_with(move |addr| async move {
-            tokio::time::sleep_until(deadline).await;
+            clock.sleep_until(deadline).await;
             send!(addr.deadline_passed());
         });
 
@@ -1109,9 +1113,10 @@ impl PayjoinActor {
         };
 
         let candidates = relays.attempt_order();
+        let transport = self.io.transport.clone();
 
         self.addr.send_fut_with(|addr| async move {
-            let client = match routed_client() {
+            let client = match transport() {
                 Ok(c) => c,
                 Err(e) => {
                     warn!("payjoin POST: failed to create HTTP client: {e}");
@@ -1121,7 +1126,7 @@ impl PayjoinActor {
             };
 
             let round = send_through_relays(
-                &client,
+                client.as_ref(),
                 &candidates,
                 Duration::from_secs(30),
                 |relay| sender.create_v2_post_request(relay),
@@ -1202,7 +1207,7 @@ impl PayjoinActor {
         }
 
         // the deadline timer may still be queued behind this poll
-        if self.deadline.has_passed() {
+        if self.deadline.has_passed(self.io.clock.as_ref()) {
             self.fall_back_at_deadline();
             return Produces::ok(());
         }
@@ -1219,7 +1224,8 @@ impl PayjoinActor {
         };
 
         let persister = self.persister.clone();
-        self.addr.send_fut_with(|addr| do_poll(addr, polling_sender, persister, relay));
+        let transport = self.io.transport.clone();
+        self.addr.send_fut_with(|addr| do_poll(transport, addr, polling_sender, persister, relay));
 
         Produces::ok(())
     }
@@ -1275,12 +1281,13 @@ impl PayjoinActor {
     }
 
     fn begin_next_poll(&mut self) {
-        let retry_at = self.poll_retry_at(Instant::now());
+        let clock = self.io.clock.clone();
+        let retry_at = self.poll_retry_at(clock.now());
 
         // keep cancellation responsive while waiting and recheck the session in begin_poll
         self.addr.send_fut_with(move |addr| async move {
-            if let Some(at) = retry_at.filter(|at| *at > Instant::now()) {
-                tokio::time::sleep_until(at.into()).await;
+            if let Some(at) = retry_at.filter(|at| *at > clock.now()) {
+                clock.sleep_until(at).await;
             }
 
             send!(addr.begin_poll());
@@ -1353,7 +1360,7 @@ impl PayjoinActor {
 
         let session_id = self.session_id.clone();
         let fallback_tx = self.fallback_tx.clone();
-        send!(self.wallet_addr.handle_payjoin_success(session_id, proposal_psbt, fallback_tx));
+        self.io.wallet.success(session_id, proposal_psbt, fallback_tx);
         Produces::ok(())
     }
 
@@ -1375,12 +1382,12 @@ impl PayjoinActor {
     fn complete_with_fallback(&mut self, reason: FallbackReason) {
         let session_id = self.session_id.clone();
         match self.commit_fallback() {
-            Ok(Some(tx)) => send!(self.wallet_addr.handle_payjoin_fallback(session_id, tx)),
+            Ok(Some(tx)) => self.io.wallet.fallback(session_id, tx),
             Ok(None) => {}
 
             Err(error) => {
                 error!("failed to persist fallback intent, keeping the recovery record: {error}");
-                send!(self.wallet_addr.payjoin_fallback_not_saved(session_id, reason));
+                self.io.wallet.fallback_not_saved(session_id, reason);
             }
         }
     }
@@ -1424,7 +1431,7 @@ pub(crate) enum SessionResumption {
 /// Replays a persisted payjoin session from the wallet's database, if one exists
 pub(crate) fn resume_session(
     persister: &PayjoinSessionPersister,
-    wallet_addr: WeakAddr<WalletActor>,
+    io: impl Into<PayjoinIo>,
     config: &PayjoinConfig,
 ) -> SessionResumption {
     let record = match persister.session() {
@@ -1466,10 +1473,12 @@ pub(crate) fn resume_session(
         Err(_) => None,
     };
 
+    let io = io.into();
     let (decision, replayed) = match ReplayedOriginal::load(&record) {
-        Some(replay) => {
-            (ReplayDecision::new(replay.session, &record, config), Some(replay.transaction))
-        }
+        Some(replay) => (
+            ReplayDecision::new(replay.session, &record, config, io.clock.as_ref()),
+            Some(replay.transaction),
+        ),
         None => (ReplayDecision::Fallback, None),
     };
 
@@ -1510,7 +1519,7 @@ pub(crate) fn resume_session(
 
         ReplayDecision::Poll { sender, relay, deadline } => {
             SessionResumption::Resume(Box::new(PayjoinActor::in_session(
-                wallet_addr,
+                io,
                 persister.clone(),
                 config.clone(),
                 session_id,
@@ -1596,18 +1605,22 @@ impl ReplayDecision {
         session: Option<SendSession>,
         record: &PayjoinSenderSession,
         config: &PayjoinConfig,
+        clock: &dyn PayjoinClock,
     ) -> Self {
         match session {
             Some(SendSession::Closed(SessionOutcome::Success(proposal))) => Self::Sign(proposal),
 
             Some(SendSession::PollingForProposal(sender)) => {
-                let deadline =
-                    PayjoinDeadline::for_session(record.created_at_secs, config.session_timeout());
+                let deadline = PayjoinDeadline::with_clock(
+                    record.created_at_secs,
+                    config.session_timeout(),
+                    clock,
+                );
 
                 // never move a live negotiation to a different relay
                 match &record.ohttp_relay {
                     Some(relay)
-                        if !deadline.has_passed()
+                        if !deadline.has_passed(clock)
                             && config.relays().is_some_and(|relays| relays.contains(relay)) =>
                     {
                         Self::Poll { sender: Box::new(sender), relay: relay.clone(), deadline }
@@ -1645,7 +1658,7 @@ pub(crate) mod test_support {
 
         PayjoinActor {
             addr: WeakAddr::default(),
-            wallet_addr: WeakAddr::default(),
+            io: WeakAddr::default().into(),
             persister,
             config: PayjoinConfig::default(),
             session_id: PayjoinSessionId::generate(),

@@ -9,6 +9,8 @@ pub mod ledger_state;
 pub mod live_metadata;
 pub(crate) mod payjoin;
 #[cfg(test)]
+mod payjoin_dst_tests;
+#[cfg(test)]
 mod payjoin_e2e_tests;
 #[cfg(test)]
 mod payjoin_relay_tests;

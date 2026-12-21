@@ -4498,7 +4498,7 @@ mod tests {
         let _guard = crate::test_support::global_state_test_lock().lock().await;
         let PjV2Payment { mut actor, psbt, .. } = stale_payjoin_payment().await;
         let (db, _tmp) = new_test_wallet_data_db(actor.wallet.id.clone());
-        assert!(!db.is_in_memory());
+        assert!(!db.is_isolated());
         actor.use_test_wallet_data_db(db.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         actor.payjoin_store = persister_with_store(Arc::new(HoldAfterMarker(db.clone(), tx)));

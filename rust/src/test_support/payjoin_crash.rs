@@ -207,6 +207,14 @@ pub(crate) struct FlakyStore {
 }
 
 impl FlakyStore {
+    pub(crate) fn new(db: WalletDataDb) -> Arc<Self> {
+        Arc::new(Self { db, fault: Mutex::new(None) })
+    }
+
+    pub(crate) fn fail_next_write(&self) {
+        assert!(self.fault.lock().replace(StoreFault::Write).is_none());
+    }
+
     pub(crate) fn failing_delete_once(db: WalletDataDb) -> Arc<Self> {
         Arc::new(Self { db, fault: Mutex::new(Some(StoreFault::Delete)) })
     }
