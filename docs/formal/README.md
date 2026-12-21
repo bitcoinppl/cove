@@ -16,12 +16,20 @@ compiles the inline proof harnesses only with `cfg(kani)`. The
 [Linux workflow](../../.github/workflows/kani.yml) runs separately from the
 stable Rust and mobile builds.
 
-Use Kani 0.68.0 on Linux. For a new installation, follow the setup steps in
-the workflow. From `rust/`, run these commands with the workspace dependencies
-in the Cargo cache.
+Use Kani 0.68.0 on x86-64 Linux. For a new installation, follow the Kani
+setup step in the workflow. From `rust/`, run the [solver setup](../../rust/crates/cove-spend/setup-cvc5.sh)
+once to download cvc5 1.5.0 and check its SHA-256 digest. The setup writes
+only to `target/kani-solvers`. Repeat it after cleaning that directory.
+
+```sh
+bash crates/cove-spend/setup-cvc5.sh
+```
+
+From `rust/` with the workspace dependencies in the Cargo cache, run
 
 ```sh
 export CUDA_VISIBLE_DEVICES="" CARGO_NET_OFFLINE=true
+export PATH="$PWD/target/kani-solvers:$PATH"
 cargo kani --version
 cargo kani -p cove-spend
 cargo test --offline --locked -p cove-spend
@@ -29,13 +37,21 @@ cargo fmt --all -- --check
 cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 ```
 
-Expect 20 successful harnesses, no failed or unreachable checks and all
-57 cover properties satisfied. The cover properties check that the inputs
+Expect 22 successful harnesses, no failed or unreachable checks and all
+67 cover properties satisfied. The cover properties check that the inputs
 can reach both sides of important decisions. To print a counterexample
 after a change, use the following command.
 
 ```sh
 cargo kani -p cove-spend --harness spend_and_shortfall \
+    -Z concrete-playback --concrete-playback print
+```
+
+For the rounding error in the negative checks below, use CaDiCaL to
+print a concrete input without translating the full trace to integers.
+
+```sh
+cargo kani -p cove-spend --harness wide_minimum_fee --solver cadical \
     -Z concrete-playback --concrete-playback print
 ```
 
@@ -91,13 +107,29 @@ This checks every `u128` quotient and every positive `u64` divisor. For a
 requested fee scaled by 1,000, the difference is the excess in thousandths
 of a satoshi. Rounding the covered amount back to satoshis cannot reduce the
 fee. Separate full-width proofs check monotonicity for ordered quotients and
-remainders, `u128` intermediate replacement fees (`wide_minimum_fee`), floor
-composition (`rate_floors`), display-step rounding (`display_step`), and
-arithmetic safety with concrete witnesses across both floor-dominating regimes
-(`replacement_bounds`). Direct multi-function proofs bound the input domain
-to limit solver time: `rate_covers_fee` checks fees 0–255 and weights 1–255,
-and `replacement_floors_exact` checks both independent BIP 125 floor
-inequalities directly on `minimum_fee_rate` for inputs 0–15. The
+remainders, floor composition (`rate_floors`), display-step rounding
+(`display_step`) and arithmetic safety (`replacement_bounds`).
+
+For every pair of `u64` fees and replacement weights, `wide_minimum_fee`
+checks that `minimum_fee_wide` returns the original fee plus one satoshi
+per four weight units or fraction thereof. The proof computes this sum
+independently in `u128`. `relay_fee_bounds` checks that `minimum_fee`
+returns the same sum capped at `u64::MAX`.
+
+`heavier_replacement` and `lighter_replacement` check `minimum_fee_rate`
+for every `u64` fee with original and replacement weights of (440, 564)
+and (564, 440) respectively. Each representable rate is a multiple of
+25 sat/kwu. Cross-products in `u128` check that it exceeds the original
+rate by at least 250 sat/kwu and covers the full replacement fee. The
+previous step fails at least one floor. When the result is `u64::MAX`,
+even the largest multiple of 25 that fits in `u64` fails a floor.
+
+These four harnesses use cvc5 with `--solve-bv-as-int=sum` to solve
+constant-divisor arithmetic as integer constraints. With both weights
+symbolic, the divisors and both factors in the cross-products can vary.
+To limit solver time, `replacement_floors_exact` checks both floors for
+all combinations of fees and weights from 0 through 15. `rate_covers_fee`
+checks fees 0–255 and weights 1–255. The
 [regression tests](../../rust/crates/cove-spend/tests/regressions.rs) also
 run the conversions together at large values.
 
@@ -111,6 +143,7 @@ before the full run. Here `MAX` means `u64::MAX`.
 | Saturate before comparing and subtracting | `spend_and_shortfall` | Amount `MAX - 2`, fee `MAX`, balance `MAX` incorrectly fits |
 | Saturate the fee times 1,000 before division | `wide_rate` | Fee and weight both `MAX` give 1 instead of 1,000 sat/kwu |
 | Replace relay product overflow with the maximum fee | `relay_fee_bounds` | Original fee 0 and weight `MAX` give `MAX` instead of 2⁶² sats |
+| Omit the remainder round-up in `fee_for_rate_wide` | `wide_minimum_fee` | Original fee 2 sats and weight 1 give 2 instead of 3 sats |
 | Add one to the age in 32 bits | `output_spendability` | Confirmation at height 0 and tip `u32::MAX` overflow |
 | Reverse the generation comparison | `write_authorization` | An ordinary write for generation 0 runs under generation 2⁶³ |
 | Accept trailing bytes | `payload_lengths` | A declaration of 4,294,966,779 bytes accepts 4,294,967,291 bytes |
