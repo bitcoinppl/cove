@@ -10,8 +10,8 @@ mod wallet_secret;
 
 pub use wallet_secret::WalletSecret;
 
-pub const PAYLOAD_VERSION: u32 = 2;
-const BASELINE_PAYLOAD_VERSION: u32 = 1;
+pub use cove_spend::backup::PAYLOAD_VERSION;
+use cove_spend::backup::{BASELINE_PAYLOAD_VERSION, validate_payload_version};
 
 /// Top-level backup payload, serialized to JSON before compression and encryption
 #[derive(Debug, Serialize, Deserialize)]
@@ -87,14 +87,6 @@ impl BackupPayload {
         }
 
         Ok(())
-    }
-}
-
-fn validate_payload_version(version: u32) -> Result<(), super::error::BackupError> {
-    match version {
-        BASELINE_PAYLOAD_VERSION | PAYLOAD_VERSION => Ok(()),
-        0 => Err(super::error::BackupError::InvalidFormat),
-        version => Err(super::error::BackupError::UnsupportedPayloadVersion(version)),
     }
 }
 

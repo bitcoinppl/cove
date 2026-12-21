@@ -9,6 +9,7 @@
 use super::screen::CloudBackupTurnOffFailure;
 use super::turn_off::FinishFailure;
 use crate::database::cloud_backup::DriveAccountSwitchId;
+pub(crate) use cove_spend::backup_policy::PauseReason;
 
 use super::model::CloudBackupExclusiveOperationClaim;
 use super::{CloudBackupBatchDeleteConsent, CloudBackupRowDeleteConsent};
@@ -303,44 +304,6 @@ impl std::fmt::Display for Rejection {
             Self::ReviewStale => "what was confirmed has changed",
             Self::TryAgainFirst => "try again first",
             Self::DriveAccountSwitch => "a Google Drive account switch is waiting",
-        };
-
-        f.write_str(reason)
-    }
-}
-
-/// Why the write lane is not running a command class right now
-///
-/// An admission fact, not a storage issue: it is never persisted in a failed blob row, and a
-/// paused command keeps its local state as it was, so it runs again once the pause ends
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PauseReason {
-    /// Turn Off is running or finishing
-    TurnOff,
-    /// A Google Drive account switch holds the backup
-    AccountSwitch,
-    /// A local reset is wiping Cloud Backup's local state
-    LocalReset,
-    /// Cloud Backup is not configured on this device
-    BackupOff,
-    /// The stored record could not be loaded
-    LoadFailed,
-    /// The command was read under an older configuration; its work is redone under the new one
-    ConfigurationChanged,
-    /// A reinitialize is replacing the configuration; background work runs again under the new one
-    Reinitialize,
-}
-
-impl std::fmt::Display for PauseReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let reason = match self {
-            Self::TurnOff => "Cloud Backup is turning off",
-            Self::AccountSwitch => "a Google Drive account switch is waiting",
-            Self::LocalReset => "Cloud Backup is resetting on this device",
-            Self::BackupOff => "Cloud Backup is off",
-            Self::LoadFailed => "the Cloud Backup record couldn't be loaded",
-            Self::ConfigurationChanged => "the Cloud Backup configuration changed",
-            Self::Reinitialize => "Cloud Backup is being set up again",
         };
 
         f.write_str(reason)

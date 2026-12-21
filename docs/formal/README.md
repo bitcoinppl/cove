@@ -8,6 +8,105 @@ these boundaries and check coin selection and encodings on concrete data.
 These are finite safety checks. Lean 4 was unavailable on Forge. Neither
 `lean` nor `lake` was on PATH. No theorem prover or new toolchain was installed.
 
+## Kani checks of production Rust
+
+The [cove-spend crate](../../rust/crates/cove-spend/src/lib.rs) contains the
+functions that Cove calls. It uses `no_std` and has no dependencies. Kani
+compiles the inline proof harnesses only with `cfg(kani)`. The
+[Linux workflow](../../.github/workflows/kani.yml) runs separately from the
+stable Rust and mobile builds.
+
+Use Kani 0.68.0 on Linux. For a new installation, follow the setup steps in
+the workflow. From `rust/`, run these commands with the workspace dependencies
+in the Cargo cache.
+
+```sh
+export CUDA_VISIBLE_DEVICES="" CARGO_NET_OFFLINE=true
+cargo kani --version
+cargo kani -p cove-spend
+cargo test --offline --locked -p cove-spend
+cargo fmt --all -- --check
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+```
+
+Expect 18 successful harnesses, no failed or unreachable checks and all
+48 cover properties satisfied. The cover properties check that the inputs
+can reach both sides of important decisions. To print a counterexample
+after a change, use the following command.
+
+```sh
+cargo kani -p cove-spend --harness spend_and_shortfall \
+    -Z concrete-playback --concrete-playback print
+```
+
+Run the affected Cove tests in separate processes, as described in
+[Testing](../testing.md#running-the-rust-tests). Some tests replace the
+process-wide wallet database and keychain.
+
+```sh
+cargo nextest run --offline --locked -p cove --lib -- \
+    send_flow_manager fee_bump backup cloud_backup_manager wallet_manager
+```
+
+### Properties and limits
+
+* [Balance](../../rust/crates/cove-spend/src/balance.rs) compares the
+  65-bit total with the unlocked balance for every pair of `u64` amounts.
+  A missing fee leaves the result pending only if the amount fits. A zero
+  entry shows no warning. The deficit stays exact through subtraction.
+  Only the existing 64-bit display field caps an unrepresentable deficit.
+* [Outputs](../../rust/crates/cove-spend/src/output.rs) count the confirmation
+  block as the first of 100 for all `u32` heights. A stale tip or a missing
+  confirmation cannot mature a reward. Locks exclude even mature rewards
+  and trusted change. BDK still selects coins and checks maturity at build time.
+* [Replacement fees](../../rust/crates/cove-spend/src/fee_bump.rs) use
+  satoshis and weight units. The starting rate adds 250 sat/kwu. The
+  replacement must also cover the original fee plus its own relay fee.
+  Rates round up to a 25 sat/kwu step. Only final values saturate. A result
+  above `u64::MAX` cannot guarantee coverage or step alignment. A zero
+  weight uses one unit for rate calculation and pays zero relay fee.
+* [Cloud Backup](../../rust/crates/cove-spend/src/backup_policy.rs) checks
+  the [write table](../cloud_backup.md) for every body, command, writer,
+  generation and claim match. The proof uses arbitrary identities and both
+  outcomes of namespace membership. A stale generation cannot write or
+  clean up a source. Closed policies run nothing. While off, only a matching
+  Enable, Restore or Discard claim can run its permitted command. Row
+  consent, inventory checks, generation allocation and remote I/O stay in Cove.
+* [Backup framing](../../rust/crates/cove-spend/src/backup.rs) checks all
+  salt, nonce and length fields, little-endian encoding, file version 4
+  and payload versions 1 and 2. The parser receives arbitrary files of
+  0 to 65 bytes. The byte comparison loops have an unwind bound of 50
+  with unwinding assertions enabled. Separate checks cover all `u32`
+  declared lengths and `u64` remaining lengths, including the 32-bit size
+  limit on a 64-bit host. Decoding never adds an untrusted offset.
+  Encryption, compression and JSON parsing are outside the proofs.
+
+The fee proof uses the quotient and remainder laws of unsigned Rust division.
+For numerator `q*d + r` with `0 <= r < d`, the production rounding function
+must return a quote such that `0 <= (quote - q)*d - r < d` when representable.
+This checks every `u128` quotient and every positive `u64` divisor. For a
+requested fee scaled by 1,000, the difference is the excess in thousandths
+of a satoshi. Rounding the covered amount back to satoshis cannot reduce the
+fee. A separate proof checks monotonicity for ordered quotients and remainders.
+The direct two-function check uses fees 0–255 and weights 1–255 to limit
+solver time. The arithmetic safety and floor checks use full-width inputs.
+The [regression tests](../../rust/crates/cove-spend/tests/regressions.rs)
+also run the conversions together at large values.
+
+### Negative checks
+
+Each temporary change made the named harness fail. All changes were removed
+before the full run. Here `MAX` means `u64::MAX`.
+
+| Temporary change | Failing harness | Counterexample |
+|---|---|---|
+| Saturate before comparing and subtracting | `spend_and_shortfall` | Amount `MAX - 2`, fee `MAX`, balance `MAX` incorrectly fits |
+| Saturate the fee times 1,000 before division | `wide_rate` | Fee and weight both `MAX` give 1 instead of 1,000 sat/kwu |
+| Replace relay product overflow with the maximum fee | `relay_fee_bounds` | Original fee 0 and weight `MAX` give `MAX` instead of 2⁶² sats |
+| Add one to the age in 32 bits | `output_spendability` | Confirmation at height 0 and tip `u32::MAX` overflow |
+| Reverse the generation comparison | `write_authorization` | An ordinary write for generation 0 runs under generation 2⁶³ |
+| Accept trailing bytes | `payload_lengths` | A declaration of 4,294,966,779 bytes accepts 4,294,967,291 bytes |
+
 ## Reproduce the model checks
 
 Use WarpSpec 0.5.0 from revision

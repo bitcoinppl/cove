@@ -3,19 +3,10 @@ use chacha20poly1305::aead::Generate as _;
 use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce, aead::Aead as _};
 use zeroize::Zeroizing;
 
+use cove_spend::backup::{self, FrameError, Header, SALT_SIZE};
 use cove_util::result_ext::ResultExt as _;
 
 use super::error::BackupError;
-
-const MAGIC: &[u8; 4] = b"COVB";
-const FORMAT_VERSION: u8 = 4;
-
-const HEADER_SIZE: usize = 49;
-const MAGIC_SIZE: usize = 4;
-const VERSION_SIZE: usize = 1;
-const SALT_SIZE: usize = 16;
-const NONCE_SIZE: usize = 24;
-const PAYLOAD_LEN_SIZE: usize = 4;
 
 const MIN_PASSWORD_LEN: usize = 20;
 
@@ -52,54 +43,15 @@ fn derive_key(password: &str, salt: &[u8; SALT_SIZE]) -> Result<Zeroizing<[u8; 3
     Ok(key)
 }
 
-struct ParsedHeader<'a> {
-    salt: [u8; SALT_SIZE],
-    nonce: &'a XNonce,
-    ciphertext: &'a [u8],
-}
-
-fn parse_header(data: &[u8]) -> Result<ParsedHeader<'_>, BackupError> {
-    if data.len() < HEADER_SIZE {
-        return Err(BackupError::Truncated);
+impl From<FrameError> for BackupError {
+    fn from(error: FrameError) -> Self {
+        match error {
+            FrameError::Truncated => Self::Truncated,
+            FrameError::InvalidFormat => Self::InvalidFormat,
+            FrameError::UnsupportedVersion(v) => Self::UnsupportedVersion(v.into()),
+            FrameError::UnsupportedPayloadVersion(v) => Self::UnsupportedPayloadVersion(v),
+        }
     }
-
-    if &data[..MAGIC_SIZE] != MAGIC {
-        return Err(BackupError::InvalidFormat);
-    }
-
-    let version = data[MAGIC_SIZE];
-    if version != FORMAT_VERSION {
-        return Err(BackupError::UnsupportedVersion(version as u32));
-    }
-
-    let salt: [u8; SALT_SIZE] = data
-        [MAGIC_SIZE + VERSION_SIZE..MAGIC_SIZE + VERSION_SIZE + SALT_SIZE]
-        .try_into()
-        .map_err(|_| BackupError::Truncated)?;
-
-    let nonce_start = MAGIC_SIZE + VERSION_SIZE + SALT_SIZE;
-    let nonce = <&XNonce>::try_from(&data[nonce_start..nonce_start + NONCE_SIZE])
-        .map_err(|_| BackupError::Truncated)?;
-
-    let payload_len_start = nonce_start + NONCE_SIZE;
-    let payload_len_bytes: [u8; 4] = data[payload_len_start..payload_len_start + PAYLOAD_LEN_SIZE]
-        .try_into()
-        .map_err(|_| BackupError::Truncated)?;
-    let payload_len = u32::from_le_bytes(payload_len_bytes) as usize;
-
-    let payload_start = HEADER_SIZE;
-    let payload_end = payload_start.checked_add(payload_len).ok_or(BackupError::Truncated)?;
-    if data.len() != payload_end {
-        return Err(if data.len() < payload_end {
-            BackupError::Truncated
-        } else {
-            BackupError::InvalidFormat
-        });
-    }
-
-    let ciphertext = &data[payload_start..payload_end];
-
-    Ok(ParsedHeader { salt, nonce, ciphertext })
 }
 
 /// Encrypt data and assemble the .covb file bytes
@@ -117,12 +69,11 @@ pub fn encrypt(plaintext: &[u8], password: &str) -> Result<Vec<u8>, BackupError>
         .try_into()
         .map_err(|_| BackupError::Encryption("payload too large".into()))?;
 
-    let mut output = Vec::with_capacity(HEADER_SIZE + ciphertext.len());
-    output.extend_from_slice(MAGIC);
-    output.push(FORMAT_VERSION);
-    output.extend_from_slice(&salt);
-    output.extend_from_slice(nonce.as_slice());
-    output.extend_from_slice(&payload_len.to_le_bytes());
+    let header = Header { salt, nonce: nonce.into(), payload_len };
+    let capacity = usize::try_from(header.frame_len()).map_err(|_| BackupError::FileTooLarge)?;
+    let mut output = Vec::new();
+    output.try_reserve_exact(capacity).map_err(|_| BackupError::FileTooLarge)?;
+    output.extend_from_slice(&header.encode());
     output.extend_from_slice(&ciphertext);
 
     Ok(output)
@@ -130,20 +81,21 @@ pub fn encrypt(plaintext: &[u8], password: &str) -> Result<Vec<u8>, BackupError>
 
 /// Parse a .covb file and decrypt its payload
 pub fn decrypt(data: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>, BackupError> {
-    let header = parse_header(data)?;
+    let (header, ciphertext) = backup::parse(data)?;
 
     let key = derive_key(password, &header.salt)?;
     let cipher = XChaCha20Poly1305::new((&*key).into());
 
     cipher
-        .decrypt(header.nonce, header.ciphertext)
+        .decrypt((&header.nonce).into(), ciphertext)
         .map(Zeroizing::new)
         .map_err(|_| BackupError::DecryptionFailed)
 }
 
 /// Validate the file header and payload length without decrypting
 pub fn validate_header(data: &[u8]) -> Result<(), BackupError> {
-    parse_header(data).map(|_| ())
+    backup::parse(data)?;
+    Ok(())
 }
 
 /// Compress data using zstd
@@ -176,6 +128,7 @@ pub fn decompress(data: &[u8]) -> Result<Zeroizing<Vec<u8>>, BackupError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cove_spend::backup::{HEADER_SIZE, MAGIC};
 
     #[test]
     fn argon2_pinned_constants_unchanged() {

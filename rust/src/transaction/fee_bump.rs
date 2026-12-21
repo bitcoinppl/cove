@@ -17,6 +17,7 @@ use bdk_wallet::{
 use bitcoin::{
     Amount, FeeRate as BdkFeeRate, OutPoint, ScriptBuf, Transaction as BdkTransaction, Txid, Weight,
 };
+use cove_spend::fee_bump;
 use tracing::debug;
 
 use crate::{
@@ -24,19 +25,6 @@ use crate::{
     transaction::{Amount as CoveAmount, FeeRate, TxId},
     wallet::metadata::{WalletMetadata, WalletType},
 };
-
-/// Bitcoin Core's `-incrementalrelayfee` default before 29.1, 1 sat/vB, in sat/kwu
-///
-/// A replacement must pay for its own relay at this rate on top of the fees it replaces
-/// (BIP 125 rule 4). Later Core releases lower the default to 0.1 sat/vB, but many nodes
-/// still run the older one, so a replacement that clears this rate relays everywhere
-const INCREMENTAL_RELAY_SAT_PER_KWU: u64 = 250;
-
-/// Fee rates offered for a replacement are rounded up to this step, 0.1 sat/vB
-///
-/// A minimum such as 3.004 sat/vB would show as 3.00 and fail when typed back in, so the
-/// floor is rounded up to a rate the fee screens display exactly
-const FEE_RATE_STEP_SAT_PER_KWU: u64 = 25;
 
 /// Why a transaction can't be fee bumped
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error, uniffi::Enum)]
@@ -198,9 +186,11 @@ impl From<BuildFeeBumpError> for FeeBumpError {
 impl From<CreateTxError> for FeeBumpError {
     fn from(error: CreateTxError) -> Self {
         match error {
-            CreateTxError::FeeRateTooLow { required } => {
-                Self::FeeRateTooLow { minimum: round_up_to_step(required) }
-            }
+            CreateTxError::FeeRateTooLow { required } => Self::FeeRateTooLow {
+                minimum: BdkFeeRate::from_sat_per_kwu(fee_bump::round_up_to_step(
+                    required.to_sat_per_kwu(),
+                )),
+            },
             CreateTxError::CoinSelection(insufficient) => Self::InsufficientFunds {
                 needed: insufficient.needed,
                 available: insufficient.available,
@@ -259,7 +249,10 @@ pub struct ReplaceableTransaction {
 impl ReplaceableTransaction {
     /// The original's fee rate, rounded up
     pub fn fee_rate(&self) -> BdkFeeRate {
-        fee_rate_covering(self.fee, self.weight)
+        BdkFeeRate::from_sat_per_kwu(fee_bump::fee_rate_covering(
+            self.fee.to_sat(),
+            self.weight.to_wu(),
+        ))
     }
 
     /// The lowest rate worth trying: one incremental relay step above the original's rate
@@ -271,27 +264,25 @@ impl ReplaceableTransaction {
     /// need more when the replacement is smaller than the original, which
     /// [`Self::minimum_fee`] checks once the replacement's weight is known
     pub fn starting_fee_rate(&self) -> BdkFeeRate {
-        let sat_per_kwu =
-            self.fee_rate().to_sat_per_kwu().saturating_add(INCREMENTAL_RELAY_SAT_PER_KWU);
-
-        round_up_to_step(BdkFeeRate::from_sat_per_kwu(sat_per_kwu))
+        BdkFeeRate::from_sat_per_kwu(fee_bump::starting_fee_rate(
+            self.fee.to_sat(),
+            self.weight.to_wu(),
+        ))
     }
 
     /// The least a replacement of `weight` must pay: the original's fee plus its own relay at
     /// the incremental rate (BIP 125 rules 3 and 4)
     pub fn minimum_fee(&self, replacement_weight: Weight) -> Amount {
-        let relay = BdkFeeRate::from_sat_per_kwu(INCREMENTAL_RELAY_SAT_PER_KWU)
-            .fee_wu(replacement_weight)
-            .unwrap_or(Amount::MAX);
-
-        self.fee.checked_add(relay).unwrap_or(Amount::MAX)
+        Amount::from_sat(fee_bump::minimum_fee(self.fee.to_sat(), replacement_weight.to_wu()))
     }
 
     /// The rate at which a replacement of `replacement_weight` pays [`Self::minimum_fee`]
     pub fn minimum_fee_rate(&self, replacement_weight: Weight) -> BdkFeeRate {
-        let rate = fee_rate_covering(self.minimum_fee(replacement_weight), replacement_weight);
-
-        round_up_to_step(rate.max(self.starting_fee_rate()))
+        BdkFeeRate::from_sat_per_kwu(fee_bump::minimum_fee_rate(
+            self.fee.to_sat(),
+            self.weight.to_wu(),
+            replacement_weight.to_wu(),
+        ))
     }
 }
 
@@ -605,22 +596,6 @@ fn earlier_versions(bdk: &BdkWallet, tx: &BdkTransaction, fee: Amount) -> Vec<Ea
             Some(EarlierVersion { txid, fee: version_fee, fee_rate, first_seen, canonical })
         })
         .collect()
-}
-
-/// The lowest rate at which `weight` pays at least `fee`
-///
-/// Rounds up, where `Amount / Weight` rounds down and divides by zero on an empty weight
-fn fee_rate_covering(fee: Amount, weight: Weight) -> BdkFeeRate {
-    let weight = weight.to_wu().max(1);
-
-    BdkFeeRate::from_sat_per_kwu(fee.to_sat().saturating_mul(1_000).div_ceil(weight))
-}
-
-/// Rounds `rate` up to the next [`FEE_RATE_STEP_SAT_PER_KWU`]
-fn round_up_to_step(rate: BdkFeeRate) -> BdkFeeRate {
-    let sat_per_kwu = rate.to_sat_per_kwu().div_ceil(FEE_RATE_STEP_SAT_PER_KWU);
-
-    BdkFeeRate::from_sat_per_kwu(sat_per_kwu.saturating_mul(FEE_RATE_STEP_SAT_PER_KWU))
 }
 
 #[allow(clippy::cast_precision_loss)] // only formats a rate for an error message
