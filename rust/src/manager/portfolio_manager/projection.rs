@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
 };
 
 use bdk_wallet::{KeychainKind, Wallet, chain::ChainPosition};
@@ -201,6 +201,12 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
     accepted
 }
 
+/// Per-input pending spenders ordered from highest to lowest priority
+struct InputQueue {
+    spenders: Vec<Txid>,
+    top: usize,
+}
+
 /// Resolve pending transactions without letting a newer child pull a losing parent ahead of its replacement
 fn resolve_pending_payments<'a>(
     payments: &HashMap<Txid, &'a Payment>,
@@ -248,17 +254,21 @@ fn resolve_pending_payments<'a>(
     let reject_cascade = |seeds: Vec<Txid>,
                           pending: &mut HashMap<Txid, &'a Payment>,
                           rejected: &mut HashSet<Txid>,
-                          children: &HashMap<Txid, Vec<Txid>>| {
+                          children: &HashMap<Txid, Vec<Txid>>|
+     -> Vec<OutPoint> {
         let mut stack = seeds;
+        let mut touched_inputs = Vec::new();
         while let Some(txid) = stack.pop() {
-            if pending.remove(&txid).is_none() {
+            let Some(tx) = pending.remove(&txid) else {
                 continue;
-            }
+            };
             rejected.insert(txid);
+            touched_inputs.extend(tx.inputs.iter().copied());
             if let Some(dependents) = children.get(&txid) {
                 stack.extend(dependents.iter().copied());
             }
         }
+        touched_inputs
     };
 
     reject_cascade(initial_rejects, &mut pending, rejected, &children);
@@ -294,55 +304,91 @@ fn resolve_pending_payments<'a>(
         pending.keys().copied().filter(|txid| !acyclic.contains(txid)).collect();
     reject_cascade(cyclic, &mut pending, rejected, &children);
 
-    let mut ready: HashSet<Txid> = pending
-        .keys()
-        .copied()
-        .filter(|txid| remaining_parents.get(txid).copied().unwrap_or(0) == 0)
-        .collect();
-
-    while !ready.is_empty() {
-        ready.retain(|txid| pending.contains_key(txid));
-        if ready.is_empty() {
-            break;
+    // every surviving pending transaction has distinct inputs, so track how many
+    // of its inputs still have a higher-priority live competitor in O((V + E) log V)
+    let mut unwon_inputs: HashMap<Txid, usize> =
+        pending.iter().map(|(&txid, &tx)| (txid, tx.inputs.len())).collect();
+    let mut input_queues: HashMap<OutPoint, InputQueue> = HashMap::new();
+    for (input, mut spenders) in input_spenders {
+        spenders.retain(|txid| pending.contains_key(txid));
+        if spenders.is_empty() {
+            continue;
         }
+        spenders.sort_unstable_by_key(|txid| Reverse(pending[txid].priority()));
+        if let Some(count) = unwon_inputs.get_mut(&spenders[0]) {
+            *count = count.saturating_sub(1);
+        }
+        input_queues.insert(input, InputQueue { spenders, top: 0 });
+    }
 
+    let mut dominant_ready = BinaryHeap::new();
+    let mut all_ready = BinaryHeap::new();
+    for (&txid, &tx) in &pending {
+        if remaining_parents.get(&txid).copied().unwrap_or(0) == 0 {
+            let entry = (tx.priority(), txid);
+            all_ready.push(entry);
+            if unwon_inputs.get(&txid).copied().unwrap_or(0) == 0 {
+                dominant_ready.push(entry);
+            }
+        }
+    }
+
+    loop {
         // prefer a ready transaction with no higher-priority live competitor on any input
-        let chosen = ready
-            .iter()
-            .copied()
-            .filter(|&txid| {
-                let tx = pending[&txid];
-                tx.inputs.iter().all(|input| {
-                    input_spenders.get(input).is_none_or(|spenders| {
-                        spenders.iter().all(|&other_id| {
-                            other_id == txid
-                                || pending
-                                    .get(&other_id)
-                                    .is_none_or(|other| other.priority() <= tx.priority())
-                        })
-                    })
-                })
-            })
-            .max_by_key(|txid| pending[txid].priority())
-            .or_else(|| ready.iter().copied().max_by_key(|txid| pending[txid].priority()));
+        let winner_id = loop {
+            match dominant_ready.pop() {
+                Some((_, txid)) if pending.contains_key(&txid) => break Some(txid),
+                Some(_) => continue,
+                None => break None,
+            }
+        }
+        .or_else(|| {
+            loop {
+                match all_ready.pop() {
+                    Some((_, txid)) if pending.contains_key(&txid) => break Some(txid),
+                    Some(_) => continue,
+                    None => break None,
+                }
+            }
+        });
 
-        let Some(winner_id) = chosen else { break };
-        ready.remove(&winner_id);
+        let Some(winner_id) = winner_id else { break };
         let Some(winner) = pending.remove(&winner_id) else { continue };
 
         accepted.insert(winner_id, winner);
         let mut losers = Vec::new();
         for &input in &winner.inputs {
             claimed_inputs.insert(input);
-            if let Some(spenders) = input_spenders.get(&input) {
+            if let Some(queue) = input_queues.remove(&input) {
                 losers.extend(
-                    spenders.iter().copied().filter(|&other_id| {
+                    queue.spenders.into_iter().filter(|&other_id| {
                         other_id != winner_id && pending.contains_key(&other_id)
                     }),
                 );
             }
         }
-        reject_cascade(losers, &mut pending, rejected, &children);
+
+        let touched_inputs = reject_cascade(losers, &mut pending, rejected, &children);
+        for input in touched_inputs {
+            let Some(queue) = input_queues.get_mut(&input) else { continue };
+            if queue.top >= queue.spenders.len() || pending.contains_key(&queue.spenders[queue.top])
+            {
+                continue;
+            }
+            while queue.top < queue.spenders.len()
+                && !pending.contains_key(&queue.spenders[queue.top])
+            {
+                queue.top += 1;
+            }
+            if let Some(&new_top) = queue.spenders.get(queue.top)
+                && let Some(count) = unwon_inputs.get_mut(&new_top)
+            {
+                *count = count.saturating_sub(1);
+                if *count == 0 && remaining_parents.get(&new_top).copied().unwrap_or(0) == 0 {
+                    dominant_ready.push((pending[&new_top].priority(), new_top));
+                }
+            }
+        }
 
         if let Some(dependents) = children.get(&winner_id) {
             for &child in dependents {
@@ -352,7 +398,11 @@ fn resolve_pending_payments<'a>(
                 if let Some(count) = remaining_parents.get_mut(&child) {
                     *count = count.saturating_sub(1);
                     if *count == 0 {
-                        ready.insert(child);
+                        let entry = (pending[&child].priority(), child);
+                        all_ready.push(entry);
+                        if unwon_inputs.get(&child).copied().unwrap_or(0) == 0 {
+                            dominant_ready.push(entry);
+                        }
                     }
                 }
             }
@@ -814,6 +864,42 @@ mod tests {
             &[independent],
             1,
         );
+    }
+
+    #[test]
+    fn mutual_pending_block_uses_priority_fallback_independently_of_wallet_order() {
+        let [x, y, a, b, c, d] = [1, 2, 3, 4, 5, 6].map(output);
+        assert_winners(
+            vec![
+                spend(a, Pending { last_seen: Some(20) }, &[x]),
+                spend(b, Pending { last_seen: Some(10) }, &[y]),
+                spend(c, Pending { last_seen: Some(30) }, &[b, x]),
+                spend(d, Pending { last_seen: Some(40) }, &[a, y]),
+            ],
+            &[a, d],
+            1,
+        );
+    }
+
+    #[test]
+    fn large_independent_pending_set_resolves_completely() {
+        let count = 2_000u32;
+        let payments: Vec<_> = (0..count)
+            .map(|index| {
+                let mut tx_bytes = [0u8; 32];
+                tx_bytes[..4].copy_from_slice(&index.to_le_bytes());
+                let mut input_bytes = [0u8; 32];
+                input_bytes[..4].copy_from_slice(&index.to_le_bytes());
+                input_bytes[4] = 1;
+                Payment {
+                    txid: Txid::from_byte_array(tx_bytes),
+                    inputs: vec![OutPoint::new(Txid::from_byte_array(input_bytes), 0)],
+                    position: Pending { last_seen: Some(u64::from(index)) },
+                }
+            })
+            .collect();
+        let rows = [(WalletMetadata::preview_new(), Some(Projection { coins: vec![], payments }))];
+        assert_eq!(canonical_payments(&rows).len(), count as usize);
     }
 
     #[test]
