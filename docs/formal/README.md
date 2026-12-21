@@ -5,8 +5,8 @@ protocols. Ten correspond to earlier behavior. PayjoinBefore is a negative
 control that removes the existing session mutex. The Rust tests exercise
 these boundaries and check coin selection and encodings on concrete data.
 
-These are finite safety checks. Lean 4 was unavailable on Forge. Neither
-`lean` nor `lake` was on PATH. No theorem prover or new toolchain was installed.
+The TLA+ checks use finite state spaces. Verus checks the Rust models
+below for arbitrary finite input sizes.
 
 ## Kani checks of production Rust
 
@@ -114,6 +114,128 @@ before the full run. Here `MAX` means `u64::MAX`.
 | Add one to the age in 32 bits | `output_spendability` | Confirmation at height 0 and tip `u32::MAX` overflow |
 | Reverse the generation comparison | `write_authorization` | An ordinary write for generation 0 runs under generation 2⁶³ |
 | Accept trailing bytes | `payload_lengths` | A declaration of 4,294,966,779 bytes accepts 4,294,967,291 bytes |
+
+## Verus unbounded proofs
+
+The [standalone crate](../../rust/verus/) verifies executable Rust models by
+induction. The proofs have no fixed loop or graph depth limit. They apply to
+finite inputs that fit in memory under the arithmetic conditions below.
+The [workspace](../../rust/Cargo.toml#L10) excludes this crate. It has its
+[own lockfile](../../rust/verus/Cargo.lock). Cove and its mobile builds do
+not depend on Verus or vstd.
+
+Use Rust 1.100.1 and Verus 0.2026.12.20.7c69201 on x86-64 Linux. The
+[Verus workflow](../../.github/workflows/verus.yml) checks the release
+archive checksum and runs only for proof crate or workflow changes, or on
+manual request. With both Verus binaries on PATH, run from `rust/verus/`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo verus verify --locked
+```
+
+### Coin selection
+
+The [selection model](../../rust/verus/src/coin_selection.rs) assigns an
+index to each distinct outpoint. The [candidate filter](../../rust/crates/cove-bdk/src/coin_selection.rs#L17)
+keeps the first full record in encounter order. Required coins take priority.
+No outpoint occurs twice across the two results. For any bounded random
+draws, the [shuffle](../../rust/crates/cove-bdk/src/coin_selection/deterministic_random_draw.rs#L47)
+preserves length, the exact multiset and any initial outpoint uniqueness.
+It makes zero swaps on an empty list and exactly `n - 1` otherwise.
+
+The [draw](../../rust/crates/cove-bdk/src/coin_selection/deterministic_random_draw.rs#L26)
+puts all required coins first. A funded [scan](../../rust/crates/cove-bdk/src/util.rs#L15)
+stops at the first optional input. A later required coin would be lost.
+The model encodes this order with the length of the required prefix.
+It proves inclusion of that prefix, the first sufficient stopping point,
+and preservation of distinctness. On failure the shortfall includes all
+input fees and the available amount includes every coin.
+
+Input weights include base and satisfaction weight. Fees use satoshis per
+1,000 weight units and round up separately for each input. Each weight
+times rate plus 999, the sum of input values, and target plus all input
+fees must fit in `u64`. The [change decision](../../rust/crates/cove-bdk/src/util.rs#L66)
+takes the computed output fee and a positive dust threshold. The selected
+value equals the target plus input fees plus either the change and its fee
+or the entire remainder. Change meets the threshold. A dropped remainder
+is less than the threshold plus the change fee. The
+[fixture tests](../../rust/verus/tests/selection.rs) include the
+[Cove boundary](../../rust/crates/cove-bdk/src/coin_selection/tests.rs#L29)
+where a 1,000 sat input gives 294 sats of change at a target of 607 sats.
+
+### Portfolio balances
+
+The [balance model](../../rust/verus/src/portfolio_balance.rs) starts with
+[canonical outputs and their categories](../../rust/src/manager/portfolio_manager/projection.rs#L357),
+wallet freshness and a common [spent set](../../rust/src/manager/portfolio_manager/projection.rs#L453).
+A dense index gives each outpoint one slot in the
+[ownership map](../../rust/src/manager/portfolio_manager/projection.rs#L447).
+The [category maximum](../../rust/src/manager/portfolio_manager/projection.rs#L130)
+is commutative, associative and idempotent. Each occupied slot has a visible
+owner and holds the most restrictive reported category. If owners agree
+on the value of each shared output, any wallet permutation preserves the
+entire map and every balance bucket.
+
+[Individual balances](../../rust/src/manager/portfolio_manager/projection.rs#L476)
+count unspent entries in each visible row. Hidden and unavailable rows have
+zero contribution. A hidden wallet can still supply evidence for the spent
+set before this step. The [portfolio sum](../../rust/src/manager/portfolio_manager/projection.rs#L545)
+counts each unspent slot once. The proof equates each of the
+[four buckets](../../rust/src/manager/portfolio_manager/projection.rs#L26)
+and their total to mathematical sums. Each row total and each possible
+deduplicated total must fit in `u64`. The exact hidden, stale and unsynced
+counts must each fit in `u32`. Unavailable rows count as unsynced even
+when hidden.
+
+### Transaction packages
+
+The [graph model](../../rust/verus/src/portfolio_graph.rs) proves the three
+join laws for [observations](../../rust/src/manager/portfolio_manager/projection.rs#L315).
+Lower confirmation height wins, then later confirmation time. A confirmation
+overrides pending or evicted evidence. Transaction IDs index an immutable
+list of input lists. Each input identifies a parent and an output number.
+Parents outside the list are unobserved.
+
+For [package collection](../../rust/src/manager/portfolio_manager/projection.rs#L260),
+the termination measure compares undiscovered vertices, stack depth and
+inputs left in the top frame, in that order. This covers cycles and
+self-spends. The model reserves inputs when each frame finishes and commits
+the tentative state only on success. Cove checks inputs as it visits them.
+Both checks require disjoint claims within the package and against prior
+winners. Failure leaves every prior decision and claim intact.
+
+The model takes [confirmed candidates](../../rust/src/manager/portfolio_manager/projection.rs#L201)
+first, then any supplied [pending order](../../rust/src/manager/portfolio_manager/projection/pending.rs#L16).
+The accepted order places each observed parent strictly before its child,
+excluding cycles and rejected parents. Claimed inputs equal the union of
+accepted inputs, with no repetitions or double spends. Pending acceptance
+can only append to the confirmed transactions and claims.
+[Portfolio tests](../../rust/verus/tests/portfolio.rs) cover shared outputs,
+wallet reversal, eviction and six-transaction graphs with cycles, conflicts
+and a shared ancestor.
+
+### Proof boundaries and negative checks
+
+These are separate implementations. The proofs do not establish equivalence
+to the production source. They omit BDK extraction, key and script decoding,
+weight construction, random number generation, branch and bound, freshness
+and maturity calculations, SQLite persistence and concurrent actor scheduling.
+The graph proof checks safety for any supplied order. It does not select
+that order or verify the [pending queues](../../rust/src/manager/portfolio_manager/projection/pending.rs#L224),
+[conflict cache](../../rust/src/manager/portfolio_manager/projection/pending/conflicts.rs#L27)
+or the exact set of winners chosen by those optimizations. Rust callers
+must meet the proof preconditions. Ordinary builds erase the proof code.
+
+Each temporary fault failed verification. All three were removed.
+
+| Fault | Failed property |
+|---|---|
+| Allow required outpoints back into the optional list | Required precedence and optional provenance |
+| Replace the shared category with a less restrictive one | Maximum category across visible reports |
+| Skip the first input when checking existing claims | No duplicates in the growing claim list |
 
 ## Reproduce the model checks
 

@@ -1,0 +1,11 @@
+[package]
+name = "cove-verus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[dependencies]
+vstd = "=0.0.0-2026-12-20-0236"

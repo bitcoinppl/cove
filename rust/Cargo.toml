@@ -8,6 +8,7 @@ crate-type = ["lib", "staticlib", "cdylib"]
 name = "cove"
 
 [workspace]
+exclude = ["verus"]
 members = ["crates/*", "xtask"]
 
 ## MARK: WORKSPACE DEPENDENCIES
