@@ -334,11 +334,13 @@ class AuthManager internal constructor(
         if (!confirmWalletMode(mode)) return UnlockMode.LOCKED
 
         unlockAuthenticated()
-        if (isLocked) return UnlockMode.LOCKED
-
-        return when (mode) {
-            WalletMode.MAIN -> UnlockMode.MAIN
-            WalletMode.DECOY -> UnlockMode.DECOY
+        return if (isLocked) {
+            UnlockMode.LOCKED
+        } else {
+            when (mode) {
+                WalletMode.MAIN -> UnlockMode.MAIN
+                WalletMode.DECOY -> UnlockMode.DECOY
+            }
         }
     }
 

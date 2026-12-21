@@ -170,15 +170,19 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
         }
     }
 
-    let mut candidates: Vec<_> = payments.values().copied().collect();
-    candidates.sort_unstable_by_key(|tx| Reverse(tx.priority()));
+    let mut confirmed_candidates: Vec<_> = payments
+        .values()
+        .copied()
+        .filter(|tx| matches!(tx.position, PortfolioPosition::Confirmed { .. }))
+        .collect();
+    confirmed_candidates.sort_unstable_by_key(|tx| Reverse(tx.priority()));
 
     let mut accepted = HashMap::new();
     let mut rejected = HashSet::new();
     let mut claimed_inputs = HashSet::new();
     let mut package = PaymentPackage::default();
 
-    for tx in candidates {
+    for tx in confirmed_candidates {
         if accepted.contains_key(&tx.txid) || rejected.contains(&tx.txid) {
             continue;
         }
@@ -193,7 +197,167 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
         }
     }
 
+    resolve_pending_payments(&payments, &mut accepted, &mut rejected, &mut claimed_inputs);
     accepted
+}
+
+/// Resolve pending transactions without letting a newer child pull a losing parent ahead of its replacement
+fn resolve_pending_payments<'a>(
+    payments: &HashMap<Txid, &'a Payment>,
+    accepted: &mut HashMap<Txid, &'a Payment>,
+    rejected: &mut HashSet<Txid>,
+    claimed_inputs: &mut HashSet<OutPoint>,
+) {
+    let mut pending: HashMap<Txid, &'a Payment> = HashMap::new();
+    let mut children: HashMap<Txid, Vec<Txid>> = HashMap::new();
+    let mut remaining_parents: HashMap<Txid, usize> = HashMap::new();
+    let mut input_spenders: HashMap<OutPoint, Vec<Txid>> = HashMap::new();
+    let mut initial_rejects = Vec::new();
+
+    for (&txid, &tx) in payments {
+        if accepted.contains_key(&txid) || rejected.contains(&txid) {
+            continue;
+        }
+
+        pending.insert(txid, tx);
+        let mut seen_inputs = HashSet::new();
+        let mut seen_parents = HashSet::new();
+        let mut invalid = false;
+
+        for &input in &tx.inputs {
+            if !seen_inputs.insert(input) || claimed_inputs.contains(&input) {
+                invalid = true;
+            }
+            input_spenders.entry(input).or_default().push(txid);
+
+            if payments.contains_key(&input.txid) && !accepted.contains_key(&input.txid) {
+                if rejected.contains(&input.txid) || input.txid == txid {
+                    invalid = true;
+                } else if seen_parents.insert(input.txid) {
+                    children.entry(input.txid).or_default().push(txid);
+                }
+            }
+        }
+
+        remaining_parents.insert(txid, seen_parents.len());
+        if invalid {
+            initial_rejects.push(txid);
+        }
+    }
+
+    let reject_cascade = |seeds: Vec<Txid>,
+                          pending: &mut HashMap<Txid, &'a Payment>,
+                          rejected: &mut HashSet<Txid>,
+                          children: &HashMap<Txid, Vec<Txid>>| {
+        let mut stack = seeds;
+        while let Some(txid) = stack.pop() {
+            if pending.remove(&txid).is_none() {
+                continue;
+            }
+            rejected.insert(txid);
+            if let Some(dependents) = children.get(&txid) {
+                stack.extend(dependents.iter().copied());
+            }
+        }
+    };
+
+    reject_cascade(initial_rejects, &mut pending, rejected, &children);
+
+    // prune pending cycles upfront so unreachable vertices cannot contest live inputs
+    let mut topo_remaining = remaining_parents.clone();
+    let mut acyclic = HashSet::new();
+    let mut queue: Vec<Txid> = pending
+        .keys()
+        .copied()
+        .filter(|txid| topo_remaining.get(txid).copied().unwrap_or(0) == 0)
+        .collect();
+    while let Some(txid) = queue.pop() {
+        if !acyclic.insert(txid) {
+            continue;
+        }
+        if let Some(dependents) = children.get(&txid) {
+            for &child in dependents {
+                if !pending.contains_key(&child) {
+                    continue;
+                }
+                if let Some(count) = topo_remaining.get_mut(&child) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        queue.push(child);
+                    }
+                }
+            }
+        }
+    }
+
+    let cyclic: Vec<Txid> =
+        pending.keys().copied().filter(|txid| !acyclic.contains(txid)).collect();
+    reject_cascade(cyclic, &mut pending, rejected, &children);
+
+    let mut ready: HashSet<Txid> = pending
+        .keys()
+        .copied()
+        .filter(|txid| remaining_parents.get(txid).copied().unwrap_or(0) == 0)
+        .collect();
+
+    while !ready.is_empty() {
+        ready.retain(|txid| pending.contains_key(txid));
+        if ready.is_empty() {
+            break;
+        }
+
+        // prefer a ready transaction with no higher-priority live competitor on any input
+        let chosen = ready
+            .iter()
+            .copied()
+            .filter(|&txid| {
+                let tx = pending[&txid];
+                tx.inputs.iter().all(|input| {
+                    input_spenders.get(input).is_none_or(|spenders| {
+                        spenders.iter().all(|&other_id| {
+                            other_id == txid
+                                || pending
+                                    .get(&other_id)
+                                    .is_none_or(|other| other.priority() <= tx.priority())
+                        })
+                    })
+                })
+            })
+            .max_by_key(|txid| pending[txid].priority())
+            .or_else(|| ready.iter().copied().max_by_key(|txid| pending[txid].priority()));
+
+        let Some(winner_id) = chosen else { break };
+        ready.remove(&winner_id);
+        let Some(winner) = pending.remove(&winner_id) else { continue };
+
+        accepted.insert(winner_id, winner);
+        let mut losers = Vec::new();
+        for &input in &winner.inputs {
+            claimed_inputs.insert(input);
+            if let Some(spenders) = input_spenders.get(&input) {
+                losers.extend(
+                    spenders.iter().copied().filter(|&other_id| {
+                        other_id != winner_id && pending.contains_key(&other_id)
+                    }),
+                );
+            }
+        }
+        reject_cascade(losers, &mut pending, rejected, &children);
+
+        if let Some(dependents) = children.get(&winner_id) {
+            for &child in dependents {
+                if !pending.contains_key(&child) {
+                    continue;
+                }
+                if let Some(count) = remaining_parents.get_mut(&child) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        ready.insert(child);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Tentative transactions and inputs for one candidate and its unaccepted ancestors
@@ -591,6 +755,63 @@ mod tests {
                 spend(child, confirmed(15), &[a, b]),
             ],
             &[a],
+            1,
+        );
+    }
+
+    #[test]
+    fn older_pending_parent_with_newer_child_loses_to_newer_replacement() {
+        let [x, parent, child, replacement] = [1, 2, 3, 4].map(output);
+        assert_winners(
+            vec![
+                spend(parent, Pending { last_seen: Some(10) }, &[x]),
+                spend(child, Pending { last_seen: Some(30) }, &[parent]),
+                spend(replacement, Pending { last_seen: Some(20) }, &[x]),
+            ],
+            &[replacement],
+            1,
+        );
+    }
+
+    #[test]
+    fn uncontested_older_parent_allows_newer_child_to_beat_older_conflict() {
+        let [x, y, parent, child, competitor] = [1, 2, 3, 4, 5].map(output);
+        assert_winners(
+            vec![
+                spend(parent, Pending { last_seen: Some(10) }, &[x]),
+                spend(child, Pending { last_seen: Some(30) }, &[parent, y]),
+                spend(competitor, Pending { last_seen: Some(20) }, &[y]),
+            ],
+            &[parent, child],
+            1,
+        );
+    }
+
+    #[test]
+    fn winning_pending_parent_unlocks_newer_child_over_contested_sibling() {
+        let [x, y, parent, losing_parent, child, competitor] = [1, 2, 3, 4, 5, 6].map(output);
+        assert_winners(
+            vec![
+                spend(parent, Pending { last_seen: Some(22) }, &[x]),
+                spend(losing_parent, Pending { last_seen: Some(20) }, &[x]),
+                spend(child, Pending { last_seen: Some(30) }, &[parent, y]),
+                spend(competitor, Pending { last_seen: Some(25) }, &[y]),
+            ],
+            &[parent, child],
+            1,
+        );
+    }
+
+    #[test]
+    fn cyclic_pending_ancestors_cannot_block_independent_pending_spend() {
+        let [x, a, b, independent] = [1, 2, 3, 4].map(output);
+        assert_winners(
+            vec![
+                spend(a, Pending { last_seen: Some(100) }, &[b, x]),
+                spend(b, Pending { last_seen: Some(90) }, &[a]),
+                spend(independent, Pending { last_seen: Some(10) }, &[x]),
+            ],
+            &[independent],
             1,
         );
     }
