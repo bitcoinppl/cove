@@ -170,37 +170,85 @@ fn canonical_payments(rows: &[(WalletMetadata, Option<Projection>)]) -> HashMap<
         }
     }
 
-    let mut spenders = HashMap::new();
-    let mut children: HashMap<Txid, Vec<Txid>> = HashMap::new();
-    let mut discarded = Vec::new();
+    let mut candidates: Vec<_> = payments.values().copied().collect();
+    candidates.sort_unstable_by_key(|tx| Reverse(tx.priority()));
 
-    for &tx in payments.values() {
-        for input in &tx.inputs {
-            children.entry(input.txid).or_default().push(tx.txid);
-            let winner = spenders.entry(*input).or_insert(tx);
-            if winner.txid == tx.txid {
+    let mut accepted = HashMap::new();
+    let mut rejected = HashSet::new();
+    let mut claimed_inputs = HashSet::new();
+    let mut package = PaymentPackage::default();
+
+    for tx in candidates {
+        if accepted.contains_key(&tx.txid) || rejected.contains(&tx.txid) {
+            continue;
+        }
+
+        // a confirmed child can establish a parent still pending in another wallet
+        if package.collect(tx, &payments, &accepted, &rejected, &claimed_inputs) {
+            accepted.extend(package.payments.drain());
+            claimed_inputs.extend(package.inputs.drain());
+        } else {
+            // a failed child must leave its parents and other inputs eligible
+            rejected.insert(tx.txid);
+        }
+    }
+
+    accepted
+}
+
+/// Tentative transactions and inputs for one candidate and its unaccepted ancestors
+#[derive(Default)]
+struct PaymentPackage<'a> {
+    payments: HashMap<Txid, &'a Payment>,
+    inputs: HashSet<OutPoint>,
+    visiting: HashSet<Txid>,
+    stack: Vec<(&'a Payment, std::slice::Iter<'a, OutPoint>)>,
+}
+
+impl<'a> PaymentPackage<'a> {
+    fn collect(
+        &mut self,
+        candidate: &'a Payment,
+        observed: &HashMap<Txid, &'a Payment>,
+        accepted: &HashMap<Txid, &'a Payment>,
+        rejected: &HashSet<Txid>,
+        claimed_inputs: &HashSet<OutPoint>,
+    ) -> bool {
+        self.payments.clear();
+        self.inputs.clear();
+        self.visiting.clear();
+        self.stack.clear();
+
+        // use an explicit stack so a long chain cannot exhaust the worker's call stack
+        self.visiting.insert(candidate.txid);
+        self.stack.push((candidate, candidate.inputs.iter()));
+
+        while let Some((tx, inputs)) = self.stack.last_mut() {
+            let Some(input) = inputs.next() else {
+                self.visiting.remove(&tx.txid);
+                self.payments.insert(tx.txid, *tx);
+                self.stack.pop();
+                continue;
+            };
+
+            if claimed_inputs.contains(input) || !self.inputs.insert(*input) {
+                return false;
+            }
+
+            let Some(&parent) = observed.get(&input.txid) else { continue };
+            if accepted.contains_key(&parent.txid) || self.payments.contains_key(&parent.txid) {
                 continue;
             }
 
-            if tx.priority() > winner.priority() {
-                discarded.push(winner.txid);
-                *winner = tx;
-            } else {
-                discarded.push(tx.txid);
+            if rejected.contains(&parent.txid) || !self.visiting.insert(parent.txid) {
+                return false;
             }
-        }
-    }
 
-    // a child cannot keep an output of a discarded transaction alive
-    while let Some(id) = discarded.pop() {
-        if payments.remove(&id).is_some()
-            && let Some(descendants) = children.remove(&id)
-        {
-            discarded.extend(descendants);
+            self.stack.push((parent, parent.inputs.iter()));
         }
-    }
 
-    payments
+        true
+    }
 }
 
 /// Only facts recoverable from one BDK graph, independent of preferences and the clock
@@ -400,11 +448,152 @@ fn append_owners(ids: &mut Vec<WalletId>, output: &Owned<'_>) {
 #[cfg(test)]
 mod tests {
     use bitcoin::hashes::Hash as _;
+    use itertools::Itertools as _;
 
     use super::{
         PortfolioPosition::{Confirmed, Pending},
         *,
     };
+
+    fn output(id: u8) -> OutPoint {
+        OutPoint::new(Txid::from_byte_array([id; 32]), 0)
+    }
+
+    fn confirmed(height: u32) -> PortfolioPosition {
+        Confirmed { height, confirmed_at: u64::from(height) }
+    }
+
+    fn spend(output: OutPoint, position: PortfolioPosition, inputs: &[OutPoint]) -> Payment {
+        Payment { txid: output.txid, inputs: inputs.to_vec(), position }
+    }
+
+    fn assert_winners(payments: Vec<Payment>, winners: &[OutPoint], unspent: u64) {
+        let expected: HashSet<_> = winners.iter().map(|point| point.txid).collect();
+        let count = payments.len();
+        let wallets = payments.into_iter().map(|tx| {
+            let coin = Coin {
+                outpoint: OutPoint::new(tx.txid, 0),
+                sats: 100,
+                category: match tx.position {
+                    Confirmed { .. } => Category::Confirmed,
+                    Pending { .. } => Category::UntrustedPending,
+                },
+            };
+
+            let projection = Projection { coins: vec![coin], payments: vec![tx] };
+            (WalletMetadata::preview_new(), Some(projection))
+        });
+
+        for rows in wallets.permutations(count) {
+            let view = PortfolioView::build(&rows, 100);
+            let ids: HashSet<_> = view.activity.iter().map(|entry| entry.txid.0).collect();
+            assert_eq!(ids, expected);
+            assert_eq!(view.activity.len(), winners.len());
+            assert_eq!(view.summary.visible_total_sats, unspent * 100);
+        }
+    }
+
+    #[test]
+    fn rejected_multi_input_spend_cannot_claim_another_input() {
+        let [x, y, a, b, c] = [1, 2, 3, 4, 5].map(output);
+        assert_winners(
+            vec![
+                spend(a, confirmed(10), &[x]),
+                spend(b, confirmed(20), &[x, y]),
+                spend(c, confirmed(30), &[y]),
+            ],
+            &[a, c],
+            2,
+        );
+    }
+
+    #[test]
+    fn child_of_a_rejected_spend_cannot_claim_another_input() {
+        let [x, y, a, b, child, c] = [1, 2, 3, 4, 5, 6].map(output);
+        assert_winners(
+            vec![
+                spend(a, confirmed(10), &[x]),
+                spend(b, confirmed(20), &[x]),
+                spend(child, confirmed(25), &[b, y]),
+                spend(c, confirmed(30), &[y]),
+            ],
+            &[a, c],
+            2,
+        );
+    }
+
+    #[test]
+    fn rejected_child_leaves_its_pending_parent_eligible() {
+        let [x, y, a, parent, child] = [1, 2, 3, 4, 5].map(output);
+        assert_winners(
+            vec![
+                spend(a, confirmed(10), &[y]),
+                spend(parent, Pending { last_seen: Some(1) }, &[x]),
+                spend(child, confirmed(15), &[parent, y]),
+            ],
+            &[a, parent],
+            2,
+        );
+    }
+
+    #[test]
+    fn confirmed_child_accepts_its_parent_before_a_lower_priority_competitor() {
+        let [x, parent, child, other] = [1, 2, 3, 4].map(output);
+        assert_winners(
+            vec![
+                spend(parent, Pending { last_seen: Some(1) }, &[x]),
+                spend(child, confirmed(15), &[parent]),
+                spend(other, confirmed(20), &[x]),
+            ],
+            &[parent, child],
+            1,
+        );
+    }
+
+    #[test]
+    fn cyclic_ancestors_leave_inputs_for_independent_spends() {
+        let [x, a, b, other] = [1, 2, 3, 4].map(output);
+        assert_winners(
+            vec![
+                spend(a, confirmed(10), &[b, x]),
+                spend(b, confirmed(11), &[a]),
+                spend(other, confirmed(20), &[x]),
+            ],
+            &[other],
+            1,
+        );
+    }
+
+    #[test]
+    fn two_branches_can_share_an_ancestor_without_forming_a_cycle() {
+        let [x, parent, left, right, child] = [1, 2, 3, 4, 5].map(output);
+        let second_output = OutPoint::new(parent.txid, 1);
+        let pending = Pending { last_seen: Some(1) };
+        assert_winners(
+            vec![
+                spend(parent, pending, &[x]),
+                spend(left, pending, &[parent]),
+                spend(right, pending, &[second_output]),
+                spend(child, confirmed(10), &[left, right]),
+            ],
+            &[parent, left, right, child],
+            1,
+        );
+    }
+
+    #[test]
+    fn incompatible_parents_reject_only_the_child() {
+        let [x, a, b, child] = [1, 2, 3, 4].map(output);
+        assert_winners(
+            vec![
+                spend(a, Pending { last_seen: Some(20) }, &[x]),
+                spend(b, Pending { last_seen: Some(10) }, &[x]),
+                spend(child, confirmed(15), &[a, b]),
+            ],
+            &[a],
+            1,
+        );
+    }
 
     #[test]
     fn conflicts_use_height_then_observation_time_independently_of_wallet_order() {
