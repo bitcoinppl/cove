@@ -31,4 +31,8 @@ jobs:
         run: |
           cargo install --locked kani-verifier --version '=0.68.0'
           cargo kani setup
-      - run: cargo kani -p cove-spend
+      - name: Verify with cvc5 for the full-width fee proofs
+        run: |
+          bash crates/cove-spend/setup-cvc5.sh
+          export PATH="$PWD/target/kani-solvers:$PATH"
+          cargo kani -p cove-spend

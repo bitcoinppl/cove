@@ -76,6 +76,11 @@ fn replacement_floor(start: u64, covering: u64) -> u64 {
 mod proofs {
     use super::*;
 
+    // at 1 sat/vB each group of up to four weight units costs one satoshi
+    fn expected_fee(fee: u64, weight: u64) -> u128 {
+        u128::from(fee) + u128::from(weight) / 4 + u128::from(weight % 4 != 0)
+    }
+
     #[kani::proof]
     fn replacement_bounds() {
         let fee: u64 = kani::any();
@@ -92,20 +97,16 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::solver(cvc5)]
     fn wide_minimum_fee() {
         let fee: u64 = kani::any();
         let weight: u64 = kani::any();
         let required = minimum_fee_wide(fee, weight);
-        assert!(required >= u128::from(fee));
-        assert!(weight != 0 || required == u128::from(fee));
-        assert!(weight != 1 || required == u128::from(fee) + 1);
-        assert!(
-            fee != u64::MAX
-                || weight != u64::MAX
-                || required == u128::from(u64::MAX) + (1u128 << 62)
-        );
+        assert!(required == expected_fee(fee, weight));
         kani::cover!(required > u128::from(u64::MAX));
         kani::cover!(weight == 0 && required == u128::from(fee));
+        kani::cover!(weight != 0 && weight % 4 == 0);
+        kani::cover!(weight % 4 != 0);
     }
 
     #[kani::proof]
@@ -127,6 +128,53 @@ mod proofs {
         kani::cover!(fee == 0 && original == 0 && weight == 0 && rate == RELAY);
     }
 
+    fn check_minimum_rate(original: u64, replacement: u64) {
+        const MAX_DISPLAY_RATE: u64 = u64::MAX - u64::MAX % STEP;
+
+        let fee: u64 = kani::any();
+        let rate = minimum_fee_rate(fee, original, replacement);
+        let required = expected_fee(fee, replacement);
+        let meets_increment = |r: u64| {
+            r >= RELAY && u128::from(r - RELAY) * u128::from(original) >= u128::from(fee) * 1000
+        };
+
+        let covers_fee = |r: u64| u128::from(r) * u128::from(replacement) >= required * 1000;
+
+        kani::cover!(fee == 0 && rate == RELAY);
+        kani::cover!(rate == MAX_DISPLAY_RATE);
+        kani::cover!(rate == u64::MAX);
+
+        if rate == u64::MAX {
+            assert!(!meets_increment(MAX_DISPLAY_RATE) || !covers_fee(MAX_DISPLAY_RATE));
+        } else {
+            assert!(rate >= RELAY);
+            assert!(rate % STEP == 0);
+            assert!(meets_increment(rate));
+            assert!(covers_fee(rate));
+
+            let prev = rate.checked_sub(STEP).unwrap();
+            assert!(!meets_increment(prev) || !covers_fee(prev));
+
+            // the smaller transaction sets the binding floor when the two floors differ
+            kani::cover!(
+                meets_increment(prev) == (original > replacement)
+                    && covers_fee(prev) == (original < replacement)
+            );
+        }
+    }
+
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    fn heavier_replacement() {
+        check_minimum_rate(440, 564);
+    }
+
+    #[kani::proof]
+    #[kani::solver(cvc5)]
+    fn lighter_replacement() {
+        check_minimum_rate(564, 440);
+    }
+
     #[kani::proof]
     fn rate_floors() {
         let original = kani::any();
@@ -141,16 +189,15 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::solver(cvc5)]
     fn relay_fee_bounds() {
         let weight = kani::any();
         let fee: u64 = kani::any();
         let required = minimum_fee(fee, weight);
-        assert!(required >= fee);
-        assert!(weight != 0 || required == fee);
-        assert!(weight != 1 || required == fee.saturating_add(1));
-        assert!(weight != u64::MAX || fee != 0 || required == 1 << 62);
-        kani::cover!(fee == u64::MAX && weight == 1);
-        kani::cover!(fee == 1410 && weight == 564);
+        let expected = expected_fee(fee, weight);
+        assert!(u128::from(required) == expected.min(u128::from(u64::MAX)));
+        kani::cover!(expected > u128::from(u64::MAX) && fee == u64::MAX && weight == 1);
+        kani::cover!(expected < u128::from(u64::MAX) && fee == 1410 && weight == 564);
     }
 
     #[kani::proof]
