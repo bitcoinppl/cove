@@ -140,3 +140,150 @@ fn accepting_a_shared_parent_promotes_the_remaining_sibling_in_a_tie() {
         2,
     );
 }
+
+mod scaling {
+    use std::collections::HashSet;
+
+    use bitcoin::{OutPoint, Txid, hashes::Hash as _};
+
+    use super::super::{WalletMetadata, canonical_payments, projection, test_support};
+    use super::{TestPayment, ancestor, observed};
+
+    fn point(id: u32) -> OutPoint {
+        let mut bytes = [0; 32];
+        bytes[..4].copy_from_slice(&id.to_le_bytes());
+        OutPoint::new(Txid::from_byte_array(bytes), 0)
+    }
+
+    fn check(transactions: Vec<TestPayment>, expected: Vec<OutPoint>) -> usize {
+        let size = transactions.len();
+        let rows = [(WalletMetadata::preview_new(), Some(projection(transactions)))];
+        let expected: HashSet<_> = expected.into_iter().map(|point| point.txid).collect();
+        test_support::take_work();
+        let actual: HashSet<_> = canonical_payments(&rows).into_keys().collect();
+        let work = test_support::take_work();
+
+        assert_eq!(actual, expected);
+        assert!(work <= 12 * size, "{work} steps for {size} transactions");
+        work
+    }
+
+    fn shared_chain(contested: bool) {
+        let length = 1_000;
+        let x = point(0);
+        let mut transactions = Vec::new();
+        let mut expected = Vec::new();
+
+        for i in 1..=length {
+            let mut inputs = vec![point(i - 1)];
+            if contested {
+                // the parallel chain keeps every extra input contested until the last bad child loses
+                let extra = point(2 * length + i);
+                inputs.push(extra);
+                let previous = if i == 1 { point(6_000) } else { point(length + i - 1) };
+                transactions.push(ancestor(point(length + i), &[previous, extra]));
+            }
+
+            transactions.push(ancestor(point(i), &inputs));
+            expected.push(point(i));
+            transactions.push(observed(point(3 * length + i), 3, &[point(length), x]));
+        }
+
+        if contested {
+            transactions.push(observed(point(5_000), 1, &[point(2 * length)]));
+        }
+
+        let good = point(5_001);
+        transactions.push(observed(good, 2, &[OutPoint::new(point(length).txid, 1)]));
+        expected.push(good);
+        check(transactions, expected);
+    }
+
+    #[test]
+    fn repeated_child_conflicts_share_a_long_chain() {
+        shared_chain(false);
+    }
+
+    #[test]
+    fn repeated_child_conflicts_share_a_chain_with_every_input_contested() {
+        shared_chain(true);
+    }
+
+    #[test]
+    fn repeated_diamonds_check_two_incompatible_chains_once() {
+        let length = 500;
+        let x = point(0);
+        let mut transactions = Vec::new();
+        let mut expected = Vec::new();
+
+        for i in 1..=length {
+            let other = if i == 1 { x } else { point(length + i - 1) };
+            transactions.push(ancestor(point(i), &[point(i - 1)]));
+            transactions.push(ancestor(point(length + i), &[other]));
+            expected.push(point(i));
+            transactions.push(observed(
+                point(2 * length + i),
+                3,
+                &[point(length), point(2 * length)],
+            ));
+        }
+
+        let good = point(3 * length + 1);
+        transactions.push(observed(good, 2, &[OutPoint::new(point(length).txid, 1)]));
+        expected.push(good);
+        check(transactions, expected);
+    }
+
+    #[test]
+    fn one_inconsistent_parent_rejects_all_its_children() {
+        let [x, left, right, parent, good] = [0, 1, 2, 3, 4].map(point);
+        let mut transactions = vec![
+            ancestor(left, &[x]),
+            ancestor(right, &[x]),
+            ancestor(parent, &[left, right]),
+            observed(good, 2, &[OutPoint::new(left.txid, 1)]),
+        ];
+
+        transactions.extend((5..505).map(|id| observed(point(id), 3, &[parent])));
+        let work = check(transactions, vec![left, good]);
+
+        // one failed parent check rejects all 500 children before they can be collected
+        assert!(work < 20, "{work} steps for one inconsistent parent");
+    }
+
+    #[test]
+    fn a_shared_owner_in_both_branches_is_one_spend() {
+        let [x, y, z, root, left, right, rival, good, other] =
+            [0, 1, 2, 3, 4, 5, 6, 7, 8].map(point);
+        let transactions = vec![
+            ancestor(root, &[x]),
+            ancestor(left, &[root, y]),
+            ancestor(right, &[OutPoint::new(root.txid, 1), z]),
+            ancestor(rival, &[x, y, z]),
+            observed(good, 20, &[left, right]),
+            observed(other, 10, &[rival]),
+        ];
+
+        check(transactions, vec![root, left, right, good]);
+    }
+
+    #[test]
+    fn cached_ancestry_stops_at_a_parent_accepted_by_a_sibling() {
+        let [x, y, root, branch, rival, first, second, bad, left, right, a, b] =
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(point);
+        let transactions = vec![
+            ancestor(root, &[x]),
+            ancestor(branch, &[root]),
+            ancestor(rival, &[x]),
+            ancestor(left, &[y]),
+            ancestor(right, &[y]),
+            observed(bad, 50, &[branch, x]),
+            observed(first, 40, &[OutPoint::new(root.txid, 1)]),
+            observed(second, 30, &[branch, left]),
+            observed(a, 10, &[rival]),
+            observed(b, 10, &[right]),
+        ];
+
+        check(transactions, vec![root, branch, first, second, left]);
+    }
+}

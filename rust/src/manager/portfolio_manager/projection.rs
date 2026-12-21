@@ -277,6 +277,7 @@ impl<'a> PaymentPackage<'a> {
                 continue;
             };
 
+            test_support::visit(1);
             if claimed_inputs.contains(input) || !self.inputs.insert(*input) {
                 return false;
             }
@@ -912,4 +913,26 @@ mod tests {
             assert_eq!(canonical_payments(&rows).into_keys().collect::<Vec<_>>(), [expected]);
         }
     }
+}
+
+#[cfg(test)]
+mod test_support {
+    use std::cell::Cell;
+
+    thread_local! {
+        static WORK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn visit(steps: usize) {
+        WORK.set(WORK.get() + steps);
+    }
+
+    pub(crate) fn take_work() -> usize {
+        WORK.take()
+    }
+}
+
+#[cfg(not(test))]
+mod test_support {
+    pub(crate) fn visit(_: usize) {}
 }

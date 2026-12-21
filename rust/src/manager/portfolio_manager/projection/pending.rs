@@ -8,6 +8,9 @@ use std::{
 use bitcoin::{OutPoint, Txid};
 
 use super::{Candidate, PaymentPackage, PortfolioPosition, Priority};
+use conflicts::Conflicts;
+
+mod conflicts;
 
 /// Select only observed spends whose observed ancestors have already won
 pub(crate) fn resolve_pending_payments(
@@ -17,29 +20,41 @@ pub(crate) fn resolve_pending_payments(
     claimed_inputs: &mut HashSet<OutPoint>,
 ) {
     let mut graph = PendingGraph::new(payments, accepted, rejected, claimed_inputs);
+    let mut package = PaymentPackage::default();
+
     while let Some(id) = graph.next_candidate() {
-        let mut package = PaymentPackage::default();
-
-        if !package.collect(&payments[&id], payments, accepted, rejected, claimed_inputs) {
-            // incompatible ancestors can still support other children
-            graph.reject(vec![id], rejected);
-            continue;
-        }
-
+        let node = &graph.nodes[&id];
         let mut losers = Vec::new();
         let mut progress = Vec::new();
 
-        for (member, tx) in package.payments {
-            debug_assert!(member == id || tx.direct.is_none());
-            let position = tx.direct.unwrap_or(PortfolioPosition::Pending { last_seen: None });
-            accepted.insert(member, position);
-            graph.accept(member, &mut progress);
-        }
+        if node.remaining_parents == 0 {
+            // duplicate, rejected and already claimed inputs were removed before selection
+            accepted.insert(id, node.tx.direct.expect("only observed payments can be ready"));
+            graph.accept(id, &mut progress);
+            graph.claim(payments[&id].inputs.iter().copied(), claimed_inputs, &mut losers);
+        } else {
+            // a dominant package already owns every input of every unobserved ancestor
+            if node.missing_wins != 0
+                && let Err(invalid) = graph.check_package(id)
+            {
+                graph.reject(vec![invalid], rejected);
+                continue;
+            }
 
-        for input in package.inputs {
-            claimed_inputs.insert(input);
-            let queue = graph.inputs.remove(&input).expect("a pending input has a queue");
-            losers.extend(queue.spenders.into_iter().filter(|id| graph.nodes.contains_key(id)));
+            if !package.collect(&payments[&id], payments, accepted, rejected, claimed_inputs) {
+                // leave other branches eligible if collection adds a stricter check
+                graph.reject(vec![id], rejected);
+                continue;
+            }
+
+            for (member, tx) in package.payments.drain() {
+                debug_assert!(member == id || tx.direct.is_none());
+                let position = tx.direct.unwrap_or(PortfolioPosition::Pending { last_seen: None });
+                accepted.insert(member, position);
+                graph.accept(member, &mut progress);
+            }
+
+            graph.claim(package.inputs.drain(), claimed_inputs, &mut losers);
         }
 
         graph.reject(losers, rejected);
@@ -96,6 +111,7 @@ impl InputQueue {
 struct PendingGraph<'a> {
     nodes: HashMap<Txid, Node<'a>>,
     inputs: HashMap<OutPoint, InputQueue>,
+    conflicts: Conflicts,
     dominant_ready: BinaryHeap<(Priority, Txid)>,
     all_ready: BinaryHeap<(bool, (Priority, Txid))>,
 }
@@ -283,6 +299,19 @@ impl<'a> PendingGraph<'a> {
         }
 
         self.propagate(progress);
+    }
+
+    fn claim(
+        &mut self,
+        inputs: impl Iterator<Item = OutPoint>,
+        claimed: &mut HashSet<OutPoint>,
+        losers: &mut Vec<Txid>,
+    ) {
+        for input in inputs {
+            claimed.insert(input);
+            let queue = self.inputs.remove(&input).expect("a pending input has a queue");
+            losers.extend(queue.spenders.into_iter().filter(|id| self.nodes.contains_key(id)));
+        }
     }
 
     fn accept(&mut self, id: Txid, progress: &mut Vec<(Txid, Progress)>) {
