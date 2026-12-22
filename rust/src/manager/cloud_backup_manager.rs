@@ -11,7 +11,7 @@ mod detail;
 mod dto;
 mod error;
 #[cfg(test)]
-mod harness;
+pub(crate) mod harness;
 mod inventory;
 mod keychain;
 mod model;

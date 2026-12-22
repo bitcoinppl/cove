@@ -889,7 +889,7 @@ fn parse_bdk_wallet_artifact_name(name: &std::ffi::OsStr) -> std::io::Result<Opt
         {
             use std::os::unix::ffi::OsStrExt as _;
 
-            if name.as_bytes().starts_with(b"bdk_wallet_") {
+            if name.as_bytes().starts_with(crate::bdk_store::FILE_STORE_PREFIX.as_bytes()) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "wallet artifact name is not valid UTF-8",
@@ -899,34 +899,9 @@ fn parse_bdk_wallet_artifact_name(name: &std::ffi::OsStr) -> std::io::Result<Opt
 
         return Ok(None);
     };
-    let (prefix, suffixes): (&str, &[&str]) = if name.starts_with("bdk_wallet_sqlite_") {
-        (
-            "bdk_wallet_sqlite_",
-            &[
-                ".db.switch-tmp-wal",
-                ".db.switch-tmp-shm",
-                ".db.switch-tmp-journal",
-                ".db.switch-tmp",
-                ".db-journal",
-                ".db-wal",
-                ".db-shm",
-                ".db",
-            ],
-        )
-    } else if name.starts_with("bdk_wallet_") {
-        ("bdk_wallet_", &[".db"])
-    } else {
+    let Some(wallet_id) = crate::bdk_store::wallet_store_file_owner(name)? else {
         return Ok(None);
     };
-
-    let value = name.strip_prefix(prefix).expect("prefix was checked");
-    let wallet_id =
-        suffixes.iter().find_map(|suffix| value.strip_suffix(suffix)).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("unrecognized wallet artifact name: {name}"),
-            )
-        })?;
 
     parse_wallet_id(std::ffi::OsStr::new(wallet_id)).map(Some)
 }
@@ -1150,6 +1125,12 @@ mod tests {
             "bdk_wallet_sqlite_wallet-one.db.switch-tmp-wal",
             "bdk_wallet_sqlite_wallet-one.db.switch-tmp-shm",
             "bdk_wallet_sqlite_wallet-one.db.switch-tmp-journal",
+            "bdk_wallet_sqlite_wallet-one.db.bak",
+            "bdk_wallet_sqlite_wallet-one.db.bak-wal",
+            "bdk_wallet_sqlite_wallet-one.db.bak-shm",
+            "bdk_wallet_sqlite_wallet-one.db.enc.tmp",
+            "bdk_wallet_sqlite_wallet-one.db.enc.tmp-wal",
+            "bdk_wallet_sqlite_wallet-one.db.enc.tmp-shm",
         ] {
             assert_eq!(
                 parse_bdk_wallet_artifact_name(std::ffi::OsStr::new(name)).unwrap(),

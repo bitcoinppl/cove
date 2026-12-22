@@ -6,6 +6,7 @@ use bdk_file_store::Store as FileStore;
 use bdk_wallet::{KeychainKind, Wallet, descriptor::ExtendedDescriptor};
 use bitcoin::Network;
 use eyre::{Context as _, ContextCompat as _, Result};
+use strum::IntoEnumIterator as _;
 use tracing::{info, warn};
 
 use crate::{
@@ -240,25 +241,21 @@ impl BdkStore {
     }
 
     pub(crate) fn delete_address_switch_store(wallet_id: &WalletId) -> Result<()> {
-        let sqlite_data_path = sqlite_data_path(wallet_id);
-        let replacement_path = replacement_store_path(&sqlite_data_path);
-        Self::remove_wallet_artifact(&replacement_path)
-            .context("unable to delete replacement store")?;
-        remove_sqlite_auxiliary_files(&replacement_path)
-            .context("unable to delete replacement sqlite auxiliary files")
+        SqliteStoreFile::SwitchReplacement.delete(wallet_id)
     }
 
     pub(crate) fn delete_wallet_store_artifacts(wallet_id: &WalletId) -> Result<()> {
-        let file_store_data_path = file_store_data_path(wallet_id);
-        let sqlite_data_path = sqlite_data_path(wallet_id);
-
-        Self::remove_wallet_artifact(&file_store_data_path)
+        Self::remove_wallet_artifact(&file_store_data_path(wallet_id))
             .context("unable to delete filestore")?;
-        Self::remove_wallet_artifact(&sqlite_data_path).context("unable to delete sqlite store")?;
-        remove_sqlite_auxiliary_files(&sqlite_data_path)
-            .context("unable to delete sqlite auxiliary files")?;
 
-        Ok(())
+        #[cfg(test)]
+        crate::wallet::deletion::test_support::durable_step("legacy file store");
+
+        // startup recovery turns a migration backup into the live store once the live store is
+        // gone, so the backup goes first and an interrupted deletion is never undone
+        SqliteStoreFile::MigrationOutput.delete(wallet_id)?;
+        SqliteStoreFile::MigrationBackup.delete(wallet_id)?;
+        SqliteStoreFile::Live.delete(wallet_id)
     }
 
     /// Build a replacement persistent store at a temporary path
@@ -401,9 +398,96 @@ impl PreparedStoreReplacement {
 }
 
 fn replacement_store_path(final_path: &Path) -> PathBuf {
-    let mut name = final_path.as_os_str().to_os_string();
-    name.push(".switch-tmp");
-    PathBuf::from(name)
+    SqliteStoreFile::SwitchReplacement.beside(final_path)
+}
+
+/// Every SQLite database a wallet's BDK store can leave in the data directory
+///
+/// Deletion, the full wipe and the encryption migration all name these files through this type,
+/// so a file one of them writes is never unknown to the others
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumIter, strum::IntoStaticStr)]
+#[strum(serialize_all = "title_case")]
+pub(crate) enum SqliteStoreFile {
+    /// Unpublished store of an address-type switch
+    SwitchReplacement,
+    /// Unpublished encrypted copy written by the encryption migration
+    MigrationOutput,
+    /// Unencrypted store the encryption migration keeps until the next launch
+    MigrationBackup,
+    /// The store the wallet opens
+    Live,
+}
+
+const SQLITE_AUXILIARY_SUFFIXES: [&str; 3] = ["wal", "shm", "journal"];
+
+impl SqliteStoreFile {
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::SwitchReplacement => "db.switch-tmp",
+            Self::MigrationOutput => "db.enc.tmp",
+            Self::MigrationBackup => "db.bak",
+            Self::Live => "db",
+        }
+    }
+
+    /// The path of this file for the wallet whose live store is `live_path`
+    pub(crate) fn beside(self, live_path: &Path) -> PathBuf {
+        live_path.with_extension(self.extension())
+    }
+
+    /// The part of `name` before this file's extension, if `name` is this kind of file
+    pub(crate) fn strip_from(self, name: &str) -> Option<&str> {
+        name.strip_suffix(self.extension())?.strip_suffix('.')
+    }
+
+    fn delete(self, wallet_id: &WalletId) -> Result<()> {
+        let path = self.beside(&sqlite_data_path(wallet_id));
+        let name: &str = self.into();
+
+        BdkStore::remove_wallet_artifact(&path)
+            .with_context(|| format!("unable to delete sqlite store file: {name}"))?;
+        remove_sqlite_auxiliary_files(&path)
+            .with_context(|| format!("unable to delete sqlite auxiliary files: {name}"))?;
+
+        #[cfg(test)]
+        crate::wallet::deletion::test_support::durable_step(name);
+
+        Ok(())
+    }
+}
+
+/// The wallet a file in the data directory belongs to, or `None` for a file that is not a BDK
+/// wallet store
+///
+/// A name that starts like a wallet store but matches no known file is an error, so cleanup
+/// stops instead of leaving wallet data behind
+pub(crate) fn wallet_store_file_owner(name: &str) -> std::io::Result<Option<&str>> {
+    let (wallet_id, is_sqlite) = match name.strip_prefix(SQLITE_STORE_PREFIX) {
+        Some(rest) => (rest, true),
+        None => match name.strip_prefix(FILE_STORE_PREFIX) {
+            Some(rest) => (rest, false),
+            None => return Ok(None),
+        },
+    };
+
+    let owner = if is_sqlite {
+        // the rollback journal, WAL and shared memory files sit beside each database
+        let database = SQLITE_AUXILIARY_SUFFIXES
+            .iter()
+            .find_map(|suffix| wallet_id.strip_suffix(suffix)?.strip_suffix('-'))
+            .unwrap_or(wallet_id);
+
+        SqliteStoreFile::iter().find_map(|file| file.strip_from(database))
+    } else {
+        wallet_id.strip_suffix(".db")
+    };
+
+    owner.map(Some).ok_or_else(|| {
+        std::io::Error::new(
+            ErrorKind::InvalidData,
+            format!("unrecognized wallet artifact name: {name}"),
+        )
+    })
 }
 
 fn sync_path(path: &Path) -> std::io::Result<()> {
@@ -467,7 +551,7 @@ fn apply_encryption_key(conn: &bdk_wallet::rusqlite::Connection) -> Result<()> {
 }
 
 fn remove_sqlite_auxiliary_files(db_path: &Path) -> std::io::Result<()> {
-    for suffix in ["wal", "shm", "journal"] {
+    for suffix in SQLITE_AUXILIARY_SUFFIXES {
         let aux_path = sqlite_auxiliary_path(db_path, suffix);
         match std::fs::remove_file(&aux_path) {
             Ok(()) => {}
@@ -506,13 +590,17 @@ fn no_sqlite_store(id: &WalletId) -> Result<Option<PublishedAddressChains>> {
     Ok(None)
 }
 
+/// Starts the name of every legacy file store, and of every SQLite store
+pub(crate) const FILE_STORE_PREFIX: &str = "bdk_wallet_";
+pub(crate) const SQLITE_STORE_PREFIX: &str = "bdk_wallet_sqlite_";
+
 pub(crate) fn file_store_data_path(wallet_id: &WalletId) -> PathBuf {
-    let db = format!("bdk_wallet_{}.db", wallet_id.as_str().to_lowercase());
+    let db = format!("{FILE_STORE_PREFIX}{}.db", wallet_id.as_str().to_lowercase());
     ROOT_DATA_DIR.join(db)
 }
 
 pub(crate) fn sqlite_data_path(wallet_id: &WalletId) -> PathBuf {
-    let db = format!("bdk_wallet_sqlite_{}.db", wallet_id.as_str().to_lowercase());
+    let db = format!("{SQLITE_STORE_PREFIX}{}.db", wallet_id.as_str().to_lowercase());
     ROOT_DATA_DIR.join(db)
 }
 
