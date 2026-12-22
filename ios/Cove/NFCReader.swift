@@ -16,7 +16,10 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
     var reader: FfiNfcReader
     var session: NFCTagReaderSession?
 
-    var scannedMessage: NfcMessage?
+    /// What the last tag held, with where the app lock stood when it was read
+    private(set) var scannedTag: ExternalRequest<NfcMessage>?
+
+    var scannedMessage: NfcMessage? { scannedTag?.payload }
 
     var retries = 0
     var readBytes: Data
@@ -54,7 +57,7 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
         guard !isScanning else { return }
 
         isScanning = true
-        scannedMessage = nil
+        scannedTag = nil
         retries = 0
 
         #if DEBUG
@@ -88,7 +91,7 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
                 do {
                     let url = try await bridge.readNdefUrl()
                     isScanning = false
-                    scannedMessage = try NfcMessage.tryNew(string: url, data: nil)
+                    try receive(NfcMessage.tryNew(string: url, data: nil))
                 } catch {
                     Log.error("UI test NFC read failed: \(error)")
                     isScanning = false
@@ -111,7 +114,7 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
                 }
 
                 isScanning = false
-                scannedMessage = nfcMessage(from: message)
+                receive(nfcMessage(from: message))
             }
         }
     #endif
@@ -381,7 +384,7 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
     /// tag with nothing Cove can read closes it with an error instead
     private func finishRead(_ message: NfcMessage?, session: NFCTagReaderSession) {
         isScanning = false
-        scannedMessage = message
+        receive(message)
 
         guard message != nil else {
             session.invalidate(errorMessage: "This tag doesn't hold anything Cove can read.")
@@ -390,6 +393,11 @@ class NFCReader: NSObject, NFCTagReaderSessionDelegate {
 
         session.alertMessage = "Tag read successfully!"
         session.invalidate()
+    }
+
+    /// Stores what a tag held, recording where the app lock stands now
+    func receive(_ message: NfcMessage?) {
+        scannedTag = message.map { ExternalRequest($0) }
     }
 
     /// The text and binary data an NDEF message's records hold, or nil when it holds neither

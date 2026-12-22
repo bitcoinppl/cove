@@ -40,7 +40,7 @@ final class ExternalRequestLockTests: XCTestCase {
         auth.lock(reason: .background)
         for url in requests.all {
             let work = ScanManager.shared.startedWork
-            ScanManager.shared.handleOpenURL(url)
+            ScanManager.shared.handleOpenURL(ExternalRequest(url))
             XCTAssertEqual(ScanManager.shared.startedWork, work, "\(url.lastPathComponent) started work behind the lock")
             await ScanManager.shared.startedWork?.value
             let after = try await snapshot(app)
@@ -48,8 +48,10 @@ final class ExternalRequestLockTests: XCTestCase {
         }
 
         // the app's own scanner and tag reader share the boundary
-        try ScanManager.shared.handleMultiFormat(StringOrData(Self.requestedWords).toMultiFormat())
-        try ScanManager.shared.handleNfcScan(NfcMessage.tryNew(string: Self.requestedWords, data: nil))
+        try Scans(
+            tag: NfcMessage.tryNew(string: Self.requestedWords, data: nil),
+            code: StringOrData(Self.requestedWords).toMultiFormat()
+        ).handOver()
         _ = ScanManager.shared.handleKeyTeleportText("B$2R not a packet")
         let afterScans = try await snapshot(app)
         XCTAssertEqual(afterScans, before, "a scan changed the locked app")
@@ -186,6 +188,19 @@ final class ExternalRequestLockTests: XCTestCase {
         try await waitForDecision(of: model)
         await ScanManager.shared.startedWork?.value
         assertOffersToPay(app)
+
+        // a quick return asks for no credential, so a link that comes with it acts
+        app.alertState = nil
+        auth.lock(reason: .background)
+        model.phase = .background
+        try await waitForUpdate(of: model)
+
+        model.open(link)
+        model.phase = .active
+        try await waitForDecision(of: model)
+        XCTAssertEqual(model.handedOver.last, .unlocked, "a quick return should open the background lock")
+        await ScanManager.shared.startedWork?.value
+        assertOffersToPay(app)
     }
 
     /// SwiftUI also hands over tags and QR codes after their readers report them, so the same order
@@ -215,7 +230,7 @@ final class ExternalRequestLockTests: XCTestCase {
         executionTimeAllowance = 120
         let (auth, _) = try await setUpUnlockedWalletApp()
 
-        let session = try XCTUnwrap(UnlockedSession(auth))
+        let session = try XCTUnwrap(UnlockedSession(auth, arrival: .now))
         XCTAssertTrue(session.isCurrent)
         auth.lock(reason: .reauthentication)
         let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
@@ -227,7 +242,7 @@ final class ExternalRequestLockTests: XCTestCase {
         XCTAssertFalse(session.isCurrent, "turning the PIN off brought back a session the lock ended")
 
         // with no app lock set up, leaving the app ends no session
-        let unprotected = try XCTUnwrap(UnlockedSession(auth))
+        let unprotected = try XCTUnwrap(UnlockedSession(auth, arrival: .now))
         auth.lock(reason: .background)
         XCTAssertTrue(unprotected.isCurrent)
     }
@@ -263,7 +278,7 @@ final class ExternalRequestLockTests: XCTestCase {
     /// Opens a link or file and returns the work it leaves running, which hasn't begun yet
     private func openStartingWork(_ url: URL) throws -> Task<Void, Never> {
         let earlier = ScanManager.shared.startedWork
-        ScanManager.shared.handleOpenURL(url)
+        ScanManager.shared.handleOpenURL(ExternalRequest(url))
         let work = try XCTUnwrap(ScanManager.shared.startedWork)
         XCTAssertNotEqual(work, earlier, "\(url.lastPathComponent) should leave work running")
         return work
@@ -299,16 +314,16 @@ final class ExternalRequestLockTests: XCTestCase {
     @MainActor
     private struct Scans {
         private let reader = NFCReader()
-        private let code: MultiFormat
+        private let code: ExternalRequest<MultiFormat>
 
         init(tag: NfcMessage, code: MultiFormat) {
-            reader.scannedMessage = tag
-            self.code = code
+            reader.receive(tag)
+            self.code = ExternalRequest(code)
         }
 
         func handOver() throws {
             ScanManager.shared.handleMultiFormat(code)
-            try ScanManager.shared.handleNfcScan(XCTUnwrap(reader.scannedMessage))
+            try ScanManager.shared.handleNfcScan(XCTUnwrap(reader.scannedTag))
         }
     }
 
@@ -346,7 +361,7 @@ final class ExternalRequestLockTests: XCTestCase {
     }
 
     private func assertEveryRequestWorks(_ requests: Requests, app: AppManager, before: Snapshot) async throws {
-        ScanManager.shared.handleOpenURL(requests.labels)
+        ScanManager.shared.handleOpenURL(ExternalRequest(requests.labels))
         let labels = try await snapshot(app).labels
         XCTAssertTrue(labels.contains(Self.labelText), "the unlocked app should import the label")
         XCTAssertTrue(labels.contains(#""spendable":false"#), "the unlocked app should import the coin lock")
@@ -354,15 +369,15 @@ final class ExternalRequestLockTests: XCTestCase {
         try await openStartingWork(requests.payment).value
         assertOffersToPay(app)
 
-        ScanManager.shared.handleOpenURL(requests.invalidPayment)
+        ScanManager.shared.handleOpenURL(ExternalRequest(requests.invalidPayment))
         guard case .invalidPaymentRequest = app.alertState?.item else {
             return XCTFail("the unlocked app should report an invalid link")
         }
 
-        ScanManager.shared.handleOpenURL(requests.transfer)
+        ScanManager.shared.handleOpenURL(ExternalRequest(requests.transfer))
         XCTAssertEqual(app.router.routes.last?.keyTeleportFlowDirection, .send)
 
-        ScanManager.shared.handleOpenURL(requests.wallet)
+        ScanManager.shared.handleOpenURL(ExternalRequest(requests.wallet))
         let wallets = try Set(Database().wallets().all().map(\.id))
         let imported = wallets.subtracting(before.wallets)
         XCTAssertEqual(imported.count, 1, "the unlocked app should import the wallet file")
@@ -473,7 +488,7 @@ final class ExternalRequestLockTests: XCTestCase {
     /// Waits until the active app has taken the request, to act on it or to drop it
     private func waitForDecision(of model: HandoffModel) async throws {
         XCTAssertEqual(model.phase, .active, "only an active app decides")
-        try await waitUntil("the active app should decide on the link") { model.pendingURL == nil }
+        try await waitUntil("the active app should decide on the link") { model.pending == nil }
         try await waitForUpdate(of: model)
     }
 
@@ -544,11 +559,11 @@ private final class HandoffModel {
     /// What an update of the handoff depends on
     struct Inputs: Equatable {
         let phase: ScenePhase
-        let pendingURL: URL?
+        let pending: ExternalRequest<URL>?
     }
 
     var phase = ScenePhase.background
-    var pendingURL: URL?
+    var pending: ExternalRequest<URL>?
 
     /// The lock state each time a request was handed over
     @ObservationIgnored var handedOver: [LockState] = []
@@ -556,11 +571,11 @@ private final class HandoffModel {
     /// The inputs of the latest update whose tasks have run
     @ObservationIgnored var updated: Inputs?
 
-    var current: Inputs { Inputs(phase: phase, pendingURL: pendingURL) }
+    var current: Inputs { Inputs(phase: phase, pending: pending) }
 
-    /// Stands in for iOS handing the app a link
+    /// Does what the app's onOpenURL does when iOS hands it a link
     func open(_ url: URL) {
-        pendingURL = url
+        pending = ExternalRequest(url)
     }
 }
 
@@ -577,9 +592,9 @@ private struct HandoffRoot: View {
                 if phase == .active { auth.releaseBackgroundLockOnForeground() }
             }
             .modifier(
-                ExternalRequestHandoff(pendingURL: $model.pendingURL) { url in
+                ExternalRequestHandoff(pending: $model.pending) { request in
                     model.handedOver.append(auth.lockState)
-                    ScanManager.shared.handleOpenURL(url)
+                    ScanManager.shared.handleOpenURL(request)
                 }
             )
             .task(id: inputs) { model.updated = inputs }

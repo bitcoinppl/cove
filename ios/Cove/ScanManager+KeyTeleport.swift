@@ -4,13 +4,13 @@ extension ScanManager {
     @MainActor
     func handleKeyTeleportText(_ text: String) -> Bool {
         // handled, so the caller does nothing else with the text while the app is locked
-        guard admitRequest() != nil else { return true }
+        guard let session = admitRequest(arrival: .now) else { return true }
 
         do {
             let multiFormat = try StringOrData(text).toMultiFormat()
             switch multiFormat {
             case .keyTeleportReceiver, .keyTeleportSender:
-                handleMultiFormat(multiFormat)
+                handleMultiFormat(multiFormat, in: session)
                 return true
             default:
                 return false
@@ -23,14 +23,14 @@ extension ScanManager {
     }
 
     @MainActor
-    func handleKeyTeleportUrl(_ url: URL) -> Bool {
+    func handleKeyTeleportUrl(_ url: URL, in session: UnlockedSession) -> Bool {
         guard isKeyTeleportHost(url.host) else {
             return false
         }
 
         do {
             let multiFormat = try StringOrData(url.absoluteString).toMultiFormat()
-            handleMultiFormat(multiFormat)
+            handleMultiFormat(multiFormat, in: session)
             return true
         } catch {
             app.alertState = .init(

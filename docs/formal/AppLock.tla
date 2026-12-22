@@ -1,14 +1,17 @@
 ------------------------------ MODULE AppLock ------------------------------
 EXTENDS Naturals
-CONSTANTS CheckOnAdmit, MatchArrival, CheckOnFinish, MatchSession, Kinds,
-          MaxLocks, Slots, TrackKinds
+CONSTANTS CheckOnAdmit, MatchArrival, RecordOnArrival, CheckOnFinish,
+          MatchSession, Kinds, MaxLocks, Slots, TrackKinds
 VARIABLES active, locked, locks, pending, work, underLock, stale, applied,
           rejected
 vars == <<active, locked, locks, pending, work, underLock, stale, applied,
           rejected>>
 observed == <<underLock, stale, applied>>
 
-None == [kind |-> "none", passed |-> FALSE]
+\* passed is whether a credential opened the lock while the request waited, and
+\* noticed is whether the app can tell, which needs the arrival on record.
+None == [kind |-> "none", recorded |-> FALSE, passed |-> FALSE,
+         noticed |-> FALSE]
 Idle == [kind |-> "none", session |-> 0, open |-> FALSE]
 
 \* A cold start is locked before any request arrives. The lock count names
@@ -34,24 +37,31 @@ Return == /\ ~active /\ active' = TRUE /\ locked' \in {FALSE, locked}
 \* A request that was waiting then has passed through a credential unlock.
 Unlock == /\ locked /\ locked' = FALSE
           /\ pending' = IF pending = None THEN None
-                        ELSE [pending EXCEPT !.passed = TRUE]
+                        ELSE [pending EXCEPT !.passed = TRUE,
+                                        !.noticed = pending.recorded]
           /\ UNCHANGED <<active, locks, work, observed, rejected>>
 
 \* Arrival grants nothing. The newest request replaces one not yet decided.
-Arrive(k) == /\ pending' = [kind |-> k, passed |-> FALSE]
+Arrive(k) == /\ pending' = [kind |-> k, recorded |-> RecordOnArrival,
+                            passed |-> FALSE, noticed |-> FALSE]
              /\ UNCHANGED <<active, locked, locks, work, observed, rejected>>
+
+\* Without RecordOnArrival a later step records it, as a view update would.
+Record == /\ pending # None /\ ~pending.recorded
+          /\ pending' = [pending EXCEPT !.recorded = TRUE]
+          /\ UNCHANGED <<active, locked, locks, work, observed, rejected>>
 
 \* The decision waits for the foreground and consumes the request either way.
 Admissible == /\ (~CheckOnAdmit \/ ~locked)
-              /\ (~MatchArrival \/ ~pending.passed)
-Admit(s) == /\ active /\ pending # None /\ work[s] = Idle
+              /\ (~MatchArrival \/ ~pending.noticed)
+Admit(s) == /\ active /\ pending.recorded /\ work[s] = Idle
             /\ Admissible
             /\ pending' = None
             /\ work' = [work EXCEPT ![s] =
                    [kind |-> pending.kind, session |-> locks,
                     open |-> ~locked /\ ~pending.passed]]
             /\ UNCHANGED <<active, locked, locks, observed, rejected>>
-Reject == /\ active /\ pending # None /\ ~Admissible
+Reject == /\ active /\ pending.recorded /\ ~Admissible
           /\ pending' = None /\ rejected' = TRUE
           /\ UNCHANGED <<active, locked, locks, work, observed>>
 
@@ -70,7 +80,7 @@ Drop(s) == /\ work[s] # Idle /\ ~Current(s)
 
 Finish(s) == Apply(s) \/ Drop(s)
 Decide == Reject \/ \E s \in Slots : Admit(s)
-Next == \/ Leave \/ Relock \/ Return \/ Unlock \/ Decide
+Next == \/ Leave \/ Relock \/ Return \/ Unlock \/ Record \/ Decide
         \/ \E k \in Kinds : Arrive(k)
         \/ \E s \in Slots : Finish(s)
         \/ UNCHANGED vars

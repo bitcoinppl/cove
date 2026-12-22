@@ -14,7 +14,7 @@ struct QrCodeScanView: View {
 
     // public
     @Bindable var app: AppManager
-    @Binding var scannedCode: TaggedItem<MultiFormat>?
+    let onScan: (MultiFormat) -> Void
 
     // private
     @State private var scanner = QrScanner()
@@ -102,7 +102,7 @@ struct QrCodeScanView: View {
             case let .complete(data, haptic):
                 haptic.trigger()
                 scanComplete = true
-                scannedCode = TaggedItem(data)
+                onScan(data)
                 scanner.reset()
                 dismiss()
 
@@ -137,10 +137,9 @@ struct QrCodeScanView: View {
 #Preview {
     struct PreviewContainer: View {
         @State private var app = AppManager.shared
-        @State private var scannedCode: TaggedItem<MultiFormat>? = nil
 
         var body: some View {
-            QrCodeScanView(app: app, scannedCode: $scannedCode)
+            QrCodeScanView(app: app, onScan: { _ in })
         }
     }
 

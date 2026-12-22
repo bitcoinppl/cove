@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Acts on what a link, file, QR code or NFC tag holds
 ///
-/// Each entry point turns its request away while the app is locked, and nothing keeps it for after
-/// the unlock
+/// Each entry point turns its request away while the app is locked, or when a PIN or Face ID opened
+/// the lock after it arrived, and nothing keeps it for later
 @Observable final class ScanManager {
     static let shared = ScanManager()
 
@@ -19,9 +19,9 @@ import SwiftUI
 
     /// The session a request may act in, or nil when the app lock turns the request away
     @MainActor
-    func admitRequest() -> UnlockedSession? {
-        guard let session = UnlockedSession(AuthManager.shared) else {
-            Log.info("Ignored an external request because the app is locked")
+    func admitRequest(arrival: RequestArrival) -> UnlockedSession? {
+        guard let session = UnlockedSession(AuthManager.shared, arrival: arrival) else {
+            Log.info("Ignored an external request because of the app lock")
             return nil
         }
 
@@ -29,9 +29,14 @@ import SwiftUI
     }
 
     @MainActor
-    func handleMultiFormat(_ multiFormat: MultiFormat) {
-        guard let session = admitRequest() else { return }
+    func handleMultiFormat(_ request: ExternalRequest<MultiFormat>) {
+        guard let session = admitRequest(arrival: request.arrival) else { return }
 
+        handleMultiFormat(request.payload, in: session)
+    }
+
+    @MainActor
+    func handleMultiFormat(_ multiFormat: MultiFormat, in session: UnlockedSession) {
         do {
             try handleRecognizedMultiFormat(multiFormat, in: session)
         } catch {
@@ -103,38 +108,26 @@ import SwiftUI
     }
 
     @MainActor
-    func handleNfcScan(_ nfcMessage: NfcMessage) {
-        guard admitRequest() != nil else { return }
+    func handleNfcScan(_ request: ExternalRequest<NfcMessage>) {
+        guard let session = admitRequest(arrival: request.arrival) else { return }
 
         do {
-            let multiFormat = try nfcMessage.tryIntoMultiFormat()
-            handleMultiFormat(multiFormat)
+            let multiFormat = try request.payload.tryIntoMultiFormat()
+            try handleRecognizedMultiFormat(multiFormat, in: session)
         } catch {
-            switch error {
-            case let multiFormatError as MultiFormatError:
-                Log.error(
-                    "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
-                )
-                app.alertState = TaggedItem(
-                    .invalidFormat
-                )
-
-            default:
-                Log.error("Unable to handle scanned code, error: \(error)")
-                app.alertState = TaggedItem(
-                    .invalidFileFormat
-                )
-            }
+            handleMultiFormatError(error)
         }
     }
 
     @MainActor
-    func handleOpenURL(_ url: URL) {
-        guard let session = admitRequest() else { return }
+    func handleOpenURL(_ request: ExternalRequest<URL>) {
+        guard let session = admitRequest(arrival: request.arrival) else { return }
+
+        let url = request.payload
 
         do {
-            if let request = try AddressWithNetwork.paymentRequest(from: url) {
-                handleAddress(request, in: session)
+            if let payment = try AddressWithNetwork.paymentRequest(from: url) {
+                handleAddress(payment, in: session)
                 return
             }
         } catch {
@@ -142,7 +135,7 @@ import SwiftUI
             return
         }
 
-        if handleKeyTeleportUrl(url) {
+        if handleKeyTeleportUrl(url, in: session) {
             return
         }
 
