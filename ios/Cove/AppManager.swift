@@ -46,6 +46,15 @@ struct WalletTransitionRecoveryPlan {
     }
 }
 
+/// One uninterrupted use of one wallet mode
+///
+/// Every mode switch and every wipe starts another, so main, decoy and main again are three
+/// sessions. Async work that ends in an alert, a sheet or a route captures the session it starts in
+/// and checks it with `AppManager.isCurrentSession(_:)` before it shows its result
+struct WalletSession: Equatable {
+    private let id = UUID()
+}
+
 struct CorruptedWalletDeletionRetry: Equatable {
     let walletId: WalletId
     let attemptId: ShutdownAttemptId
@@ -77,6 +86,9 @@ struct CorruptedWalletDeletionRetry: Equatable {
     @ObservationIgnored private(set) var alertChanges = 0
 
     var sheetState: TaggedItem<AppSheetState>? = .none
+
+    @ObservationIgnored private(set) var walletSession = WalletSession()
+
     var corruptedWalletDeletionRetry: CorruptedWalletDeletionRetry?
 
     /// tracks if current screen is scrolled past header for adaptive nav styling
@@ -248,11 +260,9 @@ struct CorruptedWalletDeletionRetry: Equatable {
     /// Reset the manager state
     @MainActor
     public func reset() {
-        clearSession()
-
         // a mode switch resets the app before the lock opens, so an alert raised in the other
         // mode, such as a Cloud Backup result for the main wallets, never shows in this one
-        alertState = nil
+        clearSession()
 
         database = Database()
         needsOnboarding = rust.needsOnboarding()
@@ -269,8 +279,16 @@ struct CorruptedWalletDeletionRetry: Equatable {
         routeId = UUID()
     }
 
+    /// Whether no mode switch or wipe has happened since `session` was captured
+    func isCurrentSession(_ session: WalletSession) -> Bool {
+        session == walletSession
+    }
+
     @MainActor
     private func clearSession() {
+        // before the cancellations below, whose failures belong to the session that ends here
+        walletSession = WalletSession()
+
         managerCache.clearPaymentWarnings()
         navigationCoordinator.reset()
         corruptedWalletDeletionRetry = nil
@@ -282,8 +300,9 @@ struct CorruptedWalletDeletionRetry: Equatable {
         tapSignerNfc?.cancel()
         tapSignerNfc = nil
 
-        // an open alert can name the previous mode's wallets
+        // an open alert or sheet can name the previous mode's wallets
         alertState = .none
+        sheetState = .none
     }
 
     /// Reload wallets from database (e.g. after cloud restore)
@@ -532,6 +551,7 @@ struct CorruptedWalletDeletionRetry: Equatable {
         id: WalletId,
         generation: GenerationToken
     ) async throws -> WalletTargetPreparationOutcome {
+        let session = walletSession
         var recoveryPlan = WalletTransitionRecoveryPlan()
         var candidateId = id
 
@@ -560,6 +580,8 @@ struct CorruptedWalletDeletionRetry: Equatable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                guard isCurrentSession(session) else { throw CancellationError() }
+
                 handleWalletPreparationError(error, walletId: candidateId)
                 guard walletPreparationFailureAllowsFallback(error) else { throw error }
             }
@@ -905,8 +927,6 @@ extension AppManager {
     func applyWipeCompletion(_ completion: FullWipeCompletion) async {
         isSidebarVisible = false
         isLoading = false
-        alertState = nil
-        sheetState = nil
         isPastHeader = false
         clearSession()
 
@@ -951,6 +971,8 @@ extension AppManager {
     }
 
     private func performCorruptedWalletDeletion(_ call: CorruptedWalletDeletionCall) {
+        let session = walletSession
+
         Task { @MainActor in
             do {
                 switch call {
@@ -963,10 +985,18 @@ extension AppManager {
                     )
                 }
 
+                guard isCurrentSession(session) else { return }
+
                 corruptedWalletDeletionRetry = nil
             } catch is CancellationError {
                 return
             } catch let AppError.WalletLifecycle(.shutdownBlocked(attemptId, _, _)) {
+                // no alert is left to retry or cancel this attempt from
+                guard isCurrentSession(session) else {
+                    rust.cancelWalletDeletionAttempt(attemptId: attemptId)
+                    return
+                }
+
                 corruptedWalletDeletionRetry = CorruptedWalletDeletionRetry(
                     walletId: call.walletId,
                     attemptId: attemptId
@@ -975,8 +1005,10 @@ extension AppManager {
                     .walletDatabaseCorrupted(walletId: call.walletId)
                 )
             } catch {
-                corruptedWalletDeletionRetry = nil
                 logger.error("Unable to delete corrupted wallet: \(error)")
+                guard isCurrentSession(session) else { return }
+
+                corruptedWalletDeletionRetry = nil
                 alertState = .init(
                     .general(
                         title: String(localized: "Unable to Delete Wallet"),

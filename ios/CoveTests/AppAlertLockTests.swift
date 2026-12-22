@@ -153,6 +153,103 @@ final class AppAlertLockTests: XCTestCase {
         XCTAssertEqual(app.sheetState, sheet, "the main PIN dropped a sheet main mode asked for")
     }
 
+    /// Work that fails after a mode switch reports nothing in the mode that is open by then, even
+    /// after a return to the mode it started in, while a failure in its own session still shows
+    func testALateFailureNeverReachesAnotherSession() async throws {
+        executionTimeAllowance = 120
+        let auth = try await setUpPinLock()
+        let app = AppManager.shared
+
+        // no wallet or shutdown attempt has these ids, so Rust refuses the retry and changes nothing
+        let refused = CorruptedWalletDeletionRetry(
+            walletId: "no-such-wallet",
+            attemptId: ShutdownAttemptId(value: "no-such-attempt")
+        )
+
+        try auth.rust.setDecoyPin(pin: Self.decoyPin)
+        addTeardownBlock { @MainActor in
+            if auth.isInDecoyMode() { auth.switchToMainMode() }
+            auth.dispatch(action: .disableDecoyPin)
+        }
+
+        app.retryCorruptedWalletDeletion(refused)
+        try await waitUntil("a failure in the current session must show") { app.alertState != nil }
+        app.alertState = nil
+
+        auth.lock(reason: .background)
+        app.retryCorruptedWalletDeletion(refused)
+        let decoyUnlock = await auth.handleAndReturnUnlockMode(Self.decoyPin)
+        XCTAssertEqual(decoyUnlock, .decoy)
+        try await settle()
+        XCTAssertNil(app.alertState, "a main-mode failure showed in decoy mode")
+
+        auth.lock(reason: .background)
+        app.retryCorruptedWalletDeletion(refused)
+        let mainUnlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        XCTAssertEqual(mainUnlock, .main)
+        try await settle()
+        XCTAssertNil(app.alertState, "a decoy-mode failure showed in main mode")
+
+        app.retryCorruptedWalletDeletion(refused)
+        _ = await auth.handleAndReturnUnlockMode(Self.decoyPin)
+        _ = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        try await settle()
+        XCTAssertNil(app.alertState, "a failure from an earlier main session showed in the next one")
+    }
+
+    /// Going back to a mode starts another session, and so does a wipe, while an unlock into the same
+    /// mode continues the one that was open
+    func testEveryModeSwitchAndWipeStartsANewSession() async throws {
+        executionTimeAllowance = 120
+        let auth = try await setUpPinLock()
+        let app = AppManager.shared
+
+        try auth.rust.setDecoyPin(pin: Self.decoyPin)
+        addTeardownBlock { @MainActor in
+            if auth.isInDecoyMode() { auth.switchToMainMode() }
+            auth.dispatch(action: .disableDecoyPin)
+        }
+
+        let firstMain = app.walletSession
+        auth.lock(reason: .background)
+        _ = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        XCTAssertTrue(app.isCurrentSession(firstMain), "an unlock into the same mode ended the session")
+
+        auth.lock(reason: .background)
+        _ = await auth.handleAndReturnUnlockMode(Self.decoyPin)
+        let decoy = app.walletSession
+        XCTAssertFalse(app.isCurrentSession(firstMain), "decoy mode continued the main session")
+
+        auth.lock(reason: .background)
+        _ = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        let secondMain = app.walletSession
+        XCTAssertFalse(app.isCurrentSession(decoy), "main mode continued the decoy session")
+        XCTAssertFalse(app.isCurrentSession(firstMain), "returning to main mode revived its earlier session")
+
+        // applies a finished wipe's presentation reset with this app's own state, and wipes nothing
+        app.alertState = .init(.general(title: "Cloud Backup", message: "Verification failed"))
+        app.sheetState = .init(.qr)
+        await app.applyWipeCompletion(FullWipeCompletion(
+            router: app.router,
+            needsOnboarding: app.needsOnboarding,
+            selectedNetwork: app.selectedNetwork,
+            colorScheme: app.colorSchemeSelection,
+            selectedNode: app.selectedNode,
+            fiatCurrency: app.selectedFiatCurrency,
+            payjoinFeeHelp: app.payjoinFeeHelp,
+            wallets: app.wallets,
+            auth: AuthSettings(
+                authType: auth.type,
+                isWipeDataPinEnabled: auth.isWipeDataPinEnabled,
+                isDecoyPinEnabled: auth.isDecoyPinEnabled,
+                trickPinNotice: auth.trickPinNotice
+            )
+        ))
+        XCTAssertFalse(app.isCurrentSession(secondMain), "a wipe continued the session before it")
+        XCTAssertNil(app.alertState, "a wipe kept an alert raised before it")
+        XCTAssertNil(app.sheetState, "a wipe kept a sheet opened before it")
+    }
+
     /// Builds before Change PIN refused trick PINs could save the app PIN equal to the decoy PIN,
     /// which then opened the main wallets; the unlock that finds it turns the decoy PIN off with no
     /// alert at the lock, where anyone could read it, and Security Settings keeps a notice instead

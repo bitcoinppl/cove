@@ -41,10 +41,12 @@ struct TapSignerSetupRetry: View {
         guard !isSubmitting else { return }
 
         isSubmitting = true
+        let session = app.walletSession
 
         Task {
             let nfc = manager.getOrCreateNfc(tapSigner)
             let result = await nfc.continueSetup(response)
+            guard app.isCurrentSession(session) else { return }
 
             await MainActor.run {
                 isSubmitting = false

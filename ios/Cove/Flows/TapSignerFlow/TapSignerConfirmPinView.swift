@@ -59,11 +59,14 @@ struct TapSignerConfirmPinView: View {
 
         let nfc = manager.getOrCreateNfc(args.tapSigner)
         isSubmitting = true
+        let session = app.walletSession
 
         Task {
             let response = await nfc.setupTapSigner(
                 factoryPin: args.startingPin, newPin: args.newPin, chainCode: chainCodeBytes
             )
+            guard app.isCurrentSession(session) else { return }
+
             await MainActor.run {
                 isSubmitting = false
 
@@ -92,11 +95,14 @@ struct TapSignerConfirmPinView: View {
     private func changeTapSignerPin() {
         let nfc = manager.getOrCreateNfc(args.tapSigner)
         isSubmitting = true
+        let session = app.walletSession
 
         Task {
             let response = await nfc.changePin(
                 currentPin: args.startingPin, newPin: args.newPin
             )
+            guard app.isCurrentSession(session) else { return }
+
             await MainActor.run {
                 isSubmitting = false
 
