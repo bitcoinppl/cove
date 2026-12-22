@@ -1,11 +1,16 @@
 use super::*;
 use crate::database::cloud_backup::{CloudBlobConfirmedState, PersistedBackupVerificationState};
+use crate::database::wallet_data::wallet_data_storage_gate;
 use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 use crate::manager::cloud_backup_manager::DriveAccountSwitchPlatformResult;
 use crate::manager::cloud_backup_manager::owner::operation::OperationId;
+use crate::manager::cloud_backup_manager::pending::test_support::{
+    HeldVerifierPass, hold_verifier_pass,
+};
 use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::test_support::loaded_host_wait;
 use cove_tokio::FutureTimeoutExt as _;
+use futures::FutureExt as _;
 
 #[tokio::test(flavor = "current_thread")]
 async fn pending_upload_state_changes_do_not_dismiss_verification_prompt() {
@@ -1039,10 +1044,13 @@ struct InterruptedUpload {
     record_id: String,
     revision: String,
     namespace_id: String,
+    // the manager's own verifier would record the upload beside the test
+    _verifier: HeldVerifierPass,
 }
 
 impl InterruptedUpload {
     async fn new(globals: &TestGlobals) -> Self {
+        let verifier = hold_verifier_pass().await;
         let manager = init_manager();
         configure_enabled_cloud_backup(&manager, globals, 1);
 
@@ -1057,6 +1065,7 @@ impl InterruptedUpload {
             record_id: prepared.record_id,
             revision: prepared.revision_hash,
             namespace_id,
+            _verifier: verifier,
         };
         interrupted.wait_for_uploads_to(&interrupted.namespace_id);
 
@@ -1110,11 +1119,28 @@ impl InterruptedUpload {
 
     /// Runs `landing` while the wallet is being read to record its upload
     async fn record_while(&self, landing: impl FnOnce()) {
-        let recording = self.manager.record_uploads_missing_blob_rows();
-        tokio::pin!(recording);
-        assert!(futures::poll!(&mut recording).is_pending());
-        landing();
-        recording.await;
+        self.while_reading_wallet(self.manager.record_uploads_missing_blob_rows(), landing).await;
+    }
+
+    /// Runs `landing` once `work` has started to read the wallet, then lets `work` finish
+    async fn while_reading_wallet<T>(
+        &self,
+        work: impl Future<Output = T>,
+        landing: impl FnOnce(),
+    ) -> T {
+        tokio::pin!(work);
+
+        {
+            // the wallet's labels open on another thread, which can finish before the first poll
+            // looks unless it is held here
+            let gate = wallet_data_storage_gate(&self.wallet.id);
+            let _reading = gate.lock();
+
+            assert!(work.as_mut().now_or_never().is_none());
+            landing();
+        }
+
+        work.await
     }
 }
 
@@ -1230,10 +1256,7 @@ async fn marking_a_wallet_uploaded_keeps_a_change_made_meanwhile() {
             upload.revision.clone(),
             1,
         );
-        tokio::pin!(marking);
-        assert!(futures::poll!(&mut marking).is_pending());
-        table.set(&changed).unwrap();
-        marking.await.unwrap();
+        upload.while_reading_wallet(marking, || table.set(&changed).unwrap()).await.unwrap();
 
         assert_eq!(upload.row(), Some(changed.clone()), "the row before was {before:?}");
     }
