@@ -19,15 +19,18 @@ final class ExternalRequestLockTests: ExternalRequestTestCase {
         executionTimeAllowance = 180
         let (auth, app) = try await setUpUnlockedWalletApp()
         let requests = try Requests(directory: temporaryDirectory(), testCase: self)
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let before = try await snapshot(app)
 
-        auth.lock(reason: .background)
+        // an app that turns active opens a fresh background lock, so lock it only after that
         model.phase = .active
+        try await waitForUpdate(of: model)
+        auth.lock(reason: .background)
         for url in requests.all {
             let work = ScanManager.shared.startedWork
             model.open(url)
             try await waitForDecision(of: model)
+            XCTAssertEqual(auth.lockState, .locked, "\(url.lastPathComponent) needs a locked app to wait")
             XCTAssertTrue(model.isAwaitingUnlock, "\(url.lastPathComponent) should wait for the unlock")
             XCTAssertEqual(ScanManager.shared.startedWork, work, "\(url.lastPathComponent) started work behind the lock")
             let after = try await snapshot(app)
@@ -95,7 +98,7 @@ final class ExternalRequestLockTests: ExternalRequestTestCase {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
 
         let earlier = ScanManager.shared.startedWork
         auth.lock(reason: .background)
@@ -128,7 +131,7 @@ final class ExternalRequestLockTests: ExternalRequestTestCase {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let sends = SendRecorder(app)
 
         auth.lock(reason: .background)

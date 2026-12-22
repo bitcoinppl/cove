@@ -180,13 +180,17 @@ class ExternalRequestTestCase: XCTestCase {
     }
 
     /// Shows the handoff in a window of its own, starting in the background
-    func hostedHandoff(_ auth: AuthManager) throws -> HandoffModel {
+    ///
+    /// Returns once it has drawn. A phase set before that would be its first and count as no change, so
+    /// whether turning active opens a fresh background lock would depend on the speed of the machine
+    func hostedHandoff(_ auth: AuthManager) async throws -> HandoffModel {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let model = HandoffModel()
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: HandoffRoot(model: model, auth: auth))
         window.isHidden = false
         addTeardownBlock { @MainActor in window.isHidden = true }
+        try await waitForUpdate(of: model)
         return model
     }
 

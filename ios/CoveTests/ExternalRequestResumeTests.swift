@@ -12,7 +12,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
     func testAPaymentLinkOpensSendOnceAfterTheUnlock() async throws {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let sends = SendRecorder(app)
 
         // an app that turns active opens a fresh background lock, so lock it only after that
@@ -47,7 +47,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let sends = SendRecorder(app)
 
         // the prompt can come before or after the app is first active with the link
@@ -94,7 +94,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
             auth.dispatch(action: .disableDecoyPin)
         }
 
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let sends = SendRecorder(app)
         model.phase = .active
         try await waitForUpdate(of: model)
@@ -237,7 +237,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let requests = try Requests(directory: temporaryDirectory(), testCase: self)
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let before = try await snapshot(app)
 
         let ends: [(String, () -> Void)] = [
@@ -270,7 +270,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         executionTimeAllowance = 180
         let (auth, app) = try await setUpUnlockedWalletApp()
         let requests = try Requests(directory: temporaryDirectory(), testCase: self)
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let before = try await snapshot(app)
         model.phase = .active
         try await waitForUpdate(of: model)
@@ -329,7 +329,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let requests = try Requests(directory: temporaryDirectory(), testCase: self)
-        let model = try hostedHandoff(auth)
+        let model = try await hostedHandoff(auth)
         let sends = SendRecorder(app)
         model.phase = .active
 
