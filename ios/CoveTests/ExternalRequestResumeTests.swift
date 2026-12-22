@@ -179,6 +179,22 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         XCTAssertEqual(app.alertChanges, changes, "a lookup from an ended session raised an alert")
     }
 
+    /// The user can start something else while the lookup runs, such as another payment, whose draft a
+    /// second Send would replace
+    func testNavigatingDuringAResumedLookupAsksInstead() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let sends = SendRecorder(app)
+
+        let work = try startResuming(paymentLink(), auth: auth)
+        app.pushRoute(.settings(.main))
+        await work.value
+        try await settle()
+        XCTAssertEqual(sends.opened, [], "the link opened Send over what the user started")
+        XCTAssertEqual(app.router.routes.last, .settings(.main), "the user should stay where they went")
+        assertOffersToPay(app)
+    }
+
     /// A quick return opens the lock without a credential, which must not bring back a link whose wait
     /// ended before the app was active
     func testAQuickReturnRevivesNothingWhoseWaitEnded() async throws {

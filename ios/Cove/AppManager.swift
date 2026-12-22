@@ -504,6 +504,11 @@ struct CorruptedWalletDeletionRetry: Equatable {
         navigationCoordinator.captureLoadAndResetGeneration()
     }
 
+    /// Whether nothing has navigated since the generation was captured
+    func isNavigationGenerationCurrent(_ generation: GenerationToken) -> Bool {
+        navigationCoordinator.isNavigationGenerationCurrent(generation)
+    }
+
     @MainActor
     func prepareLoadAndResetTarget(
         generation: GenerationToken,

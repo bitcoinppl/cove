@@ -125,7 +125,7 @@ request that a cancelled unlock, a mode switch or another lock already ended.
 | Decide | `RequestAdmission` compares the arrival with [AuthManager](../../ios/Cove/AuthManager.swift). A scan needs an `UnlockedSession`, which cannot be made while locked, after a later credential unlock or once the request's session has ended |
 | Resume | `ExternalRequestInbox` passes a `ResumedSession` to [ScanManager](../../ios/Cove/ScanManager.swift), which opens Send for a payment and returns an [UnconfirmedImport](../../ios/Cove/UnconfirmedImport.swift) for an import |
 | Answer | `ScanManager.confirm` is the only code that acts on an `UnconfirmedImport`, and checks its session first |
-| Finish | A payment link's address lookup and the second step of a hardware wallet import check `UnlockedSession.isCurrent` before they open Send or show an alert. |
+| Finish | A payment link's address lookup and the second step of a hardware wallet import check `UnlockedSession.isCurrent` before they open Send or show an alert. If the user has navigated since the unlock, the lookup shows its alert instead of opening Send over their screen |
 
 [ExternalRequestLockTests](../../ios/CoveTests/ExternalRequestLockTests.swift),
 [ExternalRequestResumeTests](../../ios/CoveTests/ExternalRequestResumeTests.swift),
