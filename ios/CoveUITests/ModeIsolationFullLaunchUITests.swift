@@ -82,8 +82,14 @@ final class ModeIsolationFullLaunchUITests: XCTestCase {
         app.tapButton(named: "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
 
+        // Settings builds a row only once it is near the screen, and this one starts below it
+        let toggles = app.switches.matching(identifier: "Enable Decoy PIN")
+        for _ in 0 ..< 6 where !toggles.firstMatch.waitForExistence(timeout: 2) {
+            app.swipeUp(velocity: .slow)
+        }
+
         let toggle = ScreenReachability(app: app)
-            .assertReachable(app.switches.matching(identifier: "Enable Decoy PIN"), "settings: Enable Decoy PIN", needsHit: true)
+            .assertReachable(toggles, "settings: Enable Decoy PIN", needsHit: true)
         toggle.switches.firstMatch.tap()
         app.tapButton(named: "Yes, Enable Decoy PIN")
         XCTAssertTrue(app.staticTexts["Enter Decoy PIN"].waitForExistence(timeout: 10))
