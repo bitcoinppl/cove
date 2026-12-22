@@ -14,8 +14,10 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         let model = try hostedHandoff(auth)
         let sends = SendRecorder(app)
 
-        auth.lock(reason: .background)
+        // an app that turns active opens a fresh background lock, so lock it only after that
         model.phase = .active
+        try await waitForUpdate(of: model)
+        auth.lock(reason: .background)
         try model.open(paymentLink())
         try await waitForDecision(of: model)
         XCTAssertTrue(model.isAwaitingUnlock)
@@ -49,6 +51,10 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
 
         // the prompt can come before or after the app is first active with the link
         for isActiveFirst in [false, true] {
+            // a second Send would replace the open one through a loading screen, which this host,
+            // still in onboarding, never shows
+            app.setRoute([])
+            try await settle()
             sends.reset()
             auth.lock(reason: .background)
             model.phase = isActiveFirst ? .active : .inactive
@@ -62,7 +68,10 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
             XCTAssertEqual(sends.opened, [], "the link acted before the app was active")
 
             model.phase = .active
-            try await waitUntil("the link should open Send once the app is active") { sends.opened == [Self.paymentSats] }
+            try await waitUntil("the link should open Send once the app is active, not \(sends.summary) at \(model.current)") {
+                sends.opened == [Self.paymentSats]
+            }
+
             try await settle()
             XCTAssertEqual(sends.opened, [Self.paymentSats], "the link opened Send twice")
         }
@@ -87,6 +96,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         let model = try hostedHandoff(auth)
         let sends = SendRecorder(app)
         model.phase = .active
+        try await waitForUpdate(of: model)
 
         func assertDropped(_ name: String, unlock: () async -> Void) async throws {
             auth.lock(reason: .background)
@@ -177,6 +187,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         let model = try hostedHandoff(auth)
         let before = try await snapshot(app)
         model.phase = .active
+        try await waitForUpdate(of: model)
 
         let transferLink = try url(Self.receiverRequest)
         let expected: [(URL, UnconfirmedImport.Kind)] = [
@@ -204,6 +215,7 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         // an address in a file is no payment link, so it doesn't wait
         let address = try temporaryDirectory().appendingPathComponent("address.txt")
         try Self.paymentAddress.write(to: address, atomically: true, encoding: .utf8)
+        try await waitForUpdate(of: model)
         auth.lock(reason: .background)
         model.open(address)
         try await waitForDecision(of: model)
@@ -223,6 +235,37 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         try await ScanManager.shared.confirm(unlockToConfirm(requests.wallet, model: model, auth: auth))
         let wallets = try Set(Database().wallets().all().map(\.id))
         XCTAssertEqual(wallets.subtracting(before.wallets).count, 1, "confirming should import the wallet")
+    }
+
+    /// A link opened while a question is on screen takes its place, and the question that goes away must
+    /// not take the link with it
+    func testALinkThatReplacesAQuestionIsKept() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let requests = try Requests(directory: temporaryDirectory(), testCase: self)
+        let model = try hostedHandoff(auth)
+        let sends = SendRecorder(app)
+        model.phase = .active
+
+        // the question needs a moment to come on screen
+        _ = try await unlockToConfirm(requests.labels, model: model, auth: auth)
+        try await settle()
+        let earlier = ScanManager.shared.startedWork
+        try model.open(paymentLink())
+        try await waitForDecision(of: model)
+        XCTAssertNotEqual(ScanManager.shared.startedWork, earlier, "the question took a link in its session with it")
+        await ScanManager.shared.startedWork?.value
+        assertOffersToPay(app)
+        app.alertState = nil
+
+        _ = try await unlockToConfirm(requests.labels, model: model, auth: auth)
+        try await settle()
+        auth.lock(reason: .background)
+        try model.open(paymentLink())
+        try await waitForDecision(of: model)
+        XCTAssertTrue(model.isAwaitingUnlock, "the question took a link behind the lock with it")
+        unlockWithFaceID(auth)
+        try await waitUntil("the link should open Send, not \(sends.summary)") { sends.opened == [Self.paymentSats] }
     }
 
     // MARK: - Steps
@@ -256,6 +299,8 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
 
     /// Opens an import behind the lock and returns the question the unlock raises
     private func unlockToConfirm(_ url: URL, model: HandoffModel, auth: AuthManager) async throws -> UnconfirmedImport {
+        // SwiftUI starts a task for only so many changes a frame, so leave the last step's frame first
+        try await waitForUpdate(of: model)
         auth.lock(reason: .background)
         model.open(url)
         try await waitForDecision(of: model)

@@ -4,7 +4,7 @@ import SwiftUI
 ///
 /// Scans are turned away while the app is locked, or when a PIN or Face ID opened the lock after they
 /// arrived, and nothing keeps them for later. An opened link or file comes from
-/// `ExternalRequestHandoff`, which holds it for the unlock
+/// `ExternalRequestInbox`, which holds it for the unlock
 @Observable final class ScanManager {
     static let shared = ScanManager()
 

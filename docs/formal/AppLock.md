@@ -116,9 +116,9 @@ two, and the check then has nothing to compare.
 
 | Step | Code |
 |---|---|
-| Arrive | The link, QR code and NFC callbacks make an [ExternalRequest](../../ios/Cove/ExternalRequest.swift), which records the credential unlocks and ended sessions so far. `ExternalRequestStage` is the one slot for a link or file |
+| Arrive | The link, QR code and NFC callbacks make an [ExternalRequest](../../ios/Cove/ExternalRequest.swift), which records the credential unlocks and ended sessions so far. `ExternalRequestInbox` is the one slot for a link or file |
 | Decide | `RequestAdmission` compares the arrival with [AuthManager](../../ios/Cove/AuthManager.swift). A scan needs an `UnlockedSession`, which cannot be made while locked or after a later credential unlock |
-| Resume | `ExternalRequestHandoff` passes a `ResumedSession` to [ScanManager](../../ios/Cove/ScanManager.swift), which opens Send for a payment and returns an [UnconfirmedImport](../../ios/Cove/UnconfirmedImport.swift) for an import |
+| Resume | `ExternalRequestInbox` passes a `ResumedSession` to [ScanManager](../../ios/Cove/ScanManager.swift), which opens Send for a payment and returns an [UnconfirmedImport](../../ios/Cove/UnconfirmedImport.swift) for an import |
 | Answer | `ScanManager.confirm` is the only code that acts on an `UnconfirmedImport`, and checks its session first |
 | Finish | A payment link's address lookup and the second step of a hardware wallet import check `UnlockedSession.isCurrent` before they open Send or show an alert |
 

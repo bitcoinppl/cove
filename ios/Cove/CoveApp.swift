@@ -119,7 +119,7 @@ struct CoveApplicationRoot: View {
     }
 
     @State private var startupState: StartupState = .loading
-    @State private var externalRequest = ExternalRequestStage.idle
+    @State private var externalRequests = ExternalRequestInbox()
     @State private var bdkMigrationWarning: String?
     @State private var bootstrapRequestID = 0
 
@@ -148,7 +148,7 @@ struct CoveApplicationRoot: View {
     var body: some View {
         startupContent
             .capturesSafeAreaInsets()
-            .onOpenURL { externalRequest = .arrived(ExternalRequest($0)) }
+            .onOpenURL { externalRequests.receive(ExternalRequest($0)) }
             .task(id: bootstrapRequestID) {
                 await runBootstrap()
             }
@@ -186,7 +186,7 @@ extension CoveApplicationRoot {
             CoverView(errorMessage: nil)
         case let .ready(app, auth):
             CoveMainView(app: app, auth: auth)
-                .modifier(ExternalRequestHandoff(stage: $externalRequest, auth: auth))
+                .modifier(ExternalRequestHandoff(inbox: externalRequests, auth: auth))
         case let .onboarding(app, auth, manager):
             OnboardingContainer(manager: manager, auth: auth) {
                 startupState = .ready(app, auth)

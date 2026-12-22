@@ -116,101 +116,84 @@ enum RequestAdmission {
     }
 }
 
-/// Where the latest opened link or file stands
+/// The latest opened link or file, from its arrival to the one time it acts
 ///
-/// A newer one replaces it, and it is only ever in memory
-enum ExternalRequestStage {
-    case idle
+/// The app root owns one, so a link outlives the views that startup swaps. A newer link replaces the
+/// one it holds, and it is only ever in memory. iOS delivers a link while the app is still inactive,
+/// before a quick return has opened the background lock, so deciding on arrival would treat a request
+/// the user is allowed to make as one that needs a credential. One that does need it waits, and every
+/// other end of that wait drops it. The stage moves on before a request acts, so none acts twice
+@MainActor
+@Observable
+final class ExternalRequestInbox {
+    enum Stage {
+        case idle
 
-    /// Waits for the foreground, where the app lock decides
-    case arrived(ExternalRequest<URL>)
+        /// Waits for the foreground, where the app lock decides
+        case arrived(ExternalRequest<URL>)
 
-    /// Waits for the PIN or Face ID, having done nothing yet
-    case awaitingUnlock(ExternalRequest<URL>)
+        /// Waits for the PIN or Face ID, having done nothing yet
+        case awaitingUnlock(ExternalRequest<URL>)
 
-    /// Waits for the user to confirm it, in the session the unlock opened
-    case confirming(TaggedItem<UnconfirmedImport>)
+        /// Waits for the user to confirm it, in the session the unlock opened
+        case confirming(TaggedItem<UnconfirmedImport>)
+    }
 
-    fileprivate var id: UUID? {
-        switch self {
+    private(set) var stage = Stage.idle
+
+    /// the inbox exists before startup ends, and the scanner needs the app manager that startup makes
+    private var scanner: ScanManager { .shared }
+
+    /// Tells one held request from the next
+    var id: UUID? {
+        switch stage {
         case .idle: nil
         case let .arrived(request), let .awaitingUnlock(request): request.id
         case let .confirming(item): item.id
         }
     }
-}
 
-/// Carries an opened link or file from its arrival to the one time it acts
-///
-/// iOS delivers a link while the app is still inactive, before a quick return has opened the
-/// background lock, so deciding on arrival would treat a request the user is allowed to make as one
-/// that needs a credential. One that does need it waits, and every other end of that wait drops it.
-/// The stage moves on before a request acts, so none acts twice
-struct ExternalRequestHandoff: ViewModifier {
-    @Environment(\.scenePhase) private var phase
-
-    @Binding var stage: ExternalRequestStage
-    let auth: AuthManager
-    private let scanner = ScanManager.shared
-
-    /// Everything that can move the stage on
-    private struct Inputs: Equatable {
-        let request: UUID?
-        let isActive: Bool
-        let lockState: LockState
-        let sessionGeneration: UInt64
+    /// The question to show, until its session ends
+    var unconfirmed: TaggedItem<UnconfirmedImport>? {
+        guard case let .confirming(item) = stage, item.item.isCurrent else { return nil }
+        return item
     }
 
-    private var inputs: Inputs {
-        Inputs(
-            request: stage.id,
-            isActive: phase == .active,
-            lockState: auth.lockState,
-            sessionGeneration: auth.sessionGeneration
-        )
+    func receive(_ request: ExternalRequest<URL>) {
+        stage = .arrived(request)
     }
 
-    private var confirmation: Binding<TaggedItem<UnconfirmedImport>?> {
-        let current: TaggedItem<UnconfirmedImport>? =
-            if case let .confirming(item) = stage, item.item.isCurrent { item } else { nil }
+    /// Ends a question the user answered or dismissed
+    ///
+    /// SwiftUI also reports a dismissal when a newer link takes the question's place, so this takes
+    /// the question's id and leaves anything newer alone
+    func endQuestion(_ id: UUID) {
+        guard case let .confirming(item) = stage, item.id == id else { return }
 
-        return Binding(
-            get: { current },
-            set: { item in
-                guard item == nil, case .confirming = stage else { return }
-                stage = .idle
-            }
-        )
+        stage = .idle
     }
 
-    func body(content: Content) -> some View {
-        content
-            // a task starts after every onChange of the update that made the app active, one of
-            // which opens the background lock on a quick return
-            .task(id: inputs) { advance() }
-            .presentingAlertWhenIdle(confirmation, context: scanner)
-    }
-
-    private func advance() {
+    /// Takes the request as far as the app lock and the foreground now allow
+    func advance(isActive: Bool, auth: AuthManager) {
         switch stage {
         case .idle:
             return
 
         case let .arrived(request):
-            guard phase == .active else { return }
+            guard isActive else { return }
 
             stage = .idle
-            decide(request)
+            decide(request, auth: auth)
 
         case let .awaitingUnlock(request):
-            resumeAfterUnlock(request)
+            resumeAfterUnlock(request, isActive: isActive, auth: auth)
 
         case let .confirming(item):
             if !item.item.isCurrent { stage = .idle }
         }
     }
 
-    private func decide(_ request: ExternalRequest<URL>) {
+    private func decide(_ request: ExternalRequest<URL>, auth: AuthManager) {
         switch RequestAdmission(auth, arrival: request.arrival) {
         case let .admitted(session):
             scanner.handleOpenURL(request.payload, in: session)
@@ -223,14 +206,14 @@ struct ExternalRequestHandoff: ViewModifier {
         }
     }
 
-    private func resumeAfterUnlock(_ request: ExternalRequest<URL>) {
+    private func resumeAfterUnlock(_ request: ExternalRequest<URL>, isActive: Bool, auth: AuthManager) {
         switch RequestAdmission(auth, arrival: request.arrival) {
         case .locked:
             return
 
         case let .resumed(session):
             // Face ID opens the lock while its prompt still keeps the app inactive
-            guard phase == .active else { return }
+            guard isActive else { return }
 
             stage = .idle
             resume(request, in: session)
@@ -246,5 +229,49 @@ struct ExternalRequestHandoff: ViewModifier {
         guard let item = scanner.resumeOpenURL(request.payload, in: session) else { return }
 
         stage = .confirming(TaggedItem(item))
+    }
+}
+
+/// Moves an opened link or file on as the scene and the app lock change, and shows its question
+struct ExternalRequestHandoff: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+
+    let inbox: ExternalRequestInbox
+    let auth: AuthManager
+
+    /// Everything that can move the request on
+    private struct Inputs: Equatable {
+        let request: UUID?
+        let isActive: Bool
+        let lockState: LockState
+        let sessionGeneration: UInt64
+    }
+
+    private var inputs: Inputs {
+        Inputs(
+            request: inbox.id,
+            isActive: phase == .active,
+            lockState: auth.lockState,
+            sessionGeneration: auth.sessionGeneration
+        )
+    }
+
+    private var question: Binding<TaggedItem<UnconfirmedImport>?> {
+        let current = inbox.unconfirmed
+
+        return Binding(
+            get: { current },
+            set: { item in
+                if item == nil, let current { inbox.endQuestion(current.id) }
+            }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            // a task starts after every onChange of the update that made the app active, one of
+            // which opens the background lock on a quick return
+            .task(id: inputs) { inbox.advance(isActive: phase == .active, auth: auth) }
+            .presentingAlertWhenIdle(question, context: ScanManager.shared)
     }
 }

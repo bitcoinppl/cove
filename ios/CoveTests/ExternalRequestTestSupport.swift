@@ -192,7 +192,9 @@ class ExternalRequestTestCase: XCTestCase {
 
     /// Waits until SwiftUI has run the tasks of an update that saw the model as it is now
     func waitForUpdate(of model: HandoffModel) async throws {
-        try await waitUntil("SwiftUI should update the handoff") { model.updated == model.current }
+        try await waitUntil(
+            "SwiftUI should update the handoff to \(model.current), last \(String(describing: model.updated))"
+        ) { model.updated == model.current }
 
         // the handoff's task starts in the same update, so let it take its turn too
         try await Task.sleep(for: .milliseconds(50))
@@ -234,7 +236,7 @@ class ExternalRequestTestCase: XCTestCase {
     }
 
     func waitUntil(
-        _ message: String,
+        _ message: @autoclosure () -> String,
         timeout: TimeInterval = 15,
         file: StaticString = #filePath,
         line: UInt = #line,
@@ -243,7 +245,7 @@ class ExternalRequestTestCase: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
             guard Date() < deadline else {
-                XCTFail(message, file: file, line: line)
+                XCTFail(message(), file: file, line: line)
                 throw CancellationError()
             }
 
@@ -281,7 +283,9 @@ final class HandoffModel {
     }
 
     var phase = ScenePhase.background
-    var stage = ExternalRequestStage.idle
+    let inbox = ExternalRequestInbox()
+
+    var stage: ExternalRequestInbox.Stage { inbox.stage }
 
     /// The inputs of the latest update whose tasks have run
     @ObservationIgnored var updated: Inputs?
@@ -312,14 +316,14 @@ final class HandoffModel {
 
     /// Does what the app's onOpenURL does when iOS hands it a link
     func open(_ url: URL) {
-        stage = .arrived(ExternalRequest(url))
+        inbox.receive(ExternalRequest(url))
     }
 }
 
 /// The amounts Send was opened with, in order
 ///
-/// The test wallet has scanned nothing, so Send closes itself again soon after it opens, and looking
-/// at the routes later can miss it
+/// Looking at the routes later would miss a Send that opened twice, or that closed itself because
+/// the test wallet has scanned nothing
 @MainActor
 final class SendRecorder {
     private(set) var opened: [UInt64?] = []
@@ -334,6 +338,11 @@ final class SendRecorder {
 
     func reset() {
         opened = []
+    }
+
+    /// What was seen and where the app is now, for a failed wait
+    var summary: String {
+        "\(opened) with routes \(app.router.routes) and alert \(String(describing: app.alertState?.item))"
     }
 
     private func observe() {
@@ -358,7 +367,7 @@ final class SendRecorder {
 
 /// The handoff around a view that opens the background lock on return, as the root view does
 struct HandoffRoot: View {
-    @Bindable var model: HandoffModel
+    let model: HandoffModel
     let auth: AuthManager
 
     var body: some View {
@@ -368,7 +377,7 @@ struct HandoffRoot: View {
             .onChange(of: model.phase) { _, phase in
                 if phase == .active { auth.releaseBackgroundLockOnForeground() }
             }
-            .modifier(ExternalRequestHandoff(stage: $model.stage, auth: auth))
+            .modifier(ExternalRequestHandoff(inbox: model.inbox, auth: auth))
             .task(id: inputs) { model.updated = inputs }
             .environment(\.scenePhase, model.phase)
     }
