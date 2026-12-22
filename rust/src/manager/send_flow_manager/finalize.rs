@@ -342,14 +342,12 @@ impl RustSendFlowManager {
                         return me.finalize_with_refreshed_max(saved_draft).await;
                     }
 
-                    // the checks above ran on the quote, and other coins can cost more to spend
-                    if selected_fee_rate.total_fee.is_none_or(|checked| details.fee_total > checked)
-                    {
+                    // the checks above ran on the quote, and other coins cost something else to spend
+                    if selected_fee_rate.total_fee != Some(details.fee_total) {
                         return me
-                            .check_raised_fee(
+                            .check_built_fee(
                                 saved_draft,
-                                request,
-                                selected_fee_rate,
+                                &selected_fee_rate,
                                 &fee_request,
                                 &details,
                             )
@@ -445,53 +443,41 @@ impl RustSendFlowManager {
         });
     }
 
-    /// Runs the fee checks and warnings again on the higher fee a built send pays, unless the user
-    /// changed the send meanwhile
-    async fn check_raised_fee(
+    /// Prices every speed again after a built send paid another fee than its quote, then runs the
+    /// fee checks and warnings on the new fee, unless the user changed the send meanwhile
+    async fn check_built_fee(
         self: &Arc<Self>,
         saved_draft: OwnedMutexGuard<Option<SessionDraft>>,
-        request: DraftRequest,
-        checked: Arc<FeeRateOptionWithTotalFee>,
+        checked: &FeeRateOptionWithTotalFee,
         fee_request: &FeeRequest,
         built: &ConfirmDetails,
     ) {
         send!(self.wallet_manager.actor.cancel_txn(built.psbt.0.unsigned_tx.clone()));
 
-        // the coins that raised the fee can also take it past the balance this screen loaded
+        // the coins that changed the fee can also take it past the balance this screen loaded
         self.get_wallet_balance().await;
 
-        let raised = Arc::new(FeeRateOptionWithTotalFee {
-            total_fee: Some(built.fee_total),
-            ..Arc::unwrap_or_clone(checked.clone())
-        });
-
         let is_current = self.update_state(|state, sender| {
-            if state.fee_request() != *fee_request {
+            let selected = state.fee_selection.as_ref().map(|selection| &*selection.selected);
+            if state.fee_request() != *fee_request || selected != Some(checked) {
                 return false;
             }
 
-            let Some(selection) = &mut state.fee_selection else { return false };
-            if selection.selected != checked {
-                return false;
+            if let Some(selection) = state.contradict_quote(built.fee_total) {
+                sender.queue(Message::UpdateFeeSelection(selection));
             }
 
-            selection.selected = raised.clone();
-            sender.queue(Message::UpdateFeeSelection(selection.clone()));
-
-            // Send Anyway answered a warning about a lower fee
-            state.clear_warning_acknowledgements();
             true
         });
 
-        if is_current {
-            let DraftRequest { spend, address, .. } = request;
-            self.continue_with_selected_fee(
-                saved_draft,
-                spend,
-                address,
-                raised,
-                Some(built.fee_total),
-            );
+        if !is_current {
+            return;
+        }
+
+        // priced before any warning, so a later estimate can't take back the answer to it
+        self.get_or_update_fee_rate_options().await;
+        if self.state.lock().fee_request() == *fee_request {
+            self.finalize_holding(saved_draft);
         }
     }
 

@@ -17,7 +17,7 @@ code follows it.
 | An approved transaction spends no coin that was locked when it was shown | `ApprovedUnlocked` | [`get_confirm_details`](../../rust/src/manager/wallet_manager/actor/transactions.rs) reads the locks again after the coins are chosen |
 | Max spends every coin the wallet may use and leaves no change | `MaxIsEverything` | [`Spend::Max`](../../rust/src/manager/send_flow_manager/finalize.rs) builds a drain, never a plain amount |
 | The amount approved is the amount the send screen showed | `ShownAmount` | Next compares the drain with the Max on screen. If they differ, it updates the screen and builds again |
-| An approved fee is no higher than the fee the warnings and limits were checked against | `CheckedFee` | If the built transaction costs more, `check_raised_fee` runs the same checks again on the fee it pays |
+| An approved fee is no higher than the fee the warnings and limits were checked against | `CheckedFee` | If the built transaction pays another fee, `check_built_fee` drops the old quote, prices every speed again and runs the same checks on the new fee |
 | Coin control spends exactly the picked coins | `OnlyPicked` | `build_manual_tx` allows only the picked coins |
 | Coin control shows the fee of the picked coins | `ShownFee` | [`set_coin_control_mode`](../../rust/src/manager/send_flow_manager/coin_control.rs) clears an earlier whole-wallet Max |
 | Inputs equal the amount, fee and change | `Accounted` | [`max.rs`](../../rust/crates/cove-spend/src/max.rs) and the wallet builder |
@@ -72,6 +72,8 @@ hardware wallet with synthetic coins and no network.
 | `next_after_a_lock_change_sends_the_max_of_the_unlocked_coins` | A coin locked or unlocked after Max changes the amount on screen and in the transaction |
 | `a_higher_fee_of_an_unchanged_max_is_checked_before_approval` | Unlocking coins worth exactly their own fee keeps the Max amount and raises its fee. Next warns, or refuses a fee above the amount |
 | `a_higher_fee_of_an_unchanged_amount_is_checked_before_approval` | The same checks run when a lock change makes an amount spend many small coins |
+| `the_fee_picker_keeps_the_raised_fees_after_the_warning_is_closed` | After that warning every speed shows its new fee, also when the same speed is selected again, and one Send Anyway is enough |
+| `the_fee_picker_follows_a_send_that_costs_less_than_its_quote` | Every speed shows its new fee when a lock change makes the send cheaper |
 | `next_with_every_coin_of_max_locked_shows_no_transaction` | Next shows an error when no coin is left |
 | `a_coin_locked_while_a_send_is_built_never_reaches_approval` | A lock written during construction stops an amount, a Max and a coin control send, and releases the change address |
 | `picking_coins_after_max_prices_only_those_coins` | Coin control after Max shows the fee of the picked coins, even if a Max refresh finishes later |

@@ -535,3 +535,122 @@ async fn check_raised_fees(amount: Option<u64>, cases: [(u64, usize, SendFlowAle
         }
     }
 }
+
+/// Every fee the picker shows, and the fee of the selected speed
+fn picker_fees(send: &RustSendFlowManager) -> ([Option<u64>; 3], Option<u64>) {
+    let options = send.fee_rate_options().expect("the picker has speeds");
+    let fees = [options.fast, options.medium, options.slow];
+
+    (fees.map(|option| option.total_fee.map(|fee| fee.to_sat())), shown_fee(send))
+}
+
+/// What the wallet pays now for the same send at each speed, from transactions it builds
+async fn built_fees(wallet: &LockTestWallet, amount: Option<u64>) -> [Option<u64>; 3] {
+    let mut fees = [None; 3];
+    for (fee, sat_per_vb) in fees.iter_mut().zip(PICKER_RATES) {
+        let to = Arc::new(external_recipient());
+        let rate = fee_rate(sat_per_vb);
+        let built = match amount {
+            Some(amount) => wallet.manager.confirm_txn(Amount::from_sat(amount), to, rate).await,
+            None => wallet.manager.confirm_max_txn(to, rate).await,
+        };
+
+        *fee = Some(built.expect("each speed is payable").fee_total.to_sat());
+    }
+
+    fees
+}
+
+/// Fast, medium and slow, with medium selected
+const PICKER_RATES: [f32; 3] = [22.0, 20.0, 18.0];
+
+/// Prices a send of 60,000 sats or Max, then changes which coins are locked so that the same send
+/// costs more, or less, than the quote
+async fn send_with_an_old_quote(
+    amount: Option<u64>,
+    costs_more: bool,
+) -> (LockTestWallet, Arc<RustSendFlowManager>) {
+    // coins no other test uses, since wallets that share a database can't save the same draft
+    let large = 64_000;
+
+    // Max keeps its amount when each coin it gains or loses pays exactly its own input fee
+    let small = if amount.is_some() { vec![6_000; 20] } else { vec![1_360; 8] };
+    let mut chain = OfflineChain::new();
+    let all = chain.receive(&[vec![large], small].concat());
+    let wallet = chain.open();
+    let set_costly = |costly: bool| {
+        let labels = &wallet.labels.labels;
+        labels.set_output_spendability_for_outpoints(all[1..].to_vec(), costly).unwrap();
+        if amount.is_some() {
+            labels.set_output_spendability_for_outpoints([all[0]], !costly).unwrap();
+        }
+    };
+
+    set_costly(!costs_more);
+    let send = send_flow(&wallet, 20.0).await;
+    let [fast, medium, slow] = PICKER_RATES;
+    send.state.lock().fee_rate_options_base = Some(Arc::new(FeeRateOptions {
+        fast: FeeRateOption::new(FeeSpeed::Fast, fast),
+        medium: FeeRateOption::new(FeeSpeed::Medium, medium),
+        slow: FeeRateOption::new(FeeSpeed::Slow, slow),
+    }));
+
+    match amount {
+        Some(amount) => send.state.lock().amount_sats = Some(amount),
+        None => send.select_max_send().await.expect("Max is selected"),
+    }
+    send.get_or_update_fee_rate_options().await;
+
+    let quoted = built_fees(&wallet, amount).await;
+    assert_eq!(picker_fees(&send), (quoted, quoted[1]), "{amount:?} starts with a good quote");
+    set_costly(costs_more);
+    (wallet, send)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_fee_picker_keeps_the_raised_fees_after_the_warning_is_closed() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+
+    for amount in [None, Some(60_000)] {
+        let (wallet, send) = send_with_an_old_quote(amount, true).await;
+        let (quoted, _) = picker_fees(&send);
+        let warning = first_answer(&send).await.expect_err("the raised fee needs an answer");
+        assert!(matches!(warning, SendFlowAlertState::Warning(_)), "{amount:?}: {warning:?}");
+
+        let raised = built_fees(&wallet, amount).await;
+        assert!(raised.iter().zip(quoted).all(|(raised, quoted)| *raised > quoted));
+        assert_eq!(picker_fees(&send), (raised, raised[1]), "{amount:?} behind the warning");
+
+        // the warning is closed, and the picker sends back the speed that was already selected
+        let medium = send.fee_rate_options().expect("the picker has speeds").medium;
+        send.clone().dispatch(Action::SelectFeeRate(Arc::new(medium)));
+        assert_eq!(picker_fees(&send), (raised, raised[1]), "{amount:?} after selecting again");
+
+        send.get_or_update_fee_rate_options().await;
+        assert_eq!(picker_fees(&send), (raised, raised[1]), "{amount:?} after pricing again");
+
+        // one Send Anyway is enough, so nothing priced after the warning took the answer back
+        let again = first_answer(&send).await.expect_err("the raised fee still warns");
+        assert_eq!(again, warning, "{amount:?}");
+        let SendFlowAlertState::Warning(warning) = again else { unreachable!() };
+        send.clone().dispatch(Action::AcknowledgeWarningAndFinalize(warning.kind()));
+        let details = answer(&send).await.expect("the answered warning lets the send through");
+        assert_eq!(Some(details.fee_total.to_sat()), raised[1], "{amount:?}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_fee_picker_follows_a_send_that_costs_less_than_its_quote() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+
+    for amount in [None, Some(60_000)] {
+        let (wallet, send) = send_with_an_old_quote(amount, false).await;
+        let (quoted, _) = picker_fees(&send);
+        let details = next(&send).await.expect("the cheaper send reaches approval");
+
+        let lowered = built_fees(&wallet, amount).await;
+        assert!(lowered.iter().zip(quoted).all(|(lowered, quoted)| *lowered < quoted));
+        assert_eq!(Some(details.fee_total.to_sat()), lowered[1], "{amount:?}");
+        assert_eq!(picker_fees(&send), (lowered, lowered[1]), "{amount:?}");
+    }
+}
