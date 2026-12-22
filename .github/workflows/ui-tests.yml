@@ -105,7 +105,8 @@ env:
     CoveCloudBackupUITests/CloudBackupDisableFullAppUITests,
     CoveCloudBackupUITests/CloudBackupExistingBackupPromptFullAppUITests,
     CoveCloudBackupUITests/SecuritySettingsFullAppUITests,
-    CoveCloudBackupUITests/CloudBackupTurnOffFullAppUITests
+    CoveCloudBackupUITests/CloudBackupTurnOffFullAppUITests,
+    CoveUITests/ModeIsolationFullLaunchUITests
   ANDROID_FLAVOURS: Dev UiTest
   # tests a manual run names, read by tools/ui-test-plan.sh; empty on every other trigger
   IOS_TESTS: ${{ inputs.ios_tests }}

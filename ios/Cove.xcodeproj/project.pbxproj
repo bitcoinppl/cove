@@ -55,6 +55,7 @@
 		F3F300022F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F300012F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift */; };
 		F3F400022F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F400012F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift */; };
 		F3F600022F80000000000001 /* PrivacyCoverFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F600012F80000000000001 /* PrivacyCoverFullLaunchUITests.swift */; };
+		F3FD00022F80000000000001 /* ModeIsolationFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3FD00012F80000000000001 /* ModeIsolationFullLaunchUITests.swift */; };
 		F3F700022F80000000000001 /* QrSheetAppearanceFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F700012F80000000000001 /* QrSheetAppearanceFullLaunchUITests.swift */; };
 		F3F800022F80000000000001 /* ScreenColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F800012F80000000000001 /* ScreenColor.swift */; };
 		F3FA00022F80000000000001 /* NodeLanDiscoveryFullLaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3FA00012F80000000000001 /* NodeLanDiscoveryFullLaunchUITests.swift */; };
@@ -199,6 +200,7 @@
 		F3F300012F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NfcScanPrivacyCoverFullLaunchUITests.swift; sourceTree = "<group>"; };
 		F3F400012F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrScanCameraPermissionFullLaunchUITests.swift; sourceTree = "<group>"; };
 		F3F600012F80000000000001 /* PrivacyCoverFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyCoverFullLaunchUITests.swift; sourceTree = "<group>"; };
+		F3FD00012F80000000000001 /* ModeIsolationFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeIsolationFullLaunchUITests.swift; sourceTree = "<group>"; };
 		F3F700012F80000000000001 /* QrSheetAppearanceFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrSheetAppearanceFullLaunchUITests.swift; sourceTree = "<group>"; };
 		F3F800012F80000000000001 /* ScreenColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenColor.swift; sourceTree = "<group>"; };
 		F3FA00012F80000000000001 /* NodeLanDiscoveryFullLaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeLanDiscoveryFullLaunchUITests.swift; sourceTree = "<group>"; };
@@ -396,6 +398,7 @@
 				F3F300012F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift */,
 				F3F400012F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift */,
 				F3F600012F80000000000001 /* PrivacyCoverFullLaunchUITests.swift */,
+				F3FD00012F80000000000001 /* ModeIsolationFullLaunchUITests.swift */,
 				F3F700012F80000000000001 /* QrSheetAppearanceFullLaunchUITests.swift */,
 				F3F800012F80000000000001 /* ScreenColor.swift */,
 				F3FA00012F80000000000001 /* NodeLanDiscoveryFullLaunchUITests.swift */,
@@ -749,6 +752,7 @@
 				F3F300022F80000000000001 /* NfcScanPrivacyCoverFullLaunchUITests.swift in Sources */,
 				F3F400022F80000000000001 /* QrScanCameraPermissionFullLaunchUITests.swift in Sources */,
 				F3F600022F80000000000001 /* PrivacyCoverFullLaunchUITests.swift in Sources */,
+				F3FD00022F80000000000001 /* ModeIsolationFullLaunchUITests.swift in Sources */,
 				F3F700022F80000000000001 /* QrSheetAppearanceFullLaunchUITests.swift in Sources */,
 				F3F800022F80000000000001 /* ScreenColor.swift in Sources */,
 				F3FA00022F80000000000001 /* NodeLanDiscoveryFullLaunchUITests.swift in Sources */,
