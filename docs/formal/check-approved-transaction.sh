@@ -15,6 +15,7 @@ trap 'rm -rf "$work"' EXIT
 # a copy outside the workspace compiles only the crate and `bitcoin`, at the locked versions
 mkdir "$work/crate"
 cp -r "$crate/src" "$work/crate/src"
+cp "$crate/../../Cargo.lock" "$work/crate/Cargo.lock"
 bitcoin=$(awk '/^name = "bitcoin"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' "$crate/../../Cargo.lock")
 cat >"$work/crate/Cargo.toml" <<TOML
 [package]

@@ -38,11 +38,11 @@ jobs:
         run: |
           cargo kani -p cove-approval --output-format terse \
             -Z unstable-options --cbmc-args --unwindset memcmp.0:34 | tee "$RUNNER_TEMP/kani.log"
-      # Kani passes a proof whose cover properties can't be reached
+      # Kani passes a proof whose cover properties can't be reached. Both proofs must report theirs
       - name: Check that every cover property is reachable
         run: |
-          awk '/cover properties satisfied/ && $2 != $4 { print; bad = 1 } END { exit bad }' \
-            "$RUNNER_TEMP/kani.log"
+          awk '/cover properties satisfied/ { seen++; if ($2 != $4) { print; bad = 1 } }
+            END { exit bad || seen != 2 }' "$RUNNER_TEMP/kani.log"
       # one proof needs about 3 GB, so three fit on the 16 GB runner
       - name: Check that each broken rule fails its proof
         run: |
