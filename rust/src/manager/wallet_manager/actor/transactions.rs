@@ -1206,7 +1206,7 @@ impl WalletActor {
         approved: &ApprovedPayment,
     ) -> Result<(Psbt, SignedPayment), Error> {
         let (psbt, transaction) = self.do_sign_psbt(approved.psbt().clone()).await?;
-        let payment = approved.signed_by_wallet(transaction)?;
+        let payment = self.wallet.verify_signed_payment(approved, transaction)?;
 
         Ok((psbt, payment))
     }

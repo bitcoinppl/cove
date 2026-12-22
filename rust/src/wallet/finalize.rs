@@ -109,11 +109,15 @@ impl Wallet {
     /// Whether every previous output the PSBT carries is the one its input spends
     ///
     /// BDK and rust-bitcoin index a previous transaction's outputs without a bounds check, so a
-    /// mismatched one would panic instead of failing. A segwit signature commits to the amount in
+    /// mismatched one would panic instead of failing, as would a missing input record. A segwit signature commits to the amount in
     /// `witness_utxo`, which BDK and miniscript prefer over the full transaction, so a wrong
     /// amount would verify here and fail only at broadcast
     pub(crate) fn input_utxos_are_consistent(&self, psbt: &Psbt) -> bool {
         let graph = self.bdk.tx_graph();
+
+        if psbt.inputs.len() != psbt.unsigned_tx.input.len() {
+            return false;
+        }
 
         psbt.unsigned_tx.input.iter().zip(&psbt.inputs).all(|(txin, input)| {
             let outpoint = txin.previous_output;

@@ -61,7 +61,7 @@ pub(crate) enum SignedPaymentError {
 pub(crate) struct ApprovedPayment {
     psbt: Psbt,
 
-    /// The output each input spends, in input order
+    /// The wallet's own record of the coin each input spends, in input order
     prevouts: Vec<TxOut>,
 }
 
@@ -72,17 +72,6 @@ pub(crate) struct SignedPayment(Transaction);
 impl ApprovedPayment {
     pub(crate) fn psbt(&self) -> &Psbt {
         &self.psbt
-    }
-
-    /// Accept what Cove's own signer returned for this payment
-    ///
-    /// The caller has finalized every input, so only the payment itself is compared
-    pub(crate) fn signed_by_wallet(
-        &self,
-        signed: Transaction,
-    ) -> Result<SignedPayment, PaymentApprovalFailure> {
-        check_signing_only(&self.psbt.unsigned_tx, &signed)?;
-        Ok(SignedPayment(signed))
     }
 }
 
@@ -99,26 +88,31 @@ impl SignedPayment {
 impl Wallet {
     /// Check that the PSBT behind a confirmation makes the payment the user saw
     ///
-    /// Every output other than the recipient's must belong to this wallet
+    /// Every input must spend a coin of this wallet, and every output other than the recipient's
+    /// must belong to it
     pub(crate) fn approve_payment(
         &self,
         details: &ConfirmDetails,
     ) -> Result<ApprovedPayment, PaymentApprovalFailure> {
         let psbt = details.psbt.0.clone();
 
-        // this also bounds the output indexes that the lookup below uses
         if !self.input_utxos_are_consistent(&psbt) {
             warn!("payment carries previous outputs that its inputs do not spend");
             return Err(PaymentApprovalFailure::ReviewMismatch);
         }
 
-        let prevouts = psbt
-            .iter_funding_utxos()
-            .map(Result::<&TxOut, _>::cloned)
-            .collect::<Result<Vec<_>, _>>();
+        // the fee depends on these values, so take them from the wallet and not from the PSBT
+        let graph = self.bdk.tx_graph();
+        let own_coin = |input: &TxIn| {
+            graph
+                .get_txout(input.previous_output)
+                .filter(|coin| self.bdk.is_mine(coin.script_pubkey.clone()))
+                .cloned()
+        };
 
-        let prevouts = prevouts.map_err(|_| {
-            warn!("payment is missing the previous output of an input");
+        let prevouts = psbt.unsigned_tx.input.iter().map(own_coin).collect::<Option<Vec<_>>>();
+        let prevouts = prevouts.ok_or_else(|| {
+            warn!("payment spends a coin that is not in this wallet");
             PaymentApprovalFailure::ReviewMismatch
         })?;
 
@@ -233,7 +227,8 @@ pub(crate) mod test_support {
     impl ApprovedPayment {
         /// Skips the review for actor tests that are about what happens after it
         pub(crate) fn trusted(psbt: Psbt) -> Self {
-            Self { psbt, prevouts: Vec::new() }
+            let prevouts = psbt.iter_funding_utxos().filter_map(Result::ok).cloned().collect();
+            Self { psbt, prevouts }
         }
     }
 

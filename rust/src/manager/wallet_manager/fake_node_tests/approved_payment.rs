@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use bdk_wallet::Wallet as BdkWallet;
 use bitcoin::{
-    Amount, Psbt, ScriptBuf, Sequence, Transaction as BdkTransaction, Witness, absolute::LockTime,
-    consensus::encode::serialize_hex, sighash::EcdsaSighashType, transaction::Version,
+    Amount, OutPoint, Psbt, ScriptBuf, Sequence, Transaction as BdkTransaction, Witness,
+    absolute::LockTime, consensus::encode::serialize_hex, sighash::EcdsaSighashType,
+    transaction::Version,
 };
 use cove_types::confirm::ConfirmDetails;
 
@@ -340,18 +341,23 @@ async fn a_confirmation_that_does_not_match_its_transaction_is_never_signed() {
             details.spending_amount = total.into();
         }),
         change("claimed input value", |details| {
+            details.psbt.0.inputs[0].witness_utxo.as_mut().unwrap().value += Amount::ONE_SAT;
+        }),
+        change("claimed input value and a fee that agrees with it", |details| {
             let input = &mut details.psbt.0.inputs[0];
             input.witness_utxo.as_mut().unwrap().value += Amount::ONE_SAT;
 
-            // the fee shown agrees with the claim, so only the coin's real value disproves it
+            // only the coin's real value disproves the fee shown
             let fee = Amount::from(details.fee_total) + Amount::ONE_SAT;
             details.fee_total = fee.into();
             details.spending_amount = (Amount::from_sat(80_000) + fee).into();
         }),
-        change("missing input value", |details| {
-            let input = &mut details.psbt.0.inputs[0];
-            input.witness_utxo = None;
-            input.non_witness_utxo = None;
+        change("coin the wallet does not know", |details| {
+            details.psbt.0.unsigned_tx.input[0].previous_output.vout += 1;
+            details.psbt.0.inputs[0].non_witness_utxo = None;
+        }),
+        change("fewer input records than inputs", |details| {
+            details.psbt.0.inputs.pop();
         }),
         ("change paid to someone else", paid_twice),
     ];
@@ -365,6 +371,47 @@ async fn a_confirmation_that_does_not_match_its_transaction_is_never_signed() {
     assert!(fx.node.esplora_broadcast_attempts().is_empty(), "nothing reached the node");
 
     // the unchanged confirmation still sends
-    manager.initiate_payment(Arc::new(details), UnsignedPaymentMode::Standard).await.unwrap();
+    let payment = Arc::new(details.clone());
+    manager.initiate_payment(payment, UnsignedPaymentMode::Standard).await.unwrap();
     assert_eq!(fx.node.esplora_broadcast_attempts().len(), 1);
+
+    // the wallet now knows the coin it paid, but it belongs to the recipient
+    let sent = fx.node.esplora_broadcast_attempts().remove(0);
+    let paid = sent.output.iter().position(|output| output.value == Amount::from_sat(80_000));
+    let paid = paid.unwrap();
+    let mut spends_paid_coin = details;
+    let psbt = &mut spends_paid_coin.psbt.0;
+    psbt.unsigned_tx.input[0].previous_output = OutPoint::new(sent.compute_txid(), paid as u32);
+    psbt.inputs[0].non_witness_utxo = None;
+    psbt.inputs[0].witness_utxo = Some(sent.output[paid].clone());
+
+    // that coin is worth 20,000 sats more than the one it replaces, which goes to the fee
+    let fee = Amount::from(spends_paid_coin.fee_total) + Amount::from_sat(20_000);
+    spends_paid_coin.fee_total = fee.into();
+    spends_paid_coin.spending_amount = (Amount::from_sat(80_000) + fee).into();
+
+    let payment = Arc::new(spends_paid_coin);
+    let sent = manager.initiate_payment(payment, UnsignedPaymentMode::Standard).await;
+    let expected = Error::PaymentNotApproved(PaymentApprovalFailure::ReviewMismatch);
+    assert_eq!(sent, Err(expected), "someone else's coin");
+    assert_eq!(fx.node.esplora_broadcast_attempts().len(), 1);
+}
+
+/// BDK leaves an input alone when it already has a final signature, so signing succeeds without
+/// ever checking it
+#[tokio::test(flavor = "current_thread")]
+async fn a_hot_wallet_never_sends_a_signature_its_draft_already_had() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+    let mut fx = Fixture::signet();
+    let manager = hot_wallet(&mut fx, WalletAddressType::NativeSegwit).await;
+    let details = confirm(&manager, Address::preview_new(), 80_000).await;
+
+    let mut signed_before = details.clone();
+    let witness = Witness::from_slice(&[[1; 71].as_slice(), [2; 33].as_slice()]);
+    signed_before.psbt.0.inputs[0].final_script_witness = Some(witness);
+
+    let payment = Arc::new(signed_before);
+    let sent = manager.initiate_payment(payment, UnsignedPaymentMode::Standard).await;
+    assert_eq!(sent, Err(PsbtFinalizeFailure::InvalidSignatures.into()));
+    assert!(fx.node.esplora_broadcast_attempts().is_empty(), "nothing reached the node");
 }

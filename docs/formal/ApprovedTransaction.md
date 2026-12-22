@@ -17,10 +17,10 @@ what the confirm screen showed.
 
 * One output pays the address shown exactly the amount shown.
 * Every other output pays a script of this wallet.
-* The inputs less the outputs equal the fee shown. The value of each input
-  comes from the previous output in the draft. It must match the wallet's own
-  record of that coin, and a full previous transaction must have the ID that
-  the input spends.
+* Every input spends a coin of this wallet. The inputs less the outputs equal
+  the fee shown, with input values from the wallet's own record. A previous
+  output in the draft must match that record, and a full previous transaction
+  must have the ID that the input spends.
 * The amount and the fee add up to the total shown.
 
 A transaction returned by a signer must then match the draft.
@@ -44,7 +44,7 @@ when the user sends, because the app holds them in between.
 
 | Payment | What is checked |
 |---|---|
-| Hot wallet send, Max send or consolidation | The draft against the screen, then the transaction Cove signed against the draft |
+| Hot wallet send, Max send or consolidation | The draft against the screen, then the full signer check on the transaction Cove signed |
 | Signed PSBT from a file, QR code, NFC or TAPSIGNER | The same draft check, then the full signer check when it is finalized and again when it is sent |
 | Raw signed transaction | The same draft check, then the full signer check when it is sent |
 | Fee bump | The replacement is a new draft with its own confirm screen, so every rule applies to it. Choosing its inputs and its fee is checked elsewhere |
@@ -99,10 +99,12 @@ Rust test failed, and all of them pass with the checks on.
 | Check turned off | Failing test |
 |---|---|
 | The draft against the screen | `a_confirmation_that_does_not_match_its_transaction_is_never_signed` |
-| Input values against the wallet's record | `a_confirmation_that_does_not_match_its_transaction_is_never_signed` |
+| Input coins belong to this wallet | `a_confirmation_that_does_not_match_its_transaction_is_never_signed` |
+| Previous outputs in the draft against the wallet's record | `a_confirmation_that_does_not_match_its_transaction_is_never_signed` |
 | A signed PSBT against the draft | `signed_psbts_that_match_no_saved_draft_are_rejected`, `signed_psbts_that_cannot_finalize_say_why` |
 | A raw transaction against the draft | `a_signer_cannot_change_the_reviewed_payment` |
-| Every signature check | `signed_psbts_that_cannot_finalize_say_why`, `a_raw_transaction_needs_valid_signatures_over_the_whole_payment` |
+| Every signature check | `signed_psbts_that_cannot_finalize_say_why`, `a_raw_transaction_needs_valid_signatures_over_the_whole_payment`, `a_hot_wallet_never_sends_a_signature_its_draft_already_had` |
+| The signer check on a hot wallet payment | `a_hot_wallet_never_sends_a_signature_its_draft_already_had` |
 | Missing signatures | `a_raw_transaction_needs_valid_signatures_over_the_whole_payment` |
 | Signatures cover the whole payment | `a_raw_transaction_needs_valid_signatures_over_the_whole_payment` |
 
@@ -119,6 +121,8 @@ Rust test failed, and all of them pass with the checks on.
   hardware signer shows on its own screen.
 * The check that signing leaves a Payjoin proposal unchanged has no test that
   makes it fail, since Cove's own signer never changes a transaction.
+* A draft that lists one coin twice, or no coins, is not refused here. BDK
+  never builds one and a node rejects it.
 * Two outputs may pay the address shown only when the wallet owns it.
 * No model of event order is included. Each check and the step it guards run
   in one message to the wallet actor, so no other event can come between
