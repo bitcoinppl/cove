@@ -29,6 +29,7 @@
 
 **Internal crates** (`rust/crates/`):
 
+- `cove-approval` - Rules that tie a signed transaction to the payment a user approved, with [Kani proofs](docs/formal/ApprovedTransaction.md)
 - `cove-bdk` - BDK wallet functionality wrappers
 - `cove-bip39` - BIP39 mnemonic handling
 - `cove-common` - Shared constants and utilities

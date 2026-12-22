@@ -1731,6 +1731,7 @@ dependencies = [
  "cfg-if",
  "chacha20poly1305 0.11.0",
  "ciborium",
+ "cove-approval",
  "cove-bdk",
  "cove-bdk-progressive-scan",
  "cove-bip39",
@@ -1812,6 +1813,13 @@ dependencies = [
  "url",
  "winnow 1.0.2",
  "zeroize",
+]
+
+[[package]]
+name = "cove-approval"
+version = "0.1.0"
+dependencies = [
+ "bitcoin",
 ]
 
 [[package]]
