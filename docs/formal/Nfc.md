@@ -12,7 +12,7 @@ Install Kani 0.68.0 as shown in the
 [workflow](../../.github/workflows/nfc-lengths.yml), then run from `rust/`
 
 ```sh
-cargo kani -p cove-nfc -Z stubbing -j 4 --output-format terse
+cargo kani -p cove-nfc -Z stubbing --output-format terse
 cargo test --locked -p cove-nfc
 ```
 
@@ -20,7 +20,8 @@ Expect 19 successful harnesses. Four of them check that an old rule still
 fails, so Kani reports their panic as expected. Every `cover properties`
 line must have equal counts, such as `3 of 3`. Kani does not fail on an
 unreachable cover property, so the workflow checks those lines itself.
-The longest proof takes about a minute.
+The full run takes about three minutes and 2.6 GB of memory. Adding `-j 2`
+runs two proofs at once and needs up to twice the memory.
 
 ## What is checked
 
