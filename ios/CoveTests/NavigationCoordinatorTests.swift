@@ -93,7 +93,8 @@ final class NavigationCoordinatorTests: XCTestCase {
             routeClient: TestNavigationRouteClient(),
             navigationGenerations: TestGenerationTracker()
         )
-        var router = AppManager.shared.router
+        // reading AppManager.shared before startup ends stops the test host, and only the path matters here
+        var router = Router(app: FfiApp(noHandle: .init()), default: .settings(.main), routes: [])
         let path: [Route] = [.settings(.main), .settings(.network)]
         coordinator.applyStackPath(path, router: &router)
 
