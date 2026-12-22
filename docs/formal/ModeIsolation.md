@@ -32,8 +32,9 @@ mode switch or a wipe drops it. Locking takes down what is on screen.
 ## Reproduce the model checks
 
 Use WarpSpec 0.5.0 from revision
-`aae97c11862f563dbc66e7d2477f34aa0a60fef9`. The script needs `jq` and runs
-on the CPU with a new cache and a 90 second limit for each check.
+`aae97c11862f563dbc66e7d2477f34aa0a60fef9`. The script needs `jq` and
+GNU `timeout` (`brew install coreutils` on macOS). It runs on the CPU with
+a new cache and a 90 second limit for each check.
 
 ```sh
 cargo install --locked --git https://github.com/praveenperera/warpspec \

@@ -40,7 +40,7 @@ control() {
     local config=$1 invariant=$2
 
     check "$config" 12 "$invariant"
-    sed "s/ $invariant\\b//" "$config.cfg" >"$work/$config-others.cfg"
+    sed -E "s/ $invariant( |\$)/\\1/" "$config.cfg" >"$work/$config-others.cfg"
     check "$config-others" 0 "" "$work/$config-others.cfg"
 }
 
