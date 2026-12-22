@@ -10,17 +10,17 @@ const LIVE: &str = "cove.encrypted.db";
 
 /// Every copy the wipe has to find, in the order it removes them
 const COPIES: [&str; 10] = [
-    "cove.db",
-    "cove.db.bak",
-    "cove.db.corrupt",
-    "cove.db.enc.tmp",
-    "cove.db.preserved",
-    "cove.db.preserved.1",
-    "cove.encrypted.db.corrupt",
-    "cove.encrypted.db.corrupt.1",
-    "cove.encrypted.db.tmp",
     // not a name the app uses today, but one it would make by adding to a database name
     "cove.encrypted.db.tmp.1",
+    "cove.encrypted.db.tmp",
+    "cove.encrypted.db.corrupt.1",
+    "cove.encrypted.db.corrupt",
+    "cove.db.preserved.1",
+    "cove.db.preserved",
+    "cove.db.enc.tmp",
+    "cove.db.corrupt",
+    "cove.db.bak",
+    "cove.db",
 ];
 
 /// A file that only looks similar and belongs to nobody the wipe knows
@@ -120,6 +120,73 @@ fn a_full_wipe_removes_the_database_the_encryption_update_preserved() {
     });
 }
 
+/// Startup restores a store from its backup when the live store is gone, for a store without a
+/// wallet too, so the wipe must remove each backup before its live store
+#[test]
+fn a_full_wipe_killed_between_store_files_never_brings_a_store_back() {
+    const TEST: &str = concat!(
+        module_path!(),
+        "::a_full_wipe_killed_between_store_files_never_brings_a_store_back"
+    );
+    // a directory lists files in an order of its own, often by creation, so the stores are
+    // created in both orders and there are several of them
+    const ORPHANS: usize = 8;
+
+    let saved = ROOT_DATA_DIR.join("saved-store");
+    let live = |orphan: usize| sqlite_data_path(&WalletId::from(format!("orphan-{orphan}")));
+    let files = |orphan| {
+        [SqliteStoreFile::MigrationBackup, SqliteStoreFile::Live]
+            .map(|file| file.beside(&live(orphan)))
+    };
+    let plant = || {
+        for orphan in 0..ORPHANS {
+            let mut files = files(orphan);
+            if orphan % 2 == 0 {
+                files.reverse();
+            }
+
+            for file in files {
+                std::fs::copy(&saved, file).unwrap();
+            }
+        }
+    };
+    let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_string();
+
+    let phases =
+        [PhaseEnd::Exit, PhaseEnd::KillAt("bdk_wallet_sqlite_orphan-0.db"), PhaseEnd::Exit];
+    run_case(TEST, &phases, |phase| {
+        launched(async {
+            match phase {
+                0 => export_plaintext_store(&import_on_signet(1), &saved),
+
+                1 => {
+                    plant();
+                    watch_steps();
+                    wipe().await.expect("the wipe succeeds");
+                    panic!("this launch is killed in its wipe");
+                }
+
+                _ => {
+                    assert_eq!(files_of(&WalletId::from("orphan-0".to_string())), BTreeSet::new());
+
+                    plant();
+                    watch_steps();
+                    wipe().await.expect("the wipe succeeds");
+
+                    let steps = take_steps();
+                    for orphan in 0..ORPHANS {
+                        let removed = files(orphan).map(|file| {
+                            assert!(!file.exists());
+                            steps.iter().position(|step| *step == name(&file)).unwrap()
+                        });
+                        assert!(removed.is_sorted(), "a backup goes before its live store");
+                    }
+                }
+            }
+        });
+    });
+}
+
 #[test]
 fn a_full_wipe_leaves_no_copy_of_the_main_database() {
     const TEST: &str = concat!(module_path!(), "::a_full_wipe_leaves_no_copy_of_the_main_database");
@@ -142,8 +209,9 @@ fn a_full_wipe_leaves_no_copy_of_the_main_database() {
     });
 }
 
-/// Startup makes an old copy the main database when there is no live one, so a wipe that stops
-/// between two files must never leave a copy without the live file
+/// Startup makes an old copy the main database when there is no live one, and turns some copies
+/// back into `cove.db` when that is gone, so a wipe that stops between two files must leave
+/// nothing startup would use to undo it
 #[test]
 fn a_full_wipe_killed_after_any_database_file_never_brings_the_old_one_back() {
     const TEST: &str = concat!(
@@ -165,6 +233,12 @@ fn a_full_wipe_killed_after_any_database_file_never_brings_the_old_one_back() {
         launched(async move {
             if phase > 2 {
                 assert_eq!(signet_wallet_ids(), [], "the old database must not come back");
+
+                // phase 2 was killed after the live file, so it had removed every copy
+                let removed = if phase == 3 { &COPIES } else { &COPIES[..phase - 3] };
+                let files = main_database_files();
+                let back = removed.iter().filter(|name| files.iter().any(|file| file == *name));
+                assert_eq!(back.collect::<Vec<_>>(), [&""; 0], "a removed copy must stay removed");
             }
 
             plant_old_copies();

@@ -63,8 +63,8 @@ stores were already gone by then. The reset offered when the database key is
 lost had the same gap.
 
 Both now call `delete_main_database_files`, next to the code that names the
-copies. It removes `cove.db` and every file named by adding to either
-database name, then the live file. While there is a live file that opens,
+copies. It removes every file named by adding to either database name, then
+`cove.db`, then the live file. While there is a live file that opens,
 startup does not replace it with a copy, so a wipe that stops early is not
 undone.
 Users who do not wipe keep every copy, and the recovery above is unchanged.
@@ -135,9 +135,10 @@ start the app the same way.
 | App behavior | Test |
 |---|---|
 | A full wipe right after the encryption update accepts the store backups | `a_full_wipe_after_the_encryption_update_removes_the_backups` |
+| A full wipe also removes stores that belong to no wallet. It removes each backup before its live store, so a kill in between brings no store back | `a_full_wipe_killed_between_store_files_never_brings_a_store_back` |
 | A full wipe removes the unencrypted database that the real update preserved | `a_full_wipe_removes_the_database_the_encryption_update_preserved` |
 | A full wipe removes every copy in the table above, and an unrelated file stays | `a_full_wipe_leaves_no_copy_of_the_main_database` |
-| A kill after any database file is removed never brings an old database back | `a_full_wipe_killed_after_any_database_file_never_brings_the_old_one_back` |
+| A kill after any database file is removed never brings that file or an old database back | `a_full_wipe_killed_after_any_database_file_never_brings_the_old_one_back` |
 | The reset for a lost database key removes the same files | `a_reset_after_a_lost_key_does_not_bring_an_old_database_back` |
 
 The kill test ends the process with SIGKILL right after each keychain entry,
@@ -172,8 +173,8 @@ Run the tests with the command in
   belongs to the lifecycle coordinator, which has its own tests.
 * Deletion does not look for files left by wallets that an earlier version
   already deleted. A full wipe removes them.
-* The full wipe is killed only between database files, after the wallets are
-  deleted. A wipe killed earlier is not resumed. The live database stays, and
+* The full wipe is killed only after one orphan store and between database
+  files, both after the wallets are deleted. A wipe killed earlier is not resumed. The live database stays, and
   the user has to wipe again.
 * The copies in the full wipe tests are planted under their file names, apart
   from the preserved one. The interrupted updates that leave them are tested

@@ -107,8 +107,10 @@ pub(crate) fn delete_main_database_files(root_dir: &Path) -> std::io::Result<()>
         }
     }
 
+    // startup also turns some copies back into the database under its old name when that is gone,
+    // and they are named by adding to that name, so reverse order removes them first
     copies.sort_unstable();
-    for name in &copies {
+    for name in copies.iter().rev() {
         remove_main_database_file(root_dir, name)?;
     }
 

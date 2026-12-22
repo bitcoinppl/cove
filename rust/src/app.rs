@@ -828,11 +828,22 @@ pub(crate) fn purge_orphan_wallet_artifacts(
     debug_assert!(cleanup.is_authorized());
 
     let root = &*cove_common::consts::ROOT_DATA_DIR;
+    let mut store_files = Vec::new();
     for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
-        if parse_bdk_wallet_artifact_name(&entry.file_name())?.is_some() {
-            crate::bdk_store::BdkStore::remove_wallet_artifact(&entry.path())?;
+        let name = entry?.file_name();
+        if parse_bdk_wallet_artifact_name(&name)?.is_some() {
+            store_files.push(name);
         }
+    }
+
+    // a migration leftover is named by adding to its live store's name, so reverse order removes
+    // it first and startup recovery never restores a store this already removed
+    store_files.sort_unstable();
+    for name in store_files.iter().rev() {
+        crate::bdk_store::BdkStore::remove_wallet_artifact(&root.join(name))?;
+
+        #[cfg(test)]
+        crate::wallet::deletion::test_support::durable_step(&name.to_string_lossy());
     }
 
     let wallet_data_root = cove_common::consts::wallet_data_dir_path();
