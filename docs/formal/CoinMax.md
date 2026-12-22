@@ -72,7 +72,7 @@ hardware wallet with synthetic coins and no network.
 | `next_with_every_coin_of_max_locked_shows_no_transaction` | Next shows an error when no coin is left |
 | `a_coin_locked_while_a_send_is_built_never_reaches_approval` | A lock written during construction stops an amount, a Max and a coin control send, and releases the change address |
 | `picking_coins_after_max_prices_only_those_coins` | Coin control after Max shows the fee of the picked coins, even if a Max refresh finishes later |
-| `coin_control_accounts_for_every_sat_of_each_selection` | All 15 selections of 4 coins at 4 fee rates, with amounts at the edges of dust, change and Max |
+| `coin_control_accounts_for_every_sat_of_each_selection` | All 15 selections of 4 coins at 4 fee rates, with amounts at the edges of dust, change and Max. Max of every coin matches the whole-wallet Max, which rounding can make 1 sat lower |
 | `max_stops_exactly_at_the_recipient_dust_limit` | Max at the dust limit is allowed and one sat less is refused |
 | `a_request_for_more_bitcoin_than_exists_leaves_the_wallet_working` | A payment link can no longer stop the wallet with an impossible amount |
 

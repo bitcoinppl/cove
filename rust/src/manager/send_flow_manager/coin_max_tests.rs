@@ -358,6 +358,18 @@ async fn coin_control_accounts_for_every_sat_of_each_selection() {
             };
 
             assert!(max >= dust);
+
+            // a Max that adds up can still be too low, so compare it with a drain of the wallet, whose
+            // output fee BDK rounds up on its own and which can therefore send one sat less
+            if picked.len() == all.len() {
+                let drain = wallet.manager.confirm_max_txn(to.clone(), rate).await.unwrap();
+                let drained = outputs(&drain)[0];
+                assert!(
+                    max == drained || max == drained + 1,
+                    "{max} and {drained} at {sat_per_vb}"
+                );
+            }
+
             for amount in [dust - 1, dust, max / 2, max - 1, max, max + 1] {
                 if amount < dust {
                     assert!(matches!(build(amount).await, Err(Error::OutputBelowDustLimit)));
