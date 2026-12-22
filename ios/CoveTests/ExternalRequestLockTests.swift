@@ -35,6 +35,7 @@ final class ExternalRequestLockTests: XCTestCase {
         auth.lock(reason: .background)
         for url in requests.all {
             ScanManager.shared.handleOpenURL(url)
+            if url == requests.payment { try await finishLookup(of: url) }
             try await settle()
             let after = try await snapshot(app)
             XCTAssertEqual(after, before, "\(url.lastPathComponent) changed the locked app")
@@ -67,6 +68,7 @@ final class ExternalRequestLockTests: XCTestCase {
         let changes = app.alertChanges
         ScanManager.shared.handleOpenURL(link)
         auth.lock(reason: .reauthentication)
+        try await finishLookup(of: link)
         try await settle()
         XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert behind the lock")
 
@@ -77,6 +79,7 @@ final class ExternalRequestLockTests: XCTestCase {
         auth.lock(reason: .background)
         auth.releaseBackgroundLockOnForeground()
         XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
+        try await finishLookup(of: link)
         try await settle()
         XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert in a later session")
 
@@ -211,11 +214,7 @@ final class ExternalRequestLockTests: XCTestCase {
             app.clearWalletManager()
 
             for wallet in (try? Database().wallets().all()) ?? [] {
-                do {
-                    try await RustWalletManager(id: wallet.id).deleteWallet()
-                } catch {
-                    XCTFail("failed to delete a test wallet: \(error)")
-                }
+                await Self.delete(wallet.id)
             }
         }
 
@@ -240,6 +239,28 @@ final class ExternalRequestLockTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return directory
+    }
+
+    /// Deletes a wallet, waiting for the manager the app had open for it to finish closing
+    private static func delete(_ id: WalletId) async {
+        let deadline = Date().addingTimeInterval(15)
+        while true {
+            do {
+                return try await RustWalletManager(id: id).deleteWallet()
+            } catch WalletManagerError.WalletLifecycle(_) where Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            } catch {
+                return XCTFail("failed to delete a test wallet: \(error)")
+            }
+        }
+    }
+
+    /// Runs the lookup a payment link starts, so one already started has had the same time to end
+    ///
+    /// It derives addresses, which can take a debug build longer than any fixed pause
+    private func finishLookup(of link: URL) async throws {
+        let request = try XCTUnwrap(AddressWithNetwork.paymentRequest(from: link))
+        _ = await foundAddressAlert(address: request)
     }
 
     private func settle() async throws {
