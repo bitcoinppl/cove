@@ -483,6 +483,12 @@ Camera and NFC hardware themselves, and real signing devices, still need a perso
 
 `NumberPadPinHapticsTest` (Android) hosts the PIN pad with a recording `LocalHapticFeedback`. It checks for one key press haptic per digit or delete the pad accepts, none for a delete on an empty pad or a tap while a PIN is being checked, including the pad's 100 ms wait before the check, and one check per PIN with the digits typed.
 
+### External requests and the app lock
+
+`ExternalRequestLockFullLaunchUITests` (iOS) funds a wallet, sets a PIN, and cold starts the app with a payment link, so the link arrives behind the PIN screen. It fails if Send To Address shows over the PIN screen or after the PIN, then opens the same link in the unlocked app, which must open Send with the requested amount.
+
+`ExternalRequestLockTests` (iOS, `CoveTests`) checks the same boundary for the other requests in the app host, with the real auth and app managers. While the app is locked it opens a label file with a coin lock, a recovery words file, a KeyTeleport request file and a valid and an invalid payment link, and hands recovery words to the scanner and the tag reader. The wallets, selected wallet, exported labels, backup state, routes, sheet and alerts must stay as they were, then and after the PIN, and each opened link or file must then work. It also locks the app during a payment link's address lookup, and checks that a link which arrives in the background waits for the lock a quick return opens. See [App lock requests](formal/AppLock.md) for the model of the rule.
+
 ### Live text size
 
 `SendFlowDisplayPreferencesFullLaunchUITests.testSwipePromptFitsAtMaximumTextSizeInDarkMode` opens an ordinary 20,000-sat payment in dark mode on iPhone 17. It captures the swipe track at the default text size and again at Accessibility XXXL on the same confirmation screen. The prompt must grow, stay clear of the handle and show all of “Swipe to Send”. Vision reads the rendered text because the accessibility label stays complete even when the screen shows an ellipsis. The test swipes at maximum size and checks the recipient and amount on the fake node before it compares the readings.

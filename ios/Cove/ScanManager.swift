@@ -1,5 +1,9 @@
 import SwiftUI
 
+/// Acts on what a link, file, QR code or NFC tag holds
+///
+/// Each entry point turns its request away while the app is locked, and nothing keeps it for after
+/// the unlock
 @Observable final class ScanManager {
     static let shared = ScanManager()
 
@@ -10,24 +14,37 @@ import SwiftUI
     /// The latest scanned address, so an older address's alert never replaces a newer one's
     @ObservationIgnored private var latestAddressScan = UUID()
 
+    /// The session a request may act in, or nil when the app lock turns the request away
+    @MainActor
+    private func admitRequest() -> UnlockedSession? {
+        guard let session = UnlockedSession(AuthManager.shared) else {
+            Log.info("Ignored an external request because the app is locked")
+            return nil
+        }
+
+        return session
+    }
+
     @MainActor
     func handleMultiFormat(_ multiFormat: MultiFormat) {
+        guard let session = admitRequest() else { return }
+
         do {
-            try handleRecognizedMultiFormat(multiFormat)
+            try handleRecognizedMultiFormat(multiFormat, in: session)
         } catch {
             handleMultiFormatError(error)
         }
     }
 
     @MainActor
-    private func handleRecognizedMultiFormat(_ multiFormat: MultiFormat) throws {
+    private func handleRecognizedMultiFormat(_ multiFormat: MultiFormat, in session: UnlockedSession) throws {
         switch multiFormat {
         case let .mnemonic(mnemonic):
             importHotWallet(mnemonic.words())
         case let .hardwareExport(export):
             importColdWallet(export)
         case let .address(addressWithNetwork):
-            handleAddress(addressWithNetwork)
+            handleAddress(addressWithNetwork, in: session)
         case let .transaction(transaction):
             handleTransaction(transaction)
         case let .signedPsbt(psbt):
@@ -84,6 +101,8 @@ import SwiftUI
 
     @MainActor
     func handleNfcScan(_ nfcMessage: NfcMessage) {
+        guard admitRequest() != nil else { return }
+
         do {
             let multiFormat = try nfcMessage.tryIntoMultiFormat()
             handleMultiFormat(multiFormat)
@@ -108,9 +127,11 @@ import SwiftUI
 
     @MainActor
     func handleOpenURL(_ url: URL) {
+        guard let session = admitRequest() else { return }
+
         do {
             if let request = try AddressWithNetwork.paymentRequest(from: url) {
-                handleAddress(request)
+                handleAddress(request, in: session)
                 return
             }
         } catch {
@@ -136,7 +157,7 @@ import SwiftUI
 
         do {
             let readResult = try fileHandler.read()
-            try handleFileMultiFormat(readResult)
+            try handleFileMultiFormat(readResult, in: session)
         } catch {
             switch error {
             case let FileHandlerError.NotRecognizedFormat(multiFormatError):
@@ -161,14 +182,14 @@ import SwiftUI
     }
 
     @MainActor
-    private func handleFileMultiFormat(_ multiFormat: MultiFormat) throws {
+    private func handleFileMultiFormat(_ multiFormat: MultiFormat, in session: UnlockedSession) throws {
         switch multiFormat {
         case let .mnemonic(mnemonic):
             importHotWallet(mnemonic.words())
         case let .hardwareExport(export):
             importColdWallet(export)
         case let .address(addressWithNetwork):
-            handleAddress(addressWithNetwork)
+            handleAddress(addressWithNetwork, in: session)
         case let .transaction(transaction):
             handleTransaction(transaction)
         case let .tapSignerUnused(tapSigner):
@@ -266,7 +287,7 @@ import SwiftUI
     }
 
     @MainActor
-    private func handleAddress(_ addressWithNetwork: AddressWithNetwork) {
+    private func handleAddress(_ addressWithNetwork: AddressWithNetwork, in session: UnlockedSession) {
         let currentNetwork = Database().globalConfig().selectedNetwork()
         let address = addressWithNetwork.address()
         let network = addressWithNetwork.network()
@@ -294,9 +315,10 @@ import SwiftUI
             let alert = await foundAddressAlert(address: addressWithNetwork)
 
             // anything that happened while the lookup ran makes this alert stale: a newer address,
-            // another alert shown or dismissed from any path, or a wallet or mode switch
+            // another alert shown or dismissed from any path, a wallet or mode switch, or a lock
             let selectedNow = Database().globalConfig().selectedWallet()
-            guard latestAddressScan == scan,
+            guard session.isCurrent,
+                  latestAddressScan == scan,
                   app.alertChanges == alertChangesBefore,
                   selectedNow == selectedWallet
             else { return }

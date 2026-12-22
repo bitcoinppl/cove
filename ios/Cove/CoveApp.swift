@@ -186,11 +186,12 @@ extension CoveApplicationRoot {
             CoverView(errorMessage: nil)
         case let .ready(app, auth):
             CoveMainView(app: app, auth: auth)
-                .onChange(of: pendingURL, initial: true) { _, url in
-                    guard let url else { return }
-                    pendingURL = nil
-                    ScanManager.shared.handleOpenURL(url)
-                }
+                .modifier(
+                    ExternalRequestHandoff(
+                        pendingURL: $pendingURL,
+                        handle: ScanManager.shared.handleOpenURL
+                    )
+                )
         case let .onboarding(app, auth, manager):
             OnboardingContainer(manager: manager, auth: auth) {
                 startupState = .ready(app, auth)

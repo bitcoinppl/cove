@@ -28,7 +28,7 @@ final class ExternalRequestLockTests: XCTestCase {
     /// app as it was while it is locked and after the PIN opens it, and each works once it is open
     func testRequestsDoNothingBehindTheLockAndWorkOnceItOpens() async throws {
         executionTimeAllowance = 180
-        let (auth, app) = try await setUpLockedWalletApp()
+        let (auth, app) = try await setUpUnlockedWalletApp()
         let requests = try Requests(directory: temporaryDirectory(), testCase: self)
         let before = try await snapshot(app)
 
@@ -61,7 +61,7 @@ final class ExternalRequestLockTests: XCTestCase {
     /// and the alert must not come up in the session that follows
     func testALockDuringTheAddressLookupDropsItsAlert() async throws {
         executionTimeAllowance = 120
-        let (auth, app) = try await setUpLockedWalletApp()
+        let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
 
         // both calls run before the lookup's task can start
@@ -88,6 +88,38 @@ final class ExternalRequestLockTests: XCTestCase {
             if case .foundAddress = app.alertState?.item { return true }
             return false
         }
+    }
+
+    /// A link can arrive before the app is active again, so it waits for the lock to settle, as a quick
+    /// return opens the background lock in the update that makes the app active
+    func testALinkWaitsForTheForegroundAndIsHandedOverOnce() async throws {
+        executionTimeAllowance = 120
+        let (auth, _) = try await setUpUnlockedWalletApp()
+        let link = try paymentLink()
+
+        let model = HandoffModel()
+        let window = try hostedWindow(HandoffRoot(model: model, auth: auth))
+        defer { window.isHidden = true }
+
+        auth.lock(reason: .background)
+        model.pendingURL = link
+        try await settle()
+        XCTAssertEqual(model.handled, [], "the link was handed over in the background")
+
+        model.phase = .active
+        try await waitUntil("the link should be handed over in the foreground") { !model.handled.isEmpty }
+        XCTAssertEqual(model.handled, [.init(url: link, lockState: .unlocked)])
+        XCTAssertNil(model.pendingURL, "the link stayed behind after it was handed over")
+
+        // coming back again repeats nothing, and opening the same link again is a new request
+        model.phase = .inactive
+        try await settle()
+        model.phase = .active
+        try await settle()
+        XCTAssertEqual(model.handled.count, 1, "the link was handed over twice")
+
+        model.pendingURL = link
+        try await waitUntil("the same link should work again") { model.handled.count == 2 }
     }
 
     // MARK: - Requests
@@ -192,7 +224,7 @@ final class ExternalRequestLockTests: XCTestCase {
     // MARK: - Setup
 
     /// Opens a test wallet and sets a PIN, leaving the app unlocked
-    private func setUpLockedWalletApp() async throws -> (AuthManager, AppManager) {
+    private func setUpUnlockedWalletApp() async throws -> (AuthManager, AppManager) {
         try await waitForBootstrap()
         let auth = AuthManager.shared
         let app = AppManager.shared
@@ -232,6 +264,14 @@ final class ExternalRequestLockTests: XCTestCase {
         // selecting the wallet navigates a moment later, which would read as a request's effect
         try await settle()
         return (auth, app)
+    }
+
+    private func hostedWindow(_ root: some View) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isHidden = false
+        return window
     }
 
     private func temporaryDirectory() throws -> URL {
@@ -300,5 +340,37 @@ final class ExternalRequestLockTests: XCTestCase {
 
             try await Task.sleep(for: .milliseconds(100))
         }
+    }
+}
+
+@MainActor
+@Observable
+private final class HandoffModel {
+    struct Handled: Equatable {
+        let url: URL
+        let lockState: LockState
+    }
+
+    var phase = ScenePhase.background
+    var pendingURL: URL?
+    var handled: [Handled] = []
+}
+
+/// The handoff around a view that opens the background lock on return, as the root view does
+private struct HandoffRoot: View {
+    @Bindable var model: HandoffModel
+    let auth: AuthManager
+
+    var body: some View {
+        Color.clear
+            .onChange(of: model.phase) { _, phase in
+                if phase == .active { auth.releaseBackgroundLockOnForeground() }
+            }
+            .modifier(
+                ExternalRequestHandoff(pendingURL: $model.pendingURL) { url in
+                    model.handled.append(.init(url: url, lockState: auth.lockState))
+                }
+            )
+            .environment(\.scenePhase, model.phase)
     }
 }
