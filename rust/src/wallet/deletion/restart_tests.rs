@@ -4,6 +4,8 @@
 //! production [`bootstrap`](crate::bootstrap::bootstrap), so migrations and startup recovery run
 //! as they do on a device. Every wallet is synthetic
 
+mod full_wipe;
+
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -20,7 +22,7 @@ use super::{
     test_support::{durable_step, take_steps, watch_steps},
 };
 use crate::{
-    app::{AppError, FfiApp, delete_wallet_with_tier},
+    app::{AppError, delete_wallet_with_tier},
     bdk_store::{SqliteStoreFile, file_store_data_path, sqlite_auxiliary_path, sqlite_data_path},
     database::{
         Database,
@@ -38,7 +40,10 @@ use crate::{
         Wallet, WalletAddressType,
         metadata::{WalletMetadata, WalletMode},
     },
-    wallet_lifecycle::{ShutdownAttemptId, ShutdownDeadlineTier, WalletLifecycleFailure},
+    wallet_lifecycle::{
+        ShutdownAttemptId, ShutdownDeadlineTier, WalletLifecycleFailure,
+        test_support::blocked_deletion,
+    },
 };
 
 /// Every change one deletion makes that survives a restart, in order
@@ -92,6 +97,24 @@ impl KeychainAccess for StepKeychain {
 
 /// Runs one phase body inside a freshly launched app
 fn launched(body: impl Future<Output = ()>) {
+    with_platform(async {
+        launch().await;
+        body.await;
+    });
+}
+
+/// Starts the app's storage the way the platforms do
+async fn launch() {
+    let warning = crate::bootstrap::bootstrap().await.expect("the app starts");
+    assert_eq!(warning, None, "startup migrates every wallet store");
+}
+
+/// Runs one phase body with the device and keychain in place and the app not started yet
+///
+/// The test build starts every process with a fixed key and storage marked as set up, which would
+/// skip the main database's key check, migration and recovery. This takes both back, so a launch
+/// reads the key from the keychain and runs all of startup
+fn with_platform(body: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -99,6 +122,8 @@ fn launched(body: impl Future<Output = ()>) {
         .expect("the phase runtime builds");
 
     runtime.block_on(async {
+        crate::database::encrypted_backend::tests::forget_encryption_key();
+        crate::bootstrap::reset_bootstrap_for_restore();
         crate::database::test_support::init_test_database();
         crate::test_support::init_test_device();
 
@@ -106,8 +131,6 @@ fn launched(body: impl Future<Output = ()>) {
         let keychain = HarnessKeychain::load(shared_mock_keychain().clone(), file);
         let _ = Keychain::new(Box::new(StepKeychain(keychain)));
 
-        let warning = crate::bootstrap::bootstrap().await.expect("the app starts");
-        assert_eq!(warning, None, "startup migrates every wallet store");
         body.await;
     });
 }
@@ -206,6 +229,7 @@ fn a_wallet_deleted_after_the_encryption_update_stays_deleted() {
                     let [kept] = signet_wallet_ids().try_into().unwrap();
                     let deleted = WalletId::from(std::fs::read_to_string(note).unwrap());
 
+                    assert!(!Keychain::global().wallet_items_exist(&deleted));
                     assert_eq!(
                         files_of(&deleted),
                         BTreeSet::new(),
@@ -217,32 +241,6 @@ fn a_wallet_deleted_after_the_encryption_update_stays_deleted() {
                     );
                 }
             }
-        });
-    });
-}
-
-/// A full wipe right after that update must also accept the backups it finds
-#[test]
-fn a_full_wipe_after_the_encryption_update_removes_the_backups() {
-    const TEST: &str =
-        concat!(module_path!(), "::a_full_wipe_after_the_encryption_update_removes_the_backups");
-
-    run_case(TEST, &[PhaseEnd::Exit, PhaseEnd::Exit], |phase| {
-        launched(async move {
-            if phase == 0 {
-                write_store_before_encryption(&import_on_signet(1));
-                return;
-            }
-
-            let [wallet] = signet_wallet_ids().try_into().unwrap();
-            assert!(migration_backup(&wallet).exists(), "the update keeps a backup");
-
-            // the platforms call the wipe from their own threads, never from the runtime's
-            let wipe = std::thread::spawn(|| FfiApp::global().dangerous_wipe_all_data().map(drop));
-            let wipe = tokio::task::spawn_blocking(|| wipe.join().unwrap()).await.unwrap();
-            wipe.expect("the wipe succeeds");
-
-            assert_eq!(files_of(&wallet), BTreeSet::new());
         });
     });
 }
@@ -548,17 +546,33 @@ fn a_failed_deletion_names_its_stage_and_can_be_retried() {
 async fn refused_and_incomplete_deletions(mut doomed: impl FnMut() -> WalletId) {
     let id = doomed();
 
-    // an attempt from before a restart is unknown, so it must not delete anything
+    // an attempt from before a restart is unknown, one for another wallet names the wrong wallet,
+    // and each tier needs its own kind of request, so none of these may delete anything
     let stale = ShutdownAttemptId { value: "earlier launch".into() };
-    let refused =
-        delete_wallet_with_tier(id.clone(), ShutdownDeadlineTier::Retry, Some(stale)).await;
-    assert!(
-        matches!(refused, Err(AppError::WalletLifecycle(WalletLifecycleFailure::CoordinatorBusy))),
-        "{refused:?}"
-    );
-    assert_eq!(remaining(&id), STEPS);
+    let other = blocked_deletion(WalletId::preview_new_random());
+    let own = blocked_deletion(id.clone());
+    for (tier, attempt) in [
+        (ShutdownDeadlineTier::Retry, Some(stale)),
+        (ShutdownDeadlineTier::Retry, Some(other)),
+        (ShutdownDeadlineTier::Retry, None),
+        (ShutdownDeadlineTier::Initial, Some(own.clone())),
+    ] {
+        let refused = delete_wallet_with_tier(id.clone(), tier, attempt).await;
+        assert!(
+            matches!(
+                refused,
+                Err(AppError::WalletLifecycle(WalletLifecycleFailure::CoordinatorBusy))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(remaining(&id), STEPS);
+    }
+
+    delete_wallet_with_tier(id.clone(), ShutdownDeadlineTier::Retry, Some(own)).await.unwrap();
+    assert_gone(&id);
 
     // a row that vanished after the inventory was read is not a finished deletion
+    let id = doomed();
     let missing = WalletLocation { network: Network::Testnet, wallet_mode: WalletMode::Main };
     let target = RegisteredWalletDeletionTarget { wallet_id: id.clone(), locations: vec![missing] };
     let failure = delete_registered_wallet(&target).unwrap_err();

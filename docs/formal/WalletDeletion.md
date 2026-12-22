@@ -6,8 +6,9 @@ next launch runs startup recovery. The model is finite and separate from the
 app. It states the rules. It does not prove that the Rust code follows them.
 Rust tests run the shipped deletion and startup code against the same rules.
 
-The model covers what one deletion removes from the device. Cloud backups
-have their own lifecycle and are not part of it.
+The model covers what one deletion removes from the device. The full wipe
+is covered by app tests only. Cloud backups have their own lifecycle and are
+not part of either.
 
 ## Rules
 
@@ -33,11 +34,40 @@ store again, because that is what an interrupted migration looks like.
 
 Deletion used to leave the backup and the unfinished `.db.enc.tmp` file
 alone. A wallet deleted before the next launch was reported as deleted, and
-that launch then restored its store. The full wipe stopped with an error on
-the same files. Deletion now removes both files, and removes the backup
+that launch then restored its store file, unencrypted at first and then
+encrypted again. Only the file came back. The wallet was not listed again
+and its keys stayed deleted, so the file was left with no way to remove it
+but a full wipe. The full wipe stopped with an error on the same files. Deletion now removes both files, and removes the backup
 before the store, so an interrupted deletion never looks like an
 interrupted migration. The migration, deletion and the wipe take the file
 names from one type, `SqliteStoreFile`.
+
+## Copies of the main database
+
+The main database, `cove.encrypted.db`, lists the wallets and holds the
+settings. The version that encrypted it, and the recovery for that update,
+can leave older copies next to it.
+
+| File | When it is left | What startup does with it if the live file is gone |
+|---|---|---|
+| `cove.db` | The update could not remove or rename the unencrypted original | Makes it the main database |
+| `cove.db.bak`, `cove.db.enc.tmp` | An early version of the update was interrupted | Makes it the main database |
+| `cove.encrypted.db.tmp` | The update was interrupted | Makes it the main database |
+| `cove.db.preserved`, `.preserved.N` | The unencrypted original held a table the app does not know | Nothing. It stays for good |
+| `cove.db.corrupt`, `cove.encrypted.db.corrupt`, `.corrupt.N` | Recovery set a damaged file aside | Nothing. It stays for good |
+
+The full wipe used to delete only the live file. Every copy stayed on the
+device, and a wipe killed before the new database was created let the next
+launch bring back the old one with its list of wallets. The keys and wallet
+stores were already gone by then. The reset offered when the database key is
+lost had the same gap.
+
+Both now call `delete_main_database_files`, next to the code that names the
+copies. It removes `cove.db` and every file named by adding to either
+database name, then the live file. While there is a live file that opens,
+startup does not replace it with a copy, so a wipe that stops early is not
+undone.
+Users who do not wipe keep every copy, and the recovery above is unchanged.
 
 ## Reproduce the model checks
 
@@ -89,16 +119,26 @@ The [restart tests](../../rust/src/wallet/deletion/restart_tests.rs) call
 `delete_wallet_with_tier`, the function behind every wallet deletion in the
 app. Each launch is a new process that opens the real database and files and
 runs the real `bootstrap`, so migrations and startup recovery run as they do
-on a device. The keychain is a fake that writes to a file. Every wallet is
-synthetic.
+on a device. The keychain is a fake that writes to a file, and each launch
+reads the database key from it. Every wallet is synthetic.
 
 | App behavior | Test |
 |---|---|
-| A wallet deleted right after the encryption update stays deleted at the next launch | `a_wallet_deleted_after_the_encryption_update_stays_deleted` |
-| A full wipe right after that update succeeds | `a_full_wipe_after_the_encryption_update_removes_the_backups` |
+| A wallet deleted right after the encryption update stays deleted at the next launch, and the other wallet is still migrated | `a_wallet_deleted_after_the_encryption_update_stays_deleted` |
 | A kill after any of the 16 steps leaves exactly the later steps to do, and deleting the wallet again finishes them | `a_deletion_killed_after_any_step_can_be_finished_after_a_restart` |
 | A step that fails names its stage and keeps the wallet listed, and a retry succeeds | `a_failed_deletion_names_its_stage_and_can_be_retried` |
-| A retry with an attempt ID from before a restart is refused and deletes nothing | `a_failed_deletion_names_its_stage_and_can_be_retried` |
+| A retry with an attempt ID from before a restart or for another wallet, and a request with the wrong tier, are refused and delete nothing. The wallet's own attempt ID works | `a_failed_deletion_names_its_stage_and_can_be_retried` |
+
+The [full wipe tests](../../rust/src/wallet/deletion/restart_tests/full_wipe.rs)
+start the app the same way.
+
+| App behavior | Test |
+|---|---|
+| A full wipe right after the encryption update accepts the store backups | `a_full_wipe_after_the_encryption_update_removes_the_backups` |
+| A full wipe removes the unencrypted database that the real update preserved | `a_full_wipe_removes_the_database_the_encryption_update_preserved` |
+| A full wipe removes every copy in the table above, and an unrelated file stays | `a_full_wipe_leaves_no_copy_of_the_main_database` |
+| A kill after any database file is removed never brings an old database back | `a_full_wipe_killed_after_any_database_file_never_brings_the_old_one_back` |
+| The reset for a lost database key removes the same files | `a_reset_after_a_lost_key_does_not_bring_an_old_database_back` |
 
 The kill test ends the process with SIGKILL right after each keychain entry,
 file, database change and metadata row is removed. It also records the
@@ -132,6 +172,12 @@ Run the tests with the command in
   belongs to the lifecycle coordinator, which has its own tests.
 * Deletion does not look for files left by wallets that an earlier version
   already deleted. A full wipe removes them.
+* The full wipe is killed only between database files, after the wallets are
+  deleted. A wipe killed earlier is not resumed. The live database stays, and
+  the user has to wipe again.
+* The copies in the full wipe tests are planted under their file names, apart
+  from the preserved one. The interrupted updates that leave them are tested
+  with the migration code.
 * The iOS Keychain and Android Keystore are replaced by a fake. How the apps
   present a failed deletion is out of scope.
 * Kani and Verus are not used. The code is file, database and keychain calls,

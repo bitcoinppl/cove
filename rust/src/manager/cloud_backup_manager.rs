@@ -1,7 +1,7 @@
 pub(crate) mod actors;
 mod admission;
 mod blob_state;
-mod catastrophic_recovery;
+pub(crate) mod catastrophic_recovery;
 mod cloud_folders;
 mod cloud_inventory;
 mod cspp_exports;

@@ -646,6 +646,11 @@ pub(crate) mod tests {
     /// before any test runs
     pub(crate) const TEST_ENCRYPTION_KEY: [u8; 32] = [0xAB; 32];
 
+    /// Returns the process to having no key, so a test can start the app as a new process does
+    pub(crate) fn forget_encryption_key() {
+        ENCRYPTION_KEY.store(None);
+    }
+
     fn test_key() -> [u8; 32] {
         TEST_ENCRYPTION_KEY
     }

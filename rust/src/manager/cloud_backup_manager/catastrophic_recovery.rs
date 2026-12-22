@@ -171,9 +171,7 @@ fn wipe_local_data_for_catastrophic_recovery()
 
     let root = &*cove_common::consts::ROOT_DATA_DIR;
 
-    crate::bdk_store::BdkStore::remove_wallet_artifact(&root.join("cove.encrypted.db"))
-        .map_err_prefix("remove encrypted database", CatastrophicRecoveryError::Failure)?;
-    crate::bdk_store::BdkStore::remove_wallet_artifact(&root.join("cove.db"))
+    crate::database::migration::delete_main_database_files(root)
         .map_err_prefix("remove database", CatastrophicRecoveryError::Failure)?;
 
     receive_session_reset.commit();
