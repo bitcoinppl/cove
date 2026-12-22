@@ -1,0 +1,41 @@
+name: NFC lengths
+
+on:
+  pull_request:
+    paths:
+      - 'rust/crates/cove-nfc/**'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - '.github/workflows/nfc-lengths.yml'
+  push:
+    paths:
+      - 'rust/crates/cove-nfc/**'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - '.github/workflows/nfc-lengths.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Kani 0.68.0
+        run: |
+          cargo install --locked kani-verifier --version '=0.68.0'
+          cargo kani setup
+      - name: Verify
+        run: cargo kani -p cove-nfc -Z stubbing -j 2 --output-format terse | tee "$RUNNER_TEMP/kani.log"
+      # Kani passes a proof whose cover properties can't be reached
+      - name: Check that every cover property is reachable
+        run: |
+          awk '/cover properties satisfied/ && $2 != $4 { print; bad = 1 } END { exit bad }' \
+            "$RUNNER_TEMP/kani.log"

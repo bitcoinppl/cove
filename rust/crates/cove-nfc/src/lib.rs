@@ -112,12 +112,9 @@ impl NfcReader {
                         NfcReaderError::ParsingError("message header length overflow".to_string())
                     })?;
 
-                let needed =
-                    message_info.full_message_length.checked_sub(parsed).ok_or_else(|| {
-                        NfcReaderError::ParsingError(
-                            "message length shorter than header".to_string(),
-                        )
-                    })?;
+                let needed = message_info.remaining_after(parsed).ok_or_else(|| {
+                    NfcReaderError::ParsingError("message length shorter than header".to_string())
+                })?;
 
                 self.state = ParserState::Parsing(ParsingContext {
                     message_info,
@@ -164,18 +161,12 @@ impl NfcReader {
                 tracing::warn!("incomplete, need more data, incorrect payload length was provided");
 
                 // add the number of missing bytes to the full message length
-                let need_more = u16::try_from(need_more.get()).map_err(|_| {
-                    NfcReaderError::ParsingError("message length exceeds maximum size".to_string())
-                })?;
-
-                parsing.message_info.full_message_length =
-                    parsing.message_info.full_message_length.checked_add(need_more).ok_or_else(
-                        || {
-                            NfcReaderError::ParsingError(
-                                "message length exceeds maximum size".to_string(),
-                            )
-                        },
-                    )?;
+                parsing.message_info =
+                    parsing.message_info.extended_by(need_more.get()).ok_or_else(|| {
+                        NfcReaderError::ParsingError(
+                            "message length exceeds maximum size".to_string(),
+                        )
+                    })?;
 
                 let result = ParseResult::Incomplete(ParsingMessage {
                     message_info: parsing.message_info,
@@ -266,6 +257,109 @@ fn get_first_block_hash(data: &[u8]) -> Option<String> {
     Some(hash)
 }
 
+#[cfg(kani)]
+mod proofs {
+    use winnow::{
+        ModalResult,
+        error::{ContextError, ErrMode},
+    };
+
+    use super::*;
+
+    // the reader's lengths don't depend on its messages, and Kani can't compile the subscriber
+
+    fn no_format(_: std::fmt::Arguments<'_>) -> String {
+        String::new()
+    }
+
+    fn no_event<'a: 'a>(
+        _: &'static tracing::Metadata<'static>,
+        _: &'a tracing::field::ValueSet<'_>,
+    ) {
+    }
+
+    fn never(_: &'static tracing::callsite::DefaultCallsite) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::never()
+    }
+
+    fn disabled(_: &tracing::Metadata<'static>, _: tracing::subscriber::Interest) -> bool {
+        false
+    }
+
+    const COMPLETE: u8 = 0;
+    const MALFORMED: u8 = 1;
+
+    // stands for every answer of the record parser, which the input's bytes choose
+    fn any_records(
+        input: &mut parser::stream::Stream<'_>,
+        _: &MessageInfo,
+    ) -> ModalResult<Vec<NdefRecord>> {
+        match input[0] {
+            COMPLETE => Ok(vec![]),
+            MALFORMED => Err(ErrMode::Cut(ContextError::new())),
+            _ => {
+                let missing = usize::from_le_bytes(std::array::from_fn(|i| input[i + 1]));
+                Err(ErrMode::Incomplete(Needed::new(missing)))
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    #[kani::stub(parser::parse_ndef_records, any_records)]
+    #[kani::stub(std::fmt::format, no_format)]
+    #[kani::stub(tracing::Event::dispatch, no_event)]
+    #[kani::stub(tracing::callsite::DefaultCallsite::interest, never)]
+    #[kani::stub(tracing::__macro_support::__is_enabled, disabled)]
+    fn reader_lengths() {
+        let answer: u8 = kani::any();
+        let missing: usize = kani::any();
+        kani::assume(missing > 0);
+        let mut data = vec![answer];
+        data.extend_from_slice(&missing.to_le_bytes());
+
+        let info = MessageInfo { full_message_length: kani::any(), payload_length: kani::any() };
+        let needed: u16 = kani::any();
+        let context = ParsingContext { message_info: info, needed, first_block_hash: None };
+        let mut reader = NfcReader { state: ParserState::Parsing(context) };
+        let result = reader.parse_incomplete(data);
+
+        // the records are parsed only once more than the declared payload was read
+        let waiting = needed >= 9;
+        let extended = u128::from(info.full_message_length) + missing as u128;
+        let max = u128::from(u16::MAX);
+
+        match result {
+            Ok(ParseResult::Complete(complete, _)) => {
+                assert!(!waiting && answer == COMPLETE && complete == info);
+                assert!(reader.state == ParserState::Complete);
+                kani::cover!(needed == 8);
+            }
+
+            Ok(ParseResult::Incomplete(message)) => {
+                let full = u128::from(message.message_info.full_message_length);
+                let expected = if waiting { info.full_message_length.into() } else { extended };
+                assert!(waiting || answer > MALFORMED);
+                assert!(full == expected);
+                assert!(message.message_info.payload_length == info.payload_length);
+                assert!(message.left_over_bytes.len() == 9);
+                assert!(reader.message_info() == Some(&message.message_info));
+                kani::cover!(needed == 9);
+                kani::cover!(!waiting && extended == max);
+            }
+
+            // a rejected length leaves the message as it was
+            Err(_) => {
+                assert!(
+                    !waiting && (answer == MALFORMED || (answer > MALFORMED && extended > max))
+                );
+                assert!(reader.message_info() == Some(&info));
+                kani::cover!(answer > MALFORMED && extended == max + 1);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +438,52 @@ mod tests {
         empty_uri.extend_from_slice(&[0xD1, 0x01, 0x00, b'U', 0x00]);
         let err = NfcReader::new().parse(empty_uri);
         assert!(matches!(err, Err(NfcReaderError::ParsingError(_))), "{err:?}");
+    }
+
+    const MESSAGE_HEADER: [u8; 9] = [226, 67, 0, 1, 0, 0, 4, 0, 3];
+
+    #[test]
+    fn extends_a_message_up_to_the_largest_length() {
+        // an 18 byte message whose record has 2 of its declared bytes, so it needs
+        // 18 + declared - 2 bytes in total
+        let read = |declared: u32| {
+            let mut data = [&MESSAGE_HEADER[..], &[8, 0xC2, 1]].concat();
+            data.extend_from_slice(&declared.to_be_bytes());
+            data.extend_from_slice(&[b'X', 0, 0]);
+
+            let mut reader = NfcReader::new();
+            let result = reader.parse(data);
+            (result, reader.message_info().unwrap().full_message_length)
+        };
+
+        let (result, full_message_length) = read(65519);
+        assert!(matches!(result, Ok(ParseResult::Incomplete(_))), "{result:?}");
+        assert_eq!(full_message_length, u16::MAX);
+
+        // one byte more is rejected without changing the message
+        let (result, full_message_length) = read(65520);
+        assert!(matches!(result, Err(NfcReaderError::ParsingError(_))), "{result:?}");
+        assert_eq!(full_message_length, 18);
+    }
+
+    #[test]
+    fn completes_once_more_than_the_declared_payload_was_read() {
+        let record = [0xD2, 1, 4, b'X', 1, 2, 3, 4];
+
+        let short_length = [&MESSAGE_HEADER[..], &[8]].concat();
+        let long_length = [&MESSAGE_HEADER[..], &[255, 0, 8]].concat();
+
+        for header in [short_length, long_length] {
+            let mut data = [&header[..], &record].concat();
+            let result = NfcReader::new().parse(data.clone()).unwrap();
+            let ParseResult::Incomplete(message) = result else { panic!("{result:?}") };
+            assert_eq!(message.left_over_bytes, record);
+            assert_eq!(usize::from(message.message_info.full_message_length), data.len());
+
+            data.push(0xFE);
+            let result = NfcReader::new().parse(data).unwrap();
+            let ParseResult::Complete(_, records) = result else { panic!("{result:?}") };
+            assert_eq!(records[0].payload, payload::NdefPayload::Data(vec![1, 2, 3, 4]));
+        }
     }
 }
