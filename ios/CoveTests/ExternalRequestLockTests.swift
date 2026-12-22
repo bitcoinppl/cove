@@ -39,9 +39,10 @@ final class ExternalRequestLockTests: XCTestCase {
 
         auth.lock(reason: .background)
         for url in requests.all {
+            let work = ScanManager.shared.startedWork
             ScanManager.shared.handleOpenURL(url)
-            if url == requests.payment { try await finishLookup(of: url) }
-            try await settle()
+            XCTAssertEqual(ScanManager.shared.startedWork, work, "\(url.lastPathComponent) started work behind the lock")
+            await ScanManager.shared.startedWork?.value
             let after = try await snapshot(app)
             XCTAssertEqual(after, before, "\(url.lastPathComponent) changed the locked app")
         }
@@ -50,7 +51,6 @@ final class ExternalRequestLockTests: XCTestCase {
         try ScanManager.shared.handleMultiFormat(StringOrData(Self.requestedWords).toMultiFormat())
         try ScanManager.shared.handleNfcScan(NfcMessage.tryNew(string: Self.requestedWords, data: nil))
         _ = ScanManager.shared.handleKeyTeleportText("B$2R not a packet")
-        try await settle()
         let afterScans = try await snapshot(app)
         XCTAssertEqual(afterScans, before, "a scan changed the locked app")
 
@@ -64,96 +64,150 @@ final class ExternalRequestLockTests: XCTestCase {
     }
 
     /// The address lookup runs between the request and its alert, so a lock can close in between,
-    /// and the alert must not come up in the session that follows
+    /// and the alert must not come up behind it or in the session that follows
+    ///
+    /// Each lookup starts with the request but can't run before the test awaits it, so the lock
+    /// always comes first and the lookup's own end decides when to look
     func testALockDuringTheAddressLookupDropsItsAlert() async throws {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
-
-        // both calls run before the lookup's task can start
         let changes = app.alertChanges
-        ScanManager.shared.handleOpenURL(link)
-        auth.lock(reason: .reauthentication)
-        try await finishLookup(of: link)
-        try await settle()
-        XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert behind the lock")
 
-        // a lock that has opened again by the time the lookup ends still ended the session
-        let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
-        XCTAssertEqual(unlock, .main)
-        ScanManager.shared.handleOpenURL(link)
+        let endsBehindTheLock = try openStartingWork(link)
+        auth.lock(reason: .reauthentication)
+        await endsBehindTheLock.value
+        XCTAssertEqual(auth.lockState, .locked)
+        XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert behind the lock")
+        unlockWithFaceID(auth)
+
+        let endsAfterACredential = try openStartingWork(link)
+        auth.lock(reason: .reauthentication)
+        unlockWithFaceID(auth)
+        await endsAfterACredential.value
+        XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert after a later unlock")
+
+        let endsAfterAQuickReturn = try openStartingWork(link)
         auth.lock(reason: .background)
         auth.releaseBackgroundLockOnForeground()
         XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
-        try await finishLookup(of: link)
-        try await settle()
-        XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert in a later session")
+        await endsAfterAQuickReturn.value
+        XCTAssertEqual(app.alertChanges, changes, "the lookup raised its alert after a quick return")
 
-        ScanManager.shared.handleOpenURL(link)
-        try await waitUntil("the lookup should raise its alert in the session that asked") {
-            if case .foundAddress = app.alertState?.item { return true }
-            return false
-        }
+        try await openStartingWork(link).value
+        assertOffersToPay(app)
     }
 
     /// A link can arrive before the app is active again, so it waits for the lock to settle, as a quick
     /// return opens the background lock in the update that makes the app active
     func testALinkWaitsForTheForegroundAndIsHandedOverOnce() async throws {
         executionTimeAllowance = 120
-        let (auth, _) = try await setUpUnlockedWalletApp()
+        let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
-
-        let model = HandoffModel()
-        let window = try hostedWindow(HandoffRoot(model: model, auth: auth))
-        defer { window.isHidden = true }
+        let model = try hostedHandoff(auth)
 
         auth.lock(reason: .background)
-        model.pendingURL = link
-        try await settle()
-        XCTAssertEqual(model.handled, [], "the link was handed over in the background")
+        model.open(link)
+        try await waitForUpdate(of: model)
+        XCTAssertEqual(model.handedOver, [], "the link was handed over in the background")
 
         model.phase = .active
-        try await waitUntil("the link should be handed over in the foreground") { !model.handled.isEmpty }
-        XCTAssertEqual(model.handled, [.init(url: link, lockState: .unlocked)])
-        XCTAssertNil(model.pendingURL, "the link stayed behind after it was handed over")
+        try await waitForDecision(of: model)
+        XCTAssertEqual(model.handedOver, [.unlocked])
+        await ScanManager.shared.startedWork?.value
+        assertOffersToPay(app)
 
         // coming back again repeats nothing, and opening the same link again is a new request
         model.phase = .inactive
-        try await settle()
+        try await waitForUpdate(of: model)
         model.phase = .active
-        try await settle()
-        XCTAssertEqual(model.handled.count, 1, "the link was handed over twice")
+        try await waitForUpdate(of: model)
+        XCTAssertEqual(model.handedOver.count, 1, "the link was handed over twice")
 
-        model.pendingURL = link
-        try await waitUntil("the same link should work again") { model.handled.count == 2 }
+        model.open(link)
+        try await waitForDecision(of: model)
+        XCTAssertEqual(model.handedOver.count, 2, "the same link should work again")
     }
 
     /// Face ID opens the lock while its prompt still keeps the app inactive, so a link that waited
     /// behind the lock must be dropped once the app is active, and the next one must work
     func testALinkThatWaitedThroughACredentialUnlockIsDropped() async throws {
         executionTimeAllowance = 120
-        let (auth, _) = try await setUpUnlockedWalletApp()
+        let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
-
-        let model = HandoffModel()
-        let window = try hostedWindow(HandoffRoot(model: model, auth: auth))
-        defer { window.isHidden = true }
+        let model = try hostedHandoff(auth)
+        let changes = app.alertChanges
 
         auth.lock(reason: .background)
         model.phase = .inactive
-        model.pendingURL = link
-        try await settle()
+        model.open(link)
+        try await waitForUpdate(of: model)
 
-        // the PIN stands in for Face ID, as both open the lock with a credential
-        let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
-        XCTAssertEqual(unlock, .main)
+        unlockWithFaceID(auth)
         model.phase = .active
-        try await settle()
-        XCTAssertEqual(model.handled, [], "a link that arrived behind the lock was handed over after it")
-        XCTAssertNil(model.pendingURL, "the dropped link stayed behind")
+        try await waitForDecision(of: model)
+        await ScanManager.shared.startedWork?.value
+        XCTAssertEqual(app.alertChanges, changes, "a link that arrived behind the lock acted after it")
 
-        model.pendingURL = link
-        try await waitUntil("a link opened after the unlock should work") { model.handled.count == 1 }
+        model.open(link)
+        try await waitForDecision(of: model)
+        await ScanManager.shared.startedWork?.value
+        assertOffersToPay(app)
+    }
+
+    /// iOS can deliver a link and Face ID can open the lock before SwiftUI updates once, so only the
+    /// order in which they came can tell a link made behind the lock from one made after it
+    func testTheOrderOfALinkAndAnUnlockDecidesWithinOneUpdate() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let link = try paymentLink()
+        let model = try hostedHandoff(auth)
+        let changes = app.alertChanges
+
+        auth.lock(reason: .background)
+        model.phase = .inactive
+        try await waitForUpdate(of: model)
+
+        // nothing suspends between these, so SwiftUI first sees the link with the lock open
+        model.open(link)
+        unlockWithFaceID(auth)
+        model.phase = .active
+        try await waitForDecision(of: model)
+        await ScanManager.shared.startedWork?.value
+        XCTAssertEqual(app.alertChanges, changes, "a link that arrived before the unlock acted after it")
+
+        auth.lock(reason: .background)
+        model.phase = .inactive
+        try await waitForUpdate(of: model)
+
+        unlockWithFaceID(auth)
+        model.open(link)
+        model.phase = .active
+        try await waitForDecision(of: model)
+        await ScanManager.shared.startedWork?.value
+        assertOffersToPay(app)
+    }
+
+    /// SwiftUI also hands over tags and QR codes after their readers report them, so the same order
+    /// decides for them
+    func testTheOrderOfAScanAndAnUnlockDecides() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let tag = try NfcMessage.tryNew(string: Self.requestedWords, data: nil)
+        let code = try StringOrData(Self.receiverRequest).toMultiFormat()
+        let before = try await snapshot(app)
+
+        let early = Scans(tag: tag, code: code)
+        auth.lock(reason: .background)
+        unlockWithFaceID(auth)
+        try early.handOver()
+        let after = try await snapshot(app)
+        XCTAssertEqual(after, before, "a scan made before the lock acted after the unlock")
+
+        try Scans(tag: tag, code: code).handOver()
+        XCTAssertEqual(app.router.routes.last?.keyTeleportFlowDirection, .send, "the QR code should work")
+        let wallets = try Set(Database().wallets().all().map(\.id))
+        XCTAssertEqual(wallets.subtracting(before.wallets).count, 1, "the tag should import its wallet")
     }
 
     /// Turning the PIN off must not bring back a session that a lock ended
@@ -181,36 +235,81 @@ final class ExternalRequestLockTests: XCTestCase {
     /// Importing a hardware wallet over its loaded watch-only wallet ends in a second step
     func testAHardwareImportReportsItsResult() async throws {
         let (_, app) = try await setUpUnlockedWalletApp(words: Self.exportedWords)
-        let changes = try await openHardwareExportOverItsWatchOnlyWallet(app)
-        try await waitUntil("the unlocked app should report the import") { app.alertChanges > changes }
+        let export = try await hardwareExportOfItsWatchOnlyWallet(app)
+        let changes = app.alertChanges
+
+        let secondStep = try openStartingWork(export)
+        XCTAssertEqual(app.alertChanges, changes, "the import should end in a second step")
+        await secondStep.value
+        guard case .importedSuccessfully = app.alertState?.item else {
+            return XCTFail("the unlocked app should report the import")
+        }
     }
 
     func testALockDuringAHardwareImportDropsItsMessage() async throws {
         let (auth, app) = try await setUpUnlockedWalletApp(words: Self.exportedWords)
-        let changes = try await openHardwareExportOverItsWatchOnlyWallet(app)
+        let export = try await hardwareExportOfItsWatchOnlyWallet(app)
+        let changes = app.alertChanges
 
-        // runs before the second step's task can start
+        let secondStep = try openStartingWork(export)
         auth.lock(reason: .reauthentication)
-        try await settle()
+        await secondStep.value
         XCTAssertEqual(app.alertChanges, changes, "the import raised its message behind the lock")
         XCTAssertEqual(try Database().wallets().all().map(\.walletType), [.cold], "the import should still finish")
     }
 
     // MARK: - Requests
 
-    /// Returns the alert count from just before the import
-    private func openHardwareExportOverItsWatchOnlyWallet(_ app: AppManager) async throws -> Int {
+    /// Opens a link or file and returns the work it leaves running, which hasn't begun yet
+    private func openStartingWork(_ url: URL) throws -> Task<Void, Never> {
+        let earlier = ScanManager.shared.startedWork
+        ScanManager.shared.handleOpenURL(url)
+        let work = try XCTUnwrap(ScanManager.shared.startedWork)
+        XCTAssertNotEqual(work, earlier, "\(url.lastPathComponent) should leave work running")
+        return work
+    }
+
+    /// Opens the lock the way the lock screen does once Face ID succeeds, without its system prompt
+    private func unlockWithFaceID(_ auth: AuthManager) {
+        XCTAssertEqual(auth.lockState, .locked, "there should be a lock to open")
+        auth.appLockState.wrappedValue = .unlocked
+        XCTAssertEqual(auth.lockState, .unlocked)
+    }
+
+    private func assertOffersToPay(_ app: AppManager, line: UInt = #line) {
+        guard case .foundAddress = app.alertState?.item else {
+            return XCTFail("the link should offer to pay its address", line: line)
+        }
+    }
+
+    /// Makes the open wallet watch-only and returns the file that completes it
+    private func hardwareExportOfItsWatchOnlyWallet(_ app: AppManager) async throws -> URL {
         let manager = try XCTUnwrap(app.walletManager, "the test wallet should be open")
         try await manager.setWalletType(.watchOnly)
-        try await settle()
+        try await waitUntil("the open wallet should become watch-only") {
+            manager.walletMetadata.walletType == .watchOnly
+        }
 
         let file = try temporaryDirectory().appendingPathComponent("hardware.txt")
         try Self.hardwareExport.write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
 
-        let changes = app.alertChanges
-        ScanManager.shared.handleOpenURL(file)
-        XCTAssertEqual(app.alertChanges, changes, "the import should end in a second step")
-        return changes
+    /// A tag and a QR code as their readers report them, before SwiftUI hands them over
+    @MainActor
+    private struct Scans {
+        private let reader = NFCReader()
+        private let code: MultiFormat
+
+        init(tag: NfcMessage, code: MultiFormat) {
+            reader.scannedMessage = tag
+            self.code = code
+        }
+
+        func handOver() throws {
+            ScanManager.shared.handleMultiFormat(code)
+            try ScanManager.shared.handleNfcScan(XCTUnwrap(reader.scannedMessage))
+        }
     }
 
     /// One of each request that changes something different
@@ -252,11 +351,8 @@ final class ExternalRequestLockTests: XCTestCase {
         XCTAssertTrue(labels.contains(Self.labelText), "the unlocked app should import the label")
         XCTAssertTrue(labels.contains(#""spendable":false"#), "the unlocked app should import the coin lock")
 
-        ScanManager.shared.handleOpenURL(requests.payment)
-        try await waitUntil("the unlocked app should offer to pay the link") {
-            if case .foundAddress = app.alertState?.item { return true }
-            return false
-        }
+        try await openStartingWork(requests.payment).value
+        assertOffersToPay(app)
 
         ScanManager.shared.handleOpenURL(requests.invalidPayment)
         guard case .invalidPaymentRequest = app.alertState?.item else {
@@ -355,12 +451,30 @@ final class ExternalRequestLockTests: XCTestCase {
         return (auth, app)
     }
 
-    private func hostedWindow(_ root: some View) throws -> UIWindow {
+    /// Shows the handoff in a window of its own, starting in the background
+    private func hostedHandoff(_ auth: AuthManager) throws -> HandoffModel {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = HandoffModel()
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: root)
+        window.rootViewController = UIHostingController(rootView: HandoffRoot(model: model, auth: auth))
         window.isHidden = false
-        return window
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        return model
+    }
+
+    /// Waits until SwiftUI has run the tasks of an update that saw the model as it is now
+    private func waitForUpdate(of model: HandoffModel) async throws {
+        try await waitUntil("SwiftUI should update the handoff") { model.updated == model.current }
+
+        // the handoff's task starts in the same update, so let it take its turn too
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    /// Waits until the active app has taken the request, to act on it or to drop it
+    private func waitForDecision(of model: HandoffModel) async throws {
+        XCTAssertEqual(model.phase, .active, "only an active app decides")
+        try await waitUntil("the active app should decide on the link") { model.pendingURL == nil }
+        try await waitForUpdate(of: model)
     }
 
     private func temporaryDirectory() throws -> URL {
@@ -382,14 +496,6 @@ final class ExternalRequestLockTests: XCTestCase {
                 return XCTFail("failed to delete a test wallet: \(error)")
             }
         }
-    }
-
-    /// Runs the lookup a payment link starts, so one already started has had the same time to end
-    ///
-    /// It derives addresses, which can take a debug build longer than any fixed pause
-    private func finishLookup(of link: URL) async throws {
-        let request = try XCTUnwrap(AddressWithNetwork.paymentRequest(from: link))
-        _ = await foundAddressAlert(address: request)
     }
 
     private func settle() async throws {
@@ -435,14 +541,27 @@ final class ExternalRequestLockTests: XCTestCase {
 @MainActor
 @Observable
 private final class HandoffModel {
-    struct Handled: Equatable {
-        let url: URL
-        let lockState: LockState
+    /// What an update of the handoff depends on
+    struct Inputs: Equatable {
+        let phase: ScenePhase
+        let pendingURL: URL?
     }
 
     var phase = ScenePhase.background
     var pendingURL: URL?
-    var handled: [Handled] = []
+
+    /// The lock state each time a request was handed over
+    @ObservationIgnored var handedOver: [LockState] = []
+
+    /// The inputs of the latest update whose tasks have run
+    @ObservationIgnored var updated: Inputs?
+
+    var current: Inputs { Inputs(phase: phase, pendingURL: pendingURL) }
+
+    /// Stands in for iOS handing the app a link
+    func open(_ url: URL) {
+        pendingURL = url
+    }
 }
 
 /// The handoff around a view that opens the background lock on return, as the root view does
@@ -451,15 +570,19 @@ private struct HandoffRoot: View {
     let auth: AuthManager
 
     var body: some View {
+        let inputs = model.current
+
         Color.clear
             .onChange(of: model.phase) { _, phase in
                 if phase == .active { auth.releaseBackgroundLockOnForeground() }
             }
             .modifier(
                 ExternalRequestHandoff(pendingURL: $model.pendingURL) { url in
-                    model.handled.append(.init(url: url, lockState: auth.lockState))
+                    model.handedOver.append(auth.lockState)
+                    ScanManager.shared.handleOpenURL(url)
                 }
             )
+            .task(id: inputs) { model.updated = inputs }
             .environment(\.scenePhase, model.phase)
     }
 }

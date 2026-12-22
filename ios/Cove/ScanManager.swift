@@ -14,6 +14,9 @@ import SwiftUI
     /// The latest scanned address, so an older address's alert never replaces a newer one's
     @ObservationIgnored private var latestAddressScan = UUID()
 
+    /// The latest work a request left running when its entry point returned, so tests can wait for it
+    @ObservationIgnored private(set) var startedWork: Task<Void, Never>?
+
     /// The session a request may act in, or nil when the app lock turns the request away
     @MainActor
     func admitRequest() -> UnlockedSession? {
@@ -263,7 +266,7 @@ import SwiftUI
                 return
             }
 
-            Task { @MainActor in
+            startedWork = Task { @MainActor in
                 let alert: AppAlertState
                 do {
                     try await manager.setWalletType(.cold)
@@ -317,7 +320,7 @@ import SwiftUI
         latestAddressScan = scan
         let alertChangesBefore = app.alertChanges
 
-        Task { @MainActor in
+        startedWork = Task { @MainActor in
             let alert = await foundAddressAlert(address: addressWithNetwork)
 
             // anything that happened while the lookup ran makes this alert stale: a newer address,
