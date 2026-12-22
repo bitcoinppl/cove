@@ -51,7 +51,9 @@ checks the same configuration without that invariant and expects exit 0, so
 the control breaks nothing else. The controls show that the checks can
 fail. They do not describe a fault in the app. Each `Witness` configuration
 keeps every rule and claims that some legitimate activity never happens. It
-must exit 12, which shows that the activity can happen.
+must exit 12, which shows that the activity can happen. Two wipes also
+reach a third session in main mode, so the return witness uses `ReturnSpec`,
+where every new session changes the mode.
 
 | Configuration | Generated | Distinct | Depth | Result |
 |---|---:|---:|---:|---|
@@ -62,7 +64,7 @@ must exit 12, which shows that the activity can happen.
 | ModeIsolationHeldWitness | 63 | 44 | 6 | A result that arrived while locked shows after the unlock |
 | ModeIsolationInDecoyWitness | 78 | 52 | 6 | Decoy mode shows its own result |
 | ModeIsolationAfterWipeWitness | 87 | 59 | 6 | A result shows after a wipe |
-| ModeIsolationAfterReturnWitness | 251 | 141 | 8 | A result shows after main, decoy, main |
+| ModeIsolationAfterReturnWitness | 158 | 85 | 8 | A result shows after main, decoy, main |
 
 Counts are from one run. The search stops at a violation, so parallel
 scheduling can change the counts of the failing rows.
@@ -82,7 +84,8 @@ separate mechanisms, and each test covers the one named beside it.
 
 The first test drives the running app with the scanner sheet and both PINs.
 It covers main to main, main to decoy and decoy to main, and checks that
-each session can open a scanner and wallet of its own. The others are in
+each session can open a scanner and wallet of its own. The main wallet has
+its own name, so the test can tell which mode opened. The others are in
 `AppAlertLockTests` and use the real managers with synthetic PINs.
 
 ## Limits

@@ -7,6 +7,7 @@ import XCTest
 final class ModeIsolationFullLaunchUITests: XCTestCase {
     private static let mainPin = "135791"
     private static let decoyPin = "246802"
+    private static let mainWallet = "Main Mode Wallet"
 
     private var app: XCUIApplication!
 
@@ -26,15 +27,18 @@ final class ModeIsolationFullLaunchUITests: XCTestCase {
     func testAnOpenSheetNeverCrossesTheLockOrAModeSwitch() {
         app.launch(expecting: app.staticTexts["Welcome to Cove"])
         app.importTestMnemonic()
+        nameMainWallet()
         app.enablePin(Self.mainPin)
         enableDecoyPin()
         let balance = app.element("selectedWallet.balance")
+        let walletName = app.element("selectedWallet.title")
 
         // main to main keeps the session, whose wallet and scanner still work after the unlock
         openScanner()
         lockByLeavingTheApp()
         app.verifyIdentity(Self.mainPin)
-        XCTAssertTrue(balance.waitForExistence(timeout: 20), "the main PIN didn't open the main wallet")
+        XCTAssertTrue(balance.waitForExistence(timeout: 20), "the main PIN didn't open a wallet")
+        XCTAssertEqual(walletName.label, Self.mainWallet, "the main PIN opened another wallet")
         assertNoSheet("after the main PIN")
 
         // main to decoy
@@ -47,16 +51,40 @@ final class ModeIsolationFullLaunchUITests: XCTestCase {
         // decoy to main, with a wallet and an open sheet in decoy mode
         app.importTestMnemonicFromAddWallet()
         XCTAssertTrue(balance.waitForExistence(timeout: 30), "decoy mode couldn't open its own wallet")
+        XCTAssertNotEqual(walletName.label, Self.mainWallet, "decoy mode shows the main wallet")
         openScanner()
         lockByLeavingTheApp()
         app.verifyIdentity(Self.mainPin)
-        XCTAssertTrue(balance.waitForExistence(timeout: 20), "the main PIN didn't return to the main wallet")
+        waitUntil(
+            walletName,
+            matches: NSPredicate(format: "exists == true AND label == %@", Self.mainWallet),
+            timeout: 20,
+            "the main PIN didn't return to the main wallet"
+        )
         assertNoSheet("after returning to main mode")
 
         openScanner()
     }
 
     // MARK: - Steps
+
+    /// Both modes import the same recovery words and give the wallet the same first name, so the
+    /// main wallet gets a name that decoy mode never shows
+    private func nameMainWallet() {
+        let title = app.element("selectedWallet.title")
+        title.press(forDuration: 1.0)
+        app.tapButton(named: "Change Name")
+
+        // the rename screen focuses the field with the cursor after the current name
+        let field = app.textFields["walletSettings.changeName.field"]
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: 10), "the rename screen never focused the name field")
+        let current = field.value as? String ?? ""
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + Self.mainWallet)
+        waitUntil(field, matches: NSPredicate(format: "value == %@", Self.mainWallet), timeout: 5, "the name field never took the new name")
+
+        app.goBack()
+        waitForLabel(title, equalTo: Self.mainWallet, timeout: 10)
+    }
 
     private func openScanner() {
         // the toolbar's scan button is an icon, labelled on some iOS versions and only identified

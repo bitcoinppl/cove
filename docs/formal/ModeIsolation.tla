@@ -85,4 +85,9 @@ NeverHeld == ~(shown # None /\ applied.held)
 NeverInDecoy == ~(shown # None /\ mode = "decoy")
 NeverAfterWipe == ~(shown # None /\ session = 2 /\ mode = "main")
 NeverAfterReturn == ~(shown # None /\ session = 3 /\ mode = "main")
+
+\* Two wipes also reach the third session in main mode. The return witness uses
+\* a specification whose new sessions always change the mode, so its third
+\* session can only follow decoy mode.
+ReturnSpec == Init /\ [][Next /\ (session' # session => mode' # mode)]_vars
 =============================================================================
