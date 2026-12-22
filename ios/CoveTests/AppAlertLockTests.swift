@@ -3,10 +3,10 @@ import CoveCore
 import SwiftUI
 import XCTest
 
-/// An app alert belongs to the unlocked session and the wallet mode that raised it
+/// An app alert or sheet belongs to the unlocked session and the wallet mode that raised it
 ///
-/// Uses the real auth and app managers and the real alert host, since what matters is how the app
-/// lock and a decoy unlock reach an alert that is still queued or open
+/// Uses the real auth and app managers and the real presentation host, since what matters is how
+/// the app lock and a decoy unlock reach an alert or sheet that is still queued or open
 @MainActor
 final class AppAlertLockTests: XCTestCase {
     private static let mainPin = "975310"
@@ -67,6 +67,90 @@ final class AppAlertLockTests: XCTestCase {
         let mainUnlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
         XCTAssertEqual(mainUnlock, .main)
         XCTAssertEqual(app.alertState, alert, "the main PIN dropped an alert raised in main mode")
+    }
+
+    /// The lock is a SwiftUI overlay and UIKit presents a sheet above it, so a sheet asked for while
+    /// the app is locked waits for the PIN, then shows
+    func testASheetWaitsBehindTheLockUntilThePinOpensTheApp() async throws {
+        executionTimeAllowance = 120
+        let auth = try await setUpPinLock()
+
+        let model = AlertHostModel()
+        let host = UIHostingController(rootView: AlertHostRoot(model: model))
+        let display = try HostedWindow(root: host)
+        defer { display.close() }
+
+        auth.lock(reason: .background)
+        model.sheet = .init(TestSheet())
+        try await settle()
+        XCTAssertNil(host.presentedViewController, "the sheet showed over the PIN screen")
+
+        let unlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        XCTAssertEqual(unlock, .main)
+        try await waitUntil("the sheet must show once the PIN opens the app") {
+            host.presentedViewController != nil
+        }
+    }
+
+    /// Locking closes an open sheet, and the unlock doesn't bring it back, as when leaving the app
+    func testLockingClosesAnOpenSheet() async throws {
+        executionTimeAllowance = 120
+        let auth = try await setUpPinLock()
+
+        let model = AlertHostModel()
+        let host = UIHostingController(rootView: AlertHostRoot(model: model))
+        let display = try HostedWindow(root: host)
+        defer { display.close() }
+
+        model.sheet = .init(TestSheet())
+        try await waitUntil("a sheet must show while the app is unlocked") {
+            host.presentedViewController != nil
+        }
+
+        auth.lock(reason: .background)
+        try await waitUntil("the open sheet stayed over the PIN screen") {
+            host.presentedViewController == nil
+        }
+
+        let unlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        XCTAssertEqual(unlock, .main)
+        try await settle()
+        XCTAssertNil(model.sheet, "the unlock kept a sheet the lock closed")
+        XCTAssertNil(host.presentedViewController, "the unlock brought back a sheet the lock closed")
+    }
+
+    /// Each unlock into the other mode drops the sheet the first mode asked for, in both directions,
+    /// while an unlock into the same mode keeps it
+    func testAModeSwitchDropsTheOtherModesSheet() async throws {
+        executionTimeAllowance = 120
+        let auth = try await setUpPinLock()
+        let app = AppManager.shared
+
+        try auth.rust.setDecoyPin(pin: Self.decoyPin)
+        addTeardownBlock { @MainActor in
+            app.sheetState = nil
+            if auth.isInDecoyMode() { auth.switchToMainMode() }
+            auth.dispatch(action: .disableDecoyPin)
+        }
+
+        auth.lock(reason: .background)
+        app.sheetState = .init(.qr)
+        let decoyUnlock = await auth.handleAndReturnUnlockMode(Self.decoyPin)
+        XCTAssertEqual(decoyUnlock, .decoy)
+        XCTAssertNil(app.sheetState, "the decoy PIN opened the app with the main-mode sheet still up")
+
+        auth.lock(reason: .background)
+        app.sheetState = .init(.qr)
+        let mainUnlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        XCTAssertEqual(mainUnlock, .main)
+        XCTAssertNil(app.sheetState, "the main PIN opened the app with the decoy-mode sheet still up")
+
+        auth.lock(reason: .background)
+        let sheet = TaggedItem(AppSheetState.qr)
+        app.sheetState = sheet
+        let sameMode = await auth.handleAndReturnUnlockMode(Self.mainPin)
+        XCTAssertEqual(sameMode, .main)
+        XCTAssertEqual(app.sheetState, sheet, "the main PIN dropped a sheet main mode asked for")
     }
 
     /// Builds before Change PIN refused trick PINs could save the app PIN equal to the decoy PIN,

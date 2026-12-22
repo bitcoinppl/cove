@@ -55,6 +55,10 @@ paths = ["ios/CoveUITests/LargeTextWordBreakFullLaunchUITests.swift"]
 suites = ["CoveUITests/LargeTextWordBreakFullLaunchUITests"]
 
 [[rule]]
+paths = ["ios/CoveUITests/ModeIsolationFullLaunchUITests.swift"]
+suites = ["CoveUITests/ModeIsolationFullLaunchUITests"]
+
+[[rule]]
 paths = ["ios/CoveUITests/NfcScanPrivacyCoverFullLaunchUITests.swift"]
 suites = ["CoveUITests/NfcScanPrivacyCoverFullLaunchUITests"]
 
