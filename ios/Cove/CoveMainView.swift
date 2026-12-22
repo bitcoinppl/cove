@@ -16,10 +16,10 @@ struct CoveMainView: View {
 
     @State var id = UUID()
     @State var showCover: Bool = true
-    @State var scannedCode: TaggedItem<MultiFormat>? = .none
+    @State var scannedCode: ExternalRequest<MultiFormat>? = .none
 
     private var presentationContext: CoveMainPresentationContext {
-        CoveMainPresentationContext(app: app, scannedCode: $scannedCode)
+        CoveMainPresentationContext(app: app) { scannedCode = ExternalRequest($0) }
     }
 
     func onChangeRoute(_ old: [Route], _ new: [Route]) {
@@ -34,18 +34,18 @@ struct CoveMainView: View {
     }
 
     func onChangeQr(
-        _: TaggedItem<MultiFormat>?, _ scannedCode: TaggedItem<MultiFormat>?
+        _: ExternalRequest<MultiFormat>?, _ scannedCode: ExternalRequest<MultiFormat>?
     ) {
         Log.debug("[COVE APP ROOT] onChangeQr")
         guard let scannedCode else { return }
         app.sheetState = .none
-        ScanManager.shared.handleMultiFormat(scannedCode.item)
+        ScanManager.shared.handleMultiFormat(scannedCode)
     }
 
-    func onChangeNfc(_: NfcMessage?, _ nfcMessage: NfcMessage?) {
+    func onChangeNfc(_: ExternalRequest<NfcMessage>?, _ scannedTag: ExternalRequest<NfcMessage>?) {
         Log.debug("[COVE APP ROOT] onChangeNfc")
-        guard let nfcMessage else { return }
-        ScanManager.shared.handleNfcScan(nfcMessage)
+        guard let scannedTag else { return }
+        ScanManager.shared.handleNfcScan(scannedTag)
     }
 
     func handleScenePhaseChange(_ oldPhase: ScenePhase, _ newPhase: ScenePhase) {
@@ -165,7 +165,7 @@ struct CoveMainView: View {
                         app: app,
                         auth: auth,
                         showCover: $showCover,
-                        scannedCode: $scannedCode,
+                        scannedCode: scannedCode,
                         id: id,
                         presentationContext: presentationContext,
                         navigate: navigate,
@@ -185,14 +185,14 @@ private struct CoveMainPresentedContent: View {
     @Bindable var app: AppManager
     let auth: AuthManager
     @Binding var showCover: Bool
-    @Binding var scannedCode: TaggedItem<MultiFormat>?
+    let scannedCode: ExternalRequest<MultiFormat>?
     let id: UUID
     let presentationContext: CoveMainPresentationContext
     let navigate: (Route) -> Void
     let resetIdentity: () -> Void
     let onChangeRoute: ([Route], [Route]) -> Void
-    let onChangeQr: (TaggedItem<MultiFormat>?, TaggedItem<MultiFormat>?) -> Void
-    let onChangeNfc: (NfcMessage?, NfcMessage?) -> Void
+    let onChangeQr: (ExternalRequest<MultiFormat>?, ExternalRequest<MultiFormat>?) -> Void
+    let onChangeNfc: (ExternalRequest<NfcMessage>?, ExternalRequest<NfcMessage>?) -> Void
 
     var body: some View {
         CoveLockedContent(app: app, auth: auth, showCover: $showCover)
@@ -203,7 +203,7 @@ private struct CoveMainPresentedContent: View {
             .onChange(of: app.router.routes, onChangeRoute)
             .onChange(of: app.selectedNetwork) { resetIdentity() }
             .onChange(of: scannedCode, onChangeQr)
-            .onChange(of: app.nfcReader.scannedMessage, onChangeNfc)
+            .onChange(of: app.nfcReader.scannedTag, onChangeNfc)
             .presentingSheetAndAlert(
                 sheet: $app.sheetState,
                 sheetContext: presentationContext,

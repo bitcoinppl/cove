@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'rust/crates/cove-spend/**'
+      - 'rust/crates/cove-ur/**'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
       - '.github/workflows/kani.yml'
   push:
     paths:
       - 'rust/crates/cove-spend/**'
+      - 'rust/crates/cove-ur/**'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
       - '.github/workflows/kani.yml'
@@ -27,7 +29,8 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Kani 0.68.0
+      - &setup-kani
+        name: Set up Kani 0.68.0
         run: |
           cargo install --locked kani-verifier --version '=0.68.0'
           cargo kani setup
@@ -36,3 +39,15 @@ jobs:
           bash crates/cove-spend/setup-cvc5.sh
           export PATH="$PWD/target/kani-solvers:$PATH"
           cargo kani -p cove-spend
+
+  cove-ur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v6
+      - *setup-kani
+      - name: Verify the CBOR keypath reservation
+        run: cargo kani -p cove-ur

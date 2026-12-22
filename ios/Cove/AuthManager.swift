@@ -74,6 +74,13 @@ private enum WipeCallResult: Sendable {
     /// it again before the screen observed the lock, as when SwiftUI skips updates in the background
     private(set) var lockGeneration: UInt64 = 0
 
+    /// Counts the locks that closed the app
+    ///
+    /// Unlike `lockGeneration`, it leaves out leaving the app with no app lock set up, which locks
+    /// nothing. It never goes back, so whatever ended at a lock stays over once the app lock is off
+    @ObservationIgnored
+    private(set) var closedLockGeneration: UInt64 = 0
+
     /// The lock count when the last credential opened the app, so a credential that a later lock
     /// has outlived cannot satisfy a request
     @ObservationIgnored
@@ -120,13 +127,17 @@ private enum WipeCallResult: Sendable {
     public func lock(reason: AppLockReason) {
         Log.debug("[AUTH] locking for \(reason)")
         lockGeneration += 1
-        setLocked(rust.lock(reason: reason))
+
+        let isLocked = rust.lock(reason: reason)
+        if isLocked { closedLockGeneration += 1 }
+        setLocked(isLocked)
     }
 
     /// Lock the app for a send confirmation screen, the returned token releases only this lock
     public func lockForSendConfirmation() -> SendConfirmationLock? {
         guard let lock = rust.lockForSendConfirmation() else { return nil }
         lockGeneration += 1
+        closedLockGeneration += 1
         lockState = .locked
         return lock
     }

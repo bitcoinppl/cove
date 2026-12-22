@@ -74,7 +74,7 @@ private struct KeyTeleportLoadedView: View {
             )
         }
         .sheet(isPresented: $showScanner) {
-            QrCodeScanView(app: app, scannedCode: $scannedCode)
+            QrCodeScanView(app: app) { scannedCode = TaggedItem($0) }
         }
         .onAppear(perform: prepare)
         .onDisappear(perform: handleDisappear)
