@@ -24,7 +24,7 @@ use tracing::{debug, warn};
 use super::{
     CoinControlMode, EnterMode, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
     amount_input::MaxTrigger,
-    state::{SendFlowManagerState, WarningFee},
+    state::{FeeRequest, SendFlowManagerState, WarningFee},
     validation::AmountAlert,
 };
 
@@ -59,8 +59,8 @@ enum Spend {
     /// The wallet picks the coins that pay this amount
     Amount(Amount),
 
-    /// Every coin the wallet may spend, which leaves this amount after the fee
-    Max(Amount),
+    /// Every coin the wallet may spend, which leaves this amount after this fee
+    Max { amount: Amount, fee: Amount },
 
     /// Only the coins the user picked
     Coins { mode: CoinControlMode, amount: Amount },
@@ -99,24 +99,28 @@ impl Spend {
     /// What the send screen shows, `None` while it has no amount
     fn current(state: &SendFlowManagerState) -> Option<Self> {
         let amount = Amount::from_sat(state.amount_sats?);
-        let is_max = state.max_selected.as_ref().is_some_and(|max| *max.amount == amount);
+        let max = state.max_selected.as_ref().filter(|max| *max.amount == amount);
 
         Some(match &state.mode {
             EnterMode::CoinControl(mode) => Self::Coins { mode: mode.clone(), amount },
-            EnterMode::SetAmount if is_max => Self::Max(amount),
-            EnterMode::SetAmount => Self::Amount(amount),
+            EnterMode::SetAmount => match max {
+                Some(max) => Self::Max { amount, fee: max.fee },
+                None => Self::Amount(amount),
+            },
         })
     }
 
     const fn amount(&self) -> Amount {
         match self {
-            Self::Amount(amount) | Self::Max(amount) | Self::Coins { amount, .. } => *amount,
+            Self::Amount(amount) | Self::Max { amount, .. } | Self::Coins { amount, .. } => *amount,
         }
     }
 
     /// Whether the wallet's coins or locks changed since the Max shown was drained
     fn is_outdated_max(&self, built: &ConfirmDetails) -> bool {
-        matches!(self, Self::Max(shown) if *shown != built.sending_amount)
+        // coins worth exactly their own input fee change the fee and not the amount
+        matches!(self, Self::Max { amount, fee }
+            if *amount != built.sending_amount || *fee != built.fee_total)
     }
 }
 
@@ -338,6 +342,20 @@ impl RustSendFlowManager {
                         return me.finalize_with_refreshed_max(saved_draft).await;
                     }
 
+                    // the checks above ran on the quote, and other coins can cost more to spend
+                    if selected_fee_rate.total_fee.is_none_or(|checked| details.fee_total > checked)
+                    {
+                        return me
+                            .check_raised_fee(
+                                saved_draft,
+                                request,
+                                selected_fee_rate,
+                                &fee_request,
+                                &details,
+                            )
+                            .await;
+                    }
+
                     if is_hardware
                         && me
                             .save_hardware_draft(&mut saved_draft, request, details.clone())
@@ -427,6 +445,56 @@ impl RustSendFlowManager {
         });
     }
 
+    /// Runs the fee checks and warnings again on the higher fee a built send pays, unless the user
+    /// changed the send meanwhile
+    async fn check_raised_fee(
+        self: &Arc<Self>,
+        saved_draft: OwnedMutexGuard<Option<SessionDraft>>,
+        request: DraftRequest,
+        checked: Arc<FeeRateOptionWithTotalFee>,
+        fee_request: &FeeRequest,
+        built: &ConfirmDetails,
+    ) {
+        send!(self.wallet_manager.actor.cancel_txn(built.psbt.0.unsigned_tx.clone()));
+
+        // the coins that raised the fee can also take it past the balance this screen loaded
+        self.get_wallet_balance().await;
+
+        let raised = Arc::new(FeeRateOptionWithTotalFee {
+            total_fee: Some(built.fee_total),
+            ..Arc::unwrap_or_clone(checked.clone())
+        });
+
+        let is_current = self.update_state(|state, sender| {
+            if state.fee_request() != *fee_request {
+                return false;
+            }
+
+            let Some(selection) = &mut state.fee_selection else { return false };
+            if selection.selected != checked {
+                return false;
+            }
+
+            selection.selected = raised.clone();
+            sender.queue(Message::UpdateFeeSelection(selection.clone()));
+
+            // Send Anyway answered a warning about a lower fee
+            state.clear_warning_acknowledgements();
+            true
+        });
+
+        if is_current {
+            let DraftRequest { spend, address, .. } = request;
+            self.continue_with_selected_fee(
+                saved_draft,
+                spend,
+                address,
+                raised,
+                Some(built.fee_total),
+            );
+        }
+    }
+
     /// Drains Max again after its rate, address or coins changed, then goes on with the new amount
     async fn finalize_with_refreshed_max(
         self: &Arc<Self>,
@@ -450,7 +518,7 @@ impl RustSendFlowManager {
             Spend::Amount(amount) => {
                 self.wallet_manager.confirm_txn(amount, address, fee_rate).await
             }
-            Spend::Max(_) => self.wallet_manager.confirm_max_txn(address, fee_rate).await,
+            Spend::Max { .. } => self.wallet_manager.confirm_max_txn(address, fee_rate).await,
             Spend::Coins { mode, amount } => {
                 let amount = if mode.is_max_selected { mode.max_send() } else { amount };
 

@@ -407,7 +407,7 @@ replays the two reads followed by the two writes.
 [Save](../../rust/src/database/unsigned_transactions.rs#L117) checks the
 primary key and writes the record and wallet index in one writer. Only the
 inserting caller gets New. An existing row can be shared within the same
-wallet. A different wallet gets a conflict. A [failed save](../../rust/src/manager/send_flow_manager/finalize.rs#L343)
+wallet. A different wallet gets a conflict. A [failed save](../../rust/src/manager/send_flow_manager/finalize.rs#L361)
 stops export and keeps the earlier draft. [Listing](../../rust/src/database/unsigned_transactions.rs#L231)
 reads one snapshot. [Wallet deletion](../../rust/src/database/unsigned_transactions.rs#L260)
 drops a stale index entry without deleting a primary row owned elsewhere.
@@ -418,7 +418,7 @@ permits. A store writer lookup alone can return the open actor's address.
 
 **Recreated draft.** Flow A builds Max. A user deletes the draft. Flow B
 recreates the same transaction. A's next build could delete B's row.
-[Session ownership](../../rust/src/manager/send_flow_manager/finalize.rs#L468)
+[Session ownership](../../rust/src/manager/send_flow_manager/finalize.rs#L536)
 now includes a random 128-bit insertion ID. The [delete writer](../../rust/src/database/unsigned_transactions.rs#L165)
 compares wallet, txid and insertion ID before removing either row. Pruning
 uses the same comparison. An older record without an ID can be opened

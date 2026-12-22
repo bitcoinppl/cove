@@ -13,7 +13,7 @@ use cove_types::{
 };
 
 use super::{
-    Action, App, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
+    Action, App, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError, SendFlowWarning,
     amount_input::{MaxCommit, MaxTrigger},
     test_support::drain_reconcile_messages,
 };
@@ -60,21 +60,35 @@ fn pushed_details() -> Option<Arc<ConfirmDetails>> {
     })
 }
 
-/// Taps Next, answering Send Anyway to each warning, until it shows a transaction or an error
-async fn next(send: &Arc<RustSendFlowManager>) -> Result<Arc<ConfirmDetails>, SendFlowAlertState> {
+/// Taps Next and waits for the transaction or the first alert it shows
+async fn first_answer(
+    send: &Arc<RustSendFlowManager>,
+) -> Result<Arc<ConfirmDetails>, SendFlowAlertState> {
     App::global().handle_action(AppAction::UpdateRoute { routes: Vec::new() });
     drain_reconcile_messages(send);
     send.finalize_and_go_to_next_screen();
+    answer(send).await
+}
 
+/// Taps Next, answering Send Anyway to each warning, until it shows a transaction or an error
+async fn next(send: &Arc<RustSendFlowManager>) -> Result<Arc<ConfirmDetails>, SendFlowAlertState> {
+    let mut answered = first_answer(send).await;
+    while let Err(SendFlowAlertState::Warning(warning)) = &answered {
+        send.clone().dispatch(Action::AcknowledgeWarningAndFinalize(warning.kind()));
+        answered = answer(send).await;
+    }
+
+    answered
+}
+
+async fn answer(
+    send: &Arc<RustSendFlowManager>,
+) -> Result<Arc<ConfirmDetails>, SendFlowAlertState> {
     let deadline = LoadedHostDeadline::after(Duration::from_secs(5));
     loop {
         for message in drain_reconcile_messages(send) {
-            match message {
-                Message::SetAlert(SendFlowAlertState::Warning(warning)) => {
-                    send.clone().dispatch(Action::AcknowledgeWarningAndFinalize(warning.kind()))
-                }
-                Message::SetAlert(alert) => return Err(alert),
-                _ => {}
+            if let Message::SetAlert(alert) = message {
+                return Err(alert);
             }
         }
         if let Some(details) = pushed_details() {
@@ -443,6 +457,81 @@ async fn max_stops_exactly_at_the_recipient_dust_limit() {
                 }
                 Err(error) => assert!(!payable, "{name} Max of {value} failed: {error}"),
             }
+        }
+    }
+}
+
+fn very_high_fee(percentage: &str) -> SendFlowAlertState {
+    let percentage = percentage.to_string();
+    SendFlowAlertState::Warning(SendFlowWarning::VeryHighFee { percentage })
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_higher_fee_of_an_unchanged_max_is_checked_before_approval() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+
+    // each coin of 1,360 sats pays exactly its own input fee at 20 sat/vB, so it raises the fee of
+    // Max and leaves its amount alone
+    let too_high = SendFlowAlertState::FeeTooHigh;
+    check_raised_fees(None, [(1_360, 8, very_high_fee("21")), (1_360, 50, too_high)]).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_higher_fee_of_an_unchanged_amount_is_checked_before_approval() {
+    let _guard = crate::test_support::global_state_test_lock().lock().await;
+
+    // locking the large coin leaves only small ones to pay the amount
+    let too_high = SendFlowAlertState::FeeTooHigh;
+    let cases = [(6_000, 20, very_high_fee("34")), (2_000, 100, too_high)];
+    check_raised_fees(Some(60_000), cases).await;
+}
+
+/// Prices a send of one large coin, makes it spend small ones, then checks what Next answers
+async fn check_raised_fees(amount: Option<u64>, cases: [(u64, usize, SendFlowAlertState); 2]) {
+    for (small, count, expected) in cases {
+        let context = format!("{amount:?} with {count} coins of {small} sats");
+        let mut chain = OfflineChain::new();
+        let all = chain.receive(&[vec![65_000], vec![small; count]].concat());
+        let wallet = chain.open();
+        let set_spendable = |coins: &[OutPoint], spendable| {
+            let coins = coins.to_vec();
+            wallet.labels.labels.set_output_spendability_for_outpoints(coins, spendable).unwrap();
+        };
+
+        set_spendable(&all[1..], false);
+        let send = send_flow(&wallet, 20.0).await;
+        match amount {
+            Some(amount) => send.state.lock().amount_sats = Some(amount),
+            None => send.select_max_send().await.expect("Max is selected"),
+        }
+        send.get_or_update_fee_rate_options().await;
+        let quoted = shown_fee(&send).expect("the send is priced");
+        let sending = send.amount_sats();
+        assert!(quoted * 20 < sending, "{context}: a fee of {quoted} already warns");
+
+        set_spendable(&all[1..], true);
+        if amount.is_some() {
+            set_spendable(&all[..1], false);
+        }
+
+        let alert = first_answer(&send).await.expect_err("the higher fee needs an answer");
+        assert_eq!(alert, expected, "{context}");
+        assert_eq!(send.amount_sats(), sending, "{context}");
+        assert!(pushed_details().is_none(), "{context}");
+        let shown = shown_fee(&send).expect("the higher fee is shown");
+        assert!(shown > quoted, "{context}: {shown} after {quoted}");
+        if amount.is_none() {
+            assert_eq!(shown_max(&send), (sending, shown), "{context}");
+        }
+
+        let reserved = call!(wallet.manager.actor.reserved_change_for_test()).await.unwrap();
+        assert_eq!(reserved, Vec::<u32>::new(), "{context}: a build nobody saw kept its change");
+
+        // Send Anyway approves the fee the warning was about
+        if let SendFlowAlertState::Warning(_) = expected {
+            let details = next(&send).await.expect("the answered warning lets the send through");
+            assert_eq!(details.fee_total.to_sat(), shown, "{context}");
+            assert_eq!(details.sending_amount.to_sat(), sending, "{context}");
         }
     }
 }

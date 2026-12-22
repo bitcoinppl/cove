@@ -47,9 +47,11 @@ control() {
 check CoinMax 0
 control CoinMaxPlainBefore MaxIsEverything
 control CoinMaxShownBefore ShownAmount
+control CoinMaxFeeBefore CheckedFee
 control CoinMaxLockBefore ApprovedUnlocked
 control CoinMaxPickBefore ShownFee
 check CoinMaxSmallWitness 12 NeverMaxWithSmall
 check CoinMaxChangeWitness 12 NeverPickedWithChange
 check CoinMaxRefreshWitness 12 NeverAfterRefresh
+check CoinMaxRequoteWitness 12 NeverAfterRequote
 check CoinMaxRefusalWitness 12 NeverAfterRefusal
