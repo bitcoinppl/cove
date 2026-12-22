@@ -43,9 +43,10 @@ struct ExternalRequest<Payload>: Equatable {
 
 /// The unlocked session a link, file or scan was allowed to act in
 ///
-/// There is no way to make one while the app is locked, or for a request that a PIN or Face ID
-/// unlock came after, which can only get a `ResumedSession`. Work that finishes later asks
-/// `isCurrent` before it acts, because the lock can close, and open again, while the work runs
+/// There is no way to make one while the app is locked, for a request that a PIN or Face ID unlock
+/// came after, which can only get a `ResumedSession`, or for one whose session has ended. Work that
+/// finishes later asks `isCurrent` before it acts, because the lock can close, and open again, while
+/// the work runs
 @MainActor
 struct UnlockedSession {
     private let auth: AuthManager
@@ -57,6 +58,10 @@ struct UnlockedSession {
         // Face ID opens the lock while its prompt still keeps the app inactive, so a credential
         // since the arrival means the request waited behind the lock
         guard auth.credentialUnlockGeneration == arrival.credentialUnlocks else { return nil }
+
+        // a quick return opens the lock without a credential, and must not bring back a request that
+        // a cancelled unlock, a mode switch or another lock ended
+        guard auth.sessionGeneration == arrival.sessionGeneration else { return nil }
 
         self.init(current: auth)
     }
@@ -91,7 +96,7 @@ struct ResumedSession {
 /// What the app lock says about a link or file at this moment
 @MainActor
 enum RequestAdmission {
-    /// The app is unlocked and no credential came after the request
+    /// The app is unlocked, and neither a credential nor the end of a session came after the request
     case admitted(UnlockedSession)
 
     /// The request arrived behind the lock, and a credential for the same mode has opened it

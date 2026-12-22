@@ -179,6 +179,40 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         XCTAssertEqual(app.alertChanges, changes, "a lookup from an ended session raised an alert")
     }
 
+    /// A quick return opens the lock without a credential, which must not bring back a link whose wait
+    /// ended before the app was active
+    func testAQuickReturnRevivesNothingWhoseWaitEnded() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let requests = try Requests(directory: temporaryDirectory(), testCase: self)
+        let model = try hostedHandoff(auth)
+        let before = try await snapshot(app)
+
+        let ends: [(String, () -> Void)] = [
+            ("a cancelled unlock", { auth.cancelUnlock() }),
+            ("another lock", { auth.lock(reason: .background) }),
+        ]
+
+        for (name, end) in ends {
+            for url in [requests.labels, requests.payment] {
+                model.phase = .inactive
+                try await waitForUpdate(of: model)
+                let work = ScanManager.shared.startedWork
+
+                auth.lock(reason: .background)
+                model.open(url)
+                end()
+                model.phase = .active
+                try await waitForDecision(of: model)
+                XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
+                XCTAssertTrue(model.isIdle, "\(name) should drop \(url.lastPathComponent)")
+                XCTAssertEqual(ScanManager.shared.startedWork, work, "\(url.lastPathComponent) started work after \(name)")
+                let after = try await snapshot(app)
+                XCTAssertEqual(after, before, "\(url.lastPathComponent) acted after \(name)")
+            }
+        }
+    }
+
     /// Imports and transfers ask first after the unlock, and only a yes in that session acts
     func testImportsWaitForConfirmationAfterTheUnlock() async throws {
         executionTimeAllowance = 180

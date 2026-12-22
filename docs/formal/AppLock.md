@@ -29,8 +29,9 @@ Arrival, permission and effect are separate steps.
    is recorded in the same step. It takes one slot, where a newer request
    replaces it.
 2. **Decide.** Once the app is in the foreground, the request is admitted if
-   the app is unlocked and no credential came after it. If the app is still
-   locked, a request that may wait keeps its place and a scan is dropped.
+   the app is unlocked, no credential came after it and its session has not
+   ended. If the app is still locked, a request that may wait keeps its place
+   and a scan is dropped.
 3. **Resume.** After a credential unlock that nothing else came before, a
    payment goes ahead, an import becomes a question, and any other file is
    dropped.
@@ -83,18 +84,19 @@ when the model, a configuration or the script changes.
 | Configuration | Rule left out | Exit | Violated | Distinct states | Depth |
 |---|---|---:|---|---:|---:|
 | UncheckedBefore | Every check | 12 | `NoLockedEffect` | 207 | 4 |
-| AdmitBefore | The lock check when deciding | 12 | `SameSession` | 635 | 5 |
-| ArrivalBefore | The credential check when deciding | 12 | `SameSession` | 524 | 5 |
+| AdmitBefore | The lock check when deciding | 12 | `SameSession` | 639 | 5 |
+| ArrivalBefore | The credential check when deciding | 12 | `SameSession` | 500 | 5 |
 | LateArrivalBefore | Recording the arrival in the same step | 12 | `SameSession` | 1,001 | 6 |
+| AppLockReturnBefore | The session check when deciding | 12 | `SameSession` | 1,289 | 6 |
 | FinishBefore | Both checks when finishing | 12 | `NoLockedEffect` | 595 | 6 |
 | SessionBefore | The session check when finishing | 12 | `SameSession` | 1,468 | 7 |
-| AppLockRelockBefore | Counting another lock | 12 | `SameSession` | 2,188 | 7 |
+| AppLockRelockBefore | Counting another lock | 12 | `SameSession` | 1,641 | 6 |
 | AppLockModeBefore | Counting a mode switch | 12 | `SameMode` | 552 | 5 |
 | AppLockWipeBefore | Counting a wipe | 12 | `SameSession` | 638 | 5 |
-| AppLockCancelBefore | Counting a cancelled unlock | 12 | `SameSession` | 1,817 | 6 |
+| AppLockCancelBefore | Counting a cancelled unlock | 12 | `SameSession` | 1,825 | 6 |
 | AppLockAskBefore | The question before an import | 12 | `AsksFirst` | 563 | 5 |
 | AppLockAnswerBefore | The session check on the answer | 12 | `NoLockedEffect` | 1,455 | 6 |
-| AppLockReplayBefore | Using the request up | 12 | `ActsOnce` | 673 | 6 |
+| AppLockReplayBefore | Using the request up | 12 | `ActsOnce` | 657 | 6 |
 | AppLock | None | 0 | None | 321,776 | 16 |
 | AppLockProgress | None | 12 | `SomeWayUnused` | 31,835 | 22 |
 | AppLockReject | None | 12 | `NeverDropped` | 37 | 3 |
@@ -112,15 +114,18 @@ every lock starts a new session. The app keeps both checks.
 later step, as a view update would. A credential can open the lock between the
 two, and the check then has nothing to compare.
 
+`AppLockReturnBefore` lets a quick return, which needs no credential, admit a
+request that a cancelled unlock, a mode switch or another lock already ended.
+
 ## Where the app applies it
 
 | Step | Code |
 |---|---|
 | Arrive | The link, QR code and NFC callbacks make an [ExternalRequest](../../ios/Cove/ExternalRequest.swift), which records the credential unlocks and ended sessions so far. `ExternalRequestInbox` is the one slot for a link or file |
-| Decide | `RequestAdmission` compares the arrival with [AuthManager](../../ios/Cove/AuthManager.swift). A scan needs an `UnlockedSession`, which cannot be made while locked or after a later credential unlock |
+| Decide | `RequestAdmission` compares the arrival with [AuthManager](../../ios/Cove/AuthManager.swift). A scan needs an `UnlockedSession`, which cannot be made while locked, after a later credential unlock or once the request's session has ended |
 | Resume | `ExternalRequestInbox` passes a `ResumedSession` to [ScanManager](../../ios/Cove/ScanManager.swift), which opens Send for a payment and returns an [UnconfirmedImport](../../ios/Cove/UnconfirmedImport.swift) for an import |
 | Answer | `ScanManager.confirm` is the only code that acts on an `UnconfirmedImport`, and checks its session first |
-| Finish | A payment link's address lookup and the second step of a hardware wallet import check `UnlockedSession.isCurrent` before they open Send or show an alert |
+| Finish | A payment link's address lookup and the second step of a hardware wallet import check `UnlockedSession.isCurrent` before they open Send or show an alert. |
 
 [ExternalRequestLockTests](../../ios/CoveTests/ExternalRequestLockTests.swift),
 [ExternalRequestResumeTests](../../ios/CoveTests/ExternalRequestResumeTests.swift),
@@ -154,7 +159,8 @@ check these steps in the app. See [testing](../testing.md#external-requests-and-
   turning one on or off. The unit tests check that a session a lock ended stays
   over after the PIN is turned off.
 * The unit tests open the lock through the binding the lock screen sets when
-  Face ID succeeds. No test drives the system's Face ID prompt.
+  Face ID succeeds. Only `BiometricLockFullLaunchUITests` drives the system's
+  Face ID prompt.
 * The tests observe backups through the wallets and the pending backup state.
   No external request starts a backup except by changing a wallet.
 * What the screen shows is outside this model, and so is Android.

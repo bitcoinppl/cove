@@ -199,6 +199,14 @@ final class ExternalRequestLockTests: ExternalRequestTestCase {
         let after = try await snapshot(app)
         XCTAssertEqual(after, before, "a scan made before the lock acted after the unlock")
 
+        let beforeAQuickReturn = Scans(tag: tag, code: code)
+        auth.lock(reason: .background)
+        auth.releaseBackgroundLockOnForeground()
+        XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
+        try beforeAQuickReturn.handOver()
+        let afterAQuickReturn = try await snapshot(app)
+        XCTAssertEqual(afterAQuickReturn, before, "a scan made before the lock acted after a quick return")
+
         try Scans(tag: tag, code: code).handOver()
         XCTAssertEqual(app.router.routes.last?.keyTeleportFlowDirection, .send, "the QR code should work")
         let wallets = try Set(Database().wallets().all().map(\.id))

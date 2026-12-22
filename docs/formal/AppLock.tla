@@ -1,7 +1,7 @@
 ------------------------------ MODULE AppLock ------------------------------
 EXTENDS Naturals
-CONSTANTS CheckOnAdmit, MatchArrival, RecordOnArrival, CheckOnFinish,
-          MatchSession, CountLocks, CountModes, CountWipes, CountCancels,
+CONSTANTS CheckOnAdmit, MatchArrival, MatchCount, RecordOnArrival,
+          CheckOnFinish, MatchSession, CountLocks, CountModes, CountWipes, CountCancels,
           AskFirst, MatchAnswer, Consume, MaxEnds, Slots, TrackWays
 VARIABLES active, locked, mode, count, ends, pending, ask, work, seen, applied,
           dropped
@@ -84,13 +84,13 @@ Record == /\ pending # None /\ ~pending.recorded
 Opened == ~CheckOnAdmit \/ ~locked
 Passed == MatchArrival /\ pending.noticed
 SameCount == pending.from.count = count
-Admissible == Opened /\ ~Passed
+Admissible == Opened /\ ~Passed /\ (MatchCount => SameCount)
 CanWait == pending.kind # "scan" /\ ~Opened /\ SameCount
 Resumable == pending.kind \in {"payment", "import"}
              /\ Opened /\ Passed /\ SameCount
 
 \* What should hold, which only the invariants use
-MayAct == ~locked /\ ~pending.passed
+MayAct == ~locked /\ ~pending.passed /\ pending.from.ends = ends
 MayResume == ~locked /\ pending.passed /\ pending.from.ends = ends
              /\ pending.from.mode = mode /\ Resumable
 

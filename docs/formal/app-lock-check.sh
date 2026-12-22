@@ -30,6 +30,7 @@ check UncheckedBefore 12 NoLockedEffect
 check AdmitBefore 12 SameSession
 check ArrivalBefore 12 SameSession
 check LateArrivalBefore 12 SameSession
+check AppLockReturnBefore 12 SameSession
 check FinishBefore 12 NoLockedEffect
 check SessionBefore 12 SameSession
 check AppLockRelockBefore 12 SameSession
