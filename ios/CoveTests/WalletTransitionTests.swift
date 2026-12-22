@@ -772,8 +772,12 @@ extension WalletTransitionTests {
             let cache = makeSendFlowManagerCache()
             defer { cache.clearSendFlowManager() }
 
-            var router = AppManager.shared.router
-            router.routes = [.send(amountRoute), .send(confirm)]
+            // reading AppManager.shared before startup ends stops the test host, and only the routes matter here
+            let router = Router(
+                app: FfiApp(noHandle: .init()),
+                default: .settings(.main),
+                routes: [.send(amountRoute), .send(confirm)]
+            )
 
             for route in [amountRoute, confirm] {
                 let presenter = SendFlowPresenter(routing: TestSendFlowRouting(), manager: walletManager)
