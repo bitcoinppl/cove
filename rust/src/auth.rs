@@ -1,6 +1,10 @@
+pub(crate) mod trick_pin;
+
 use argon2::{
     Argon2,
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
+    password_hash::{
+        self, PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng,
+    },
 };
 use cove_util::ResultExt as _;
 use derive_more::{Display, FromStr};
@@ -69,6 +73,9 @@ impl AuthPin {
     }
 
     pub fn hash(&self, pin: String) -> Result<String> {
+        #[cfg(test)]
+        test_support::fail_hash_when_asked()?;
+
         let salt = SaltString::generate(&mut OsRng);
         let argon2 = Argon2::default();
 
@@ -92,38 +99,51 @@ impl AuthPin {
     /// Logs never include the PIN, its hash or its salt
     pub fn check(&self, pin: &str) -> bool {
         // a read failure or missing hash must not look like a wrong PIN in the logs
-        let hashed_pin = match Database::global().global_config.hashed_pin_code() {
-            Ok(hashed_pin) if hashed_pin.is_empty() => {
-                warn!("PIN check ran with no stored PIN hash");
-                return false;
-            }
-            Ok(hashed_pin) => hashed_pin,
-            Err(error) => {
-                error!("PIN check could not read the stored PIN hash: {error}");
-                return false;
-            }
-        };
+        self.matches(pin).unwrap_or_else(|error| {
+            error!("PIN check failed before comparing the PIN: {error}");
+            false
+        })
+    }
 
-        match self.verify(pin, &hashed_pin) {
-            Ok(()) => true,
-            Err(AuthError::VerificationFailed(_)) => false,
-            Err(error) => {
-                error!("PIN check failed before comparing the PIN: {error}");
-                false
-            }
+    /// Whether `pin` is the app PIN, an error when that can't be told
+    ///
+    /// No PIN matches while none is saved
+    pub(crate) fn matches(&self, pin: &str) -> Result<bool> {
+        let hashed_pin = Database::global()
+            .global_config
+            .hashed_pin_code()
+            .map_err(AuthError::DatabaseGetError)?;
+
+        if hashed_pin.is_empty() {
+            warn!("PIN check ran with no stored PIN hash");
+            return Ok(false);
+        }
+
+        self.matches_hash(pin, &hashed_pin)
+    }
+
+    pub(crate) fn matches_hash(&self, pin: &str, hashed_pin: &str) -> Result<bool> {
+        match self.verify(pin, hashed_pin) {
+            Ok(()) => Ok(true),
+            Err(AuthError::VerificationFailed(_)) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
     pub fn verify(&self, pin: &str, hashed_pin: &str) -> Result<()> {
+        #[cfg(test)]
+        test_support::count_verification();
+
         let argon2 = Argon2::default();
 
         let parsed_hash = PasswordHash::new(hashed_pin).map_err(|error| {
             AuthError::ParseHashedPinError(format!("unable to parse hashed pin: {error}"))
         })?;
 
-        argon2
-            .verify_password(pin.as_bytes(), &parsed_hash)
-            .map_err_str(AuthError::VerificationFailed)
+        argon2.verify_password(pin.as_bytes(), &parsed_hash).map_err(|error| match error {
+            password_hash::Error::Password => AuthError::VerificationFailed(error.to_string()),
+            error => AuthError::HashError(format!("to check it: {error}")),
+        })
     }
 }
 
@@ -137,6 +157,42 @@ impl AuthPin {
     #[uniffi::method(name = "check")]
     pub fn _check(&self, pin: String) -> bool {
         self.check(&pin)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::cell::Cell;
+
+    use super::{AuthError, Result};
+
+    thread_local! {
+        static VERIFICATIONS: Cell<usize> = const { Cell::new(0) };
+        static HASHES_FAIL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn count_verification() {
+        VERIFICATIONS.set(VERIFICATIONS.get() + 1);
+    }
+
+    /// How many PIN hashes `check` verifies on this thread
+    pub(crate) fn verifications(check: impl FnOnce()) -> usize {
+        VERIFICATIONS.set(0);
+        check();
+        VERIFICATIONS.get()
+    }
+
+    pub(crate) fn fail_hash_when_asked() -> Result<()> {
+        if HASHES_FAIL.get() { Err(AuthError::HashError("injected".into())) } else { Ok(()) }
+    }
+
+    /// Runs `body` with every new PIN hash on this thread failing
+    pub(crate) fn with_failing_hashes<T>(body: impl FnOnce() -> T) -> T {
+        HASHES_FAIL.set(true);
+        let result = body();
+        HASHES_FAIL.set(false);
+
+        result
     }
 }
 

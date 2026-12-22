@@ -370,10 +370,6 @@ private enum WipeCallResult: Sendable {
         confirmWalletMode(.main)
     }
 
-    public func checkWipeDataPin(_ pin: String) -> Bool {
-        rust.checkWipeDataPin(pin: pin)
-    }
-
     public func checkDecoyPin(_ pin: String) -> Bool {
         rust.checkDecoyPin(pin: pin)
     }

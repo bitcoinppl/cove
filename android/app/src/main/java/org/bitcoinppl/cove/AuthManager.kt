@@ -299,14 +299,6 @@ class AuthManager internal constructor(
         }
 
     /**
-     * check if PIN is wipe data PIN
-     */
-    fun checkWipeDataPin(pin: String): Boolean =
-        withRustOr(false) {
-            checkWipeDataPin(pin)
-        }
-
-    /**
      * reset app and select wallet (helper to avoid duplication)
      */
     private fun resetAppAndSelectWallet() {

@@ -362,6 +362,13 @@ bdk_chain = { git = "https://github.com/bitcoinppl/bdk", rev = "04429f16f82f606d
 [profile.dev]
 debug = "line-tables-only"
 
+# an unlock checks up to three PIN hashes, which take most of a second without optimization
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1   # Reduce number of codegen units to increase optimizations.
 strip = "debuginfo"

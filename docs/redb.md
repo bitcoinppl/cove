@@ -64,3 +64,17 @@ mismatch triggers reconstruction from SQLite. The cache cannot advance
 sync or supply a checkpoint. Deleting wallet metadata or changing address
 type removes the corresponding row in the same redb transaction. A full
 wipe replaces the entire database. See [portfolio semantics](portfolio.md).
+
+## Decoy and wipe data PINs
+
+`decoy_pin` and `wipe_data_pin` keep their keys in the `global_config` table,
+whose `&str` key and `String` value are unchanged, so no table metadata changes.
+Only the text differs. Older builds saved the PIN as typed. This build saves an
+Argon2id verifier, and `open_with_hashed_pins` replaces both old values in one
+transaction when it opens the database. `SavedPin::parse` is the only place that
+tells the two forms apart, and anything else it reads is damaged, not unset.
+
+An older build that opens the new values compares them as text. It shows both
+PINs as on, but neither matches until it is set again. The next launch of a
+current build hashes a PIN an older build saved. See
+[decoy and wipe data PINs](formal/TrickPins.md).

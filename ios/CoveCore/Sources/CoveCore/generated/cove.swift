@@ -8740,11 +8740,6 @@ public protocol RustAuthManagerProtocol: AnyObject, Sendable {
     func checkDecoyPin(pin: String)  -> Bool
 
     /**
-     * Check to see if the passed in PIN matches the wipe data PIN
-     */
-    func checkWipeDataPin(pin: String)  -> Bool
-
-    /**
      * Delete the decoy pin
      */
     func deleteDecoyPin()
@@ -8822,8 +8817,7 @@ public protocol RustAuthManagerProtocol: AnyObject, Sendable {
      * An app PIN equal to a trick PIN saved by an older build turns that trick PIN off, since it
      * could never act, and keeps a notice for Security Settings instead of saying so at the
      * lock, where whoever holds the phone would read it. The decoy wallets stay saved and open
-     * again with a new decoy PIN. The trick PINs are saved as plain text, so checking them costs
-     * this unlock no extra hash
+     * again with a new decoy PIN
      */
     func resolveUnlockPin(pin: String)  -> UnlockPin
 
@@ -8872,11 +8866,6 @@ public protocol RustAuthManagerProtocol: AnyObject, Sendable {
      * Clear every lock when no authentication is set up, returns whether the app is locked
      */
     func unlockIfAuthDisabled()  -> Bool
-
-    /**
-     * Validate if we have the correct settings to be able to set a decoy or wipe data pin
-     */
-    func validatePinSettings(pin: String) throws
 
     /**
      * Validate a security settings action and return what UI to show
@@ -8964,19 +8953,6 @@ open func checkDecoyPin(pin: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_cove_fn_method_rustauthmanager_checkdecoypin(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(pin),uniffiCallStatus
-    )
-})
-}
-
-    /**
-     * Check to see if the passed in PIN matches the wipe data PIN
-     */
-open func checkWipeDataPin(pin: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_rustauthmanager_checkwipedatapin(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(pin),uniffiCallStatus
     )
@@ -9160,8 +9136,7 @@ open func releaseSendConfirmationLock(lock: SendConfirmationLock) -> Bool  {
      * An app PIN equal to a trick PIN saved by an older build turns that trick PIN off, since it
      * could never act, and keeps a notice for Security Settings instead of saying so at the
      * lock, where whoever holds the phone would read it. The decoy wallets stay saved and open
-     * again with a new decoy PIN. The trick PINs are saved as plain text, so checking them costs
-     * this unlock no extra hash
+     * again with a new decoy PIN
      */
 open func resolveUnlockPin(pin: String) -> UnlockPin  {
     return try!  FfiConverterTypeUnlockPin_lift(try! rustCall() {
@@ -9279,18 +9254,6 @@ open func unlockIfAuthDisabled() -> Bool  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
-}
-
-    /**
-     * Validate if we have the correct settings to be able to set a decoy or wipe data pin
-     */
-open func validatePinSettings(pin: String)throws   {try rustCallWithError(FfiConverterTypeTrickPinError_lift) {
-        uniffiCallStatus in
-    uniffi_cove_fn_method_rustauthmanager_validate_pin_settings(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(pin),uniffiCallStatus
-    )
-}
 }
 
     /**
@@ -65682,9 +65645,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustauthmanager_checkdecoypin() != 62177) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustauthmanager_checkwipedatapin() != 60799) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cove_checksum_method_rustauthmanager_delete_decoy_pin() != 4703) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -65727,7 +65687,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustauthmanager_release_send_confirmation_lock() != 16591) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustauthmanager_resolve_unlock_pin() != 46218) {
+    if (uniffi_cove_checksum_method_rustauthmanager_resolve_unlock_pin() != 14325) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_secret_export_access() != 37851) {
@@ -65755,9 +65715,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_unlock_if_auth_disabled() != 13357) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cove_checksum_method_rustauthmanager_validate_pin_settings() != 26176) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustauthmanager_validate_security_action() != 56071) {
