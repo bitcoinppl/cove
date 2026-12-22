@@ -15,6 +15,11 @@ final class ExternalRequestLockTests: XCTestCase {
     private static let ownWords = "legal winner thank year wave sausage worth useful legal winner thank yellow"
     private static let requestedWords = "letter advice cage absurd amount doctor acoustic avoid letter advice cage above"
 
+    /// A wallet from BIP84's published test vector, and the export a hardware wallet gives for it
+    private static let exportedWords = Array(repeating: "abandon", count: 11).joined(separator: " ") + " about"
+    private static let hardwareExport =
+        "wpkh([73c5da0a/84'/0'/0']xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)"
+
     private static let paymentAddress = "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm"
 
     /// The receiver request from the KeyTeleport documentation
@@ -44,6 +49,7 @@ final class ExternalRequestLockTests: XCTestCase {
         // the app's own scanner and tag reader share the boundary
         try ScanManager.shared.handleMultiFormat(StringOrData(Self.requestedWords).toMultiFormat())
         try ScanManager.shared.handleNfcScan(NfcMessage.tryNew(string: Self.requestedWords, data: nil))
+        _ = ScanManager.shared.handleKeyTeleportText("B$2R not a packet")
         try await settle()
         let afterScans = try await snapshot(app)
         XCTAssertEqual(afterScans, before, "a scan changed the locked app")
@@ -122,7 +128,90 @@ final class ExternalRequestLockTests: XCTestCase {
         try await waitUntil("the same link should work again") { model.handled.count == 2 }
     }
 
+    /// Face ID opens the lock while its prompt still keeps the app inactive, so a link that waited
+    /// behind the lock must be dropped once the app is active, and the next one must work
+    func testALinkThatWaitedThroughACredentialUnlockIsDropped() async throws {
+        executionTimeAllowance = 120
+        let (auth, _) = try await setUpUnlockedWalletApp()
+        let link = try paymentLink()
+
+        let model = HandoffModel()
+        let window = try hostedWindow(HandoffRoot(model: model, auth: auth))
+        defer { window.isHidden = true }
+
+        auth.lock(reason: .background)
+        model.phase = .inactive
+        model.pendingURL = link
+        try await settle()
+
+        // the PIN stands in for Face ID, as both open the lock with a credential
+        let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
+        XCTAssertEqual(unlock, .main)
+        model.phase = .active
+        try await settle()
+        XCTAssertEqual(model.handled, [], "a link that arrived behind the lock was handed over after it")
+        XCTAssertNil(model.pendingURL, "the dropped link stayed behind")
+
+        model.pendingURL = link
+        try await waitUntil("a link opened after the unlock should work") { model.handled.count == 1 }
+    }
+
+    /// Turning the PIN off must not bring back a session that a lock ended
+    func testASessionStaysOverWhenThePinIsTurnedOff() async throws {
+        executionTimeAllowance = 120
+        let (auth, _) = try await setUpUnlockedWalletApp()
+
+        let session = try XCTUnwrap(UnlockedSession(auth))
+        XCTAssertTrue(session.isCurrent)
+        auth.lock(reason: .reauthentication)
+        let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
+        XCTAssertEqual(unlock, .main)
+        XCTAssertFalse(session.isCurrent, "the lock should end the session")
+
+        auth.dispatch(action: .disablePin)
+        try await waitUntil("turning the PIN off must disable the app lock") { auth.type == .none }
+        XCTAssertFalse(session.isCurrent, "turning the PIN off brought back a session the lock ended")
+
+        // with no app lock set up, leaving the app ends no session
+        let unprotected = try XCTUnwrap(UnlockedSession(auth))
+        auth.lock(reason: .background)
+        XCTAssertTrue(unprotected.isCurrent)
+    }
+
+    /// Importing a hardware wallet over its loaded watch-only wallet ends in a second step
+    func testAHardwareImportReportsItsResult() async throws {
+        let (_, app) = try await setUpUnlockedWalletApp(words: Self.exportedWords)
+        let changes = try await openHardwareExportOverItsWatchOnlyWallet(app)
+        try await waitUntil("the unlocked app should report the import") { app.alertChanges > changes }
+    }
+
+    func testALockDuringAHardwareImportDropsItsMessage() async throws {
+        let (auth, app) = try await setUpUnlockedWalletApp(words: Self.exportedWords)
+        let changes = try await openHardwareExportOverItsWatchOnlyWallet(app)
+
+        // runs before the second step's task can start
+        auth.lock(reason: .reauthentication)
+        try await settle()
+        XCTAssertEqual(app.alertChanges, changes, "the import raised its message behind the lock")
+        XCTAssertEqual(try Database().wallets().all().map(\.walletType), [.cold], "the import should still finish")
+    }
+
     // MARK: - Requests
+
+    /// Returns the alert count from just before the import
+    private func openHardwareExportOverItsWatchOnlyWallet(_ app: AppManager) async throws -> Int {
+        let manager = try XCTUnwrap(app.walletManager, "the test wallet should be open")
+        try await manager.setWalletType(.watchOnly)
+        try await settle()
+
+        let file = try temporaryDirectory().appendingPathComponent("hardware.txt")
+        try Self.hardwareExport.write(to: file, atomically: true, encoding: .utf8)
+
+        let changes = app.alertChanges
+        ScanManager.shared.handleOpenURL(file)
+        XCTAssertEqual(app.alertChanges, changes, "the import should end in a second step")
+        return changes
+    }
 
     /// One of each request that changes something different
     private struct Requests {
@@ -224,7 +313,7 @@ final class ExternalRequestLockTests: XCTestCase {
     // MARK: - Setup
 
     /// Opens a test wallet and sets a PIN, leaving the app unlocked
-    private func setUpUnlockedWalletApp() async throws -> (AuthManager, AppManager) {
+    private func setUpUnlockedWalletApp(words: String = ExternalRequestLockTests.ownWords) async throws -> (AuthManager, AppManager) {
         try await waitForBootstrap()
         let auth = AuthManager.shared
         let app = AppManager.shared
@@ -250,7 +339,7 @@ final class ExternalRequestLockTests: XCTestCase {
             }
         }
 
-        let words = Self.ownWords.split(separator: " ").map(String.init)
+        let words = words.split(separator: " ").map(String.init)
         let wallet = try ImportWalletManager().rust.importWallet(enteredWords: [words])
         try app.selectWalletOrThrow(wallet.id)
         _ = try await app.ensureWalletManagerLoaded(id: wallet.id)
