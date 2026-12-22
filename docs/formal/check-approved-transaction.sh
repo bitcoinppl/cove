@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Breaks one rule of cove-approval at a time, in a copy, and requires the proof of that rule to fail
 #
-# Usage: docs/formal/check-approved-transaction.sh [name-of-one-control]
+# Usage: docs/formal/check-approved-transaction.sh [--list | name-of-one-control]
+# Each run works in its own copy, so the controls that --list prints can run at the same time
 set -euo pipefail
 
 crate="$(cd "$(dirname "$0")/../../rust/crates/cove-approval" && pwd)"
@@ -39,6 +40,12 @@ ran=0
 control() {
     local name=$1 harness=$2 message=$3 from=$4 to=$5
     local log="$work/$name.log" status=0 failed
+
+    if [[ $only == --list ]]; then
+        echo "$name"
+        ran=$((ran + 1))
+        return
+    fi
 
     [[ -z $only || $only == "$name" ]] || return 0
     ran=$((ran + 1))

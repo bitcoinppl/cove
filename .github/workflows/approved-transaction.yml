@@ -43,5 +43,8 @@ jobs:
         run: |
           awk '/cover properties satisfied/ && $2 != $4 { print; bad = 1 } END { exit bad }' \
             "$RUNNER_TEMP/kani.log"
+      # one proof needs about 3 GB, so three fit on the 16 GB runner
       - name: Check that each broken rule fails its proof
-        run: ../docs/formal/check-approved-transaction.sh
+        run: |
+          controls=$(../docs/formal/check-approved-transaction.sh --list)
+          xargs -P 3 -n 1 ../docs/formal/check-approved-transaction.sh <<<"$controls"

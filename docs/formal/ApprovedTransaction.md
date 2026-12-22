@@ -84,7 +84,8 @@ line must have equal counts. The workflow checks those lines.
 [check-approved-transaction.sh](check-approved-transaction.sh) copies the
 crate, breaks one rule at a time and runs the proof for that rule. The proof
 must fail, and its named assertion must be the only failure. A timeout or a
-compile error does not count. The workflow runs all of them.
+compile error does not count. The workflow runs all of them, three at a time.
+Pass a name from `--list` to run one.
 
 | Broken rule | Failing harness |
 |---|---|
