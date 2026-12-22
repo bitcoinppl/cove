@@ -16,7 +16,7 @@ import SwiftUI
 
     /// The session a request may act in, or nil when the app lock turns the request away
     @MainActor
-    private func admitRequest() -> UnlockedSession? {
+    func admitRequest() -> UnlockedSession? {
         guard let session = UnlockedSession(AuthManager.shared) else {
             Log.info("Ignored an external request because the app is locked")
             return nil
@@ -42,7 +42,7 @@ import SwiftUI
         case let .mnemonic(mnemonic):
             importHotWallet(mnemonic.words())
         case let .hardwareExport(export):
-            importColdWallet(export)
+            importColdWallet(export, in: session)
         case let .address(addressWithNetwork):
             handleAddress(addressWithNetwork, in: session)
         case let .transaction(transaction):
@@ -187,7 +187,7 @@ import SwiftUI
         case let .mnemonic(mnemonic):
             importHotWallet(mnemonic.words())
         case let .hardwareExport(export):
-            importColdWallet(export)
+            importColdWallet(export, in: session)
         case let .address(addressWithNetwork):
             handleAddress(addressWithNetwork, in: session)
         case let .transaction(transaction):
@@ -245,7 +245,7 @@ import SwiftUI
     }
 
     @MainActor
-    private func importColdWallet(_ export: HardwareExport) {
+    private func importColdWallet(_ export: HardwareExport, in session: UnlockedSession) {
         do {
             let wallet = try Wallet.newFromExport(export: export)
             let id = wallet.id()
@@ -264,14 +264,20 @@ import SwiftUI
             }
 
             Task { @MainActor in
+                let alert: AppAlertState
                 do {
                     try await manager.setWalletType(.cold)
-                    app.alertState = TaggedItem(.importedSuccessfully)
+                    alert = .importedSuccessfully
                 } catch {
-                    app.alertState = TaggedItem(
-                        .errorImportingHardwareWallet
-                    )
+                    Log.error("Unable to finish the hardware wallet import: \(error)")
+                    alert = .errorImportingHardwareWallet
                 }
+
+                // the import still finishes after a lock, but its message belongs to the session
+                // that asked for it
+                guard session.isCurrent else { return }
+
+                app.alertState = TaggedItem(alert)
             }
         } catch let WalletError.WalletAlreadyExists(id) {
             app.alertState = TaggedItem(.duplicateWallet(walletId: id))

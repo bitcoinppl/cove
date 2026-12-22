@@ -16,19 +16,22 @@ Arrival and permission are separate steps.
 1. **Arrive.** A request can arrive at any time, locked or not. It waits in
    one slot, where a newer request replaces it.
 2. **Decide.** Once the app is in the foreground, the request is admitted if
-   the app is unlocked and dropped if it is locked. Both empty the slot.
+   the app is unlocked and dropped if it is locked. It is also dropped if a
+   PIN or Face ID opened the lock while it waited. Both empty the slot.
 3. **Finish.** Admitted work takes effect in a later step. If the app has
    locked since, the work is dropped, even when the lock has opened again.
 
 Leaving the app, a repeated credential request, a quick return and an unlock
-can fall between any two steps. The kind of effect is one of `wallet`,
+can fall between any two steps. An unlock can come before the app is active,
+because the Face ID prompt keeps the app inactive. The kind of effect is one of `wallet`,
 `selection`, `label`, `spendability`, `backup` and `navigation`.
 
 Every configuration checks the same two invariants.
 
 * `NoLockedEffect`. No effect runs while the app is locked.
 * `SameSession`. Each effect runs in the unlocked session that admitted its
-  request. A request admitted while locked has no session.
+  request. A request admitted while locked, or after it waited through a
+  credential unlock, has no session.
 
 `AppLock` also checks two liveness properties under weak fairness of the
 decision and the finish steps. `Settles` says that admitted work always ends.
@@ -51,13 +54,14 @@ when the model, a configuration or the script changes.
 
 | Configuration | Rule left out | Exit | Violated | Distinct states | Depth |
 |---|---|---:|---|---:|---:|
-| UncheckedBefore | Every check | 12 | `NoLockedEffect` | 70 | 4 |
-| AdmitBefore | The lock check when deciding | 12 | `SameSession` | 307 | 5 |
-| FinishBefore | Both checks when finishing | 12 | `NoLockedEffect` | 311 | 6 |
-| SessionBefore | The session check when finishing | 12 | `SameSession` | 750 | 7 |
-| AppLock | None | 0 | None | 14,224 | 13 |
-| AppLockProgress | None | 12 | `SomeKindUnused` | 25,227 | 20 |
-| AppLockReject | None | 12 | `NeverRejected` | 24 | 3 |
+| UncheckedBefore | Every check | 12 | `NoLockedEffect` | 92 | 4 |
+| AdmitBefore | The lock check when deciding | 12 | `SameSession` | 355 | 5 |
+| ArrivalBefore | The credential check when deciding | 12 | `SameSession` | 240 | 5 |
+| FinishBefore | Both checks when finishing | 12 | `NoLockedEffect` | 387 | 6 |
+| SessionBefore | The session check when finishing | 12 | `SameSession` | 880 | 7 |
+| AppLock | None | 0 | None | 23,720 | 13 |
+| AppLockProgress | None | 12 | `SomeKindUnused` | 38,733 | 20 |
+| AppLockReject | None | 12 | `NeverRejected` | 26 | 3 |
 
 The last two show that the checked rule is not satisfied by doing nothing.
 Each adds one invariant that must fail. The `AppLockProgress` trace unlocks
@@ -72,8 +76,8 @@ every lock starts a new session. The app keeps both checks.
 | Step | Code |
 |---|---|
 | Arrive | `CoveApplicationRoot` stores an opened link in memory. [ExternalRequestHandoff](../../ios/Cove/ExternalRequest.swift) waits for the active scene |
-| Decide | Each [ScanManager](../../ios/Cove/ScanManager.swift) entry point needs an `UnlockedSession`, which cannot be made while locked |
-| Finish | A payment link's address lookup checks `UnlockedSession.isCurrent` before it shows its alert |
+| Decide | `ExternalRequestHandoff` drops a link that waited through a credential unlock. Each [ScanManager](../../ios/Cove/ScanManager.swift) entry point needs an `UnlockedSession`, which cannot be made while locked |
+| Finish | A payment link's address lookup and the second step of a hardware wallet import check `UnlockedSession.isCurrent` before they show an alert |
 
 [ExternalRequestLockTests](../../ios/CoveTests/ExternalRequestLockTests.swift)
 and [ExternalRequestLockFullLaunchUITests](../../ios/CoveUITests/ExternalRequestLockFullLaunchUITests.swift)
@@ -88,10 +92,12 @@ check these steps in the app. See [testing](../testing.md#external-requests-and-
   notice that it dropped the request.
 * A hardware wallet import writes the wallet and then sets its type in a
   second step. If the app locks between the two, the second step still
-  runs, so the import is not left half done. The model treats an import as
-  one effect.
+  runs, so the import is not left half done, but its message is dropped. The
+  model treats an import as one effect.
 * With no app lock set up there is no locked state. Leaving the app then does
   not end a session.
+* The tests use a PIN in place of Face ID, because both count as a credential
+  unlock. No test drives the Face ID prompt with a waiting link.
 * The tests observe backups through the wallets and the pending backup state.
   No external request starts a backup except by changing a wallet.
 * Presentation, decoy mode and wipe behavior are outside this model, and so

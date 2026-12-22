@@ -3,6 +3,9 @@ import Foundation
 extension ScanManager {
     @MainActor
     func handleKeyTeleportText(_ text: String) -> Bool {
+        // handled, so the caller does nothing else with the text while the app is locked
+        guard admitRequest() != nil else { return true }
+
         do {
             let multiFormat = try StringOrData(text).toMultiFormat()
             switch multiFormat {

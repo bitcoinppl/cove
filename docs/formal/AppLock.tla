@@ -1,15 +1,15 @@
 ------------------------------ MODULE AppLock ------------------------------
 EXTENDS Naturals
-CONSTANTS CheckOnAdmit, CheckOnFinish, MatchSession, Kinds, MaxLocks, Slots,
-          TrackKinds
+CONSTANTS CheckOnAdmit, MatchArrival, CheckOnFinish, MatchSession, Kinds,
+          MaxLocks, Slots, TrackKinds
 VARIABLES active, locked, locks, pending, work, underLock, stale, applied,
           rejected
 vars == <<active, locked, locks, pending, work, underLock, stale, applied,
           rejected>>
 observed == <<underLock, stale, applied>>
 
-None == "none"
-Idle == [kind |-> None, session |-> 0, open |-> FALSE]
+None == [kind |-> "none", passed |-> FALSE]
+Idle == [kind |-> "none", session |-> 0, open |-> FALSE]
 
 \* A cold start is locked before any request arrives. The lock count names
 \* the session that follows each lock.
@@ -27,23 +27,31 @@ Relock == /\ active /\ ~locked /\ locks < MaxLocks
           /\ UNCHANGED <<active, pending, work, observed, rejected>>
 
 \* A quick return can open the lock in the same step as the app activates.
-Return == /\ ~active /\ active' = TRUE /\ locked' \in BOOLEAN
+Return == /\ ~active /\ active' = TRUE /\ locked' \in {FALSE, locked}
           /\ UNCHANGED <<locks, pending, work, observed, rejected>>
-Unlock == /\ active /\ locked /\ locked' = FALSE
-          /\ UNCHANGED <<active, locks, pending, work, observed, rejected>>
+
+\* A credential opens the lock. Face ID can do so before the app is active.
+\* A request that was waiting then has passed through a credential unlock.
+Unlock == /\ locked /\ locked' = FALSE
+          /\ pending' = IF pending = None THEN None
+                        ELSE [pending EXCEPT !.passed = TRUE]
+          /\ UNCHANGED <<active, locks, work, observed, rejected>>
 
 \* Arrival grants nothing. The newest request replaces one not yet decided.
-Arrive(k) == /\ pending' = k
+Arrive(k) == /\ pending' = [kind |-> k, passed |-> FALSE]
              /\ UNCHANGED <<active, locked, locks, work, observed, rejected>>
 
 \* The decision waits for the foreground and consumes the request either way.
+Admissible == /\ (~CheckOnAdmit \/ ~locked)
+              /\ (~MatchArrival \/ ~pending.passed)
 Admit(s) == /\ active /\ pending # None /\ work[s] = Idle
-            /\ (~CheckOnAdmit \/ ~locked)
+            /\ Admissible
             /\ pending' = None
             /\ work' = [work EXCEPT ![s] =
-                   [kind |-> pending, session |-> locks, open |-> ~locked]]
+                   [kind |-> pending.kind, session |-> locks,
+                    open |-> ~locked /\ ~pending.passed]]
             /\ UNCHANGED <<active, locked, locks, observed, rejected>>
-Reject == /\ CheckOnAdmit /\ active /\ pending # None /\ locked
+Reject == /\ active /\ pending # None /\ ~Admissible
           /\ pending' = None /\ rejected' = TRUE
           /\ UNCHANGED <<active, locked, locks, work, observed>>
 
@@ -70,7 +78,8 @@ Spec == /\ Init /\ [][Next]_vars /\ WF_vars(Decide)
         /\ \A s \in Slots : WF_vars(Finish(s))
 
 \* The rule: no effect runs while locked, and each runs in the unlocked session
-\* that admitted its request. A request decided behind the lock has no session.
+\* that admitted its request. A request decided behind the lock, or one that
+\* waited there until a credential opened it, has no session.
 NoLockedEffect == ~underLock
 SameSession == ~stale
 

@@ -122,6 +122,7 @@ suites = [
     "CoveUITests/SendFlowUnitFullLaunchUITests",
     "CoveUITests/SendFlowPrefilledAmountFullLaunchUITests",
     "CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests",
+    "CoveUITests/ExternalRequestLockFullLaunchUITests",
 ]
 
 [[rule]]

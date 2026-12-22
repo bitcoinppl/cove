@@ -28,6 +28,7 @@ check() {
 
 check UncheckedBefore 12 NoLockedEffect
 check AdmitBefore 12 SameSession
+check ArrivalBefore 12 SameSession
 check FinishBefore 12 NoLockedEffect
 check SessionBefore 12 SameSession
 check AppLock 0 none
