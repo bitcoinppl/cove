@@ -518,6 +518,8 @@ An app alert belongs to the unlocked session and the main or decoy mode that rai
 | `field = .x` | `focusRequester.requestFocus()` | Request focus |
 | `.onSubmit { }` | `keyboardActions = KeyboardActions(onDone = { })` | Keyboard submit |
 
+Coin control's amount screen has no amount field, since the chosen coins set the amount, but the shared send flow manager still asks for the amount field while the amount isn't valid, as before the first fee loads. On iOS `SendFlowPresenter` turns that request into no focus for a coin control send, which closes the keyboard once the address is whole. A focus on a field the screen doesn't have would leave the address with the keyboard and an empty toolbar, with no Done to close it.
+
 ### Navigation
 
 | iOS (SwiftUI) | Android (Compose) | Notes |

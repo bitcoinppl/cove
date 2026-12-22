@@ -31,7 +31,26 @@ extension AppManager: SendFlowRouting {}
         disappearing
     }
 
-    var focusField: SetAmountFocusField?
+    /// The kind of send being entered, which decides the fields its amount screen has
+    ///
+    /// `ManagerCache` sets it with the send flow manager it serves, since the confirm screen
+    /// brings its own presenter and the amount screen uses that one after Back
+    @ObservationIgnored
+    var sessionKind: SendSessionKind = .normal
+
+    private var focusedField: FocusField?
+
+    /// The amount screen's field with the keyboard, or none while the keyboard is closed
+    ///
+    /// Rust, the alerts and the keyboard toolbar all ask for the amount field when the amount
+    /// isn't valid yet, as it isn't until the first fee loads. Coin control has no such field,
+    /// the chosen coins set its amount, so there the request closes the keyboard. Holding on to
+    /// it would leave the address with the keyboard and no toolbar to close it from
+    var focusField: FocusField? {
+        get { focusedField }
+        set { focusedField = hasField(newValue) ? newValue : nil }
+    }
+
     var sheetState: TaggedItem<SheetState>? = .none
     var alertState: TaggedItem<SendFlowAlertState>? = .none
 
@@ -46,6 +65,13 @@ extension AppManager: SendFlowRouting {}
     init(routing: SendFlowRouting, manager: WalletManager) {
         self.routing = routing
         self.manager = manager
+    }
+
+    private func hasField(_ field: FocusField?) -> Bool {
+        switch (sessionKind, field) {
+        case (.coinControl, .amount): false
+        case (.normal, _), (.coinControl, .address), (.coinControl, .none): true
+        }
     }
 
     @MainActor

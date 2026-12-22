@@ -55,6 +55,16 @@ extension XCUIApplication {
         sendTo.tap()
     }
 
+    /// Types a whole address on coin control's amount screen, which has nothing left to type then,
+    /// so the keyboard must close by itself
+    func enterCoinControlAddress(_ address: String) {
+        enterAddress(address)
+        XCTAssertTrue(
+            keyboards.firstMatch.waitForNonExistence(timeout: 10),
+            "coin control kept the keyboard open after a whole address, with\(buttons["Done"].exists ? "" : "out") its Done button"
+        )
+    }
+
     func typeSendAmount(_ amount: String) {
         XCTAssertTrue(sendAmountField.waitForExistence(timeout: 10))
         sendAmountField.tap()

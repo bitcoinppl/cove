@@ -239,7 +239,7 @@ final class UtxoLockFullLaunchUITests: XCTestCase {
     }
 
     private func sendToExternalAddressFromCoinControl() {
-        app.enterAddress(XCUIApplication.externalAddress)
+        app.enterCoinControlAddress(XCUIApplication.externalAddress)
         app.tapNext()
         app.swipeToSend()
     }
