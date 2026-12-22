@@ -226,7 +226,7 @@ fn parse_bitcoin_uri(input: &str) -> Result<ParsedBitcoinUri, Error> {
 
     // Try full payjoin URI parsing first
     if let Ok(uri) = payjoin::Uri::try_from(normalized.as_str()) {
-        let amount = uri.amount().map(|a| Amount::from_sat(a.to_sat()));
+        let amount = uri.amount().and_then(payable_amount);
 
         // skip network check; try_new() validates later
         let checked = uri.assume_checked();
@@ -250,11 +250,18 @@ fn parse_bitcoin_uri(input: &str) -> Result<ParsedBitcoinUri, Error> {
     // entirely; stripping both lets the address/amount still be extracted for a normal payment.
     let stripped = strip_payjoin_params(&normalized);
     let uri = payjoin::Uri::try_from(stripped.as_str()).map_err(|_| Error::InvalidAddress)?;
-    let amount = uri.amount().map(|a| Amount::from_sat(a.to_sat()));
+    let amount = uri.amount().and_then(payable_amount);
     let checked = uri.assume_checked();
     let address = checked.address().to_string();
 
     Ok(ParsedBitcoinUri { address, amount, payjoin: None })
+}
+
+/// Keeps a requested amount only if that much bitcoin can exist
+///
+/// A larger one can overflow once a fee is added, so the request is left with only its address
+fn payable_amount(requested: bitcoin::Amount) -> Option<Amount> {
+    (requested <= bitcoin::Amount::MAX_MONEY).then(|| Amount::from(requested))
 }
 
 /// Strips `pj` and `pjos` from a `bitcoin:` URI string.
@@ -684,6 +691,22 @@ mod tests {
         assert_eq!(parsed.address, "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm");
         assert_eq!(parsed.amount, None);
         assert_eq!(parsed.payjoin, None);
+    }
+
+    #[test]
+    fn a_request_keeps_only_an_amount_that_can_exist() {
+        let address = "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm";
+        let max = Amount::MAX_MONEY;
+        for (requested, kept) in
+            [("21000000", Some(max)), ("21000000.00000001", None), ("184467440737.09551615", None)]
+        {
+            for extra in ["", "&pjos=0"] {
+                let uri = format!("bitcoin:{address}?amount={requested}{extra}");
+                let parsed = parse_bitcoin_uri(&uri).unwrap();
+                assert_eq!(parsed.address, address);
+                assert_eq!(parsed.amount, kept, "{uri}");
+            }
+        }
     }
 
     #[test]

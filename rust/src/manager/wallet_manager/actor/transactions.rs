@@ -17,6 +17,7 @@ use bitcoin::{
 use cove_approval::check_signing_only;
 use cove_bdk::coin_selection::CoveDefaultCoinSelection;
 use cove_device::keychain::Keychain;
+use cove_spend::max::{self, Unfunded};
 use cove_tokio::task::spawn_actor;
 use cove_types::{
     confirm::{AddressAndAmount, ConfirmDetails, ExtraItem, InputOutputDetails, SplitOutput},
@@ -190,7 +191,9 @@ impl WalletActor {
         Ok(FeeRateOptionWithTotalFee::new(option, total_fee))
     }
 
-    // Build a transaction but don't advance the change address index
+    /// Build a transaction that sends every coin an automatic payment may spend
+    ///
+    /// It has no change output, so it reserves no change address
     #[into_actor_result]
     pub async fn build_ephemeral_drain_tx(
         &mut self,
@@ -205,6 +208,8 @@ impl WalletActor {
         let mut tx_builder = self.wallet.bdk.build_tx();
 
         spend_policy.apply(&mut tx_builder);
+        // the same coins always build the same transaction, so a repeated Max is the same draft
+        tx_builder.ordering(TxOrdering::Untouched);
         tx_builder.drain_wallet().drain_to(script_pubkey).fee_rate(fee.into());
         let psbt = tx_builder.finish()?;
         self.wallet.unreserve_tx_change_addresses(&psbt.unsigned_tx);
@@ -601,6 +606,9 @@ impl WalletActor {
         fee_rate: BdkFeeRate,
     ) -> Result<ConfirmDetails, Error> {
         self.ensure_ledger_ready_for_spend()?;
+
+        // coin control writes locks outside this actor, so one can land after the inputs were picked
+        self.check_payment_locks(&psbt.unsigned_tx)?;
 
         #[inline(always)]
         fn error(s: &str) -> WalletManagerError {
@@ -1297,7 +1305,8 @@ impl WalletActor {
         Ok(self.start_broadcast_transaction(payment))
     }
 
-    /// Recheck new spends at admission, before signing or dispatch of an external signature
+    /// Recheck new spends before showing them for approval, and at admission before signing or
+    /// dispatch of an external signature
     fn check_payment_locks(&self, transaction: &BdkTransaction) -> Result<(), Error> {
         let locked =
             self.db.labels.locked_output_outpoints().map_err_str(Error::OutputLabelsError)?;
@@ -1900,17 +1909,17 @@ impl WalletActor {
         }
 
         let fee = {
-            let mut max_send_estimate =
-                utxo_total_amount.checked_sub(fee_estimate).ok_or_else(|| {
+            let mut estimate = max::after_fee(utxo_total_amount.to_sat(), fee_estimate.to_sat())
+                .map(Amount::from_sat)
+                .ok_or_else(|| {
                     Error::InsufficientFunds(format!(
                         "no enough funds to cover the fees, total available: {total_amount}, fees: {fee_estimate}",
                     ))
                 })?;
 
             let recipient_dust_limit = address.script_pubkey().minimal_non_dust();
-            let mut fee_psbt = None;
-            while fee_psbt.is_none() {
-                if max_send_estimate < recipient_dust_limit {
+            let fee_psbt = loop {
+                if estimate < recipient_dust_limit {
                     return Err(Error::OutputBelowDustLimit);
                 }
 
@@ -1918,50 +1927,39 @@ impl WalletActor {
                 tx_builder.add_utxos(utxos)?;
                 tx_builder.manually_selected_only();
                 tx_builder.ordering(TxOrdering::Untouched);
-                tx_builder.add_recipient(address.script_pubkey(), max_send_estimate);
+                tx_builder.add_recipient(address.script_pubkey(), estimate);
                 tx_builder.fee_rate(fee_rate);
-                let current_fee_psbt = tx_builder.finish();
 
-                match current_fee_psbt {
-                    Ok(psbt) => {
-                        fee_psbt = Some(psbt);
-                    }
-                    Err(CreateTxError::CoinSelection(result)) => {
-                        let difference = result.needed - result.available;
-                        let Some(reduced_estimate) = max_send_estimate.checked_sub(difference)
-                        else {
-                            return Err(Error::InsufficientFunds(format!(
-                                "not enough funds to cover the fee shortfall, total available: {utxo_total_amount}, estimate: {max_send_estimate}, shortfall: {difference}",
-                            )));
-                        };
-
-                        if reduced_estimate < recipient_dust_limit {
-                            return Err(Error::OutputBelowDustLimit);
-                        }
-
-                        max_send_estimate = reduced_estimate;
-                    }
+                let unfunded = match tx_builder.finish() {
+                    Ok(psbt) => break psbt,
+                    Err(CreateTxError::CoinSelection(result)) => Unfunded {
+                        needed: result.needed.to_sat(),
+                        available: result.available.to_sat(),
+                    },
                     Err(err) => return Err(err.into()),
-                }
-            }
+                };
 
-            let fee_psbt = fee_psbt.expect("unwrapped in while");
+                estimate = max::lower_estimate(estimate.to_sat(), unfunded)
+                    .map(Amount::from_sat)
+                    .ok_or_else(|| {
+                        Error::InsufficientFunds(format!(
+                            "not enough funds to cover the fee shortfall, total available: {utxo_total_amount}, estimate: {estimate}, shortfall: {unfunded:?}",
+                        ))
+                    })?;
+            };
+
             self.wallet.unreserve_tx_change_addresses(&fee_psbt.unsigned_tx);
             fee_psbt.fee().map_err(WalletManagerBuildTxError::from)?
         };
 
-        let max_send_amount = utxo_total_amount.checked_sub(fee).ok_or_else(|| {
+        let max_send_amount = max::after_fee(utxo_total_amount.to_sat(), fee.to_sat()).ok_or_else(|| {
             Error::InsufficientFunds(format!(
                 "no enough funds to cover the fees, total available: {total_amount}, fees: {fee}",
             ))
         })?;
 
-        debug!("getting_max::send_amount: {max_send_amount:?}");
-        if total_amount < max_send_amount {
-            return Ok(total_amount);
-        }
-
-        Ok(max_send_amount)
+        debug!("getting_max::send_amount: {max_send_amount}");
+        Ok(Amount::from_sat(max::recipient_amount(total_amount.to_sat(), max_send_amount)))
     }
 
     fn get_weighted_utxos(

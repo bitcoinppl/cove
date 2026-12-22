@@ -6,6 +6,10 @@ use cove_spend::balance::{Shortfall, SpendableBalanceCheck, shortfall, spendable
 use cove_spend::fee_bump::{
     fee_for_rate, fee_rate_covering, minimum_fee, minimum_fee_rate, round_up_to_step,
 };
+use cove_spend::max::{
+    CoinEntry, MINIMUM_CHANGE, Unfunded, after_fee, coin_entry, lower_estimate, recipient_amount,
+    soft_maximum,
+};
 use cove_spend::output::{Output, is_coinbase_mature};
 
 #[test]
@@ -114,4 +118,37 @@ fn framing_rejects_short_and_trailing_payloads() {
     assert_eq!(validate_payload_version(0), Err(FrameError::InvalidFormat));
     assert_eq!(validate_payload_version(2), Ok(()));
     assert_eq!(validate_payload_version(3), Err(FrameError::UnsupportedPayloadVersion(3)));
+}
+
+#[test]
+fn max_lowers_an_estimate_by_its_shortfall_and_always_stops() {
+    assert_eq!(after_fee(1_000, 1_000), Some(0));
+    assert_eq!(after_fee(999, 1_000), None);
+
+    assert_eq!(lower_estimate(900, Unfunded { needed: 1_010, available: 1_000 }), Some(890));
+    assert_eq!(lower_estimate(10, Unfunded { needed: 1_010, available: 1_000 }), Some(0));
+    assert_eq!(lower_estimate(9, Unfunded { needed: 1_010, available: 1_000 }), None);
+
+    // no shortfall must stop the search instead of trying the same estimate again
+    assert_eq!(lower_estimate(900, Unfunded { needed: 1_000, available: 1_000 }), None);
+    assert_eq!(lower_estimate(900, Unfunded { needed: 999, available: 1_000 }), None);
+    assert_eq!(lower_estimate(u64::MAX, Unfunded { needed: u64::MAX, available: 0 }), Some(0));
+
+    assert_eq!(recipient_amount(u64::MAX, 890), 890);
+    assert_eq!(recipient_amount(889, 890), 889);
+}
+
+#[test]
+fn a_coin_amount_becomes_max_only_when_its_change_is_not_worth_keeping() {
+    let maximum = 10_000;
+    let limit = maximum - MINIMUM_CHANGE;
+    assert_eq!(soft_maximum(maximum), Some(limit));
+    assert_eq!(coin_entry(limit, maximum), CoinEntry::Amount(limit));
+    assert_eq!(coin_entry(limit + 1, maximum), CoinEntry::Max(maximum));
+    assert_eq!(coin_entry(u64::MAX, maximum), CoinEntry::Max(maximum));
+
+    assert_eq!(soft_maximum(MINIMUM_CHANGE), None);
+    assert_eq!(coin_entry(MINIMUM_CHANGE - 1, MINIMUM_CHANGE), CoinEntry::Amount(599));
+    assert_eq!(coin_entry(MINIMUM_CHANGE, MINIMUM_CHANGE), CoinEntry::Max(600));
+    assert_eq!(coin_entry(5, 0), CoinEntry::Amount(5));
 }

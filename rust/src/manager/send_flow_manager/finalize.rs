@@ -22,8 +22,10 @@ use tokio::sync::OwnedMutexGuard;
 use tracing::{debug, warn};
 
 use super::{
-    EnterMode, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
-    amount_input::MaxTrigger, state::WarningFee, validation::AmountAlert,
+    CoinControlMode, EnterMode, Message, RustSendFlowManager, SendFlowAlertState, SendFlowError,
+    amount_input::MaxTrigger,
+    state::{SendFlowManagerState, WarningFee},
+    validation::AmountAlert,
 };
 
 /// A hot Payjoin build owns its change until it reaches confirmation
@@ -51,13 +53,25 @@ impl Drop for PayjoinChange<'_> {
     }
 }
 
+/// What a send spends, so Max is never built as a plain amount that can leave coins or change
+#[derive(Debug, Clone, PartialEq)]
+enum Spend {
+    /// The wallet picks the coins that pay this amount
+    Amount(Amount),
+
+    /// Every coin the wallet may spend, which leaves this amount after the fee
+    Max(Amount),
+
+    /// Only the coins the user picked
+    Coins { mode: CoinControlMode, amount: Amount },
+}
+
 /// What a send built its hardware draft from, so Next can tell whether the send changed since
 #[derive(Debug, Clone, PartialEq)]
 struct DraftRequest {
-    amount: Amount,
+    spend: Spend,
     address: Arc<Address>,
     fee_rate: FeeRate,
-    mode: EnterMode,
 }
 
 #[derive(Debug)]
@@ -76,10 +90,34 @@ pub(crate) struct SessionDraft {
 
 #[derive(Clone)]
 struct FinalizeSnapshot {
-    amount_sats: u64,
+    spend: Spend,
     address: Arc<Address>,
     selected_fee_rate: Arc<FeeRateOptionWithTotalFee>,
-    mode: EnterMode,
+}
+
+impl Spend {
+    /// What the send screen shows, `None` while it has no amount
+    fn current(state: &SendFlowManagerState) -> Option<Self> {
+        let amount = Amount::from_sat(state.amount_sats?);
+        let is_max = state.max_selected.as_ref().is_some_and(|max| *max.amount == amount);
+
+        Some(match &state.mode {
+            EnterMode::CoinControl(mode) => Self::Coins { mode: mode.clone(), amount },
+            EnterMode::SetAmount if is_max => Self::Max(amount),
+            EnterMode::SetAmount => Self::Amount(amount),
+        })
+    }
+
+    const fn amount(&self) -> Amount {
+        match self {
+            Self::Amount(amount) | Self::Max(amount) | Self::Coins { amount, .. } => *amount,
+        }
+    }
+
+    /// Whether the wallet's coins or locks changed since the Max shown was drained
+    fn is_outdated_max(&self, built: &ConfirmDetails) -> bool {
+        matches!(self, Self::Max(shown) if *shown != built.sending_amount)
+    }
 }
 
 impl RustSendFlowManager {
@@ -120,11 +158,11 @@ impl RustSendFlowManager {
         }
 
         // read in one lock, so a Max amount is never paired with a fee rate set after its check
-        let (max_is_stale, amount_sats, address, selected_fee_rate, entering_address) = {
+        let (max_is_stale, spend, address, selected_fee_rate, entering_address) = {
             let state = self.state.lock();
             (
                 state.max_is_stale(),
-                state.amount_sats,
+                Spend::current(&state),
                 state.address.clone(),
                 state.fee_selection.as_ref().map(|selection| selection.selected.clone()),
                 state.entering_address.clone(),
@@ -135,23 +173,15 @@ impl RustSendFlowManager {
         // with change, so drain again first and finalize with the fresh amount
         if max_is_stale {
             let me = self.clone();
-            cove_tokio::task::spawn(async move {
-                match me.drain_max_send(MaxTrigger::Refresh).await {
-                    Ok(Some(_)) => me.finalize_holding(saved_draft),
-
-                    // the user cleared Max meanwhile, so the next Next sends what they entered
-                    Ok(None) => {}
-                    Err(error) => me.report_max_send_error(Err(error)),
-                }
-            });
+            cove_tokio::task::spawn(
+                async move { me.finalize_with_refreshed_max(saved_draft).await },
+            );
             return;
         }
 
-        let Some(amount_sats) = amount_sats else {
+        let Some(spend) = spend else {
             return self.send_alert(SendFlowError::InvalidNumber);
         };
-
-        let amount = Amount::from_sat(amount_sats);
 
         let Some(address) = address else {
             return self.send_alert(SendFlowError::InvalidAddress(entering_address));
@@ -170,10 +200,9 @@ impl RustSendFlowManager {
         let Some(total_fee) = selected_fee_rate.total_fee else {
             let me = self.clone();
             let snapshot = FinalizeSnapshot {
-                amount_sats,
+                spend,
                 address: address.clone(),
                 selected_fee_rate: selected_fee_rate.clone(),
-                mode: self.state.lock().mode.clone(),
             };
             let address_for_psbt = address.as_ref().clone();
             let fee_rate = selected_fee_rate.fee_rate;
@@ -185,6 +214,7 @@ impl RustSendFlowManager {
                 }
 
                 if me.selected_fee_rate().and_then(|fee| fee.total_fee).is_none() {
+                    let amount = snapshot.spend.amount();
                     let psbt = me.build_psbt(Some(address_for_psbt), Some(amount), fee_rate).await;
                     if !me.finalize_snapshot_matches(&snapshot) {
                         return;
@@ -208,8 +238,7 @@ impl RustSendFlowManager {
 
                             me.continue_with_selected_fee(
                                 saved_draft,
-                                snapshot.amount_sats,
-                                amount,
+                                snapshot.spend.clone(),
                                 snapshot.address.clone(),
                                 Arc::new(selected_fee_rate),
                                 Some(total_fee),
@@ -239,8 +268,7 @@ impl RustSendFlowManager {
 
         self.continue_with_selected_fee(
             saved_draft,
-            amount_sats,
-            amount,
+            spend,
             address,
             selected_fee_rate,
             Some(total_fee),
@@ -250,12 +278,12 @@ impl RustSendFlowManager {
     fn continue_with_selected_fee(
         self: &Arc<Self>,
         mut saved_draft: OwnedMutexGuard<Option<SessionDraft>>,
-        amount_sats: u64,
-        amount: Amount,
+        spend: Spend,
         address: Arc<Address>,
         selected_fee_rate: Arc<FeeRateOptionWithTotalFee>,
         total_fee: Option<Amount>,
     ) {
+        let amount_sats = spend.amount().to_sat();
         if self.total_fee_blocks_send(amount_sats, total_fee) {
             return self.send_alert(SendFlowAlertState::FeeTooHigh);
         }
@@ -284,12 +312,7 @@ impl RustSendFlowManager {
 
         let me = self.clone();
         let is_hardware = matches!(wallet_type, WalletType::Cold | WalletType::XpubOnly);
-        let request = DraftRequest {
-            amount,
-            address,
-            fee_rate: selected_fee_rate.fee_rate,
-            mode: self.state.lock().mode.clone(),
-        };
+        let request = DraftRequest { spend, address, fee_rate: selected_fee_rate.fee_rate };
 
         cove_tokio::task::spawn(async move {
             // Back then Next with the send unchanged reopens its draft, so a signature for the
@@ -309,6 +332,11 @@ impl RustSendFlowManager {
                         Ok(details) => Arc::new(details),
                         Err(error) => return me.send_alert_async(error).await,
                     };
+
+                    // approve the Max the wallet can send now rather than an amount never shown
+                    if request.spend.is_outdated_max(&details) {
+                        return me.finalize_with_refreshed_max(saved_draft).await;
+                    }
 
                     if is_hardware
                         && me
@@ -399,18 +427,35 @@ impl RustSendFlowManager {
         });
     }
 
+    /// Drains Max again after its rate, address or coins changed, then goes on with the new amount
+    async fn finalize_with_refreshed_max(
+        self: &Arc<Self>,
+        saved_draft: OwnedMutexGuard<Option<SessionDraft>>,
+    ) {
+        // new coins can take Max past the balance this screen loaded
+        self.get_wallet_balance().await;
+
+        match self.drain_max_send(MaxTrigger::Refresh).await {
+            Ok(Some(_)) => self.finalize_holding(saved_draft),
+
+            // the user cleared Max meanwhile, so the next Next sends what they entered
+            Ok(None) => {}
+            Err(error) => self.report_max_send_error(Err(error)),
+        }
+    }
+
     async fn build_send(&self, request: &DraftRequest) -> Result<ConfirmDetails, SendFlowError> {
-        let DraftRequest { amount, address, fee_rate, mode } = request.clone();
-        let confirm_details = match mode {
-            EnterMode::SetAmount => {
+        let DraftRequest { spend, address, fee_rate } = request.clone();
+        let confirm_details = match spend {
+            Spend::Amount(amount) => {
                 self.wallet_manager.confirm_txn(amount, address, fee_rate).await
             }
-            EnterMode::CoinControl(coin_control) => {
-                let amount =
-                    if coin_control.is_max_selected { coin_control.max_send() } else { amount };
+            Spend::Max(_) => self.wallet_manager.confirm_max_txn(address, fee_rate).await,
+            Spend::Coins { mode, amount } => {
+                let amount = if mode.is_max_selected { mode.max_send() } else { amount };
 
                 self.wallet_manager
-                    .confirm_manual_txn(coin_control.outpoints(), amount, address, fee_rate)
+                    .confirm_manual_txn(mode.outpoints(), amount, address, fee_rate)
                     .await
             }
         };
@@ -464,23 +509,19 @@ impl RustSendFlowManager {
     }
 
     fn finalize_snapshot_matches(&self, snapshot: &FinalizeSnapshot) -> bool {
-        let (amount_sats, address, selected_fee_rate, mode) = {
+        let (spend, address, selected_fee_rate) = {
             let state = self.state.lock();
             let selected_fee_rate =
                 state.fee_selection.as_ref().map(|selection| selection.selected.clone());
 
-            (state.amount_sats, state.address.clone(), selected_fee_rate, state.mode.clone())
+            (Spend::current(&state), state.address.clone(), selected_fee_rate)
         };
 
-        if amount_sats != Some(snapshot.amount_sats) {
+        if spend.as_ref() != Some(&snapshot.spend) {
             return false;
         }
 
         if address.as_deref() != Some(snapshot.address.as_ref()) {
-            return false;
-        }
-
-        if mode != snapshot.mode {
             return false;
         }
 
@@ -606,10 +647,9 @@ mod tests {
         selected_fee_rate: Arc<FeeRateOptionWithTotalFee>,
     ) -> FinalizeSnapshot {
         FinalizeSnapshot {
-            amount_sats: 10_000,
+            spend: Spend::Amount(Amount::from_sat(10_000)),
             address,
             selected_fee_rate,
-            mode: EnterMode::SetAmount,
         }
     }
 
@@ -699,8 +739,7 @@ mod tests {
         let saved_draft = manager.saved_draft.clone().try_lock_owned().unwrap();
         manager.continue_with_selected_fee(
             saved_draft,
-            10_000,
-            Amount::from_sat(10_000),
+            Spend::Amount(Amount::from_sat(10_000)),
             address,
             Arc::new(selected),
             Some(total_fee),

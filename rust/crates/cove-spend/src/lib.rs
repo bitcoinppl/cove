@@ -6,4 +6,5 @@ pub mod backup;
 pub mod backup_policy;
 pub mod balance;
 pub mod fee_bump;
+pub mod max;
 pub mod output;

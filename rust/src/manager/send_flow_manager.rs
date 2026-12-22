@@ -19,6 +19,8 @@ mod validation;
 #[cfg(test)]
 mod coin_control_lock_tests;
 #[cfg(test)]
+mod coin_max_tests;
+#[cfg(test)]
 mod test_support;
 
 use std::{

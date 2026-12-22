@@ -229,7 +229,10 @@ impl RustSendFlowManager {
     ) -> MaxCommit {
         let amount = selection.amount.clone();
         let (commit, needs_fee_update) = self.update_state(|state, sender| {
-            if trigger == MaxTrigger::Refresh && state.max_selected.is_none() {
+            let was_cleared = trigger == MaxTrigger::Refresh && state.max_selected.is_none();
+
+            // picking coins while the wallet drain was built replaced this Max with theirs
+            if was_cleared || state.mode.is_coin_control() {
                 return (MaxCommit::Dropped, false);
             }
 
@@ -308,7 +311,7 @@ pub(crate) enum MaxCommit {
     /// The address or fee rate changed while it was built, so it must be drained again
     Stale,
 
-    /// A refresh whose Max the user cleared or typed under meanwhile
+    /// The user cleared Max, typed under it or picked coins meanwhile
     Dropped,
 }
 
@@ -531,7 +534,7 @@ fn format_entered_amounts(state: &mut SendFlowManagerState, sender: &mut Deferre
     set_entering_btc_amount(state, text, sender);
 }
 
-fn unset_max_selected(state: &mut SendFlowManagerState, sender: &mut DeferredSender) {
+pub(crate) fn unset_max_selected(state: &mut SendFlowManagerState, sender: &mut DeferredSender) {
     if state.max_selected.take().is_some() {
         if let Some(selection) = state.invalidate_stale_quote() {
             sender.queue(Message::UpdateFeeSelection(selection));
