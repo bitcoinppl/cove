@@ -225,26 +225,59 @@ final class ExternalRequestLockTests: XCTestCase {
         XCTAssertEqual(wallets.subtracting(before.wallets).count, 1, "the tag should import its wallet")
     }
 
-    /// Turning the PIN off must not bring back a session that a lock ended
-    func testASessionStaysOverWhenThePinIsTurnedOff() async throws {
+    /// A session ends for good when the app locks, whichever way the lock opens and even if the PIN
+    /// is then turned off
+    func testASessionThatEndedNeverComesBack() async throws {
         executionTimeAllowance = 120
         let (auth, _) = try await setUpUnlockedWalletApp()
 
-        let session = try XCTUnwrap(UnlockedSession(auth, arrival: .now))
-        XCTAssertTrue(session.isCurrent)
+        let endedByReauthentication = try startSession(auth)
         auth.lock(reason: .reauthentication)
+        XCTAssertFalse(endedByReauthentication.isCurrent, "the lock should end the session")
         let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
         XCTAssertEqual(unlock, .main)
-        XCTAssertFalse(session.isCurrent, "the lock should end the session")
+        XCTAssertFalse(endedByReauthentication.isCurrent, "the PIN brought the session back")
 
-        auth.dispatch(action: .disablePin)
-        try await waitUntil("turning the PIN off must disable the app lock") { auth.type == .none }
-        XCTAssertFalse(session.isCurrent, "turning the PIN off brought back a session the lock ended")
-
-        // with no app lock set up, leaving the app ends no session
-        let unprotected = try XCTUnwrap(UnlockedSession(auth, arrival: .now))
+        let endedInTheBackground = try startSession(auth)
+        let credentials = auth.credentialUnlockGeneration
         auth.lock(reason: .background)
-        XCTAssertTrue(unprotected.isCurrent)
+        XCTAssertFalse(endedInTheBackground.isCurrent, "the background lock should end the session")
+        auth.releaseBackgroundLockOnForeground()
+        XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
+        XCTAssertFalse(endedInTheBackground.isCurrent, "the quick return brought the session back")
+
+        try await turnPinOffFromSettings(auth) {
+            XCTAssertFalse(endedInTheBackground.isCurrent, "checking the PIN in Settings brought the session back")
+        }
+        XCTAssertEqual(auth.credentialUnlockGeneration, credentials, "Settings should not count as an unlock")
+        XCTAssertFalse(endedByReauthentication.isCurrent, "turning the PIN off brought back the first session")
+        XCTAssertFalse(endedInTheBackground.isCurrent, "turning the PIN off brought back the second session")
+    }
+
+    /// With no app lock set up, leaving the app ends no session, but a lock set up later does
+    func testASessionStartedWithoutAnAppLockEndsAtTheFirstRealLock() async throws {
+        executionTimeAllowance = 120
+        let (auth, _) = try await setUpUnlockedWalletApp()
+        try await turnPinOffFromSettings(auth)
+
+        let session = try startSession(auth)
+        auth.lock(reason: .background)
+        XCTAssertEqual(auth.lockState, .unlocked, "nothing should lock without an app lock")
+        XCTAssertTrue(session.isCurrent, "leaving the app without an app lock ended the session")
+        auth.releaseBackgroundLockOnForeground()
+        XCTAssertTrue(session.isCurrent, "coming back without an app lock ended the session")
+
+        try auth.setPin(Self.pin)
+        try await waitUntil("setting the PIN must enable the app lock") { auth.type == .pin }
+        XCTAssertTrue(session.isCurrent, "setting a PIN locks nothing, so the session should go on")
+
+        auth.lock(reason: .background)
+        auth.releaseBackgroundLockOnForeground()
+        XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
+        XCTAssertFalse(session.isCurrent, "the first real lock should end the session")
+
+        try await turnPinOffFromSettings(auth)
+        XCTAssertFalse(session.isCurrent, "turning the PIN off brought the session back")
     }
 
     /// Importing a hardware wallet over its loaded watch-only wallet ends in a second step
@@ -280,6 +313,20 @@ final class ExternalRequestLockTests: XCTestCase {
         let work = try XCTUnwrap(ScanManager.shared.startedWork)
         XCTAssertNotEqual(work, earlier, "\(url.lastPathComponent) should leave work running")
         return work
+    }
+
+    private func startSession(_ auth: AuthManager) throws -> UnlockedSession {
+        let session = try XCTUnwrap(UnlockedSession(auth, arrival: .now))
+        XCTAssertTrue(session.isCurrent)
+        return session
+    }
+
+    /// Turns the PIN off as Settings does, which checks the PIN without unlocking anything
+    private func turnPinOffFromSettings(_ auth: AuthManager, afterCheck: () -> Void = {}) async throws {
+        XCTAssertTrue(auth.checkPin(Self.pin))
+        afterCheck()
+        auth.dispatch(action: .disablePin)
+        try await waitUntil("turning the PIN off must disable the app lock") { auth.type == .none }
     }
 
     /// Opens the lock the way the lock screen does once Face ID succeeds, without its system prompt
