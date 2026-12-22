@@ -14,6 +14,12 @@ protocol NavigationRouteClient: AnyObject {
 
 extension FfiApp: NavigationRouteClient {}
 
+/// Where navigation stood at one moment, so async work can tell whether anything has navigated since
+struct NavigationMark {
+    fileprivate let generation: GenerationToken
+    fileprivate let stackChanges: UInt64
+}
+
 @Observable final class NavigationCoordinator {
     typealias Sleep = @MainActor (Duration) async throws -> Void
     typealias RouteOwnershipReconciler = (Router) -> Void
@@ -32,6 +38,13 @@ extension FfiApp: NavigationRouteClient {}
     private var pendingSidebarNavigationTask: Task<Void, Never>?
     @ObservationIgnored
     private var navigationSettleTask: Task<Void, Never>?
+
+    /// Counts the path changes the navigation stack made itself, such as Back and the swipe back
+    ///
+    /// They stay out of the navigation generation, which cancels the wallet load a screen started: going
+    /// back to a screen must not stop the load it is waiting for
+    @ObservationIgnored
+    private var stackChanges: UInt64 = 0
 
     var isNavigationSettled = true
 
@@ -141,6 +154,25 @@ extension FfiApp: NavigationRouteClient {}
         advanceNavigationGeneration()
         router.routes = routes
         reconcileRouteOwnership(router)
+    }
+
+    /// Takes the path the navigation stack wrote through its binding
+    ///
+    /// SwiftUI can also write the path it already has, which goes nowhere
+    func applyStackPath(_ routes: [Route], router: inout Router) {
+        guard routes != router.routes else { return }
+
+        stackChanges += 1
+        router.routes = routes
+    }
+
+    func markNavigation() -> NavigationMark {
+        NavigationMark(generation: navigationGenerations.capture(), stackChanges: stackChanges)
+    }
+
+    /// Whether the app or the user has navigated since, even if that led back to the same screen
+    func hasNavigated(since mark: NavigationMark) -> Bool {
+        stackChanges != mark.stackChanges || !isNavigationGenerationCurrent(mark.generation)
     }
 
     func scanNfc(

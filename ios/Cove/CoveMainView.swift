@@ -309,7 +309,7 @@ private struct CoveNavigationContent: View {
 
     var body: some View {
         SidebarContainer {
-            NavigationStack(path: $app.router.routes) {
+            NavigationStack(path: $app.navigationPath) {
                 RouteView(app: app)
                     .navigationDestination(for: Route.self) { route in
                         RouteView(app: app, route: route)

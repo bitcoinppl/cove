@@ -1,5 +1,6 @@
 @testable import Cove
 import CoveCore
+import SwiftUI
 import XCTest
 
 /// A link or file that waited behind the lock acts once, in the session the unlock opens for it
@@ -195,6 +196,41 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
         assertOffersToPay(app)
     }
 
+    /// Back and the swipe back change the path through the navigation stack's binding, not through the
+    /// app manager's own navigation calls
+    ///
+    /// The lookup starts inside the stack's write, just before the path changes, so it can't finish first
+    func testGoingBackDuringAResumedLookupAsksInstead() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let sends = SendRecorder(app)
+        let link = try paymentLink()
+
+        for returnsAtOnce in [false, true] {
+            let name = returnsAtOnce ? "going back and returning" : "going back"
+            app.alertState = nil
+            app.setRoute([.settings(.main), .settings(.network)])
+
+            var work: Task<Void, Never>?
+            let stack = try await hostedStack(app) { path in
+                guard work == nil, path != app.router.routes else { return }
+
+                work = try? self.startResuming(link, auth: auth)
+            } afterWrite: {
+                if returnsAtOnce { app.navigationPath = [.settings(.main), .settings(.network)] }
+            }
+
+            stack.popViewController(animated: false)
+            try await waitUntil("\(name) should write the path") { work != nil }
+            await work?.value
+            try await settle()
+            XCTAssertEqual(sends.opened, [], "the link opened Send after \(name)")
+            let expected: Route = returnsAtOnce ? .settings(.network) : .settings(.main)
+            XCTAssertEqual(app.router.routes.last, expected, "the user should stay where they went")
+            assertOffersToPay(app)
+        }
+    }
+
     /// A quick return opens the lock without a credential, which must not bring back a link whose wait
     /// ended before the app was active
     func testAQuickReturnRevivesNothingWhoseWaitEnded() async throws {
@@ -319,6 +355,41 @@ final class ExternalRequestResumeTests: ExternalRequestTestCase {
     }
 
     // MARK: - Steps
+
+    /// Shows a navigation stack bound to the app's path and returns the controller its Back button pops
+    private func hostedStack(
+        _ app: AppManager,
+        beforeWrite: @escaping ([Route]) -> Void,
+        afterWrite: @escaping () -> Void
+    ) async throws -> UINavigationController {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let path = Binding {
+            app.navigationPath
+        } set: { path in
+            beforeWrite(path)
+            app.navigationPath = path
+            afterWrite()
+        }
+
+        window.rootViewController = UIHostingController(rootView: NavigationStack(path: path) {
+            Color.clear.navigationDestination(for: Route.self) { _ in Color.clear }
+        })
+        window.isHidden = false
+        addTeardownBlock { @MainActor in window.isHidden = true }
+
+        func find(in controller: UIViewController) -> UINavigationController? {
+            controller as? UINavigationController ?? controller.children.lazy.compactMap(find).first
+        }
+
+        let root = try XCTUnwrap(window.rootViewController)
+        try await waitUntil("the stack should show every route") {
+            find(in: root)?.viewControllers.count == app.router.routes.count + 1
+        }
+
+        try await settle()
+        return try XCTUnwrap(find(in: root))
+    }
 
     /// Takes a link through the lock and leaves its address lookup running
     private func startResuming(_ url: URL, auth: AuthManager) throws -> Task<Void, Never> {

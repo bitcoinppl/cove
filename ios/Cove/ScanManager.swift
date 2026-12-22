@@ -369,7 +369,7 @@ import SwiftUI
         let scan = UUID()
         latestAddressScan = scan
         let alertChangesBefore = app.alertChanges
-        let navigation = app.captureLoadAndResetGeneration()
+        let navigation = app.navigationCoordinator.markNavigation()
 
         startedWork = Task { @MainActor in
             let alert = await foundAddressAlert(address: addressWithNetwork)
@@ -386,7 +386,7 @@ import SwiftUI
             // opening Send replaces a draft, so once the user has gone elsewhere the alert asks instead.
             // an address one of the user's own wallets owns still gets the alert that says so
             if offer == .openSend,
-               app.isNavigationGenerationCurrent(navigation),
+               !app.navigationCoordinator.hasNavigated(since: navigation),
                case .foundAddress(request: _, owner: .none) = alert
             {
                 app.pushRoute(RouteFactory().sendSetAmount(id: selectedWallet, request: addressWithNetwork))
