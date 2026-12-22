@@ -14,6 +14,7 @@ use bitcoin::{
     Amount, FeeRate as BdkFeeRate, OutPoint, Script, Transaction as BdkTransaction, TxIn, Txid,
     params::Params,
 };
+use cove_approval::check_signing_only;
 use cove_bdk::coin_selection::CoveDefaultCoinSelection;
 use cove_device::keychain::Keychain;
 use cove_tokio::task::spawn_actor;
@@ -60,7 +61,12 @@ use crate::{
         pending_send::{PendingSendContext, PendingSendStatus},
     },
     transfer_labels::{TransferBroadcast, label_transfer},
-    wallet::Address,
+    wallet::{
+        Address,
+        approved_payment::{
+            ApprovedPayment, PaymentApprovalFailure, SignedPayment, SignedPaymentError,
+        },
+    },
     wallet_lifecycle::WalletLifecycleCoordinator,
     wallet_secret::WalletSecretExt as _,
 };
@@ -713,13 +719,25 @@ impl WalletActor {
         Ok(details)
     }
 
-    /// Sign an unsigned payment and send it the way `mode` asks
+    /// Sign the payment the user reviewed in `details` and send it the way `mode` asks
+    pub(crate) async fn initiate_payment(
+        &mut self,
+        details: Arc<ConfirmDetails>,
+        mode: UnsignedPaymentMode,
+    ) -> ActorResult<Result<(), Error>> {
+        match self.wallet.approve_payment(&details) {
+            Ok(approved) => self.initiate_approved_payment(approved, mode).await,
+            Err(error) => Produces::ok(Err(error.into())),
+        }
+    }
+
+    /// Sign an approved payment and send it the way `mode` asks
     ///
     /// A `Standard` payment is broadcast as built. A `Payjoin` payment is offered to the receiver
     /// first, and the signed original goes out instead when the receiver doesn't answer in time
-    pub async fn initiate_payment(
+    pub(crate) async fn initiate_approved_payment(
         &mut self,
-        psbt: Psbt,
+        approved: ApprovedPayment,
         mode: UnsignedPaymentMode,
     ) -> ActorResult<Result<(), Error>> {
         if let Err(error) = self.ensure_ledger_ready_for_spend() {
@@ -736,25 +754,25 @@ impl WalletActor {
             return Produces::ok(Err(error));
         }
 
-        if let Err(error) = self.check_payment_locks(&psbt.unsigned_tx) {
+        if let Err(error) = self.check_payment_locks(&approved.psbt().unsigned_tx) {
             return Produces::ok(Err(error));
         }
 
         if let UnsignedPaymentMode::Payjoin { intent } = mode {
             let result = self
-                .initiate_payjoin_payment(psbt, intent)
+                .initiate_payjoin_payment(approved, intent)
                 .await
                 .map_err(|error| PayjoinScope::Current.failure(error));
 
             return Produces::ok(result);
         }
 
-        let (_, transaction) = match self.do_sign_original_psbt(psbt).await {
-            Ok(result) => result,
+        let payment = match self.sign_approved_payment(&approved).await {
+            Ok((_, payment)) => payment,
             Err(error) => return Produces::ok(Err(error)),
         };
 
-        Ok(self.start_broadcast_transaction(transaction))
+        Ok(self.start_broadcast_transaction(payment))
     }
 
     /// A receiver input can invalidate a proposal without invalidating the signed Original
@@ -954,7 +972,7 @@ impl WalletActor {
     /// leaves Idle before a later resume can find the session record and dispatch it again
     async fn initiate_payjoin_payment(
         &mut self,
-        psbt: Psbt,
+        approved: ApprovedPayment,
         intent: PayjoinIntent,
     ) -> Result<(), Error> {
         if !self.payjoin_phase.is_idle() {
@@ -962,13 +980,15 @@ impl WalletActor {
         }
 
         let PayjoinIntent { session_id, endpoint, fee_contribution } = intent;
-        if fee_contribution.as_ref().is_some_and(|offer| !offer.approves(&psbt)) {
+        if fee_contribution.as_ref().is_some_and(|offer| !offer.approves(approved.psbt())) {
             return Err(Error::SigningError(
                 "payment differs from the confirmed Payjoin offer".into(),
             ));
         }
 
-        let (signed_psbt, fallback_tx) = self.do_sign_original_psbt(psbt).await?;
+        // the original is an ordinary payment, so only it carries the user's exact approval
+        let (signed_psbt, original) = self.sign_approved_payment(&approved).await?;
+        let fallback_tx = original.into_transaction();
 
         // persist the session before the first network request so it survives app restarts
         let created_at_secs = unix_now_secs();
@@ -1181,10 +1201,29 @@ impl WalletActor {
         Some((PayjoinAmounts { requested: payment, sender_fee: total }, fee_help))
     }
 
-    async fn do_sign_original_psbt(
+    async fn sign_approved_payment(
         &mut self,
-        mut psbt: Psbt,
-    ) -> Result<(Psbt, BdkTransaction), Error> {
+        approved: &ApprovedPayment,
+    ) -> Result<(Psbt, SignedPayment), Error> {
+        let (psbt, transaction) = self.do_sign_psbt(approved.psbt().clone()).await?;
+        let payment = approved.signed_by_wallet(transaction)?;
+
+        Ok((psbt, payment))
+    }
+
+    /// Sign a proposal the payjoin crate already checked against the original
+    ///
+    /// It adds the receiver's coin and can use the fee offer, so it is not the exact payment the
+    /// user approved, but signing must not change it further
+    async fn sign_payjoin_proposal(&mut self, proposal: Psbt) -> Result<BdkTransaction, Error> {
+        let unsigned = proposal.unsigned_tx.clone();
+        let (_, signed) = self.do_sign_psbt(proposal).await?;
+        check_signing_only(&unsigned, &signed).map_err(PaymentApprovalFailure::from)?;
+
+        Ok(signed)
+    }
+
+    async fn do_sign_psbt(&mut self, mut psbt: Psbt) -> Result<(Psbt, BdkTransaction), Error> {
         fn err(s: &str) -> Error {
             Error::SigningError(s.to_string())
         }
@@ -1226,19 +1265,36 @@ impl WalletActor {
         Ok((psbt, fallback_tx))
     }
 
-    pub async fn broadcast_transaction(
+    pub(crate) async fn broadcast_transaction(
         &mut self,
+        details: Arc<ConfirmDetails>,
         transaction: BdkTransaction,
+    ) -> ActorResult<Result<(), Error>> {
+        let payment = self
+            .wallet
+            .approve_payment(&details)
+            .map_err(SignedPaymentError::from)
+            .and_then(|approved| self.wallet.verify_signed_payment(&approved, transaction));
+
+        match payment {
+            Ok(payment) => self.broadcast_signed_payment(payment).await,
+            Err(error) => Produces::ok(Err(error.into())),
+        }
+    }
+
+    pub(crate) async fn broadcast_signed_payment(
+        &mut self,
+        payment: SignedPayment,
     ) -> ActorResult<Result<(), Error>> {
         if let Err(error) = self.ensure_ledger_ready_for_spend() {
             return Produces::ok(Err(error));
         }
 
-        if let Err(error) = self.check_payment_locks(&transaction) {
+        if let Err(error) = self.check_payment_locks(payment.transaction()) {
             return Produces::ok(Err(error));
         }
 
-        Ok(self.start_broadcast_transaction(transaction))
+        Ok(self.start_broadcast_transaction(payment))
     }
 
     /// Recheck new spends at admission, before signing or dispatch of an external signature
@@ -1265,8 +1321,9 @@ impl WalletActor {
 
     fn start_broadcast_transaction(
         &mut self,
-        transaction: BdkTransaction,
+        payment: SignedPayment,
     ) -> Produces<Result<(), Error>> {
+        let transaction = payment.into_transaction();
         if let Err(blocker) = check_replacement_descendants(&self.wallet.bdk, &transaction) {
             return Produces::Value(Err(Error::BroadcastError(blocker.user_message())));
         }
@@ -1301,10 +1358,17 @@ impl WalletActor {
     }
 
     #[into_actor_result]
-    pub async fn finalize_psbt(&mut self, psbt: Psbt) -> Result<bitcoin::Transaction, Error> {
+    pub(crate) async fn finalize_psbt(
+        &mut self,
+        details: Arc<ConfirmDetails>,
+        psbt: Psbt,
+    ) -> Result<bitcoin::Transaction, Error> {
         self.ensure_ledger_ready_for_spend()?;
 
-        Ok(self.wallet.finalize_signed_psbt(psbt)?)
+        let approved = self.wallet.approve_payment(&details)?;
+        let payment = self.wallet.finalize_signed_payment(&approved, psbt)?;
+
+        Ok(payment.into_transaction())
     }
 
     /// Insert a broadcast transaction into the local wallet and update the UI
@@ -1729,8 +1793,8 @@ impl WalletActor {
             return Produces::ok(());
         }
 
-        let Ok((_, proposal_tx)) =
-            self.do_sign_original_psbt(proposal_psbt).await.inspect_err(|error| {
+        let Ok(proposal_tx) =
+            self.sign_payjoin_proposal(proposal_psbt).await.inspect_err(|error| {
                 error!("failed to sign payjoin proposal, falling back to original tx: {error:?}")
             })
         else {
@@ -1753,8 +1817,8 @@ impl WalletActor {
         proposal_psbt: Psbt,
         fallback_tx: BdkTransaction,
     ) {
-        let proposal_tx = match self.do_sign_original_psbt(proposal_psbt).await {
-            Ok((_, tx)) => tx,
+        let proposal_tx = match self.sign_payjoin_proposal(proposal_psbt).await {
+            Ok(tx) => tx,
             Err(error) => {
                 error!("failed to sign recovered payjoin proposal, pausing for retry: {error:?}");
                 // the receiver accepted a valid proposal; do not fall back — retain the record
@@ -2222,7 +2286,7 @@ pub(crate) mod test_support {
             endpoint: String,
         ) -> Result<Psbt, String> {
             let (signed_psbt, fallback_tx) =
-                self.do_sign_original_psbt(psbt).await.map_err(|error| error.to_string())?;
+                self.do_sign_psbt(psbt).await.map_err(|error| error.to_string())?;
 
             let persister = self.payjoin_store.clone();
             persister

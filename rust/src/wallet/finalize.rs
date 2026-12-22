@@ -6,14 +6,13 @@
 //! to find the wallet key that signed it, so the wallet restores what it knows about its own
 //! coins before finalizing
 //!
-//! BDK's finalizer places signatures without verifying them, so the finalized inputs are run
-//! through the miniscript interpreter against their previous outputs before the transaction is
-//! handed back for broadcast
+//! BDK's finalizer places signatures without verifying them, so
+//! [`Wallet::finalize_signed_payment`] runs the finalized inputs through the miniscript
+//! interpreter before the transaction is handed back for broadcast
 
 use bdk_wallet::{
     SignOptions,
     bitcoin::{Psbt, Transaction, psbt::Input},
-    miniscript::psbt::interpreter_check,
     psbt::PsbtUtils as _,
 };
 use cove_util::ResultExt as _;
@@ -47,6 +46,11 @@ pub enum PsbtFinalizeFailure {
     InvalidSignatures,
 
     #[error(
+        "The signatures don't cover the whole payment. Sign it again with your signer's default signature type (ALL)"
+    )]
+    IncompleteSignatures,
+
+    #[error(
         "The signed transaction has input data that doesn't match the transaction it spends. Export it from your signer again"
     )]
     MalformedInputs,
@@ -77,9 +81,12 @@ impl From<InputProblem> for PsbtFinalizeFailure {
 }
 
 impl Wallet {
-    /// Finalize a signed PSBT into a transaction ready to broadcast
+    /// Place a signed PSBT's signatures into its transaction, without verifying them
     #[allow(deprecated)] // SignOptions usage required by bdk_wallet API, no replacement yet
-    pub fn finalize_signed_psbt(&self, mut psbt: Psbt) -> Result<Transaction, PsbtFinalizeFailure> {
+    pub(crate) fn finalize_signed_psbt(
+        &self,
+        mut psbt: Psbt,
+    ) -> Result<Transaction, PsbtFinalizeFailure> {
         if !self.input_utxos_are_consistent(&psbt) {
             return Err(PsbtFinalizeFailure::MalformedInputs);
         }
@@ -95,11 +102,6 @@ impl Wallet {
             return Err(self.diagnose_unfinalized(&psbt));
         }
 
-        if let Err(error) = interpreter_check(&psbt, self.bdk.secp_ctx()) {
-            warn!(%error, "finalized PSBT failed signature verification");
-            return Err(PsbtFinalizeFailure::InvalidSignatures);
-        }
-
         // use Display, since the Debug form embeds the whole PSBT or transaction
         psbt.extract_tx().map_err_str(PsbtFinalizeFailure::Extract)
     }
@@ -110,7 +112,7 @@ impl Wallet {
     /// mismatched one would panic instead of failing. A segwit signature commits to the amount in
     /// `witness_utxo`, which BDK and miniscript prefer over the full transaction, so a wrong
     /// amount would verify here and fail only at broadcast
-    fn input_utxos_are_consistent(&self, psbt: &Psbt) -> bool {
+    pub(crate) fn input_utxos_are_consistent(&self, psbt: &Psbt) -> bool {
         let graph = self.bdk.tx_graph();
 
         psbt.unsigned_tx.input.iter().zip(&psbt.inputs).all(|(txin, input)| {

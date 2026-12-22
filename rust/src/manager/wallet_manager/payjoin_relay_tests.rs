@@ -24,7 +24,7 @@ use crate::{
         fake_node::wait_until,
         payjoin::{PayjoinReceiver, PayjoinServices, TestRelay, TestRelayBehavior},
     },
-    wallet::{Address, WalletAddressType, metadata::WalletMode},
+    wallet::{Address, WalletAddressType, approved_payment::ApprovedPayment, metadata::WalletMode},
 };
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -290,9 +290,10 @@ impl Payment {
                 .expect("the wallet actor answers")
                 .expect("the Max payment builds");
 
-        call!(
-            manager.actor.initiate_payment(psbt.clone(), UnsignedPaymentMode::Payjoin { intent })
-        )
+        call!(manager.actor.initiate_approved_payment(
+            ApprovedPayment::trusted(psbt.clone()),
+            UnsignedPaymentMode::Payjoin { intent }
+        ))
         .await
         .expect("the wallet actor answers")
         .expect("the Payjoin session starts");

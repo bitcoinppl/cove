@@ -39,6 +39,7 @@ use crate::{
     transaction::{Amount, FeeRate},
     wallet::{
         Address, Wallet,
+        approved_payment::PaymentApprovalFailure,
         finalize::PsbtFinalizeFailure,
         metadata::{WalletId, WalletType},
     },
@@ -257,8 +258,11 @@ async fn import_and_finalize(fixture: &Fixture, scanned: Psbt) -> bitcoin::Trans
     assert_eq!(record.wallet_id, fixture.manager.id);
     assert_eq!(record.confirm_details, fixture.details, "draft shows what the user reviewed");
 
-    let transaction =
-        fixture.manager.finalize_psbt(Arc::new(scanned)).await.expect("signed draft finalizes");
+    let transaction = fixture
+        .manager
+        .finalize_psbt(Arc::new(fixture.details.clone()), Arc::new(scanned))
+        .await
+        .expect("signed draft finalizes");
 
     transaction.0
 }
@@ -481,23 +485,34 @@ async fn signed_psbts_that_cannot_finalize_say_why() {
     claimed.value -= bitcoin::Amount::from_sat(1_000);
     wrong_amount.inputs[0].witness_utxo = Some(claimed);
 
-    let cases = [
-        ("misplaced signature", misplaced, PsbtFinalizeFailure::InvalidSignatures),
-        ("mismatched previous transaction", mismatched, PsbtFinalizeFailure::MalformedInputs),
-        ("output index out of range", out_of_range, PsbtFinalizeFailure::MalformedInputs),
-        ("conflicting witness UTXO", wrong_amount, PsbtFinalizeFailure::MalformedInputs),
-        ("unsigned draft", fixture.details.psbt.0.clone(), PsbtFinalizeFailure::MissingSignatures),
-        ("one input unsigned", half_signed, PsbtFinalizeFailure::MissingSignatures),
-        ("signature from another key", wrong_key, PsbtFinalizeFailure::SignaturesDoNotMatch),
+    let cases: [(_, _, WalletManagerError); 7] = [
+        ("misplaced signature", misplaced, PsbtFinalizeFailure::InvalidSignatures.into()),
+        (
+            "output index out of range",
+            out_of_range,
+            PaymentApprovalFailure::TransactionChanged.into(),
+        ),
+        (
+            "mismatched previous transaction",
+            mismatched,
+            PsbtFinalizeFailure::MalformedInputs.into(),
+        ),
+        ("conflicting witness UTXO", wrong_amount, PsbtFinalizeFailure::MalformedInputs.into()),
+        (
+            "unsigned draft",
+            fixture.details.psbt.0.clone(),
+            PsbtFinalizeFailure::MissingSignatures.into(),
+        ),
+        ("one input unsigned", half_signed, PsbtFinalizeFailure::MissingSignatures.into()),
+        ("signature from another key", wrong_key, PsbtFinalizeFailure::SignaturesDoNotMatch.into()),
     ];
 
     for (label, psbt, expected) in cases {
-        let finalized = fixture.manager.finalize_psbt(Arc::new(Psbt::from(psbt))).await;
-        assert_eq!(
-            finalized.err(),
-            Some(WalletManagerError::PsbtFinalizeError(expected)),
-            "{label}"
-        );
+        let finalized = fixture
+            .manager
+            .finalize_psbt(Arc::new(fixture.details.clone()), Arc::new(Psbt::from(psbt)))
+            .await;
+        assert_eq!(finalized.err(), Some(expected), "{label}");
     }
 }
 
@@ -564,8 +579,10 @@ async fn a_saved_draft_resumes_after_relaunch_and_deleting_it_releases_its_chang
 
     // and its signature still finalizes the resumed draft
     let signed = Psbt::from(signer.sign(&listed[0].details().psbt.0));
-    let finalized =
-        manager.finalize_psbt(Arc::new(signed.clone())).await.expect("resumed draft finalizes");
+    let finalized = manager
+        .finalize_psbt(Arc::new(listed[0].details()), Arc::new(signed.clone()))
+        .await
+        .expect("resumed draft finalizes");
 
     assert_matches_draft(&finalized.0, &details, &recipient, |script| signer.is_mine(script));
 
@@ -744,10 +761,15 @@ async fn signed_psbts_that_match_no_saved_draft_are_rejected() {
             "{label}: file, paste and NFC imports report the missing draft"
         );
 
-        let finalized = fixture.manager.finalize_psbt(Arc::new(scanned)).await;
+        let finalized = fixture
+            .manager
+            .finalize_psbt(Arc::new(fixture.details.clone()), Arc::new(scanned))
+            .await;
         assert_eq!(
             finalized.err(),
-            Some(WalletManagerError::PsbtFinalizeError(PsbtFinalizeFailure::InputsNotInWallet)),
+            Some(WalletManagerError::PaymentNotApproved(
+                PaymentApprovalFailure::TransactionChanged
+            )),
             "{label}: this wallet must not finalize a PSBT it did not draft"
         );
     }

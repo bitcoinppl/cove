@@ -134,6 +134,7 @@ struct SendFlowConfirmScreen: View {
         } else if case let .signedPsbt(psbt) = input, finalizedTransaction == nil {
             SendFlowFinalizePsbtView(
                 manager: manager,
+                details: details,
                 psbt: psbt,
                 finalizedTransaction: $finalizedTransaction
             )
@@ -269,17 +270,17 @@ struct SendFlowConfirmScreen: View {
         do {
             switch input {
             case let .signedTransaction(txn):
-                try await manager.broadcastTransaction(txn)
+                try await manager.broadcastTransaction(txn, approved: details)
                 sent(txId: txn.txId())
             case .signedPsbt:
                 guard let finalizedTransaction else {
                     throw SendConfirmationError.unfinalizedSignedPsbt
                 }
-                try await manager.broadcastTransaction(finalizedTransaction)
+                try await manager.broadcastTransaction(finalizedTransaction, approved: details)
                 sent(txId: finalizedTransaction.txId())
             case .unsigned:
                 let mode = paymentMode
-                try await manager.initiatePayment(psbt: details.psbt(), mode: mode)
+                try await manager.initiatePayment(details: details, mode: mode)
 
                 // for payjoin, stay in .sending until its session completes
                 if case .payjoin = mode { return }
@@ -302,6 +303,7 @@ private struct SendFlowFinalizePsbtView: View {
     @Environment(AppManager.self) private var app
 
     let manager: WalletManager
+    let details: ConfirmDetails
     let psbt: Psbt
     @Binding var finalizedTransaction: BitcoinTransaction?
 
@@ -312,7 +314,7 @@ private struct SendFlowFinalizePsbtView: View {
 
     private func finalizePsbt() async {
         do {
-            finalizedTransaction = try await manager.finalizePsbt(psbt)
+            finalizedTransaction = try await manager.finalizePsbt(psbt, approved: details)
         } catch let error as WalletManagerError {
             app.alertState = .init(.general(
                 title: "Unable to finalize transaction",

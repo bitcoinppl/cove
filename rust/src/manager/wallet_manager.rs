@@ -56,6 +56,7 @@ use crate::{
     },
     wallet::{
         AddressInfo, Wallet, WalletAddressType, WalletError,
+        approved_payment::{PaymentApprovalFailure, SignedPaymentError},
         balance::Balance,
         finalize::PsbtFinalizeFailure,
         fingerprint::Fingerprint,
@@ -413,6 +414,9 @@ pub enum WalletManagerError {
     #[error("{0}")]
     PsbtFinalizeError(#[from] PsbtFinalizeFailure),
 
+    #[error("{0}")]
+    PaymentNotApproved(#[from] PaymentApprovalFailure),
+
     #[error("Unable to get historical prices for transactions: {0}")]
     GetHistoricalPricesError(String),
 
@@ -494,6 +498,15 @@ impl From<WalletLifecycleFailure> for WalletManagerError {
         match error {
             WalletLifecycleFailure::ManagerRecoveryRequired { .. } => Self::ManagerClosed,
             other => Self::WalletLifecycle(other),
+        }
+    }
+}
+
+impl From<SignedPaymentError> for WalletManagerError {
+    fn from(error: SignedPaymentError) -> Self {
+        match error {
+            SignedPaymentError::Approval(failure) => failure.into(),
+            SignedPaymentError::Finalize(failure) => failure.into(),
         }
     }
 }
@@ -828,17 +841,16 @@ impl RustWalletManager {
         Ok(amount.into())
     }
 
-    /// Send entry point for unsigned hot wallet PSBTs
+    /// Sign and send the unsigned hot wallet payment that `details` showed the user
     #[uniffi::method]
     pub async fn initiate_payment(
         &self,
-        psbt: Arc<Psbt>,
+        details: Arc<ConfirmDetails>,
         mode: UnsignedPaymentMode,
     ) -> Result<(), Error> {
         self.ensure_ledger_ready_for_spend()?;
 
-        let psbt = Arc::unwrap_or_clone(psbt);
-        call!(self.actor.initiate_payment(psbt.into(), mode))
+        call!(self.actor.initiate_payment(details, mode))
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
@@ -847,9 +859,12 @@ impl RustWalletManager {
         Ok(())
     }
 
+    /// Broadcast a transaction signed elsewhere, if it makes the payment that `details` showed
+    /// the user and is fully signed
     #[uniffi::method]
     pub async fn broadcast_transaction(
         &self,
+        details: Arc<ConfirmDetails>,
         signed_transaction: Arc<BitcoinTransaction>,
     ) -> Result<(), Error> {
         self.ensure_ledger_ready_for_spend()?;
@@ -857,7 +872,7 @@ impl RustWalletManager {
         let txn = Arc::unwrap_or_clone(signed_transaction);
 
         // the actor prunes the matching unsigned transaction record once the broadcast lands
-        call!(self.actor.broadcast_transaction(txn.into()))
+        call!(self.actor.broadcast_transaction(details, txn.into()))
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
@@ -1118,14 +1133,18 @@ impl RustWalletManager {
         self.reconciler.listen_sink(reconciler);
     }
 
-    /// Finalize a signed PSBT
+    /// Finalize a signed PSBT, if it makes the payment that `details` showed the user
     #[uniffi::method]
-    pub async fn finalize_psbt(&self, psbt: Arc<Psbt>) -> Result<BitcoinTransaction, Error> {
+    pub async fn finalize_psbt(
+        &self,
+        details: Arc<ConfirmDetails>,
+        psbt: Arc<Psbt>,
+    ) -> Result<BitcoinTransaction, Error> {
         self.ensure_ledger_ready_for_spend()?;
 
         let actor = self.actor.clone();
         let psbt = Arc::unwrap_or_clone(psbt).into();
-        let transaction = call!(actor.finalize_psbt(psbt))
+        let transaction = call!(actor.finalize_psbt(details, psbt))
             .await
             .map_err(|_| Error::ManagerClosed)?
             .inspect_err(|error| warn!("failed to finalize signed psbt: {error}"))?;

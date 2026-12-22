@@ -543,18 +543,20 @@ enum WalletManagerPreview {
         withRustOr(nil) { $0.feeBumpFiatCost(originalFee: originalFee, newFee: newFee, prices: prices) }
     }
 
-    func broadcastTransaction(_ transaction: BitcoinTransaction) async throws {
-        try await withRustAsync { try await $0.broadcastTransaction(signedTransaction: transaction) }
-    }
-
-    func initiatePayment(psbt: Psbt, mode: UnsignedPaymentMode) async throws {
+    func broadcastTransaction(_ transaction: BitcoinTransaction, approved details: ConfirmDetails) async throws {
         try await withRustAsync {
-            try await $0.initiatePayment(psbt: psbt, mode: mode)
+            try await $0.broadcastTransaction(details: details, signedTransaction: transaction)
         }
     }
 
-    func finalizePsbt(_ psbt: Psbt) async throws -> BitcoinTransaction {
-        try await withRustAsync { try await $0.finalizePsbt(psbt: psbt) }
+    func initiatePayment(details: ConfirmDetails, mode: UnsignedPaymentMode) async throws {
+        try await withRustAsync {
+            try await $0.initiatePayment(details: details, mode: mode)
+        }
+    }
+
+    func finalizePsbt(_ psbt: Psbt, approved details: ConfirmDetails) async throws -> BitcoinTransaction {
+        try await withRustAsync { try await $0.finalizePsbt(details: details, psbt: psbt) }
     }
 
     func splitTransactionOutputs(
