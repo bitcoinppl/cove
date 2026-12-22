@@ -43,8 +43,7 @@ struct ExternalRequest<Payload>: Equatable {
 @MainActor
 struct UnlockedSession {
     private let auth: AuthManager
-    private let lockGeneration: UInt64
-    private let credentialUnlockGeneration: UInt64
+    private let closedLockGeneration: UInt64
 
     init?(_ auth: AuthManager, arrival: RequestArrival) {
         guard auth.lockState == .unlocked else { return nil }
@@ -54,19 +53,15 @@ struct UnlockedSession {
         guard auth.credentialUnlockGeneration == arrival.credentialUnlocks else { return nil }
 
         self.auth = auth
-        lockGeneration = auth.lockGeneration
-        credentialUnlockGeneration = auth.credentialUnlockGeneration
+        closedLockGeneration = auth.closedLockGeneration
     }
 
     /// Whether the app is unlocked and has not locked since
+    ///
+    /// Once false it stays false, as the count of locks never goes back. It doesn't ask whether an app
+    /// lock is set up now, because turning it off must not bring back a session a lock ended
     var isCurrent: Bool {
-        guard auth.lockState == .unlocked else { return false }
-
-        // a credential only ever opens a lock, so this holds even after the app lock is turned off
-        guard auth.credentialUnlockGeneration == credentialUnlockGeneration else { return false }
-
-        // leaving the app counts as a lock even with no app lock set up, which ends no session
-        return auth.lockGeneration == lockGeneration || !auth.isAuthEnabled
+        auth.lockState == .unlocked && auth.closedLockGeneration == closedLockGeneration
     }
 }
 

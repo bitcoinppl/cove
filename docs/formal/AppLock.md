@@ -104,7 +104,9 @@ check these steps in the app. See [testing](../testing.md#external-requests-and-
   runs, so the import is not left half done, but its message is dropped. The
   model treats an import as one effect.
 * With no app lock set up there is no locked state. Leaving the app then does
-  not end a session.
+  not end a session. The model has an app lock throughout, so it does not cover
+  turning one on or off. The unit tests check that a session a lock ended stays
+  over after the PIN is turned off.
 * The unit tests open the lock through the binding the lock screen sets when
   Face ID succeeds. No test drives the system's Face ID prompt.
 * The tests observe backups through the wallets and the pending backup state.
