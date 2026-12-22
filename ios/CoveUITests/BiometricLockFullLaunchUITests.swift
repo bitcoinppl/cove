@@ -113,6 +113,9 @@ final class BiometricLockFullLaunchUITests: XCTestCase {
         app.tapButton(named: "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
 
+        // the Face ID row can push the PIN row off screen, where the list has not built it yet
+        layout.scrollDown(untilExists: app.switches.matching(identifier: "Enable PIN"))
+
         // each row is a switch wrapping the control itself, which is what takes the tap
         let pinToggle = layout.assertReachable(app.switches.matching(identifier: "Enable PIN"), "settings: Enable PIN", needsHit: true)
         pinToggle.switches.firstMatch.tap()
