@@ -1,0 +1,59 @@
+name: App lock model
+
+on:
+  pull_request:
+    paths:
+      - 'docs/formal/AppLock*'
+      - 'docs/formal/app-lock-check.sh'
+      - 'docs/formal/UncheckedBefore.cfg'
+      - 'docs/formal/AdmitBefore.cfg'
+      - 'docs/formal/FinishBefore.cfg'
+      - 'docs/formal/SessionBefore.cfg'
+      - '.github/workflows/app-lock-model.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'docs/formal/AppLock*'
+      - 'docs/formal/app-lock-check.sh'
+      - 'docs/formal/UncheckedBefore.cfg'
+      - 'docs/formal/AdmitBefore.cfg'
+      - 'docs/formal/FinishBefore.cfg'
+      - 'docs/formal/SessionBefore.cfg'
+      - '.github/workflows/app-lock-model.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WARPSPEC_REV: aae97c11862f563dbc66e7d2477f34aa0a60fef9
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # 0.5.0 has no release binary, so it is built from the revision docs/formal/README.md pins
+      - name: Restore WarpSpec
+        id: warpspec
+        uses: actions/cache@v5
+        with:
+          path: ~/warpspec
+          key: warpspec-${{ runner.os }}-${{ runner.arch }}-${{ env.WARPSPEC_REV }}
+
+      - name: Build WarpSpec 0.5.0
+        if: steps.warpspec.outputs.cache-hit != 'true'
+        run: >-
+          cargo install --locked --git https://github.com/praveenperera/warpspec
+          --rev "$WARPSPEC_REV" --root "$HOME/warpspec" warpspec
+
+      - name: Check the model and its controls
+        run: |
+          export WARPSPEC="$HOME/warpspec/bin/warpspec"
+          test "$("$WARPSPEC" --version)" = "warpspec 0.5.0"
+          docs/formal/app-lock-check.sh
