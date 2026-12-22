@@ -372,6 +372,42 @@ extension XCUIApplication {
         XCTAssertTrue(element("selectedWallet.balance").waitForExistence(timeout: 10))
     }
 
+    /// Turns on the decoy PIN from Settings, which needs the app PIN, then returns to the selected wallet
+    func enableDecoyPin(_ pin: String) {
+        tapButton(named: "app.sidebar.open")
+        tapButton(named: "Settings")
+        XCTAssertTrue(navigationBars["Settings"].waitForExistence(timeout: 10))
+
+        // Settings builds a row only once it is near the screen, and this one starts below it
+        let toggles = switches.matching(identifier: "Enable Decoy PIN")
+        for _ in 0 ..< 6 where !toggles.firstMatch.waitForExistence(timeout: 2) {
+            swipeUp(velocity: .slow)
+        }
+
+        let toggle = ScreenReachability(app: self)
+            .assertReachable(toggles, "settings: Enable Decoy PIN", needsHit: true)
+        toggle.switches.firstMatch.tap()
+        tapButton(named: "Yes, Enable Decoy PIN")
+        XCTAssertTrue(staticTexts["Enter Decoy PIN"].waitForExistence(timeout: 10))
+        enterPin(pin)
+        XCTAssertTrue(staticTexts["Confirm Decoy PIN"].waitForExistence(timeout: 5))
+        enterPin(pin)
+        XCTAssertTrue(navigationBars["Settings"].waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "1", "the decoy PIN was not saved")
+
+        goBack()
+        XCTAssertTrue(element("selectedWallet.balance").waitForExistence(timeout: 10))
+    }
+
+    /// Goes to the Home Screen for longer than the foreground grace, so coming back needs the PIN
+    func leaveUntilItLocks() {
+        XCUIDevice.shared.press(.home)
+        let left = NSPredicate { _, _ in self.state != .runningForeground }
+        let leftForeground = XCTNSPredicateExpectation(predicate: left, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [leftForeground], timeout: 10), .completed, "the app never left the foreground")
+        Thread.sleep(forTimeInterval: 4)
+    }
+
     /// Enters the PIN on the prompt a secret asks for
     func verifyIdentity(_ pin: String) {
         let prompt = staticTexts["Enter Cove PIN"]

@@ -1,7 +1,7 @@
 import XCTest
 
 /// Unlocks the real app with the simulator's Face ID after a cold start, failing and cancelling
-/// the system prompt first
+/// the system prompt first, and takes a payment link through the unlock
 ///
 /// The UI test host enrolls a face and answers the Face ID prompt with a matching or non-matching
 /// face (docs/testing.md). Needs the host, which `xtask ios-ui` (`just ios-ui-background`) starts
@@ -74,6 +74,37 @@ final class BiometricLockFullLaunchUITests: XCTestCase {
         XCTAssertTrue(balance.waitForExistence(timeout: 10), "the wallet should show once Face ID matched")
     }
 
+    /// Face ID opens the lock while its prompt still keeps the app inactive. A payment link that
+    /// started the app opens Send once the face matches, and one whose prompt was cancelled is dropped
+    func testAPaymentLinkOpensSendAfterFaceIdUnlessItWasCancelled() throws {
+        let node = FakeNodeControl()
+        app.launchEnvironment["COVE_FEE_URL"] = "\(UITestHostPorts.esploraUrl)/api/v1/fees/recommended"
+        app.launchEnvironment["COVE_PRICE_URL"] = "\(UITestHostPorts.esploraUrl)/api/v1/prices"
+        try app.launchFundedWallet(node: node)
+        try enablePinAndFaceId()
+
+        let link = try XCTUnwrap(URL(string: "cove:\(XCUIApplication.externalAddress)?amount=0.0005"))
+        let tapToUnlock = app.staticTexts["Tap to Unlock"]
+        let unlocked = NSPredicate(format: "exists == false")
+
+        app.terminate()
+        app.open(link)
+        XCTAssertTrue(tapToUnlock.waitForExistence(timeout: 30), "a cold start with Face ID on should lock the app")
+        XCTAssertFalse(app.textFields["sendFlow.amount"].exists, "Send opened behind the lock")
+        try matchFaceId(until: tapToUnlock, matching: unlocked)
+        app.waitForSendAmountText("0.0005", "the link must open Send once Face ID matched")
+
+        app.terminate()
+        app.open(link)
+        XCTAssertTrue(tapToUnlock.waitForExistence(timeout: 30), "a cold start with Face ID on should lock the app")
+        try cancelFaceId(failFaceId())
+        tapToUnlock.tap()
+        try matchFaceId(until: tapToUnlock, matching: unlocked)
+        XCTAssertTrue(app.element("selectedWallet.balance").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.textFields["sendFlow.amount"].waitForExistence(timeout: 6), "a cancelled unlock kept the link")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "a cancelled unlock left an alert")
+    }
+
     // MARK: - Steps
 
     /// Sets a PIN, then turns on Face ID, which asks for a face before it saves
@@ -81,6 +112,9 @@ final class BiometricLockFullLaunchUITests: XCTestCase {
         app.tapButton(named: "app.sidebar.open")
         app.tapButton(named: "Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+
+        // the Face ID row can push the PIN row off screen, where the list has not built it yet
+        layout.scrollDown(untilExists: app.switches.matching(identifier: "Enable PIN"))
 
         // each row is a switch wrapping the control itself, which is what takes the tap
         let pinToggle = layout.assertReachable(app.switches.matching(identifier: "Enable PIN"), "settings: Enable PIN", needsHit: true)

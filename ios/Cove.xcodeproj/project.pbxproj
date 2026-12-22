@@ -78,6 +78,8 @@
 		C5EC00012F00000000000001 /* SecretWordsLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EC00022F00000000000001 /* SecretWordsLockTests.swift */; };
 		C5EC00032F00000000000001 /* AppAlertLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EC00042F00000000000001 /* AppAlertLockTests.swift */; };
 		C5EC00132F00000000000001 /* ExternalRequestLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EC00142F00000000000001 /* ExternalRequestLockTests.swift */; };
+		C5EC00132F00000000000003 /* ExternalRequestResumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EC00142F00000000000003 /* ExternalRequestResumeTests.swift */; };
+		C5EC00132F00000000000002 /* ExternalRequestTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5EC00142F00000000000002 /* ExternalRequestTestSupport.swift */; };
 		C0B0009A2F00000000000001 /* SafeAreaInsetsEnvironmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B0009B2F00000000000001 /* SafeAreaInsetsEnvironmentTests.swift */; };
 		C0B000962F00000000000001 /* AdaptiveToolbarStyleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B000972F00000000000001 /* AdaptiveToolbarStyleTests.swift */; };
 		C0B0001B2F10000000000001 /* NavigationCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B0001A2F10000000000001 /* NavigationCoordinatorTests.swift */; };
@@ -225,6 +227,8 @@
 		C5EC00022F00000000000001 /* SecretWordsLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretWordsLockTests.swift; sourceTree = "<group>"; };
 		C5EC00042F00000000000001 /* AppAlertLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAlertLockTests.swift; sourceTree = "<group>"; };
 		C5EC00142F00000000000001 /* ExternalRequestLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalRequestLockTests.swift; sourceTree = "<group>"; };
+		C5EC00142F00000000000003 /* ExternalRequestResumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalRequestResumeTests.swift; sourceTree = "<group>"; };
+		C5EC00142F00000000000002 /* ExternalRequestTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalRequestTestSupport.swift; sourceTree = "<group>"; };
 		C0B0009B2F00000000000001 /* SafeAreaInsetsEnvironmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeAreaInsetsEnvironmentTests.swift; sourceTree = "<group>"; };
 		C0B000972F00000000000001 /* AdaptiveToolbarStyleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveToolbarStyleTests.swift; sourceTree = "<group>"; };
 		C0B0001A2F10000000000001 /* NavigationCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationCoordinatorTests.swift; sourceTree = "<group>"; };
@@ -428,6 +432,8 @@
 				C5EC00022F00000000000001 /* SecretWordsLockTests.swift */,
 				C5EC00042F00000000000001 /* AppAlertLockTests.swift */,
 				C5EC00142F00000000000001 /* ExternalRequestLockTests.swift */,
+				C5EC00142F00000000000003 /* ExternalRequestResumeTests.swift */,
+				C5EC00142F00000000000002 /* ExternalRequestTestSupport.swift */,
 				C0B0009B2F00000000000001 /* SafeAreaInsetsEnvironmentTests.swift */,
 				C0B000972F00000000000001 /* AdaptiveToolbarStyleTests.swift */,
 				C0B0001D2F10000000000001 /* HotWalletCreateScreenLayoutTests.swift */,
@@ -783,6 +789,8 @@
 				C5EC00012F00000000000001 /* SecretWordsLockTests.swift in Sources */,
 				C5EC00032F00000000000001 /* AppAlertLockTests.swift in Sources */,
 				C5EC00132F00000000000001 /* ExternalRequestLockTests.swift in Sources */,
+				C5EC00132F00000000000003 /* ExternalRequestResumeTests.swift in Sources */,
+				C5EC00132F00000000000002 /* ExternalRequestTestSupport.swift in Sources */,
 				C0B0009A2F00000000000001 /* SafeAreaInsetsEnvironmentTests.swift in Sources */,
 				C0B000962F00000000000001 /* AdaptiveToolbarStyleTests.swift in Sources */,
 				C0B0001C2F10000000000001 /* HotWalletCreateScreenLayoutTests.swift in Sources */,

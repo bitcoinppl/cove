@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Acts on what a link, file, QR code or NFC tag holds
 ///
-/// Each entry point turns its request away while the app is locked, or when a PIN or Face ID opened
-/// the lock after it arrived, and nothing keeps it for later
+/// Scans are turned away while the app is locked, or when a PIN or Face ID opened the lock after they
+/// arrived, and nothing keeps them for later. An opened link or file comes from
+/// `ExternalRequestInbox`, which holds it for the unlock
 @Observable final class ScanManager {
     static let shared = ScanManager()
 
@@ -52,7 +53,7 @@ import SwiftUI
         case let .hardwareExport(export):
             importColdWallet(export, in: session)
         case let .address(addressWithNetwork):
-            handleAddress(addressWithNetwork, in: session)
+            handleAddress(addressWithNetwork, in: session, offer: .ask)
         case let .transaction(transaction):
             handleTransaction(transaction)
         case let .signedPsbt(psbt):
@@ -119,28 +120,82 @@ import SwiftUI
         }
     }
 
+    /// Acts on a link or file opened in the unlocked app
     @MainActor
-    func handleOpenURL(_ request: ExternalRequest<URL>) {
-        guard let session = admitRequest(arrival: request.arrival) else { return }
+    func handleOpenURL(_ url: URL, in session: UnlockedSession) {
+        switch readOpenedRequest(url) {
+        case let .payment(payment):
+            handleAddress(payment, in: session, offer: .ask)
+        case let .contents(contents):
+            act(on: contents, in: session)
+        case nil:
+            return
+        }
+    }
 
-        let url = request.payload
+    /// Takes up a link or file that waited for the unlock
+    ///
+    /// A payment opens Send, where the user still reviews and signs it. An import or a KeyTeleport
+    /// packet comes back for the user to confirm, and anything else is dropped
+    @MainActor
+    func resumeOpenURL(_ url: URL, in session: ResumedSession) -> UnconfirmedImport? {
+        switch readOpenedRequest(url) {
+        case let .payment(payment):
+            handleAddress(payment, in: session.unlocked, offer: .openSend)
+            return nil
 
-        do {
-            if let payment = try AddressWithNetwork.paymentRequest(from: url) {
-                handleAddress(payment, in: session)
-                return
+        case let .contents(contents):
+            guard let item = UnconfirmedImport(contents, in: session) else {
+                Log.info("Dropped an opened file that can't wait for the app lock")
+                return nil
             }
+
+            return item
+
+        case nil:
+            return nil
+        }
+    }
+
+    /// Acts on an import the user confirmed, unless the session it was asked in has ended
+    @MainActor
+    func confirm(_ item: UnconfirmedImport) {
+        guard item.isCurrent else { return }
+
+        act(on: item.contents, in: item.session)
+    }
+
+    @MainActor
+    private func act(on contents: OpenedContents, in session: UnlockedSession) {
+        switch contents {
+        case let .keyTeleportLink(format):
+            handleMultiFormat(format, in: session)
+        case let .file(format):
+            handleFile(format, in: session)
+        }
+    }
+
+    /// Reads what a link or file holds without acting on it, saying so when it can't be used
+    @MainActor
+    private func readOpenedRequest(_ url: URL) -> OpenedRequest? {
+        do {
+            if let payment = try AddressWithNetwork.paymentRequest(from: url) { return .payment(payment) }
         } catch {
             app.alertState = TaggedItem(.invalidPaymentRequest)
-            return
+            return nil
         }
 
-        if handleKeyTeleportUrl(url, in: session) {
-            return
+        if isKeyTeleportHost(url.host) {
+            return readKeyTeleportUrl(url).map { .contents(.keyTeleportLink($0)) }
         }
 
-        guard url.isFileURL else { return }
+        guard url.isFileURL else { return nil }
 
+        return readFile(url).map { .contents(.file($0)) }
+    }
+
+    @MainActor
+    private func readFile(_ url: URL) -> MultiFormat? {
         // a document opened in place from Files lives outside the container and is readable only
         // while security-scoped access is held; copies in the app's Inbox need none and return false
         let isAccessingScopedResource = url.startAccessingSecurityScopedResource()
@@ -148,32 +203,31 @@ import SwiftUI
             if isAccessingScopedResource { url.stopAccessingSecurityScopedResource() }
         }
 
-        // the file handler takes a file system path, and absoluteString would hand it a file:// URL
-        let fileHandler = FileHandler(filePath: url.path)
-
         do {
-            let readResult = try fileHandler.read()
-            try handleFileMultiFormat(readResult, in: session)
+            // the file handler takes a file system path, and absoluteString would hand it a file:// URL
+            return try FileHandler(filePath: url.path).read()
+        } catch let FileHandlerError.NotRecognizedFormat(multiFormatError) {
+            Log.error("Unrecognized format multi format error: \(multiFormatError)")
+            app.alertState = TaggedItem(.invalidFileFormat)
+        } catch let FileHandlerError.OpenFile(error) {
+            Log.error("File handler error: \(error)")
+        } catch let FileHandlerError.ReadFile(error) {
+            Log.error("Unable to read file: \(error)")
+        } catch FileHandlerError.FileNotFound {
+            Log.error("File not found")
         } catch {
-            switch error {
-            case let FileHandlerError.NotRecognizedFormat(multiFormatError):
-                Log.error("Unrecognized format multi format error: \(multiFormatError)")
-                app.alertState = TaggedItem(
-                    .invalidFileFormat
-                )
+            Log.error("Unknown error file handling file: \(error)")
+        }
 
-            case let FileHandlerError.OpenFile(error):
-                Log.error("File handler error: \(error)")
+        return nil
+    }
 
-            case let FileHandlerError.ReadFile(error):
-                Log.error("Unable to read file: \(error)")
-
-            case FileHandlerError.FileNotFound:
-                Log.error("File not found")
-
-            default:
-                Log.error("Unknown error file handling file: \(error)")
-            }
+    @MainActor
+    private func handleFile(_ format: MultiFormat, in session: UnlockedSession) {
+        do {
+            try handleFileMultiFormat(format, in: session)
+        } catch {
+            Log.error("Unknown error file handling file: \(error)")
         }
     }
 
@@ -185,7 +239,7 @@ import SwiftUI
         case let .hardwareExport(export):
             importColdWallet(export, in: session)
         case let .address(addressWithNetwork):
-            handleAddress(addressWithNetwork, in: session)
+            handleAddress(addressWithNetwork, in: session, offer: .ask)
         case let .transaction(transaction):
             handleTransaction(transaction)
         case let .tapSignerUnused(tapSigner):
@@ -289,13 +343,16 @@ import SwiftUI
     }
 
     @MainActor
-    private func handleAddress(_ addressWithNetwork: AddressWithNetwork, in session: UnlockedSession) {
+    private func handleAddress(
+        _ addressWithNetwork: AddressWithNetwork,
+        in session: UnlockedSession,
+        offer: AddressOffer
+    ) {
         let currentNetwork = Database().globalConfig().selectedNetwork()
         let address = addressWithNetwork.address()
         let network = addressWithNetwork.network()
-        let selectedWallet = Database().globalConfig().selectedWallet()
 
-        if selectedWallet == nil {
+        guard let selectedWallet = Database().globalConfig().selectedWallet() else {
             app.alertState = TaggedItem(AppAlertState.noWalletSelected(address: address))
             return
         }
@@ -312,6 +369,7 @@ import SwiftUI
         let scan = UUID()
         latestAddressScan = scan
         let alertChangesBefore = app.alertChanges
+        let navigation = app.navigationCoordinator.markNavigation()
 
         startedWork = Task { @MainActor in
             let alert = await foundAddressAlert(address: addressWithNetwork)
@@ -325,7 +383,16 @@ import SwiftUI
                   selectedNow == selectedWallet
             else { return }
 
-            app.alertState = TaggedItem(alert)
+            // opening Send replaces a draft, so once the user has gone elsewhere the alert asks instead.
+            // an address one of the user's own wallets owns still gets the alert that says so
+            if offer == .openSend,
+               !app.navigationCoordinator.hasNavigated(since: navigation),
+               case .foundAddress(request: _, owner: .none) = alert
+            {
+                app.pushRoute(RouteFactory().sendSetAmount(id: selectedWallet, request: addressWithNetwork))
+            } else {
+                app.alertState = TaggedItem(alert)
+            }
         }
     }
 
@@ -386,6 +453,21 @@ import SwiftUI
             )
         )
     }
+}
+
+/// What follows once an address passes the wallet and network checks
+private enum AddressOffer {
+    /// Shows the address with its actions, such as Send To Address
+    case ask
+
+    /// Opens Send with the whole request, as Send To Address would, unless the user has navigated since
+    case openSend
+}
+
+/// What an opened link or file asks for
+private enum OpenedRequest {
+    case payment(AddressWithNetwork)
+    case contents(OpenedContents)
 }
 
 extension AddressWithNetwork {

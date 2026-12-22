@@ -22,21 +22,16 @@ extension ScanManager {
         }
     }
 
+    /// Reads the packet in a link `isKeyTeleportHost` accepts, saying so when there is none
     @MainActor
-    func handleKeyTeleportUrl(_ url: URL, in session: UnlockedSession) -> Bool {
-        guard isKeyTeleportHost(url.host) else {
-            return false
-        }
-
+    func readKeyTeleportUrl(_ url: URL) -> MultiFormat? {
         do {
-            let multiFormat = try StringOrData(url.absoluteString).toMultiFormat()
-            handleMultiFormat(multiFormat, in: session)
-            return true
+            return try StringOrData(url.absoluteString).toMultiFormat()
         } catch {
             app.alertState = .init(
                 .general(title: String(localized: "Invalid Format"), message: String(localized: "This KeyTeleport link is not supported."))
             )
-            return true
+            return nil
         }
     }
 
@@ -92,7 +87,7 @@ extension ScanManager {
             || normalized.hasPrefix("b$2p")
     }
 
-    private func isKeyTeleportHost(_ host: String?) -> Bool {
+    func isKeyTeleportHost(_ host: String?) -> Bool {
         guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         else {
             return false

@@ -57,7 +57,7 @@ struct CorruptedWalletDeletionRetry: Equatable {
     private let logger = Log(id: "AppManager")
 
     var rust: FfiApp
-    var router: Router
+    private(set) var router: Router
     var database: Database
     var navigationCoordinator: NavigationCoordinator
     var managerCache: ManagerCache
@@ -706,6 +706,18 @@ struct CorruptedWalletDeletionRetry: Equatable {
 // MARK: navigation
 
 extension AppManager {
+    /// The path the navigation stack shows, and writes when the user goes back
+    ///
+    /// Nothing outside can write `router`, so a change the stack makes can't go uncounted
+    var navigationPath: [Route] {
+        get { router.routes }
+        set {
+            changeNavigation { router, _ in
+                navigationCoordinator.applyStackPath(newValue, router: &router)
+            }
+        }
+    }
+
     func pushRoute(_ route: Route) {
         if route.keyTeleportFlowDirection != nil, restoreExistingRouteIfPresent(route) {
             return

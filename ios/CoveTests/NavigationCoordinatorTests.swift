@@ -86,6 +86,37 @@ final class NavigationCoordinatorTests: XCTestCase {
         sleeper.resumeAll()
     }
 
+    /// Back and the swipe back count as navigation even when the user ends up on the same screen, but
+    /// leave the generation alone, which would cancel the wallet load of the screen they return to
+    func testAPathTheStackWroteCountsWithoutEndingALoad() {
+        let coordinator = NavigationCoordinator(
+            routeClient: TestNavigationRouteClient(),
+            navigationGenerations: TestGenerationTracker()
+        )
+        // reading AppManager.shared before startup ends stops the test host, and only the path matters here
+        var router = Router(app: FfiApp(noHandle: .init()), default: .settings(.main), routes: [])
+        let path: [Route] = [.settings(.main), .settings(.network)]
+        coordinator.applyStackPath(path, router: &router)
+
+        let load = coordinator.captureLoadAndResetGeneration()
+        let mark = coordinator.markNavigation()
+        coordinator.applyStackPath(path, router: &router)
+        XCTAssertFalse(coordinator.hasNavigated(since: mark), "the same path goes nowhere")
+
+        coordinator.applyStackPath([.settings(.main)], router: &router)
+        XCTAssertEqual(router.routes, [.settings(.main)])
+        XCTAssertTrue(coordinator.hasNavigated(since: mark), "going back should count")
+
+        coordinator.applyStackPath(path, router: &router)
+        XCTAssertEqual(router.routes, path)
+        XCTAssertTrue(coordinator.hasNavigated(since: mark), "returning to the screen should not undo the count")
+        XCTAssertTrue(coordinator.isNavigationGenerationCurrent(load), "going back ended a load")
+
+        let later = coordinator.markNavigation()
+        coordinator.advanceNavigationGeneration()
+        XCTAssertTrue(coordinator.hasNavigated(since: later), "navigation the app starts should count")
+    }
+
     private func waitForNavigationSettled(
         _ coordinator: NavigationCoordinator,
         file: StaticString = #filePath,

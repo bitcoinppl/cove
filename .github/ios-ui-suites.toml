@@ -127,6 +127,7 @@ suites = [
     "CoveUITests/SendFlowPrefilledAmountFullLaunchUITests",
     "CoveUITests/SendFlowDisplayPreferencesFullLaunchUITests",
     "CoveUITests/ExternalRequestLockFullLaunchUITests",
+    "CoveUITests/BiometricLockFullLaunchUITests",
 ]
 
 [[rule]]

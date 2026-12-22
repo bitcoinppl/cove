@@ -67,6 +67,20 @@ extension View {
         )
     }
 
+    /// Presents an alert with no sheet, waiting for the lock and other presentations as
+    /// `presentingSheetAndAlert` does
+    func presentingAlertWhenIdle<Item: TaggedAlertPresentable>(
+        _ item: Binding<TaggedItem<Item>?>,
+        context: Item.AlertPresentationContext
+    ) -> some View {
+        presentingSheetAndAlert(
+            sheet: Binding<TaggedItem<NoSheet>?>.constant(nil),
+            sheetContext: (),
+            alert: item,
+            alertContext: context
+        )
+    }
+
     private func isPresenting(_ item: Binding<TaggedItem<some Any>?>) -> Binding<Bool> {
         Binding(
             get: { item.wrappedValue != nil },
@@ -74,6 +88,13 @@ extension View {
                 if !isPresented { item.wrappedValue = nil }
             }
         )
+    }
+}
+
+/// The sheet of a view that never shows one
+private enum NoSheet: TaggedSheetPresentable {
+    func sheet(context _: Void) -> AnyView {
+        switch self {}
     }
 }
 
