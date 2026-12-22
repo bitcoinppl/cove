@@ -3,13 +3,14 @@ use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use std::collections::HashMap;
 use std::fmt::{self, Debug};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use arc_swap::ArcSwapOption;
 use cove_util::result_ext::ResultExt as _;
@@ -334,11 +335,17 @@ pub fn verify_database_key(path: &Path) -> Result<(), DatabaseError> {
 /// Name suffix of a database file whose creation has not finished
 const CREATING_SUFFIX: &str = ".creating";
 
-/// One creation at a time, so callers racing to create a file share the first one's
+/// The lock each file is created under, so callers racing to create one share the first one's
 ///
-/// This covers one process, which is all that opens these files: the app has no extension or
-/// second process on either platform
-static CREATE_DATABASE: Mutex<()> = Mutex::new(());
+/// Each file has its own, since a refresh opens the databases of many wallets at once. This covers
+/// one process, which is all that opens these files: the app has no extension or second process
+/// on either platform
+static CREATION_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+fn creation_lock(path: &Path) -> Arc<Mutex<()>> {
+    CREATION_LOCKS.lock().entry(path.to_owned()).or_default().clone()
+}
 
 /// Creates the database at `path` whole, or not at all
 ///
@@ -403,7 +410,8 @@ pub fn open_or_create_database(path: &Path) -> Result<redb::Database, DatabaseEr
     }
 
     if !path.exists() {
-        let _creating = CREATE_DATABASE.lock();
+        let lock = creation_lock(path);
+        let _creating = lock.lock();
 
         // another caller may have finished creating the file while we waited
         if !path.exists() {
@@ -1337,6 +1345,24 @@ pub(crate) mod tests {
         let read = db.begin_read().unwrap();
         let hello = read.open_table(table).unwrap().get("hello").unwrap().unwrap();
         assert_eq!(hello.value(), "world");
+    }
+
+    #[test]
+    fn creating_a_database_does_not_wait_for_another() {
+        let dir = TempDir::new().unwrap();
+        let other = creation_lock(&test_path(&dir, "other.enc"));
+        let _creating_other = other.lock();
+
+        let path = test_path(&dir, "wallet.enc");
+        let (created, wait) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let path = path.clone();
+            move || created.send(open_or_create_database(&path).is_ok())
+        });
+
+        let limit = crate::test_support::loaded_host_wait(std::time::Duration::from_secs(5));
+        assert_eq!(wait.recv_timeout(limit), Ok(true));
+        assert!(path.exists());
     }
 
     #[test]

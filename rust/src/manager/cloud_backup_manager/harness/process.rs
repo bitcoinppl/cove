@@ -37,8 +37,9 @@ const PHASE_START_PREFIX: &str = "COVE_HARNESS_PHASE_START ";
 /// The longest a whole phase may run, a backstop for a hang outside any armed [`Deadline`]
 const PHASE_LIMIT: Duration = Duration::from_secs(30);
 
-/// The most runs of a sweep at once; each is a whole app launch, so more only slows them all
-const MAX_SWEEP_RUNNERS: usize = 8;
+/// The most runs of a sweep at once; each is a whole app launch, and the other sweeps and tests
+/// run beside it
+const MAX_SWEEP_RUNNERS: usize = 4;
 
 /// Far more durable writes than any swept scenario makes, so a sweep that never finishes fails
 const MAX_SWEPT_WRITES: usize = 500;
