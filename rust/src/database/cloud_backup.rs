@@ -205,6 +205,56 @@ impl CloudBlobSyncStateTable {
         Ok(true)
     }
 
+    /// Writes `next` only while its record's row is still `current` and Cloud Backup still waits on
+    /// `completion`
+    ///
+    /// Both are checked in the transaction that writes, so a row never comes back after Turn Off
+    /// and never replaces one that a newer backup or a wallet change wrote
+    pub(crate) fn set_while_confirming(
+        &self,
+        completion: &PersistedPendingVerificationCompletion,
+        current: Option<&PersistedCloudBlobSyncState>,
+        next: &PersistedCloudBlobSyncState,
+    ) -> Result<bool, Error> {
+        debug_assert!(current.is_none_or(|current| current.record_id() == next.record_id()));
+
+        let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
+
+        {
+            let states =
+                write_txn.open_table(CLOUD_BACKUP_STATE_TABLE).map_err_str(Error::TableAccess)?;
+            let state = states
+                .get(CURRENT_KEY)
+                .map_err_str(Error::TableAccess)?
+                .map(|value| value.value())
+                .unwrap_or_default();
+
+            // a Turn Off in progress still carries the completion of the backup it deletes
+            if state.disabling().is_some()
+                || state.pending_verification_completion() != Some(completion)
+            {
+                return Ok(false);
+            }
+
+            let mut rows = write_txn
+                .open_table(CLOUD_BLOB_SYNC_STATE_TABLE)
+                .map_err_str(Error::TableAccess)?;
+            let stored = rows
+                .get(next.record_id())
+                .map_err_str(Error::TableAccess)?
+                .map(|stored| stored.value());
+
+            if stored.as_ref() != current {
+                return Ok(false);
+            }
+
+            rows.insert(next.record_id(), next).map_err_str(Error::TableAccess)?;
+        }
+        write_txn.commit().map_err_str(Error::DatabaseAccess)?;
+
+        Ok(true)
+    }
+
     pub fn delete(&self, record_id: &str) -> Result<(), Error> {
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 

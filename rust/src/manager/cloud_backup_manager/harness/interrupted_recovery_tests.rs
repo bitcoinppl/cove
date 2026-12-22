@@ -568,7 +568,7 @@ fn a_backup_missing_any_part_is_not_whole() {
         let namespace = seeded_namespace();
         let passkeys = UserPasskeys::load().credentials().to_vec();
         let whole = HarnessCloud::stored_contents();
-        assert_eq!(whole_backups(&whole, &passkeys), [namespace.clone()].into());
+        assert_eq!(whole_backups(&whole, &passkeys), [namespace].into());
 
         assert_eq!(whole_backups(&whole, &[]), BTreeSet::new(), "opened without a passkey");
         assert_eq!(whole_backups(&whole, &[vec![9; 16]]), BTreeSet::new(), "opened by another");

@@ -335,6 +335,9 @@ pub fn verify_database_key(path: &Path) -> Result<(), DatabaseError> {
 const CREATING_SUFFIX: &str = ".creating";
 
 /// One creation at a time, so callers racing to create a file share the first one's
+///
+/// This covers one process, which is all that opens these files: the app has no extension or
+/// second process on either platform
 static CREATE_DATABASE: Mutex<()> = Mutex::new(());
 
 /// Creates the database at `path` whole, or not at all
