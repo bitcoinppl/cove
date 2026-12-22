@@ -8,9 +8,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use cove_cspp::backup_data::wallet_filename_from_record_id;
 use cove_device::cloud_storage::{
     CloudAccessPolicy, CloudBackupUploadStatus, CloudStorageAccess, CloudStorageError,
     CloudStorageInventorySnapshot, CloudSyncHealth, RemoteBackupLocation,
@@ -21,10 +23,12 @@ use cove_device::passkey::{
     PasskeyOperation, PasskeyProvider, PasskeyRegistrationResult, PasskeyRegistrationUser,
 };
 use parking_lot::Mutex;
+use sha2::Digest as _;
 use tokio::sync::watch;
 
 use super::deadline::Deadline;
-use super::process::{checkpoint, on_checkpoint};
+use super::durable_writes::before_durable_write;
+use super::process::{checkpoint, child_root, on_checkpoint};
 use super::runtime::WaitingThread;
 use crate::manager::cloud_backup_manager::keychain::CSPP_NAMESPACE_ID_KEY;
 use crate::manager::cloud_backup_manager::ops::test_support::{
@@ -34,6 +38,11 @@ use crate::manager::cloud_backup_manager::wallets::{
     authority_test_support, passkey_request_may_present,
 };
 use crate::test_support::MockKeychain;
+
+/// Where each fake keeps its state in a case root
+pub(crate) const CLOUD_FILE: &str = "cloud.json";
+pub(crate) const KEYCHAIN_FILE: &str = "keychain.json";
+pub(crate) const PASSKEYS_FILE: &str = "passkeys.json";
 
 /// A provider call's stable identity within one process
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -261,6 +270,16 @@ pub(crate) enum CloudCall {
     SyncHealth,
 }
 
+impl CloudCall {
+    /// Whether the call may change what the provider holds
+    fn changes_contents(self) -> bool {
+        matches!(
+            self,
+            Self::UploadMasterKey | Self::UploadWallet | Self::DeleteWallet | Self::DeleteNamespace
+        )
+    }
+}
+
 /// What a scripted fault no call reached yet does to the call that reaches it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptEffect {
@@ -326,12 +345,20 @@ pub(crate) struct HarnessCloud {
     pub(crate) inner: MockCloudStorage,
     file: Arc<PathBuf>,
     calls: Arc<Mutex<CloudCalls>>,
+    /// Whether listings show what uploads stored, as a provider's do, rather than only the files a
+    /// test listed
+    lists_uploads: Arc<AtomicBool>,
 }
 
 impl HarnessCloud {
     pub(crate) fn load(inner: MockCloudStorage, file: PathBuf) -> Self {
         inner.restore_durable_contents(read_json::<MockCloudDurableContents>(&file));
-        let cloud = Self { inner, file: Arc::new(file), calls: Arc::default() };
+        let cloud = Self {
+            inner,
+            file: Arc::new(file),
+            calls: Arc::default(),
+            lists_uploads: Arc::default(),
+        };
         let flushed = cloud.clone();
         on_checkpoint(move || flushed.persist());
         cloud
@@ -339,6 +366,28 @@ impl HarnessCloud {
 
     pub(crate) fn persist(&self) {
         write_json(&self.file, &self.inner.durable_contents());
+    }
+
+    /// What the provider holds on disk now, read without the app or any fake in memory
+    pub(crate) fn stored_contents() -> MockCloudDurableContents {
+        read_json(&child_root().expect("a harness phase").join(CLOUD_FILE))
+    }
+
+    /// From here on every stored wallet backup is listed, whichever process uploaded it
+    pub(crate) fn list_uploads(&self) {
+        self.lists_uploads.store(true, Ordering::SeqCst);
+        self.list_stored_records();
+    }
+
+    fn list_stored_records(&self) {
+        let mut files = HashMap::<String, Vec<String>>::new();
+        for ((namespace, record), _) in self.inner.durable_contents().wallet_backups {
+            files.entry(namespace).or_default().push(wallet_filename_from_record_id(&record));
+        }
+
+        for (namespace, files) in files {
+            self.inner.set_wallet_files(namespace, files);
+        }
     }
 
     /// Script the call with this identity
@@ -457,6 +506,10 @@ impl HarnessCloud {
             _ => {}
         }
 
+        if kind.changes_contents() {
+            before_durable_write(&format!("cloud {kind:?}"));
+        }
+
         // a held call counts as running only once released, so settling can wait on a hold
         self.calls.lock().in_flight += 1;
         Ok(fault)
@@ -548,6 +601,10 @@ impl CloudStorageAccess for HarnessCloud {
         let fault = self.begin(CloudCall::UploadWallet, Some(&namespace), policy).await?;
         let result =
             self.inner.upload_wallet_backup(namespace, record_id, location, data, policy).await;
+        if self.lists_uploads.load(Ordering::SeqCst) {
+            self.list_stored_records();
+        }
+
         self.finish(fault, result)
     }
 
@@ -708,6 +765,62 @@ struct PasskeyCalls {
     withdrawn: Vec<CallId<PasskeyCall>>,
 }
 
+/// The passkeys the user's account holds, answering the way an authenticator does
+///
+/// A passkey's PRF output depends on the credential and the salt, so a wrapper opens only with the
+/// passkey and salt it was made with. The account outlives the app, so its file is separate from
+/// what the app stores
+#[derive(Debug)]
+pub(crate) struct UserPasskeys {
+    file: PathBuf,
+    credentials: Vec<Vec<u8>>,
+    /// The passkey the user picks when any would do, if they pick one
+    picks: Option<Vec<u8>>,
+}
+
+impl UserPasskeys {
+    /// The passkeys earlier phases of this case left in the user's account
+    pub(crate) fn load() -> Self {
+        let file = child_root().expect("a harness phase").join(PASSKEYS_FILE);
+        Self { credentials: read_json(&file), file, picks: None }
+    }
+
+    pub(crate) fn register(&mut self) -> Vec<u8> {
+        let nth = u8::try_from(self.credentials.len() + 1).expect("a few passkeys");
+        let credential = vec![nth; 16];
+        self.credentials.push(credential.clone());
+        write_json(&self.file, &self.credentials);
+        credential
+    }
+
+    /// The user picks this passkey from now on, or dismisses the choice with `None`
+    pub(crate) fn pick(&mut self, credential: Option<Vec<u8>>) {
+        self.picks = credential;
+    }
+
+    pub(crate) fn credentials(&self) -> &[Vec<u8>] {
+        &self.credentials
+    }
+
+    pub(crate) fn prf(credential: &[u8], salt: &[u8]) -> [u8; 32] {
+        sha2::Sha256::new().chain_update(credential).chain_update(salt).finalize().into()
+    }
+
+    fn authenticate(&self, credential: &[u8], salt: &[u8]) -> Result<Vec<u8>, PasskeyError> {
+        if !self.credentials.iter().any(|held| held == credential) {
+            return Err(PasskeyError::NoCredentialFound);
+        }
+
+        Ok(Self::prf(credential, salt).to_vec())
+    }
+
+    fn discover(&self, salt: &[u8]) -> Result<DiscoveredPasskeyResult, PasskeyError> {
+        let credential_id = self.picks.clone().ok_or(PasskeyError::NoCredentialFound)?;
+        let prf_output = self.authenticate(&credential_id, salt)?;
+        Ok(DiscoveredPasskeyResult { prf_output, credential_id })
+    }
+}
+
 /// Passkey provider fake; the mock's results answer `Succeeds` and `Slow` requests
 #[derive(Debug, Clone)]
 pub(crate) struct HarnessPasskey {
@@ -716,11 +829,29 @@ pub(crate) struct HarnessPasskey {
     calls: Arc<Mutex<PasskeyCalls>>,
     /// Requests that reached the platform with no live permit holding the gate
     unpermitted: Arc<Mutex<Vec<String>>>,
+    /// Answers in place of the mock's scripted results once a test gives the user an account
+    user: Arc<Mutex<Option<UserPasskeys>>>,
 }
 
 impl HarnessPasskey {
     pub(crate) fn new(inner: MockPasskeyProviderImpl) -> Self {
-        Self { inner, mode: Arc::default(), calls: Arc::default(), unpermitted: Arc::default() }
+        Self {
+            inner,
+            mode: Arc::default(),
+            calls: Arc::default(),
+            unpermitted: Arc::default(),
+            user: Arc::default(),
+        }
+    }
+
+    /// From here on the user's own passkeys answer, in place of the mock's results
+    pub(crate) fn use_account(&self, user: UserPasskeys) {
+        *self.user.lock() = Some(user);
+    }
+
+    /// Changes or reads the user's passkeys, given by [`Self::use_account`]
+    pub(crate) fn account<T>(&self, with: impl FnOnce(&mut UserPasskeys) -> T) -> T {
+        with(self.user.lock().as_mut().expect("the case gave the user an account"))
     }
 
     /// Requests that reached the platform without a live permit or outside the gate, since the
@@ -841,6 +972,11 @@ impl PasskeyProvider for HarnessPasskey {
         user: PasskeyRegistrationUser,
     ) -> Result<PasskeyRegistrationResult, PasskeyError> {
         self.interactive(PasskeyCall::Create, PasskeyOperation::Registration, || {
+            if let Some(account) = self.user.lock().as_mut() {
+                before_durable_write("passkey registration");
+                self.inner.set_create_result(Ok(account.register()));
+            }
+
             self.inner.create_passkey(rp_id, challenge, user)
         })
     }
@@ -853,6 +989,10 @@ impl PasskeyProvider for HarnessPasskey {
         challenge: Vec<u8>,
     ) -> Result<Vec<u8>, PasskeyError> {
         self.interactive(PasskeyCall::Authenticate, PasskeyOperation::AuthenticateAssertion, || {
+            if let Some(account) = self.user.lock().as_ref() {
+                return account.authenticate(&credential_id, &prf_salt);
+            }
+
             self.inner.authenticate_with_prf(rp_id, credential_id, prf_salt, challenge)
         })
     }
@@ -864,6 +1004,10 @@ impl PasskeyProvider for HarnessPasskey {
         challenge: Vec<u8>,
     ) -> Result<DiscoveredPasskeyResult, PasskeyError> {
         self.interactive(PasskeyCall::Discover, PasskeyOperation::DiscoverAssertion, || {
+            if let Some(account) = self.user.lock().as_ref() {
+                return account.discover(&prf_salt);
+            }
+
             self.inner.discover_and_authenticate_with_prf(rp_id, prf_salt, challenge)
         })
     }
@@ -879,6 +1023,11 @@ impl PasskeyProvider for HarnessPasskey {
     ) -> PasskeyCredentialPresence {
         self.inner.check_passkey_presence(rp_id, credential_id)
     }
+}
+
+/// A keychain key without the wallet id it starts with, so an item reads the same in every run
+fn item_kind(key: &str) -> &str {
+    if key.starts_with("cspp") { key } else { key.split_once("::").map_or(key, |(_, kind)| kind) }
 }
 
 /// A hold on the next keychain read of a key the predicate names
@@ -962,6 +1111,7 @@ impl KeychainAccess for HarnessKeychain {
             return Err(KeychainError::Save);
         }
 
+        before_durable_write(&format!("keychain save {}", item_kind(&key)));
         let result = self.inner.save(key, value);
         self.persist();
         result
@@ -987,6 +1137,7 @@ impl KeychainAccess for HarnessKeychain {
             return false;
         }
 
+        before_durable_write(&format!("keychain delete {}", item_kind(&key)));
         let hold = (key == CSPP_NAMESPACE_ID_KEY)
             .then(|| self.namespace_delete_hold.lock().take())
             .flatten();
@@ -1004,6 +1155,7 @@ impl KeychainAccess for HarnessKeychain {
     }
 
     fn delete_all_wallet_items(&self) -> Result<(), KeychainError> {
+        before_durable_write("keychain delete of all wallet items");
         let result = self.inner.delete_all_wallet_items();
         self.persist();
         result

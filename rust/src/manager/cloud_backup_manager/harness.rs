@@ -11,11 +11,13 @@ mod continuation_tests;
 mod crash_tests;
 mod deadline;
 mod detail_refresh_tests;
+mod durable_writes;
 mod enable_entry_tests;
 mod fakes;
 mod finishing_tests;
 mod fixtures;
 mod incident_tests;
+mod interrupted_recovery_tests;
 mod invariants;
 mod model_tests;
 mod owner_tests;
@@ -32,8 +34,10 @@ mod write_policy_tests;
 pub(crate) use self::app::{
     NextAction, ScreenFault, SectionKind, TestApp, launch_keychain, open_durable_state,
 };
+pub(crate) use self::durable_writes::sweep_durable_writes;
 pub(crate) use self::fakes::{
     CallId, CloudCall, CloudFault, HarnessCloud, HarnessPasskey, Hold, PasskeyCall, PasskeyMode,
+    UserPasskeys,
 };
 pub(crate) use self::fixtures::{
     FakeAccount, SeededRecord, UnreadableSeed, assert_uploads_confirmed_in, change_a_wallet,
@@ -42,4 +46,4 @@ pub(crate) use self::fixtures::{
     seed_other_namespace, seed_unreadable_records, seed_verifiable_master_key,
     seed_wallet_backup_elsewhere, verifiable_wrapper,
 };
-pub(crate) use self::process::{PhaseEnd, run_case};
+pub(crate) use self::process::{PhaseEnd, SweepPhase, SweptDevice, run_case, run_kill_sweep};
