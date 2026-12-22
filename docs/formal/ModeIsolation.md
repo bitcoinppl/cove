@@ -2,8 +2,9 @@
 
 [ModeIsolation.tla](ModeIsolation.tla) checks what may be on screen when the
 app locks, switches between main and decoy mode, or wipes its data. The
-model is finite and separate from the app. iOS tests check the same rules
-in the shipped code.
+model is finite and separate from the app. It states the rules. It does not
+prove that the Swift code follows them. iOS tests check examples of the
+same rules in the shipped code.
 
 ## Sessions and modes
 
@@ -20,24 +21,13 @@ accepted in the second.
 
 | Invariant | Meaning |
 |---|---|
-| `LockedShowsNothing` | No sheet is on screen while the app is locked |
-| `CurrentPresentation` | A sheet on screen or waiting to show belongs to the current session |
+| `LockedShowsNothing` | No alert or sheet is on screen while the app is locked |
+| `CurrentPresentation` | An alert or sheet on screen or waiting belongs to the current session |
 | `CurrentResult` | An accepted result was started by the session that accepts it |
 
-A result can arrive while the app is locked. If its session is still
-current, its sheet waits and shows after an unlock into the same mode.
-A mode switch or a wipe drops it. Locking closes an open sheet for good.
-
-## In the app
-
-* [`AppManager.walletSession`](../../ios/Cove/AppManager.swift) names the
-  session. The reset for a mode switch and the reset after a wipe both
-  replace it and clear the app-wide alert and sheet before the lock opens.
-* [`presentingSheet` and `presentingSheetAndAlert`](../../ios/Cove/TaggedPresentation.swift)
-  present a sheet only while the app is unlocked.
-* Corrupted wallet deletion, wallet loading and the TAPSIGNER screens
-  capture the session when they start and drop a result that ends in
-  another one.
+In the model, a result can arrive while the app is locked. If its session
+is still current, it waits and shows after an unlock into the same mode. A
+mode switch or a wipe drops it. Locking takes down what is on screen.
 
 ## Reproduce the model checks
 
@@ -52,49 +42,61 @@ WARPSPEC=~/warpspec/bin/warpspec docs/formal/check-mode-isolation.sh
 ```
 
 The [workflow](../../.github/workflows/mode-isolation.yml) runs the script
-when the model, the presentation code or either manager changes.
+when the model or the script changes. A change to the app is checked by the
+app tests below.
 
 `ModeIsolation` must exit 0. Each `Before` configuration removes one rule
-and must exit 12 on the invariant below. The script then checks the same
-configuration without that invariant and expects exit 0, so the control
-breaks nothing else. Each `Witness` configuration keeps every rule and
-claims that some legitimate activity never happens. It must exit 12, which
-shows that the activity can happen.
+from the model and must exit 12 on the invariant below. The script then
+checks the same configuration without that invariant and expects exit 0, so
+the control breaks nothing else. The controls show that the checks can
+fail. They do not describe a fault in the app. Each `Witness` configuration
+keeps every rule and claims that some legitimate activity never happens. It
+must exit 12, which shows that the activity can happen.
 
 | Configuration | Generated | Distinct | Depth | Result |
 |---|---:|---:|---:|---|
 | ModeIsolation | 1104 | 452 | 14 | Pass |
-| ModeIsolationClearBefore | 27 | 22 | 5 | `CurrentPresentation` failed. A switch keeps the waiting sheet |
-| ModeIsolationLockBefore | 26 | 22 | 5 | `LockedShowsNothing` failed. A sheet ignores the lock |
+| ModeIsolationClearBefore | 27 | 22 | 5 | `CurrentPresentation` failed. A switch keeps what was waiting |
+| ModeIsolationLockBefore | 26 | 22 | 5 | `LockedShowsNothing` failed. The lock is ignored |
 | ModeIsolationOwnerBefore | 34 | 28 | 5 | `CurrentResult` failed. Results are matched by mode |
 | ModeIsolationHeldWitness | 63 | 44 | 6 | A result that arrived while locked shows after the unlock |
-| ModeIsolationInDecoyWitness | 78 | 52 | 6 | Decoy mode shows its own sheet |
-| ModeIsolationAfterWipeWitness | 87 | 59 | 6 | A sheet shows after a wipe |
-| ModeIsolationAfterReturnWitness | 251 | 141 | 8 | A sheet shows after main, decoy, main |
+| ModeIsolationInDecoyWitness | 78 | 52 | 6 | Decoy mode shows its own result |
+| ModeIsolationAfterWipeWitness | 87 | 59 | 6 | A result shows after a wipe |
+| ModeIsolationAfterReturnWitness | 251 | 141 | 8 | A result shows after main, decoy, main |
 
 Counts are from one run. The search stops at a violation, so parallel
 scheduling can change the counts of the failing rows.
 
 ## App tests
 
-[AppAlertLockTests](../../ios/CoveTests/AppAlertLockTests.swift) uses the
-real managers and presentation host with synthetic PINs, sheets and alerts.
-It covers a sheet asked for while locked, a sheet open when the lock
-engages, switches in both directions, a return to main, an unlock into the
-same mode, a wipe's reset and a failure that arrives after a switch.
-[ModeIsolationFullLaunchUITests](../../ios/CoveUITests/ModeIsolationFullLaunchUITests.swift)
-opens the scanner in the running app and switches modes with the PINs.
+The app has no session value of its own. It keeps the rules with three
+separate mechanisms, and each test covers the one named beside it.
+
+| App behavior | Test |
+|---|---|
+| Leaving the app closes an open sheet before it locks, and no unlock brings it back | [`testAnOpenSheetNeverCrossesTheLockOrAModeSwitch`](../../ios/CoveUITests/ModeIsolationFullLaunchUITests.swift) |
+| An alert raised while locked waits for the unlock | [`testAnAlertWaitsBehindTheLockUntilThePinOpensTheApp`](../../ios/CoveTests/AppAlertLockTests.swift) |
+| A mode switch clears the app-wide alert, and an unlock into the same mode keeps it | `testTheDecoyPinOpensTheAppWithoutTheMainModeAlert`, `testAReturnToMainModeDropsEarlierAlerts` |
+| A mode switch ends a wallet load that was running, and an unlock into the same mode does not | `testAModeSwitchDropsAWalletLoadTheEarlierSessionStarted` |
+| A wipe clears the alert and sheet and ends a running load | `testAWipeDropsWhatTheEarlierSessionPresented` |
+
+The first test drives the running app with the scanner sheet and both PINs.
+It covers main to main, main to decoy and decoy to main, and checks that
+each session can open a scanner and wallet of its own. The others are in
+`AppAlertLockTests` and use the real managers with synthetic PINs.
 
 ## Limits
 
 * The model has at most four sessions, one operation at a time, one waiting
-  sheet and one sheet on screen. It checks safety, not that work finishes.
-* The model does not prove the Swift code. The tests cover examples.
+  item and one on screen. It checks safety, not that work finishes.
 * A lock, a mode switch and a wipe are single steps in the model. In the
   app, UIKit can still be animating a sheet away when the PIN screen shows.
-* The TAPSIGNER and wallet loading checks have no test of their own that
-  delivers a late result. The deletion test exercises the shared check.
-* Screens that use SwiftUI's own `.sheet` and `.fullScreenCover` do not go
-  through the shared modifiers. Leaving the app still dismisses them.
+* The UI test covers a sheet that is open when the user leaves the app. No
+  test covers a sheet requested while the app is already locked. External
+  scan, file and link requests are out of scope.
+* The late work covered is wallet loading. TAPSIGNER, wallet deletion and
+  other async work have no late-result test.
+* The load test checks the token that decides whether a load may finish. It
+  does not run a slow load.
 * The wipe test applies the reset that follows a wipe. It erases nothing.
-* External scan, file and link requests, and Android, are out of scope.
+* Android is out of scope.

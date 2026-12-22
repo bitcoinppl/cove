@@ -49,13 +49,8 @@ struct TapSignerEnterPin: View {
     }
 
     private func deriveAction(_ nfc: TapSignerNFC, _ pin: String) {
-        let session = app.walletSession
-
         Task {
-            let result = await nfc.derive(pin: pin)
-            guard app.isCurrentSession(session) else { return }
-
-            switch result {
+            switch await nfc.derive(pin: pin) {
             case let .success(deriveInfo):
                 manager.enteredPin = nil
                 manager.resetRoute(to: .importSuccess(tapSigner, deriveInfo))
@@ -81,15 +76,10 @@ struct TapSignerEnterPin: View {
     }
 
     private func backupAction(_ nfc: TapSignerNFC, _ pin: String) {
-        let session = app.walletSession
-
         Task {
-            let result = await nfc.backup(pin: pin)
-            guard app.isCurrentSession(session) else { return }
-
-            switch result {
+            switch await nfc.backup(pin: pin) {
             case let .success(backup):
-                _ = app.saveTapSignerBackup(tapSigner, backup)
+                let _ = app.saveTapSignerBackup(tapSigner, backup)
                 manager.enteredPin = nil
                 await MainActor.run {
                     self.pin = ""
@@ -125,13 +115,8 @@ struct TapSignerEnterPin: View {
     }
 
     private func signAction(_ nfc: TapSignerNFC, _ psbt: Psbt, _ pin: String) {
-        let session = app.walletSession
-
         Task {
-            let result = await nfc.sign(psbt: psbt, pin: pin)
-            guard app.isCurrentSession(session) else { return }
-
-            switch result {
+            switch await nfc.sign(psbt: psbt, pin: pin) {
             case let .success(signedPsbt):
                 do {
                     let db = Database().unsignedTransactions()

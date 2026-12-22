@@ -31,11 +31,9 @@ extension View {
         _ item: Binding<TaggedItem<Item>?>,
         context: Item.SheetPresentationContext
     ) -> some View {
-        modifier(
-            UnlockedSheetPresentation(sheet: item, style: .sheet) { taggedItem in
-                taggedItem.item.sheet(context: context)
-            }
-        )
+        sheet(item: item) { taggedItem in
+            taggedItem.item.sheet(context: context)
+        }
     }
 
     /// Presents a sheet and an alert from one view, holding the alert back while any presentation
@@ -47,8 +45,8 @@ extension View {
     /// that closes because its address failed to load and reports it through the app's alert. The
     /// sheet can be this view's own or one a screen below it presents, which this view can't see,
     /// so the alert waits until UIKit has no presentation in flight. An alert raised while a sheet
-    /// stays open shows over it. A new alert or sheet also waits while the app is locked, since UIKit
-    /// would present it over the PIN screen, and locking closes a sheet that is already open
+    /// stays open shows over it. A new alert also waits while the app is locked, since UIKit would
+    /// present it over the PIN screen
     func presentingSheetAndAlert<SheetItem: TaggedSheetPresentable, AlertItem: TaggedAlertPresentable>(
         sheet: Binding<TaggedItem<SheetItem>?>,
         sheetContext: SheetItem.SheetPresentationContext,
@@ -85,61 +83,6 @@ enum SheetPresentationStyle {
     case fullScreenCover
 }
 
-/// Presents a sheet only while the app is unlocked
-///
-/// The app lock is a SwiftUI overlay that UIKit presents a sheet above. A sheet asked for while the
-/// app is locked waits for the unlock, and a mode switch drops it first. A sheet that is open when
-/// the lock engages closes for good, as leaving the foreground closes it
-private struct UnlockedSheetPresentation<Item, SheetContent: View>: ViewModifier {
-    @Binding var sheet: TaggedItem<Item>?
-    let style: SheetPresentationStyle
-    let sheetContent: (TaggedItem<Item>) -> SheetContent
-
-    /// The last sheet that reached the screen, which tells an open sheet from one still waiting
-    @State private var openedSheetID: UUID?
-
-    /// Read in `body`, so locking or unlocking updates the presentation
-    private var isAppLocked: Bool {
-        PresenterIdle.isAppLocked()
-    }
-
-    private var unlockedSheet: Binding<TaggedItem<Item>?> {
-        Binding(
-            get: { isAppLocked ? nil : sheet },
-            set: { newSheet in
-                // a sheet closed by the lock can report it late, when a newer one is already waiting
-                if newSheet == nil, isAppLocked, sheet?.id != openedSheetID { return }
-
-                sheet = newSheet
-            }
-        )
-    }
-
-    func body(content: Content) -> some View {
-        presentingSheet(content)
-            .onChange(of: isAppLocked) { _, isLocked in
-                guard isLocked, let sheet, sheet.id == openedSheetID else { return }
-
-                self.sheet = nil
-            }
-    }
-
-    @ViewBuilder
-    private func presentingSheet(_ content: Content) -> some View {
-        switch style {
-        case .sheet:
-            content.sheet(item: unlockedSheet, content: openedSheet)
-        case .fullScreenCover:
-            content.fullScreenCover(item: unlockedSheet, content: openedSheet)
-        }
-    }
-
-    private func openedSheet(_ taggedItem: TaggedItem<Item>) -> some View {
-        sheetContent(taggedItem)
-            .onAppear { openedSheetID = taggedItem.id }
-    }
-}
-
 private struct SheetAndAlertPresentation<SheetItem: TaggedSheetPresentable, AlertItem: TaggedAlertPresentable>: ViewModifier {
     @Binding var sheet: TaggedItem<SheetItem>?
     let sheetContext: SheetItem.SheetPresentationContext
@@ -167,16 +110,27 @@ private struct SheetAndAlertPresentation<SheetItem: TaggedSheetPresentable, Aler
     }
 
     func body(content: Content) -> some View {
-        content.alert(
-            alert?.item.alert(context: alertContext).title ?? defaultTitle,
-            isPresented: alertShown,
-            presenting: alert,
-            actions: { $0.item.alert(context: alertContext).actions },
-            message: { $0.item.alert(context: alertContext).message }
+        presentingSheet(
+            content.alert(
+                alert?.item.alert(context: alertContext).title ?? defaultTitle,
+                isPresented: alertShown,
+                presenting: alert,
+                actions: { $0.item.alert(context: alertContext).actions },
+                message: { $0.item.alert(context: alertContext).message }
+            )
         )
-        .modifier(UnlockedSheetPresentation(sheet: $sheet, style: style, sheetContent: sheetContent))
         .task(id: AlertRelease(alertID: alert?.id, isAppLocked: isAppLocked)) {
             await releaseAlertOncePresenterIsIdle()
+        }
+    }
+
+    @ViewBuilder
+    private func presentingSheet(_ content: some View) -> some View {
+        switch style {
+        case .sheet:
+            content.sheet(item: $sheet, content: sheetContent)
+        case .fullScreenCover:
+            content.fullScreenCover(item: $sheet, content: sheetContent)
         }
     }
 

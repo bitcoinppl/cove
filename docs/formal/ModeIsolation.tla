@@ -17,8 +17,8 @@ ASSUME /\ MaxSession \in Nat /\ MaxSession >= 3
        /\ ClearOnSwitch \in BOOLEAN /\ HoldWhileLocked \in BOOLEAN
        /\ OwnerCheck \in {"session", "mode"}
 
-\* op is work in flight, item is the sheet the app asks for, shown is the
-\* sheet on screen. The app stamps an accepted result with the session that
+\* op is work in flight, item is the alert or sheet the app asks for, shown is
+\* the one on screen. The model stamps an accepted result with the session that
 \* accepts it, so applied keeps the owner that started the work beside it, and
 \* whether the result arrived while the app was locked.
 Init == /\ session = 1 /\ mode = "main" /\ locked = FALSE
@@ -46,7 +46,7 @@ Show == /\ item # None /\ shown # item
 Dismiss == /\ ~locked /\ shown # None /\ shown' = None /\ item' = None
            /\ UNCHANGED <<session, mode, locked, op, applied>>
 
-\* Locking takes down the sheet on screen
+\* Locking takes down what is on screen
 Lock == /\ ~locked /\ locked' = TRUE /\ shown' = None
         /\ item' = IF shown = None THEN item ELSE None
         /\ UNCHANGED <<session, mode, op, applied>>

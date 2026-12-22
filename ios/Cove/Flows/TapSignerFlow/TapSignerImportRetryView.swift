@@ -45,13 +45,8 @@ struct TapSignerImportRetry: View {
 
         let nfc = manager.getOrCreateNfc(tapSigner)
 
-        let session = app.walletSession
-
         Task {
-            let result = await nfc.derive(pin: pin)
-            guard app.isCurrentSession(session) else { return }
-
-            switch result {
+            switch await nfc.derive(pin: pin) {
             case let .success(deriveInfo):
                 manager.enteredPin = nil
                 manager.resetRoute(to: .importSuccess(tapSigner, deriveInfo))

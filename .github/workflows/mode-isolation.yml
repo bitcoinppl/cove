@@ -5,9 +5,6 @@ on:
     paths:
       - 'docs/formal/ModeIsolation*'
       - 'docs/formal/check-mode-isolation.sh'
-      - 'ios/Cove/TaggedPresentation.swift'
-      - 'ios/Cove/AppManager.swift'
-      - 'ios/Cove/AuthManager.swift'
       - '.github/workflows/mode-isolation.yml'
   push:
     branches:
@@ -15,9 +12,6 @@ on:
     paths:
       - 'docs/formal/ModeIsolation*'
       - 'docs/formal/check-mode-isolation.sh'
-      - 'ios/Cove/TaggedPresentation.swift'
-      - 'ios/Cove/AppManager.swift'
-      - 'ios/Cove/AuthManager.swift'
       - '.github/workflows/mode-isolation.yml'
   workflow_dispatch:
 

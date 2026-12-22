@@ -448,9 +448,7 @@ On Android, Compose dialogs, bottom sheets, and dropdown menus each open their o
 
 Detekt's `ForbiddenImport` rule rejects the Compose originals. Only the lock screen's own lock window and wipe failure dialogs use them, because they must show while the app is locked.
 
-On iOS, leaving the foreground dismisses every presented sheet and alert before the background lock. Sheets presented through `presentingSheet` and `presentingSheetAndAlert` (`ios/Cove/TaggedPresentation.swift`) also follow the lock itself: one asked for while the app is locked waits for the unlock, and one that is open when the lock engages closes for good. Use these instead of SwiftUI's `.sheet(item:)` when async work can open the sheet.
-
-On iOS, `AppManager.walletSession` names one uninterrupted use of one wallet mode. Every mode switch and every wipe starts another and clears the app-wide alert and sheet, so main, decoy and main again are three sessions, while an unlock into the same mode continues the one that was open. Async work that ends in an app-wide alert, sheet or route captures the session when it starts and checks `isCurrentSession(_:)` before it shows its result. [Mode and session isolation](formal/ModeIsolation.md) states the rules and what is checked.
+On iOS, leaving the foreground dismisses every presented sheet and alert before the background lock.
 
 ### Privacy Cover
 

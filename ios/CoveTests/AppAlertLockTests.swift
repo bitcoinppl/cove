@@ -3,10 +3,10 @@ import CoveCore
 import SwiftUI
 import XCTest
 
-/// An app alert or sheet belongs to the unlocked session and the wallet mode that raised it
+/// An app alert belongs to the unlocked session and the wallet mode that raised it
 ///
-/// Uses the real auth and app managers and the real presentation host, since what matters is how
-/// the app lock and a decoy unlock reach an alert or sheet that is still queued or open
+/// Uses the real auth and app managers and the real alert host, since what matters is how the app
+/// lock and a decoy unlock reach an alert that is still queued or open
 @MainActor
 final class AppAlertLockTests: XCTestCase {
     private static let mainPin = "975310"
@@ -69,166 +69,72 @@ final class AppAlertLockTests: XCTestCase {
         XCTAssertEqual(app.alertState, alert, "the main PIN dropped an alert raised in main mode")
     }
 
-    /// The lock is a SwiftUI overlay and UIKit presents a sheet above it, so a sheet asked for while
-    /// the app is locked waits for the PIN, then shows
-    func testASheetWaitsBehindTheLockUntilThePinOpensTheApp() async throws {
-        executionTimeAllowance = 120
-        let auth = try await setUpPinLock()
-
-        let model = AlertHostModel()
-        let host = UIHostingController(rootView: AlertHostRoot(model: model))
-        let display = try HostedWindow(root: host)
-        defer { display.close() }
-
-        auth.lock(reason: .background)
-        model.sheet = .init(TestSheet())
-        try await settle()
-        XCTAssertNil(host.presentedViewController, "the sheet showed over the PIN screen")
-
-        let unlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
-        XCTAssertEqual(unlock, .main)
-        try await waitUntil("the sheet must show once the PIN opens the app") {
-            host.presentedViewController != nil
-        }
-    }
-
-    /// Locking closes an open sheet, and the unlock doesn't bring it back, as when leaving the app
-    func testLockingClosesAnOpenSheet() async throws {
-        executionTimeAllowance = 120
-        let auth = try await setUpPinLock()
-
-        let model = AlertHostModel()
-        let host = UIHostingController(rootView: AlertHostRoot(model: model))
-        let display = try HostedWindow(root: host)
-        defer { display.close() }
-
-        model.sheet = .init(TestSheet())
-        try await waitUntil("a sheet must show while the app is unlocked") {
-            host.presentedViewController != nil
-        }
-
-        auth.lock(reason: .background)
-        try await waitUntil("the open sheet stayed over the PIN screen") {
-            host.presentedViewController == nil
-        }
-
-        let unlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
-        XCTAssertEqual(unlock, .main)
-        try await settle()
-        XCTAssertNil(model.sheet, "the unlock kept a sheet the lock closed")
-        XCTAssertNil(host.presentedViewController, "the unlock brought back a sheet the lock closed")
-    }
-
-    /// Each unlock into the other mode drops the sheet the first mode asked for, in both directions,
-    /// while an unlock into the same mode keeps it
-    func testAModeSwitchDropsTheOtherModesSheet() async throws {
+    /// Returning to a mode starts another session, so an alert raised in decoy mode is gone in main
+    /// mode, and one from the first main session is gone in the second
+    func testAReturnToMainModeDropsEarlierAlerts() async throws {
         executionTimeAllowance = 120
         let auth = try await setUpPinLock()
         let app = AppManager.shared
+        try setUpDecoyPin(auth)
 
-        try auth.rust.setDecoyPin(pin: Self.decoyPin)
-        addTeardownBlock { @MainActor in
-            app.sheetState = nil
-            if auth.isInDecoyMode() { auth.switchToMainMode() }
-            auth.dispatch(action: .disableDecoyPin)
-        }
-
+        app.alertState = .init(.general(title: "Cloud Backup", message: "Verification failed"))
         auth.lock(reason: .background)
-        app.sheetState = .init(.qr)
         let decoyUnlock = await auth.handleAndReturnUnlockMode(Self.decoyPin)
         XCTAssertEqual(decoyUnlock, .decoy)
-        XCTAssertNil(app.sheetState, "the decoy PIN opened the app with the main-mode sheet still up")
+        XCTAssertNil(app.alertState, "the decoy PIN opened the app with the main-mode alert still up")
+
+        let decoyAlert = TaggedItem(AppAlertState.general(title: "Cloud Backup", message: "Upload failed"))
+        app.alertState = decoyAlert
+        try await settle()
+        XCTAssertEqual(app.alertState, decoyAlert, "decoy mode lost an alert of its own")
 
         auth.lock(reason: .background)
-        app.sheetState = .init(.qr)
         let mainUnlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
         XCTAssertEqual(mainUnlock, .main)
-        XCTAssertNil(app.sheetState, "the main PIN opened the app with the decoy-mode sheet still up")
+        try await settle()
+        XCTAssertNil(app.alertState, "the main PIN opened the app with an earlier session's alert")
+    }
 
+    /// A wallet load carries the navigation generation it started in, and only an unlock into the
+    /// same mode lets it finish, so one from the first main session can't finish in the second
+    func testAModeSwitchDropsAWalletLoadTheEarlierSessionStarted() async throws {
+        executionTimeAllowance = 120
+        let auth = try await setUpPinLock()
+        let app = AppManager.shared
+        try setUpDecoyPin(auth)
+
+        let firstMain = app.captureLoadAndResetGeneration()
         auth.lock(reason: .background)
-        let sheet = TaggedItem(AppSheetState.qr)
-        app.sheetState = sheet
         let sameMode = await auth.handleAndReturnUnlockMode(Self.mainPin)
         XCTAssertEqual(sameMode, .main)
-        XCTAssertEqual(app.sheetState, sheet, "the main PIN dropped a sheet main mode asked for")
-    }
-
-    /// Work that fails after a mode switch reports nothing in the mode that is open by then, even
-    /// after a return to the mode it started in, while a failure in its own session still shows
-    func testALateFailureNeverReachesAnotherSession() async throws {
-        executionTimeAllowance = 120
-        let auth = try await setUpPinLock()
-        let app = AppManager.shared
-
-        // no wallet or shutdown attempt has these ids, so Rust refuses the retry and changes nothing
-        let refused = CorruptedWalletDeletionRetry(
-            walletId: "no-such-wallet",
-            attemptId: ShutdownAttemptId(value: "no-such-attempt")
-        )
-
-        try auth.rust.setDecoyPin(pin: Self.decoyPin)
-        addTeardownBlock { @MainActor in
-            if auth.isInDecoyMode() { auth.switchToMainMode() }
-            auth.dispatch(action: .disableDecoyPin)
-        }
-
-        app.retryCorruptedWalletDeletion(refused)
-        try await waitUntil("a failure in the current session must show") { app.alertState != nil }
-        app.alertState = nil
+        XCTAssertTrue(isCurrent(firstMain), "an unlock into the same mode dropped the session's own load")
 
         auth.lock(reason: .background)
-        app.retryCorruptedWalletDeletion(refused)
         let decoyUnlock = await auth.handleAndReturnUnlockMode(Self.decoyPin)
         XCTAssertEqual(decoyUnlock, .decoy)
-        try await settle()
-        XCTAssertNil(app.alertState, "a main-mode failure showed in decoy mode")
+        XCTAssertFalse(isCurrent(firstMain), "a main-mode load could still finish in decoy mode")
+
+        let decoy = app.captureLoadAndResetGeneration()
+        XCTAssertTrue(isCurrent(decoy), "decoy mode can't finish a load of its own")
 
         auth.lock(reason: .background)
-        app.retryCorruptedWalletDeletion(refused)
         let mainUnlock = await auth.handleAndReturnUnlockMode(Self.mainPin)
         XCTAssertEqual(mainUnlock, .main)
-        try await settle()
-        XCTAssertNil(app.alertState, "a decoy-mode failure showed in main mode")
-
-        app.retryCorruptedWalletDeletion(refused)
-        _ = await auth.handleAndReturnUnlockMode(Self.decoyPin)
-        _ = await auth.handleAndReturnUnlockMode(Self.mainPin)
-        try await settle()
-        XCTAssertNil(app.alertState, "a failure from an earlier main session showed in the next one")
+        XCTAssertFalse(isCurrent(decoy), "a decoy-mode load could still finish in main mode")
+        XCTAssertFalse(isCurrent(firstMain), "a return to main mode revived an earlier session's load")
     }
 
-    /// Going back to a mode starts another session, and so does a wipe, while an unlock into the same
-    /// mode continues the one that was open
-    func testEveryModeSwitchAndWipeStartsANewSession() async throws {
+    /// Applies the reset that follows a finished wipe, with this app's own state, and erases nothing
+    func testAWipeDropsWhatTheEarlierSessionPresented() async throws {
         executionTimeAllowance = 120
         let auth = try await setUpPinLock()
         let app = AppManager.shared
 
-        try auth.rust.setDecoyPin(pin: Self.decoyPin)
-        addTeardownBlock { @MainActor in
-            if auth.isInDecoyMode() { auth.switchToMainMode() }
-            auth.dispatch(action: .disableDecoyPin)
-        }
-
-        let firstMain = app.walletSession
-        auth.lock(reason: .background)
-        _ = await auth.handleAndReturnUnlockMode(Self.mainPin)
-        XCTAssertTrue(app.isCurrentSession(firstMain), "an unlock into the same mode ended the session")
-
-        auth.lock(reason: .background)
-        _ = await auth.handleAndReturnUnlockMode(Self.decoyPin)
-        let decoy = app.walletSession
-        XCTAssertFalse(app.isCurrentSession(firstMain), "decoy mode continued the main session")
-
-        auth.lock(reason: .background)
-        _ = await auth.handleAndReturnUnlockMode(Self.mainPin)
-        let secondMain = app.walletSession
-        XCTAssertFalse(app.isCurrentSession(decoy), "main mode continued the decoy session")
-        XCTAssertFalse(app.isCurrentSession(firstMain), "returning to main mode revived its earlier session")
-
-        // applies a finished wipe's presentation reset with this app's own state, and wipes nothing
+        let load = app.captureLoadAndResetGeneration()
         app.alertState = .init(.general(title: "Cloud Backup", message: "Verification failed"))
         app.sheetState = .init(.qr)
+        auth.lock(reason: .background)
+
         await app.applyWipeCompletion(FullWipeCompletion(
             router: app.router,
             needsOnboarding: app.needsOnboarding,
@@ -245,9 +151,11 @@ final class AppAlertLockTests: XCTestCase {
                 trickPinNotice: auth.trickPinNotice
             )
         ))
-        XCTAssertFalse(app.isCurrentSession(secondMain), "a wipe continued the session before it")
+
         XCTAssertNil(app.alertState, "a wipe kept an alert raised before it")
         XCTAssertNil(app.sheetState, "a wipe kept a sheet opened before it")
+        XCTAssertFalse(isCurrent(load), "a load started before a wipe could still finish after it")
+        XCTAssertTrue(isCurrent(app.captureLoadAndResetGeneration()), "no load can finish after a wipe")
     }
 
     /// Builds before Change PIN refused trick PINs could save the app PIN equal to the decoy PIN,
@@ -351,6 +259,20 @@ final class AppAlertLockTests: XCTestCase {
 
         try await waitUntil("setting the PIN must enable the app lock") { auth.type == .pin }
         return auth
+    }
+
+    /// Sets a decoy PIN and removes it, back in main mode, after the test
+    private func setUpDecoyPin(_ auth: AuthManager) throws {
+        try auth.rust.setDecoyPin(pin: Self.decoyPin)
+        addTeardownBlock { @MainActor in
+            if auth.isInDecoyMode() { auth.switchToMainMode() }
+            auth.dispatch(action: .disableDecoyPin)
+        }
+    }
+
+    /// Whether a wallet load that captured `generation` may still show its wallet
+    private func isCurrent(_ generation: GenerationToken) -> Bool {
+        AppManager.shared.navigationCoordinator.isNavigationGenerationCurrent(generation)
     }
 
     private func settle() async throws {
