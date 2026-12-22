@@ -1,5 +1,6 @@
 pub(crate) mod addressing;
 pub mod amount_display;
+pub mod approved_payment;
 pub mod balance;
 pub(crate) mod builder;
 pub(crate) mod deletion;

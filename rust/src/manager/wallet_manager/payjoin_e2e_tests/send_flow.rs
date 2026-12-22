@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use act_zero::call;
 use bitcoin::Amount;
-use cove_types::{address::AddressWithNetwork, psbt::Psbt};
+use cove_types::{address::AddressWithNetwork, confirm::ConfirmDetails};
 
 use super::{
     Fixture, Msg, PayjoinFeeHelp, PayjoinStatus, PayjoinTransactionKind, RustWalletManager,
@@ -24,7 +24,7 @@ use crate::{
         fake_node::wait_until,
         payjoin::{PayjoinReceiver, PayjoinServices},
     },
-    wallet::metadata::WalletMode,
+    wallet::{approved_payment::ApprovedPayment, metadata::WalletMode},
 };
 
 /// A v2 pj URI entered in the send screen reaches the confirm screen as a Payjoin, and sending
@@ -54,12 +54,18 @@ async fn a_pj_uri_sent_from_the_send_screen_broadcasts_the_receivers_proposal() 
     // a different payment cannot reuse this confirmation, even with the same fee
     let mut changed = confirm.details.psbt.0.clone();
     changed.unsigned_tx.output.swap(0, 1);
-    let result = call!(send.wallet.actor.initiate_payment(changed, mode.clone())).await.unwrap();
+    let result = call!(
+        send.wallet
+            .actor
+            .initiate_approved_payment(ApprovedPayment::trusted(changed), mode.clone())
+    )
+    .await
+    .unwrap();
     assert!(matches!(result, Err(super::WalletManagerError::SigningError(_))));
     assert!(call!(send.wallet.actor.payjoin_session_for_test()).await.unwrap().is_none());
     assert!(fx.node.esplora_broadcast_attempts().is_empty());
 
-    send.pay(&confirm.details.psbt, mode.clone()).await;
+    send.pay(&confirm.details, mode.clone()).await;
     let original = send.receiver.wait_for_original().await;
     send.receiver.respond(original).await;
 
@@ -113,7 +119,7 @@ async fn a_v1_pj_uri_sent_from_the_send_screen_broadcasts_the_payment_as_built()
     assert_eq!(mode, UnsignedPaymentMode::Standard, "a v1 pj URI is paid as an ordinary payment");
     assert_eq!(confirm.details.sending_amount.as_sats(), 40_000, "the URI's amount is paid");
 
-    send.pay(&confirm.details.psbt, mode).await;
+    send.pay(&confirm.details, mode).await;
     wait_until("the payment to reach the node", || !fx.node.chain().broadcasts().is_empty()).await;
 
     let broadcasts = only_broadcast(&fx);
@@ -203,9 +209,9 @@ impl SendFromScreen {
     }
 
     /// Sends the confirmed payment as the confirm screen's Send button does
-    async fn pay(&self, psbt: &Psbt, mode: UnsignedPaymentMode) {
+    async fn pay(&self, details: &ConfirmDetails, mode: UnsignedPaymentMode) {
         self.wallet
-            .initiate_payment(Arc::new(psbt.clone()), mode)
+            .initiate_payment(Arc::new(details.clone()), mode)
             .await
             .expect("the wallet sends the payment");
     }
@@ -235,7 +241,12 @@ async fn payjoin_without_change_joins_at_the_original_spend() {
     assert_eq!(psbt.unsigned_tx.output.len(), 1);
     let intent = PayjoinIntent::new(send.endpoint.clone(), None);
     let mode = UnsignedPaymentMode::Payjoin { intent };
-    call!(send.wallet.actor.initiate_payment(psbt.clone(), mode)).await.unwrap().unwrap();
+    call!(
+        send.wallet.actor.initiate_approved_payment(ApprovedPayment::trusted(psbt.clone()), mode)
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let original = send.receiver.wait_for_original().await;
     send.receiver.respond(original).await;
     send.screen

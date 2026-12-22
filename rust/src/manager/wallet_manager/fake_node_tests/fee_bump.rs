@@ -14,6 +14,7 @@ use bitcoin::{
     TxIn, TxOut, Txid, Witness, absolute::LockTime, transaction::Version,
 };
 use cove_fake_node::TxLocation;
+use cove_types::confirm::ConfirmDetails;
 
 use super::{
     Fixture, Msg, ScreenUpdates, fresh_mnemonic, listed_label, paste_hardware_export,
@@ -107,23 +108,38 @@ async fn pay(
     amount: u64,
     fee_rate: BdkFeeRate,
 ) -> Txid {
-    let psbt = call!(manager.actor.build_tx(Amount::from_sat(amount), to.clone(), fee_rate))
+    let confirm = manager
+        .confirm_txn(
+            crate::transaction::Amount::from_sat(amount),
+            Arc::new(to.clone()),
+            FeeRate::from(fee_rate),
+        )
         .await
-        .expect("the wallet actor answers")
         .expect("the payment builds");
 
-    broadcast(manager, screen, sign(signer, psbt)).await
+    broadcast(manager, screen, signer, &confirm).await
 }
 
+/// What the confirm screen shows for a payment built outside the send flow
+async fn confirm_details(manager: &RustWalletManager, psbt: bitcoin::Psbt) -> ConfirmDetails {
+    call!(manager.actor.get_confirm_details(psbt, sat_per_vb(2)))
+        .await
+        .expect("the wallet actor answers")
+        .expect("the confirm details build")
+}
+
+/// Signs and broadcasts the confirmed payment as Send does, and waits for the refresh after it
 async fn broadcast(
     manager: &RustWalletManager,
     screen: &mut ScreenUpdates,
-    tx: BdkTransaction,
+    signer: &BdkWallet,
+    confirm: &ConfirmDetails,
 ) -> Txid {
+    let tx = sign(signer, confirm.psbt().0);
     let txid = tx.compute_txid();
     screen.seen.clear();
     manager
-        .broadcast_transaction(Arc::new(BitcoinTransaction(tx)))
+        .broadcast_transaction(Arc::new(confirm.clone()), Arc::new(BitcoinTransaction(tx)))
         .await
         .expect("the node accepts the transaction");
 
@@ -279,7 +295,7 @@ async fn speeding_up_a_payment_replaces_it_at_the_lowest_rate_a_node_accepts() {
     assert_eq!(confirm.sending_to().to_string(), destination.to_string());
     assert!(confirm.fee_total.to_sat() > target.original.fee.to_sat());
 
-    let replacement = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let replacement = broadcast(&manager, &mut screen, &signer, &confirm).await;
     assert_eq!(fx.node.chain().location(sent), None, "the node dropped the original");
     assert_eq!(fx.node.chain().location(replacement), Some(TxLocation::Mempool));
 
@@ -326,7 +342,8 @@ async fn transactions_that_cannot_be_sped_up_say_why() {
 
     // the original gained a dependent payment while the replacement was out for signing
     let signed = sign(&signer, draft.psbt().0);
-    let result = manager.broadcast_transaction(Arc::new(BitcoinTransaction(signed))).await;
+    let result =
+        manager.broadcast_transaction(Arc::new(draft), Arc::new(BitcoinTransaction(signed))).await;
     assert!(matches!(result, Err(Error::BroadcastError(message))
         if message == FeeBumpBlocker::PendingDescendant.user_message()));
     assert_eq!(fx.node.chain().location(second), Some(TxLocation::Mempool));
@@ -380,7 +397,7 @@ async fn a_second_bump_preserves_the_payment_after_change_becomes_dust() {
     assert_eq!(fx.node.chain().tx(sent).unwrap().tx.output.len(), 2);
 
     let first = manager.confirm_fee_bump_txn(sent, FeeRate::from(sat_per_vb(6))).await.unwrap();
-    let bumped = broadcast(&manager, &mut screen, sign(&signer, first.psbt().0)).await;
+    let bumped = broadcast(&manager, &mut screen, &signer, &first).await;
     assert_eq!(fx.node.chain().tx(bumped).unwrap().tx.output.len(), 1);
 
     let rate = FeeRate::from(sat_per_vb(15));
@@ -413,7 +430,8 @@ async fn a_max_send_is_sped_up_from_the_amount_sent() {
             .expect("the max send builds");
 
     let sent_amount = drain.unsigned_tx.output[0].value;
-    let sent = broadcast(&manager, &mut screen, sign(&signer, drain)).await;
+    let drain = confirm_details(&manager, drain).await;
+    let sent = broadcast(&manager, &mut screen, &signer, &drain).await;
 
     // a confirmed coin received since must stay out of the replacement
     let script = receive_script(&manager, 3).await;
@@ -434,7 +452,7 @@ async fn a_max_send_is_sped_up_from_the_amount_sent() {
     assert!(extra_fee > Amount::ZERO);
     assert_eq!(confirm.sending_amount().0, sent_amount.checked_sub(extra_fee).unwrap());
 
-    let replacement = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let replacement = broadcast(&manager, &mut screen, &signer, &confirm).await;
     assert_eq!(fx.node.chain().location(sent), None, "the node dropped the original");
     assert_eq!(fx.node.chain().location(replacement), Some(TxLocation::Mempool));
 
@@ -536,7 +554,7 @@ async fn a_replacement_a_sync_finds_first_still_takes_over_from_the_original() {
     // after the original was last seen, so the sync happens after that second here too
     wait_past_last_seen(&manager, sent).await;
     let replacement = sign(&signer, confirm.psbt().0);
-    let replacement_txid = fx.node.chain().broadcast(replacement.clone()).unwrap();
+    let replacement_txid = fx.node.chain().broadcast(replacement).unwrap();
     refresh(&manager, &mut screen).await;
     assert!(transaction_list(&manager).await.iter().all(|listed| listed.id().0 != sent));
 
@@ -549,7 +567,7 @@ async fn a_replacement_a_sync_finds_first_still_takes_over_from_the_original() {
 
     // the late result must not undo an explicit unlock after the scan
     manager.toggle_transaction_lock_state(tx_id(replacement_txid)).await.unwrap();
-    broadcast(&manager, &mut screen, replacement).await;
+    broadcast(&manager, &mut screen, &signer, &confirm).await;
     assert_eq!(
         manager.transaction_lock_state(tx_id(replacement_txid)).await.unwrap(),
         TransactionLockState::Unlocked
@@ -592,7 +610,8 @@ async fn a_double_spend_paying_someone_else_keeps_no_label() {
 
     recipient.script_pubkey = someone_else;
 
-    let double_spend = broadcast(&manager, &mut screen, sign(&signer, psbt)).await;
+    let double_spend = confirm_details(&manager, psbt).await;
+    let double_spend = broadcast(&manager, &mut screen, &signer, &double_spend).await;
     assert_eq!(listed_label(&manager, double_spend).await, None);
     assert_eq!(blocker(&manager, sent).await, FeeBumpBlocker::Replaced);
 }
@@ -618,7 +637,7 @@ async fn a_label_deleted_from_a_replacement_stays_deleted_on_the_next_bump() {
         .await
         .expect("the replacement builds");
 
-    let first = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let first = broadcast(&manager, &mut screen, &signer, &confirm).await;
     assert_eq!(listed_label(&manager, first).await.as_deref(), Some("Rent"));
 
     manager.label_manager().delete_labels_for_txn(tx_id(first)).expect("the label deletes");
@@ -631,7 +650,7 @@ async fn a_label_deleted_from_a_replacement_stays_deleted_on_the_next_bump() {
         .await
         .expect("the second replacement builds");
 
-    let second = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let second = broadcast(&manager, &mut screen, &signer, &confirm).await;
     assert_eq!(listed_label(&manager, second).await, None);
 }
 
@@ -697,7 +716,7 @@ async fn a_sped_up_transfer_keeps_the_labels_the_user_left_on_each_side() {
         .await
         .expect("the replacement builds");
 
-    let bumped = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let bumped = broadcast(&manager, &mut screen, &signer, &confirm).await;
     assert_eq!(transfer_label(&savings.id, bumped).await, "Tax reserve");
     assert_eq!(listed_label(&manager, bumped).await, None);
     assert_eq!(manager.label_manager().transaction_label(tx_id(bumped)).unwrap(), None);
@@ -728,7 +747,7 @@ async fn locked_change_stays_locked_in_the_replacement() {
         .set_output_spendability_for_outpoints(vec![original_input], false)
         .unwrap();
 
-    let replacement = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let replacement = broadcast(&manager, &mut screen, &signer, &confirm).await;
     let state = manager.transaction_lock_state(tx_id(replacement)).await.unwrap();
     assert_eq!(state, TransactionLockState::Locked, "the replacement's change keeps the lock");
 
@@ -743,7 +762,7 @@ async fn locked_change_stays_locked_in_the_replacement() {
         .await
         .expect("the second replacement builds");
 
-    let second = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let second = broadcast(&manager, &mut screen, &signer, &confirm).await;
     let state = manager.transaction_lock_state(tx_id(second)).await.unwrap();
     assert_eq!(state, TransactionLockState::Unlocked, "an unlock isn't undone by the next bump");
 }
@@ -804,7 +823,7 @@ async fn a_hardware_wallet_signs_the_replacement_it_exports() {
         "every input says which key signs it"
     );
 
-    let replacement = broadcast(&manager, &mut screen, sign(&hardware, psbt)).await;
+    let replacement = broadcast(&manager, &mut screen, &hardware, &confirm).await;
     assert_eq!(fx.node.chain().location(sent), None);
     assert_eq!(fx.node.chain().location(replacement), Some(TxLocation::Mempool));
     assert!(manager.get_unsigned_transactions().unwrap().is_empty(), "the draft was settled");
@@ -831,7 +850,7 @@ async fn a_payment_bumped_twice_keeps_every_earlier_fee_oldest_first() {
     let confirm = Arc::new(confirm);
     assert_eq!(manager.fee_bump_context(confirm.clone()).await, None);
 
-    let sent = broadcast(&manager, &mut screen, sign(&signer, confirm.psbt().0)).await;
+    let sent = broadcast(&manager, &mut screen, &signer, &confirm).await;
     let sent_fee = paid(&manager, sent).await;
     assert_eq!(manager.transaction_details(tx_id(sent)).await.unwrap().details().fee_history(), []);
 
@@ -845,7 +864,7 @@ async fn a_payment_bumped_twice_keeps_every_earlier_fee_oldest_first() {
 
     assert_eq!(manager.fee_bump_context(first.clone()).await, Some(bump_of(&sent_fee)));
 
-    let first = broadcast(&manager, &mut screen, sign(&signer, first.psbt().0)).await;
+    let first = broadcast(&manager, &mut screen, &signer, &first).await;
     let first_fee = paid(&manager, first).await;
 
     let target = manager.fee_bump_target(first).await.expect("the replacement can be sped up");
@@ -857,7 +876,7 @@ async fn a_payment_bumped_twice_keeps_every_earlier_fee_oldest_first() {
 
     assert_eq!(manager.fee_bump_context(second.clone()).await, Some(bump_of(&first_fee)));
 
-    let second = broadcast(&manager, &mut screen, sign(&signer, second.psbt().0)).await;
+    let second = broadcast(&manager, &mut screen, &signer, &second).await;
 
     // the details list both earlier fees, and the one just before the current is the first bump
     let details = manager.transaction_details(tx_id(second)).await.unwrap().details();
