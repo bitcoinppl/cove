@@ -5,6 +5,8 @@ protocols. Ten correspond to earlier behavior. PayjoinBefore is a negative
 control that removes the existing session mutex. The Rust tests exercise
 these boundaries and check coin selection and encodings on concrete data.
 
+[Coin Control and Send Max](CoinMax.md) has its own model, proofs and tests.
+
 The TLA+ checks use finite state spaces. Verus checks the Rust models
 below for arbitrary finite input sizes.
 
@@ -37,8 +39,8 @@ cargo fmt --all -- --check
 cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 ```
 
-Expect 22 successful harnesses, no failed or unreachable checks and all
-67 cover properties satisfied. The cover properties check that the inputs
+Expect 26 successful harnesses, no failed or unreachable checks and all
+84 cover properties satisfied. The cover properties check that the inputs
 can reach both sides of important decisions. To print a counterexample
 after a change, use the following command.
 
@@ -372,7 +374,7 @@ toggle. A label operation has no authority to change that bit.
   requests a change. [Tests](../../rust/src/label_manager.rs#L578)
   interpose independent edits before applying a batch or a deletion.
 * **Stale payment.** Build a PSBT, lock its coin, then request payment.
-  The old path reached the keychain. [Payment admission](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1245)
+  The old path reached the keychain. [Payment admission](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1254)
   checks the current locks before signing a new payment or submitting an
   external signature. The read is the decision point. A later lock cannot
   recall an admitted network request or a signed Payjoin Original.
@@ -405,7 +407,7 @@ replays the two reads followed by the two writes.
 [Save](../../rust/src/database/unsigned_transactions.rs#L117) checks the
 primary key and writes the record and wallet index in one writer. Only the
 inserting caller gets New. An existing row can be shared within the same
-wallet. A different wallet gets a conflict. A [failed save](../../rust/src/manager/send_flow_manager/finalize.rs#L315)
+wallet. A different wallet gets a conflict. A [failed save](../../rust/src/manager/send_flow_manager/finalize.rs#L343)
 stops export and keeps the earlier draft. [Listing](../../rust/src/database/unsigned_transactions.rs#L231)
 reads one snapshot. [Wallet deletion](../../rust/src/database/unsigned_transactions.rs#L260)
 drops a stale index entry without deleting a primary row owned elsewhere.
@@ -416,7 +418,7 @@ permits. A store writer lookup alone can return the open actor's address.
 
 **Recreated draft.** Flow A builds Max. A user deletes the draft. Flow B
 recreates the same transaction. A's next build could delete B's row.
-[Session ownership](../../rust/src/manager/send_flow_manager/finalize.rs#L423)
+[Session ownership](../../rust/src/manager/send_flow_manager/finalize.rs#L468)
 now includes a random 128-bit insertion ID. The [delete writer](../../rust/src/database/unsigned_transactions.rs#L165)
 compares wallet, txid and insertion ID before removing either row. Pruning
 uses the same comparison. An older record without an ID can be opened
@@ -435,9 +437,9 @@ on the same internal scripts. A restart restores saved drafts only. The
 [regression](../../rust/src/manager/wallet_manager/actor.rs#L3431)
 builds, persists and reloads before asking for the next change address.
 
-[Reopening](../../rust/src/manager/wallet_manager/actor/transactions.rs#L211)
-checks both current unspent outputs and locks. [Pruning](../../rust/src/manager/wallet_manager/actor/transactions.rs#L370)
-reads drafts, [checks settlement](../../rust/src/manager/wallet_manager/actor/transactions.rs#L2089),
+[Reopening](../../rust/src/manager/wallet_manager/actor/transactions.rs#L216)
+checks both current unspent outputs and locks. [Pruning](../../rust/src/manager/wallet_manager/actor/transactions.rs#L375)
+reads drafts, [checks settlement](../../rust/src/manager/wallet_manager/actor/transactions.rs#L2087),
 persists the graph and deletes each settled record separately. A crash or a
 concurrent save can leave a stale draft for a later scan. A matching unsigned
 ID, a confirmed conflict or the current broadcast can settle a draft.
@@ -450,8 +452,8 @@ It does not restore a pruned draft after a reorg or model address indexes.
 one outpoint, the Original and one proposal. It separates the following
 operations.
 
-1. The [send gate](../../rust/src/manager/wallet_manager/actor/transactions.rs#L854)
-   and [setup handler](../../rust/src/manager/wallet_manager/actor/transactions.rs#L955)
+1. The [send gate](../../rust/src/manager/wallet_manager/actor/transactions.rs#L862)
+   and [setup handler](../../rust/src/manager/wallet_manager/actor/transactions.rs#L963)
    exclude another setup. [Session creation](../../rust/src/manager/wallet_manager/payjoin.rs#L392)
    reads and then saves in separate transactions. The actor remains occupied
    across those calls. The database alone cannot enforce that exclusion.
@@ -479,8 +481,8 @@ operations.
    shares a request by wallet ID and txid within a process.
    [Recovery](../../rust/src/manager/wallet_manager/payjoin.rs#L1425)
    can resend identical bytes. The node may have accepted them before a
-   crash. [Success](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1634)
-   saves the SQLite graph before [accounting and cleanup](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1064).
+   crash. [Success](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1643)
+   saves the SQLite graph before [accounting and cleanup](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1072).
    A crash between stores leaves the marker for recovery.
 
 The model checks retained authorization and matching transaction identity,
@@ -512,8 +514,8 @@ locks when a replacement combined two payments.
 
 [Scans](../../rust/src/manager/wallet_manager/actor.rs#L1563),
 [receive sync](../../rust/src/manager/wallet_manager/actor/receive_address.rs#L661),
-[regular broadcasts](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1359)
-and [Payjoin](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1634)
+[regular broadcasts](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1368)
+and [Payjoin](../../rust/src/manager/wallet_manager/actor/transactions.rs#L1643)
 use the [same commit path](../../rust/src/manager/wallet_manager/actor/graph.rs#L74).
 The actor tracks competing spenders, their descendants and the heights
 of their anchors. A descendant can select its ancestors. Even a tip
@@ -634,10 +636,10 @@ cargo test --locked --offline -p cove --lib -- \
   [change or dropped dust](../../rust/crates/cove-bdk/src/util.rs#L66).
   At 1 sat/vB a 1,000 sat coin leaves exactly 294 sats after a 607 sat
   target, a 68 sat input fee and a 31 sat change fee.
-* [Coin control](../../rust/src/manager/send_flow_manager/coin_control.rs#L130)
+* [Coin control](../../rust/src/manager/send_flow_manager/coin_control.rs#L133)
   used to count a repeated 15,000 sat coin twice in a 35,000 sat list.
   [The list](../../rust/crates/cove-types/src/utxo.rs#L141) now counts each
-  outpoint once. [Manual Max](../../rust/src/manager/wallet_manager/actor/transactions.rs#L287)
+  outpoint once. [Manual Max](../../rust/src/manager/wallet_manager/actor/transactions.rs#L292)
   uses the same distinct inputs for estimation and BDK. Previously a
   repeated 80,000 sat coin produced an unfunded 80,110 sat request.
   The [PSBT builder](../../rust/src/manager/send_flow_manager/psbt_builder.rs#L33)
