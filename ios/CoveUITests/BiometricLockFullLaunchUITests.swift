@@ -1,7 +1,7 @@
 import XCTest
 
 /// Unlocks the real app with the simulator's Face ID after a cold start, failing and cancelling
-/// the system prompt first
+/// the system prompt first, and takes a payment link through the unlock
 ///
 /// The UI test host enrolls a face and answers the Face ID prompt with a matching or non-matching
 /// face (docs/testing.md). Needs the host, which `xtask ios-ui` (`just ios-ui-background`) starts
@@ -72,6 +72,37 @@ final class BiometricLockFullLaunchUITests: XCTestCase {
         try matchFaceId(until: tapToUnlock, matching: NSPredicate(format: "exists == false"))
         XCTAssertTrue(tapToUnlock.waitForNonExistence(timeout: 10), "the lock screen stayed after a matching face")
         XCTAssertTrue(balance.waitForExistence(timeout: 10), "the wallet should show once Face ID matched")
+    }
+
+    /// Face ID opens the lock while its prompt still keeps the app inactive. A payment link that
+    /// started the app opens Send once the face matches, and one whose prompt was cancelled is dropped
+    func testAPaymentLinkOpensSendAfterFaceIdUnlessItWasCancelled() throws {
+        let node = FakeNodeControl()
+        app.launchEnvironment["COVE_FEE_URL"] = "\(UITestHostPorts.esploraUrl)/api/v1/fees/recommended"
+        app.launchEnvironment["COVE_PRICE_URL"] = "\(UITestHostPorts.esploraUrl)/api/v1/prices"
+        try app.launchFundedWallet(node: node)
+        try enablePinAndFaceId()
+
+        let link = try XCTUnwrap(URL(string: "cove:\(XCUIApplication.externalAddress)?amount=0.0005"))
+        let tapToUnlock = app.staticTexts["Tap to Unlock"]
+        let unlocked = NSPredicate(format: "exists == false")
+
+        app.terminate()
+        app.open(link)
+        XCTAssertTrue(tapToUnlock.waitForExistence(timeout: 30), "a cold start with Face ID on should lock the app")
+        XCTAssertFalse(app.textFields["sendFlow.amount"].exists, "Send opened behind the lock")
+        try matchFaceId(until: tapToUnlock, matching: unlocked)
+        app.waitForSendAmountText("0.0005", "the link must open Send once Face ID matched")
+
+        app.terminate()
+        app.open(link)
+        XCTAssertTrue(tapToUnlock.waitForExistence(timeout: 30), "a cold start with Face ID on should lock the app")
+        try cancelFaceId(failFaceId())
+        tapToUnlock.tap()
+        try matchFaceId(until: tapToUnlock, matching: unlocked)
+        XCTAssertTrue(app.element("selectedWallet.balance").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.textFields["sendFlow.amount"].waitForExistence(timeout: 6), "a cancelled unlock kept the link")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "a cancelled unlock left an alert")
     }
 
     // MARK: - Steps

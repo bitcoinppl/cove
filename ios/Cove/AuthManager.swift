@@ -74,12 +74,12 @@ private enum WipeCallResult: Sendable {
     /// it again before the screen observed the lock, as when SwiftUI skips updates in the background
     private(set) var lockGeneration: UInt64 = 0
 
-    /// Counts the locks that closed the app
+    /// Counts everything that ends an unlocked session, or an opened link's wait for an unlock: a
+    /// lock that closed the app, a switch between main and decoy mode, a wipe and a cancelled unlock
     ///
     /// Unlike `lockGeneration`, it leaves out leaving the app with no app lock set up, which locks
-    /// nothing. It never goes back, so whatever ended at a lock stays over once the app lock is off
-    @ObservationIgnored
-    private(set) var closedLockGeneration: UInt64 = 0
+    /// nothing. It never goes back, so whatever ended stays over once the app lock is off
+    private(set) var sessionGeneration: UInt64 = 0
 
     /// The lock count when the last credential opened the app, so a credential that a later lock
     /// has outlived cannot satisfy a request
@@ -129,7 +129,7 @@ private enum WipeCallResult: Sendable {
         lockGeneration += 1
 
         let isLocked = rust.lock(reason: reason)
-        if isLocked { closedLockGeneration += 1 }
+        if isLocked { sessionGeneration += 1 }
         setLocked(isLocked)
     }
 
@@ -137,7 +137,7 @@ private enum WipeCallResult: Sendable {
     public func lockForSendConfirmation() -> SendConfirmationLock? {
         guard let lock = rust.lockForSendConfirmation() else { return nil }
         lockGeneration += 1
-        closedLockGeneration += 1
+        sessionGeneration += 1
         lockState = .locked
         return lock
     }
@@ -155,6 +155,13 @@ private enum WipeCallResult: Sendable {
     /// Unlock when no authentication is set up
     public func unlockIfAuthDisabled() {
         setLocked(rust.unlockIfAuthDisabled())
+    }
+
+    /// Drops what waits for the unlock, as the user cancelled the lock screen's system prompt
+    func cancelUnlock() {
+        guard lockState == .locked else { return }
+
+        sessionGeneration += 1
     }
 
     /// Lock state binding for the app lock screen
@@ -254,6 +261,8 @@ private enum WipeCallResult: Sendable {
             return false
         }
 
+        sessionGeneration += 1
+
         let app = AppManager.shared
         app.reset()
         app.isLoading = true
@@ -307,6 +316,9 @@ private enum WipeCallResult: Sendable {
 
     @MainActor
     private func finishWipe(call: WipeCall) async -> UnlockMode {
+        // even a wipe that fails ends what waited for this unlock
+        sessionGeneration += 1
+
         let rustApp = AppManager.shared.rust
         let result = await Task.detached(priority: .userInitiated) {
             do {
@@ -329,6 +341,9 @@ private enum WipeCallResult: Sendable {
         case let .success(completion):
             await AppManager.shared.applyWipeCompletion(completion)
             apply(completion.auth)
+
+            // a link can arrive while the wipe runs, and must not open in the wiped app
+            sessionGeneration += 1
             unlockAuthenticated()
             wipePresentationState = .idle
             return .wipe

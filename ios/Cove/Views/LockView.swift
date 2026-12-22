@@ -39,6 +39,9 @@ struct LockView<Content: View>: View {
     var onUnlock: (String) -> Void
     var onWrongPin: (String) -> Void
 
+    /// The user cancelled the system's Face ID or passcode prompt
+    var onCancel: () -> Void
+
     @ViewBuilder var content: Content
 
     // lock state
@@ -67,6 +70,7 @@ struct LockView<Content: View>: View {
         bioMetricUnlockMessage: String = "Unlock your wallet",
         onUnlock: @escaping (String) -> Void = { _ in },
         onWrongPin: @escaping (String) -> Void = { _ in },
+        onCancel: @escaping () -> Void = {},
         backAction: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -79,6 +83,7 @@ struct LockView<Content: View>: View {
         self.bioMetricUnlockMessage = bioMetricUnlockMessage
         self.onUnlock = onUnlock
         self.onWrongPin = onWrongPin
+        self.onCancel = onCancel
         self.content = content()
 
         // back
@@ -162,10 +167,13 @@ struct LockView<Content: View>: View {
     /// Runs the biometric prompt, logging why it did not unlock
     ///
     /// The lock screen stays up on any failure, so the log is the only record of a system error
+    @MainActor
     private func biometricUnlockResult() async -> Bool {
         do {
             return try await bioMetricUnlock()
         } catch let error as LAError {
+            if error.code == .userCancel { onCancel() }
+
             switch error.code {
             case .userCancel, .appCancel, .systemCancel, .userFallback:
                 Log.info("biometric unlock cancelled: LAError code=\(error.code.rawValue)")

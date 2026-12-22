@@ -3,13 +3,15 @@ import CoveCore
 import SwiftUI
 import XCTest
 
-/// Links and files handed to Cove act only while the app lock is open
+/// Links and files handed to Cove act only while the app lock is open, and one that waited for the
+/// unlock acts once, in the session it was opened for
 ///
 /// Runs in the app host against the real auth and app managers and the wallet database. Every
 /// wallet is made from published test vectors and deleted afterwards
 @MainActor
 final class ExternalRequestLockTests: XCTestCase {
     private static let pin = "975310"
+    private static let decoyPin = "864208"
 
     /// BIP39's published test vectors, never used for funds, with the fingerprints their wallets get
     private static let ownWords = "legal winner thank year wave sausage worth useful legal winner thank yellow"
@@ -21,6 +23,7 @@ final class ExternalRequestLockTests: XCTestCase {
         "wpkh([73c5da0a/84'/0'/0']xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)"
 
     private static let paymentAddress = "bc1q00000002ltfnxz6lt9g655akfz0lm6k9wva2rm"
+    private static let paymentSats: UInt64 = 12345
 
     /// The receiver request from the KeyTeleport documentation
     private static let receiverRequest =
@@ -30,24 +33,29 @@ final class ExternalRequestLockTests: XCTestCase {
     private static let labelledTxid = String(repeating: "ab", count: 32)
 
     /// Wallet files, labels with a coin lock, a transfer request and payment links each leave the
-    /// app as it was while it is locked and after the PIN opens it, and each works once it is open
+    /// app as it was while it is locked, and each works at once in the unlocked app
+    ///
+    /// Leaving the app at the PIN screen ends the wait of the last one, so none acts after the PIN
     func testRequestsDoNothingBehindTheLockAndWorkOnceItOpens() async throws {
         executionTimeAllowance = 180
         let (auth, app) = try await setUpUnlockedWalletApp()
         let requests = try Requests(directory: temporaryDirectory(), testCase: self)
+        let model = try hostedHandoff(auth)
         let before = try await snapshot(app)
 
         auth.lock(reason: .background)
+        model.phase = .active
         for url in requests.all {
             let work = ScanManager.shared.startedWork
-            ScanManager.shared.handleOpenURL(ExternalRequest(url))
+            model.open(url)
+            try await waitForDecision(of: model)
+            XCTAssertTrue(model.isAwaitingUnlock, "\(url.lastPathComponent) should wait for the unlock")
             XCTAssertEqual(ScanManager.shared.startedWork, work, "\(url.lastPathComponent) started work behind the lock")
-            await ScanManager.shared.startedWork?.value
             let after = try await snapshot(app)
             XCTAssertEqual(after, before, "\(url.lastPathComponent) changed the locked app")
         }
 
-        // the app's own scanner and tag reader share the boundary
+        // the app's own scanner and tag reader share the boundary, and nothing keeps what they read
         try Scans(
             tag: NfcMessage.tryNew(string: Self.requestedWords, data: nil),
             code: StringOrData(Self.requestedWords).toMultiFormat()
@@ -56,13 +64,197 @@ final class ExternalRequestLockTests: XCTestCase {
         let afterScans = try await snapshot(app)
         XCTAssertEqual(afterScans, before, "a scan changed the locked app")
 
+        auth.lock(reason: .background)
         let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
         XCTAssertEqual(unlock, .main)
         try await settle()
+        XCTAssertTrue(model.isIdle, "leaving the app should end the wait")
         let afterUnlock = try await snapshot(app)
-        XCTAssertEqual(afterUnlock, before, "a request made behind the lock acted after the unlock")
+        XCTAssertEqual(afterUnlock, before, "a request acted after its wait ended")
 
         try await assertEveryRequestWorks(requests, app: app, before: before)
+    }
+
+    /// A payment link opens Send with its amount after the PIN, asks nothing, and never comes back
+    func testAPaymentLinkOpensSendOnceAfterTheUnlock() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let model = try hostedHandoff(auth)
+        let sends = SendRecorder(app)
+
+        auth.lock(reason: .background)
+        model.phase = .active
+        try model.open(paymentLink())
+        try await waitForDecision(of: model)
+        XCTAssertTrue(model.isAwaitingUnlock)
+
+        let wrongPin = await auth.handleAndReturnUnlockMode("111111")
+        XCTAssertEqual(wrongPin, .locked)
+        try await waitForUpdate(of: model)
+        XCTAssertTrue(model.isAwaitingUnlock, "a wrong PIN should leave the link waiting")
+        XCTAssertEqual(sends.opened, [], "Send opened behind the lock")
+
+        let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
+        XCTAssertEqual(unlock, .main)
+        try await waitUntil("the link should open Send after the PIN") { sends.opened == [Self.paymentSats] }
+        XCTAssertTrue(model.isIdle, "the link should be used up")
+
+        auth.lock(reason: .reauthentication)
+        try await waitForUpdate(of: model)
+        unlockWithFaceID(auth)
+        try await settle()
+        XCTAssertEqual(sends.opened, [Self.paymentSats], "the link opened Send again")
+    }
+
+    /// Everything that ends a wait drops the link for good, even though a credential then opens the app
+    func testAWaitThatEndedOpensNothing() async throws {
+        executionTimeAllowance = 180
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        try auth.rust.setDecoyPin(pin: Self.decoyPin)
+        addTeardownBlock { @MainActor in
+            if auth.isInDecoyMode() { auth.switchToMainMode() }
+            auth.dispatch(action: .disableDecoyPin)
+        }
+
+        let model = try hostedHandoff(auth)
+        let sends = SendRecorder(app)
+        model.phase = .active
+
+        func assertDropped(_ name: String, unlock: () async -> Void) async throws {
+            auth.lock(reason: .background)
+            try model.open(paymentLink())
+            try await waitForDecision(of: model)
+            XCTAssertTrue(model.isAwaitingUnlock, name)
+
+            await unlock()
+            XCTAssertEqual(auth.lockState, .unlocked, name)
+            try await waitUntil("\(name) should drop the link") { model.isIdle }
+            await ScanManager.shared.startedWork?.value
+            try await settle()
+            XCTAssertEqual(sends.opened, [], "a link opened Send after \(name)")
+            XCTAssertNil(app.alertState, "a link showed an alert after \(name)")
+        }
+
+        try await assertDropped("a second lock") {
+            auth.lock(reason: .background)
+            _ = await auth.handleAndReturnUnlockMode(Self.pin)
+        }
+
+        try await assertDropped("a cancelled unlock") {
+            auth.cancelUnlock()
+            _ = await auth.handleAndReturnUnlockMode(Self.pin)
+        }
+
+        // no wipe has this id, so it fails and erases nothing
+        try await assertDropped("a wipe") {
+            await auth.retryWipe(ShutdownAttemptId(value: "no such wipe"))
+            XCTAssertNotEqual(auth.wipePresentationState, .idle, "the wipe should fail")
+            auth.clearWipeFailure()
+            _ = await auth.handleAndReturnUnlockMode(Self.pin)
+        }
+
+        try await assertDropped("a switch to decoy mode") {
+            let unlock = await auth.handleAndReturnUnlockMode(Self.decoyPin)
+            XCTAssertEqual(unlock, .decoy)
+        }
+
+        try await assertDropped("a switch to main mode") {
+            let unlock = await auth.handleAndReturnUnlockMode(Self.pin)
+            XCTAssertEqual(unlock, .main)
+        }
+    }
+
+    /// A resumed payment gets the same checks as any other, so a problem shows instead of Send
+    func testAResumedPaymentKeepsItsChecks() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let sends = SendRecorder(app)
+        let own = try await XCTUnwrap(app.walletManager).firstAddress().addressUnformatted()
+
+        try await resume(url("bitcoin:tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx?amount=0.001"), auth: auth)
+        guard case .addressWrongNetwork = app.alertState?.item else { return XCTFail("the network check is gone") }
+
+        try await resume(url("bitcoin:not-an-address"), auth: auth)
+        guard case .invalidPaymentRequest = app.alertState?.item else { return XCTFail("the link check is gone") }
+
+        try await resume(url("bitcoin:\(own)?amount=0.001"), auth: auth)
+        guard case .foundAddress(request: _, owner: .some) = app.alertState?.item else {
+            return XCTFail("the user should hear that the address is their own")
+        }
+
+        XCTAssertEqual(sends.opened, [], "Send opened past a check")
+    }
+
+    /// The lookup before Send can outlast the session the unlock opened
+    func testALockDuringAResumedLookupOpensNothing() async throws {
+        executionTimeAllowance = 120
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let sends = SendRecorder(app)
+        let changes = app.alertChanges
+
+        let work = try startResuming(paymentLink(), auth: auth)
+        auth.lock(reason: .reauthentication)
+        unlockWithFaceID(auth)
+        await work.value
+        try await settle()
+        XCTAssertEqual(sends.opened, [], "a lookup from an ended session opened Send")
+        XCTAssertEqual(app.alertChanges, changes, "a lookup from an ended session raised an alert")
+    }
+
+    /// Imports and transfers ask first after the unlock, and only a yes in that session acts
+    func testImportsWaitForConfirmationAfterTheUnlock() async throws {
+        executionTimeAllowance = 180
+        let (auth, app) = try await setUpUnlockedWalletApp()
+        let requests = try Requests(directory: temporaryDirectory(), testCase: self)
+        let model = try hostedHandoff(auth)
+        let before = try await snapshot(app)
+        model.phase = .active
+
+        let transferLink = try url(Self.receiverRequest)
+        let expected: [(URL, UnconfirmedImport.Kind)] = [
+            (requests.labels, .labels), (requests.wallet, .wallet),
+            (requests.transfer, .keyTeleport), (transferLink, .keyTeleport),
+        ]
+
+        for (url, kind) in expected {
+            let name = url.lastPathComponent
+            let item = try await unlockToConfirm(url, model: model, auth: auth)
+            XCTAssertEqual(item.kind, kind, name)
+            let asked = try await snapshot(app)
+            XCTAssertEqual(asked, before, "\(name) acted before it was confirmed")
+
+            // the question goes with its session, and a yes that comes after that does nothing
+            auth.lock(reason: .background)
+            try await waitUntil("another lock should drop the question for \(name)") { model.isIdle }
+            ScanManager.shared.confirm(item)
+            unlockWithFaceID(auth)
+            ScanManager.shared.confirm(item)
+            let after = try await snapshot(app)
+            XCTAssertEqual(after, before, "\(name) acted after its session ended")
+        }
+
+        // an address in a file is no payment link, so it doesn't wait
+        let address = try temporaryDirectory().appendingPathComponent("address.txt")
+        try Self.paymentAddress.write(to: address, atomically: true, encoding: .utf8)
+        auth.lock(reason: .background)
+        model.open(address)
+        try await waitForDecision(of: model)
+        unlockWithFaceID(auth)
+        try await waitUntil("a file with an address should be dropped") { model.isIdle }
+        await ScanManager.shared.startedWork?.value
+        let afterAddress = try await snapshot(app)
+        XCTAssertEqual(afterAddress, before, "a file with an address acted after the unlock")
+
+        try await ScanManager.shared.confirm(unlockToConfirm(requests.labels, model: model, auth: auth))
+        let labels = try await snapshot(app).labels
+        XCTAssertTrue(labels.contains(Self.labelText), "confirming should import the label")
+
+        try await ScanManager.shared.confirm(unlockToConfirm(transferLink, model: model, auth: auth))
+        XCTAssertEqual(app.router.routes.last?.keyTeleportFlowDirection, .send, "confirming should start the transfer")
+
+        try await ScanManager.shared.confirm(unlockToConfirm(requests.wallet, model: model, auth: auth))
+        let wallets = try Set(Database().wallets().all().map(\.id))
+        XCTAssertEqual(wallets.subtracting(before.wallets).count, 1, "confirming should import the wallet")
     }
 
     /// The address lookup runs between the request and its alert, so a lock can close in between,
@@ -108,15 +300,17 @@ final class ExternalRequestLockTests: XCTestCase {
         let link = try paymentLink()
         let model = try hostedHandoff(auth)
 
+        let earlier = ScanManager.shared.startedWork
         auth.lock(reason: .background)
         model.open(link)
         try await waitForUpdate(of: model)
-        XCTAssertEqual(model.handedOver, [], "the link was handed over in the background")
+        XCTAssertEqual(ScanManager.shared.startedWork, earlier, "the link was handed over in the background")
 
         model.phase = .active
         try await waitForDecision(of: model)
-        XCTAssertEqual(model.handedOver, [.unlocked])
-        await ScanManager.shared.startedWork?.value
+        let first = ScanManager.shared.startedWork
+        XCTAssertNotEqual(first, earlier, "the link should be handed over in the foreground")
+        await first?.value
         assertOffersToPay(app)
 
         // coming back again repeats nothing, and opening the same link again is a new request
@@ -124,33 +318,43 @@ final class ExternalRequestLockTests: XCTestCase {
         try await waitForUpdate(of: model)
         model.phase = .active
         try await waitForUpdate(of: model)
-        XCTAssertEqual(model.handedOver.count, 1, "the link was handed over twice")
+        XCTAssertEqual(ScanManager.shared.startedWork, first, "the link was handed over twice")
 
         model.open(link)
         try await waitForDecision(of: model)
-        XCTAssertEqual(model.handedOver.count, 2, "the same link should work again")
+        XCTAssertNotEqual(ScanManager.shared.startedWork, first, "the same link should work again")
     }
 
     /// Face ID opens the lock while its prompt still keeps the app inactive, so a link that waited
-    /// behind the lock must be dropped once the app is active, and the next one must work
-    func testALinkThatWaitedThroughACredentialUnlockIsDropped() async throws {
+    /// behind the lock must open Send once the app is active, and the next one must ask
+    func testALinkThatWaitedThroughFaceIDResumesInTheForeground() async throws {
         executionTimeAllowance = 120
         let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
         let model = try hostedHandoff(auth)
-        let changes = app.alertChanges
+        let sends = SendRecorder(app)
 
-        auth.lock(reason: .background)
-        model.phase = .inactive
-        model.open(link)
-        try await waitForUpdate(of: model)
+        // the prompt can come before or after the app is first active with the link
+        for isActiveFirst in [false, true] {
+            sends.reset()
+            auth.lock(reason: .background)
+            model.phase = isActiveFirst ? .active : .inactive
+            model.open(link)
+            try await waitForUpdate(of: model)
+            model.phase = .inactive
+            try await waitForUpdate(of: model)
 
-        unlockWithFaceID(auth)
-        model.phase = .active
-        try await waitForDecision(of: model)
-        await ScanManager.shared.startedWork?.value
-        XCTAssertEqual(app.alertChanges, changes, "a link that arrived behind the lock acted after it")
+            unlockWithFaceID(auth)
+            try await waitForUpdate(of: model)
+            XCTAssertEqual(sends.opened, [], "the link acted before the app was active")
 
+            model.phase = .active
+            try await waitUntil("the link should open Send once the app is active") { sends.opened == [Self.paymentSats] }
+            try await settle()
+            XCTAssertEqual(sends.opened, [Self.paymentSats], "the link opened Send twice")
+        }
+
+        app.alertState = nil
         model.open(link)
         try await waitForDecision(of: model)
         await ScanManager.shared.startedWork?.value
@@ -164,7 +368,7 @@ final class ExternalRequestLockTests: XCTestCase {
         let (auth, app) = try await setUpUnlockedWalletApp()
         let link = try paymentLink()
         let model = try hostedHandoff(auth)
-        let changes = app.alertChanges
+        let sends = SendRecorder(app)
 
         auth.lock(reason: .background)
         model.phase = .inactive
@@ -174,9 +378,24 @@ final class ExternalRequestLockTests: XCTestCase {
         model.open(link)
         unlockWithFaceID(auth)
         model.phase = .active
+        try await waitUntil("a link that arrived before the unlock should open Send") { sends.opened == [Self.paymentSats] }
+        try await settle()
+        app.alertState = nil
+
+        // a lock and an unlock after the link end its wait, even within one update
+        sends.reset()
+        auth.lock(reason: .background)
+        model.phase = .inactive
+        try await waitForUpdate(of: model)
+
+        model.open(link)
+        auth.lock(reason: .background)
+        unlockWithFaceID(auth)
+        model.phase = .active
         try await waitForDecision(of: model)
         await ScanManager.shared.startedWork?.value
-        XCTAssertEqual(app.alertChanges, changes, "a link that arrived before the unlock acted after it")
+        XCTAssertEqual(sends.opened, [], "a link from before the last lock opened Send")
+        XCTAssertNil(app.alertState, "a link from before the last lock raised an alert")
 
         auth.lock(reason: .background)
         model.phase = .inactive
@@ -198,7 +417,7 @@ final class ExternalRequestLockTests: XCTestCase {
         model.open(link)
         model.phase = .active
         try await waitForDecision(of: model)
-        XCTAssertEqual(model.handedOver.last, .unlocked, "a quick return should open the background lock")
+        XCTAssertEqual(auth.lockState, .unlocked, "a quick return should open the background lock")
         await ScanManager.shared.startedWork?.value
         assertOffersToPay(app)
     }
@@ -309,10 +528,54 @@ final class ExternalRequestLockTests: XCTestCase {
     /// Opens a link or file and returns the work it leaves running, which hasn't begun yet
     private func openStartingWork(_ url: URL) throws -> Task<Void, Never> {
         let earlier = ScanManager.shared.startedWork
-        ScanManager.shared.handleOpenURL(ExternalRequest(url))
+        try openUnlocked(url)
         let work = try XCTUnwrap(ScanManager.shared.startedWork)
         XCTAssertNotEqual(work, earlier, "\(url.lastPathComponent) should leave work running")
         return work
+    }
+
+    /// Opens a link or file in the unlocked app
+    private func openUnlocked(_ url: URL) throws {
+        try ScanManager.shared.handleOpenURL(url, in: startSession(AuthManager.shared))
+    }
+
+    /// Takes a link through the lock and leaves its address lookup running
+    private func startResuming(_ url: URL, auth: AuthManager) throws -> Task<Void, Never> {
+        let earlier = ScanManager.shared.startedWork
+        try beginResuming(url, auth: auth)
+        let work = try XCTUnwrap(ScanManager.shared.startedWork)
+        XCTAssertNotEqual(work, earlier, "\(url) should leave work running")
+        return work
+    }
+
+    private func resume(_ url: URL, auth: AuthManager) async throws {
+        AppManager.shared.alertState = nil
+        try beginResuming(url, auth: auth)
+        await ScanManager.shared.startedWork?.value
+    }
+
+    private func beginResuming(_ url: URL, auth: AuthManager) throws {
+        auth.lock(reason: .background)
+        let request = ExternalRequest(url)
+        unlockWithFaceID(auth)
+
+        guard case let .resumed(session) = RequestAdmission(auth, arrival: request.arrival) else {
+            return XCTFail("\(url) should resume after the unlock")
+        }
+
+        XCTAssertNil(ScanManager.shared.resumeOpenURL(url, in: session), "a payment asks nothing of its own")
+    }
+
+    /// Opens an import behind the lock and returns the question the unlock raises
+    private func unlockToConfirm(_ url: URL, model: HandoffModel, auth: AuthManager) async throws -> UnconfirmedImport {
+        auth.lock(reason: .background)
+        model.open(url)
+        try await waitForDecision(of: model)
+        XCTAssertTrue(model.isAwaitingUnlock, "\(url.lastPathComponent) should wait for the unlock")
+
+        unlockWithFaceID(auth)
+        try await waitUntil("\(url.lastPathComponent) should ask after the unlock") { model.unconfirmed != nil }
+        return try XCTUnwrap(model.unconfirmed)
     }
 
     private func startSession(_ auth: AuthManager) throws -> UnlockedSession {
@@ -405,8 +668,10 @@ final class ExternalRequestLockTests: XCTestCase {
         }
     }
 
-    private func assertEveryRequestWorks(_ requests: Requests, app: AppManager, before: Snapshot) async throws {
-        ScanManager.shared.handleOpenURL(ExternalRequest(requests.labels))
+    private func assertEveryRequestWorks(
+        _ requests: Requests, app: AppManager, before: Snapshot
+    ) async throws {
+        try openUnlocked(requests.labels)
         let labels = try await snapshot(app).labels
         XCTAssertTrue(labels.contains(Self.labelText), "the unlocked app should import the label")
         XCTAssertTrue(labels.contains(#""spendable":false"#), "the unlocked app should import the coin lock")
@@ -414,15 +679,15 @@ final class ExternalRequestLockTests: XCTestCase {
         try await openStartingWork(requests.payment).value
         assertOffersToPay(app)
 
-        ScanManager.shared.handleOpenURL(ExternalRequest(requests.invalidPayment))
+        try openUnlocked(requests.invalidPayment)
         guard case .invalidPaymentRequest = app.alertState?.item else {
             return XCTFail("the unlocked app should report an invalid link")
         }
 
-        ScanManager.shared.handleOpenURL(ExternalRequest(requests.transfer))
+        try openUnlocked(requests.transfer)
         XCTAssertEqual(app.router.routes.last?.keyTeleportFlowDirection, .send)
 
-        ScanManager.shared.handleOpenURL(ExternalRequest(requests.wallet))
+        try openUnlocked(requests.wallet)
         let wallets = try Set(Database().wallets().all().map(\.id))
         let imported = wallets.subtracting(before.wallets)
         XCTAssertEqual(imported.count, 1, "the unlocked app should import the wallet file")
@@ -430,7 +695,11 @@ final class ExternalRequestLockTests: XCTestCase {
     }
 
     private func paymentLink() throws -> URL {
-        try XCTUnwrap(URL(string: "bitcoin:\(Self.paymentAddress)?amount=0.00012345"))
+        try url("bitcoin:\(Self.paymentAddress)?amount=0.00012345")
+    }
+
+    private func url(_ string: String) throws -> URL {
+        try XCTUnwrap(URL(string: string))
     }
 
     // MARK: - State
@@ -530,10 +799,13 @@ final class ExternalRequestLockTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
     }
 
-    /// Waits until the active app has taken the request, to act on it or to drop it
+    /// Waits until the active app has taken the request, to act on it, keep it for the unlock or drop it
     private func waitForDecision(of model: HandoffModel) async throws {
         XCTAssertEqual(model.phase, .active, "only an active app decides")
-        try await waitUntil("the active app should decide on the link") { model.pending == nil }
+        try await waitUntil("the active app should decide on the link") {
+            if case .arrived = model.stage { false } else { true }
+        }
+
         try await waitForUpdate(of: model)
     }
 
@@ -604,23 +876,84 @@ private final class HandoffModel {
     /// What an update of the handoff depends on
     struct Inputs: Equatable {
         let phase: ScenePhase
-        let pending: ExternalRequest<URL>?
+        let stage: String
+        let lockState: LockState
+        let sessionGeneration: UInt64
     }
 
     var phase = ScenePhase.background
-    var pending: ExternalRequest<URL>?
-
-    /// The lock state each time a request was handed over
-    @ObservationIgnored var handedOver: [LockState] = []
+    var stage = ExternalRequestStage.idle
 
     /// The inputs of the latest update whose tasks have run
     @ObservationIgnored var updated: Inputs?
 
-    var current: Inputs { Inputs(phase: phase, pending: pending) }
+    var current: Inputs {
+        let auth = AuthManager.shared
+        let name = switch stage {
+        case .idle: "idle"
+        case let .arrived(request): "arrived \(request.id)"
+        case let .awaitingUnlock(request): "awaiting \(request.id)"
+        case let .confirming(item): "confirming \(item.id)"
+        }
+
+        return Inputs(phase: phase, stage: name, lockState: auth.lockState, sessionGeneration: auth.sessionGeneration)
+    }
+
+    var isIdle: Bool {
+        if case .idle = stage { true } else { false }
+    }
+
+    var isAwaitingUnlock: Bool {
+        if case .awaitingUnlock = stage { true } else { false }
+    }
+
+    var unconfirmed: UnconfirmedImport? {
+        if case let .confirming(item) = stage { item.item } else { nil }
+    }
 
     /// Does what the app's onOpenURL does when iOS hands it a link
     func open(_ url: URL) {
-        pending = ExternalRequest(url)
+        stage = .arrived(ExternalRequest(url))
+    }
+}
+
+/// The amounts Send was opened with, in order
+///
+/// The test wallet has scanned nothing, so Send closes itself again soon after it opens, and looking
+/// at the routes later can miss it
+@MainActor
+private final class SendRecorder {
+    private(set) var opened: [UInt64?] = []
+    private let app: AppManager
+    private var last: Route?
+
+    init(_ app: AppManager) {
+        self.app = app
+        last = app.router.routes.last
+        observe()
+    }
+
+    func reset() {
+        opened = []
+    }
+
+    private func observe() {
+        withObservationTracking {
+            _ = app.router
+        } onChange: { [weak self] in
+            // this runs before the change lands, so look once it has
+            Task { @MainActor in self?.record() }
+        }
+    }
+
+    private func record() {
+        observe()
+
+        let top = app.router.routes.last
+        defer { last = top }
+        guard top != last, case let .send(.setAmount(id: _, request: request)) = top else { return }
+
+        opened.append(request?.amount()?.asSats())
     }
 }
 
@@ -636,12 +969,7 @@ private struct HandoffRoot: View {
             .onChange(of: model.phase) { _, phase in
                 if phase == .active { auth.releaseBackgroundLockOnForeground() }
             }
-            .modifier(
-                ExternalRequestHandoff(pending: $model.pending) { request in
-                    model.handedOver.append(auth.lockState)
-                    ScanManager.shared.handleOpenURL(request)
-                }
-            )
+            .modifier(ExternalRequestHandoff(stage: $model.stage, auth: auth))
             .task(id: inputs) { model.updated = inputs }
             .environment(\.scenePhase, model.phase)
     }

@@ -70,7 +70,7 @@ struct CoveMainView: View {
         guard handleActivePhase(newPhase) else { return }
 
         handleBackgroundPhase(newPhase)
-        applyPrivacy(privacy)
+        applyPrivacy(privacy, isFirstReport: oldPhase == newPhase)
         handleReturningToActive(oldPhase, newPhase)
         leaveDecoyModeIfNeeded(newPhase)
     }
@@ -107,13 +107,18 @@ struct CoveMainView: View {
         app.beginInitialScanBackgroundTaskIfNeeded()
     }
 
-    private func applyPrivacy(_ privacy: ScenePhasePrivacyOutcome) {
+    private func applyPrivacy(_ privacy: ScenePhasePrivacyOutcome, isFirstReport: Bool) {
         if privacy != ScenePhasePrivacyOutcome() {
             Log.debug("[scene] privacy: \(privacy)")
         }
 
         if privacy.showsCover { showCover = true }
-        if privacy.locks { auth.lock(reason: .background) }
+
+        // an app that starts in the background is locked already, and locking it again would end the
+        // wait of the link that started it
+        if privacy.locks, !(isFirstReport && auth.lockState == .locked) {
+            auth.lock(reason: .background)
+        }
 
         if privacy.dismissesSheets {
             dismissPresentedViewControllers()
@@ -224,7 +229,8 @@ private struct CoveLockedContent: View {
             isPinCorrect: isPinCorrect,
             showPin: false,
             lockState: auth.appLockState,
-            onUnlock: handleUnlock
+            onUnlock: handleUnlock,
+            onCancel: auth.cancelUnlock
         ) {
             CoveNavigationContent(app: app)
         }

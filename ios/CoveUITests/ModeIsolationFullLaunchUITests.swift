@@ -29,7 +29,7 @@ final class ModeIsolationFullLaunchUITests: XCTestCase {
         app.importTestMnemonic()
         nameMainWallet()
         app.enablePin(Self.mainPin)
-        enableDecoyPin()
+        app.enableDecoyPin(Self.decoyPin)
         let balance = app.element("selectedWallet.balance")
         let walletName = app.element("selectedWallet.title")
 
@@ -105,41 +105,10 @@ final class ModeIsolationFullLaunchUITests: XCTestCase {
         XCTAssertFalse(scanner.waitForExistence(timeout: 3), "the scanner showed \(moment)")
     }
 
-    private func enableDecoyPin() {
-        app.tapButton(named: "app.sidebar.open")
-        app.tapButton(named: "Settings")
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-
-        // Settings builds a row only once it is near the screen, and this one starts below it
-        let toggles = app.switches.matching(identifier: "Enable Decoy PIN")
-        for _ in 0 ..< 6 where !toggles.firstMatch.waitForExistence(timeout: 2) {
-            app.swipeUp(velocity: .slow)
-        }
-
-        let toggle = ScreenReachability(app: app)
-            .assertReachable(toggles, "settings: Enable Decoy PIN", needsHit: true)
-        toggle.switches.firstMatch.tap()
-        app.tapButton(named: "Yes, Enable Decoy PIN")
-        XCTAssertTrue(app.staticTexts["Enter Decoy PIN"].waitForExistence(timeout: 10))
-        app.enterPin(Self.decoyPin)
-        XCTAssertTrue(app.staticTexts["Confirm Decoy PIN"].waitForExistence(timeout: 5))
-        app.enterPin(Self.decoyPin)
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
-        XCTAssertEqual(toggle.value as? String, "1", "the decoy PIN was not saved")
-
-        app.goBack()
-        XCTAssertTrue(app.element("selectedWallet.balance").waitForExistence(timeout: 10))
-    }
-
     /// Stays on the Home Screen for longer than the foreground grace, so the app locks, then checks
     /// the lock screen comes back with no sheet over it
     private func lockByLeavingTheApp() {
-        XCUIDevice.shared.press(.home)
-        let left = NSPredicate { _, _ in self.app.state != .runningForeground }
-        let leftForeground = XCTNSPredicateExpectation(predicate: left, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [leftForeground], timeout: 10), .completed, "the app never left the foreground")
-        Thread.sleep(forTimeInterval: 4)
-
+        app.leaveUntilItLocks()
         app.activate()
         XCTAssertTrue(app.staticTexts["Enter Cove PIN"].waitForExistence(timeout: 10), "the app came back without its lock screen")
         assertNoSheet("over the lock screen")
