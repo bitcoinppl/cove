@@ -56,12 +56,18 @@ extension XCUIApplication {
     }
 
     /// Types a whole address on coin control's amount screen, which has nothing left to type then,
-    /// so the keyboard must close by itself
+    /// so the keyboard must close by itself, and waits for the fee to that address
     func enterCoinControlAddress(_ address: String) {
         enterAddress(address)
         XCTAssertTrue(
             keyboards.firstMatch.waitForNonExistence(timeout: 10),
             "coin control kept the keyboard open after a whole address, with\(buttons["Done"].exists ? "" : "out") its Done button"
+        )
+
+        // Done and Next both refuse the amount while its fee loads, which shows a spinner instead
+        XCTAssertTrue(
+            staticTexts["sendFlow.networkFee"].waitForExistence(timeout: 60),
+            "the fee to the coin control address never loaded"
         )
     }
 

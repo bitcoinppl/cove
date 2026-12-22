@@ -781,12 +781,15 @@ extension WalletTransitionTests {
 
             for route in [amountRoute, confirm] {
                 let presenter = SendFlowPresenter(routing: TestSendFlowRouting(), manager: walletManager)
+                presenter.focusField = .amount
+
                 let manager = try XCTUnwrap(cache.ensureSendFlowManager(
                     walletManager,
                     presenter: presenter,
                     router: router,
                     for: route
                 ))
+                XCTAssertEqual(presenter.focusField, focusAfterAmountRequest, "joining \(amountRoute.sessionKind() as Any)")
 
                 manager.apply(.updateFocusField(.address))
                 XCTAssertEqual(presenter.focusField, .address)

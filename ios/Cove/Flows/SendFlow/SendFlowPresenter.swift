@@ -36,7 +36,10 @@ extension AppManager: SendFlowRouting {}
     /// `ManagerCache` sets it with the send flow manager it serves, since the confirm screen
     /// brings its own presenter and the amount screen uses that one after Back
     @ObservationIgnored
-    var sessionKind: SendSessionKind = .normal
+    var sessionKind: SendSessionKind = .normal {
+        // the new kind may not have the field focused under the old one
+        didSet { focusField = focusedField }
+    }
 
     private var focusedField: FocusField?
 

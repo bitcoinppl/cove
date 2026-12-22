@@ -371,6 +371,7 @@ struct SendFlowNetworkFeeSection: View {
                 Spacer()
 
                 AsyncText(text: totalFeeString, font: .footnote, color: .secondary, spinnerScale: 0.5)
+                    .accessibilityIdentifier("sendFlow.networkFee")
             }
         }
         .onTapGesture(perform: showFeeSelection)
