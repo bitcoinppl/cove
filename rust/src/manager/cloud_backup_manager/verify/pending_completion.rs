@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use ahash::HashMap;
+use cove_cspp::backup_data::wallet_record_id;
 use cove_device::cloud_storage::CloudStorage;
 use cove_device::keychain::Keychain;
 use tracing::{debug, error, info, warn};
@@ -17,8 +18,8 @@ use crate::manager::cloud_backup_manager::actors::ConfigGeneration;
 use crate::manager::cloud_backup_manager::actors::supervisor::EvidenceBasis;
 use crate::manager::cloud_backup_manager::verify::coordinator::CloudBackupVerificationCoordinator;
 use crate::manager::cloud_backup_manager::{
-    CloudBackupDetail, CloudBackupFailureReason, InventoryReadAt, PendingEnableJournalPhase,
-    PendingVerificationUpload, master_key_wrapper_revision_hash,
+    CloudBackupDetail, CloudBackupFailureReason, CloudBackupStore, InventoryReadAt,
+    PendingEnableJournalPhase, PendingVerificationUpload, master_key_wrapper_revision_hash,
     wallets::{WalletBackupLookup, WalletBackupReader},
 };
 
@@ -104,6 +105,61 @@ impl RustCloudBackupManager {
             };
 
         Some(PendingVerificationSettlement { basis, read_at, completion, result })
+    }
+
+    /// Records the wallet uploads the pending completion names but no blob row does
+    ///
+    /// An Enable commits its completion before the rows of the wallets it uploaded, so an app
+    /// stopped between the two relaunches with a confirmation nothing would ever read. The
+    /// completion keeps each record and revision, which is all a row needs
+    pub(crate) async fn record_uploads_missing_blob_rows(&self) {
+        if Self::pending_enable_finalization_owns_completion() {
+            return;
+        }
+
+        let Some(completion) = self.pending_verification_completion() else { return };
+        let Some(sync_states) = self.pending_verification_sync_states(&completion) else { return };
+
+        let missing: Vec<_> = completion
+            .uploads()
+            .iter()
+            .filter(|upload| !sync_states.contains_key(upload.record_id()))
+            .filter_map(|upload| Some((upload.wallet_record_id()?, upload.wallet_revision()?)))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+
+        let wallets = match CloudBackupStore::global().all_wallets() {
+            Ok(wallets) => wallets,
+            Err(error) => {
+                error!("Pending verification: failed to read the local wallets: {error}");
+                return;
+            }
+        };
+
+        let uploaded_at = cove_util::time::unix_timestamp_secs_or_zero();
+        for (record_id, revision) in missing {
+            let Some(wallet) =
+                wallets.iter().find(|wallet| wallet_record_id(wallet.id.as_ref()) == record_id)
+            else {
+                continue;
+            };
+
+            info!("Pending verification: recording an interrupted upload record_id={record_id}");
+            if let Err(error) = self
+                .mark_wallet_uploaded_pending_confirmation_if_revision_current(
+                    completion.namespace_id(),
+                    wallet.id.clone(),
+                    record_id.to_owned(),
+                    revision.to_owned(),
+                    uploaded_at,
+                )
+                .await
+            {
+                error!("Pending verification: failed to record an interrupted upload: {error}");
+            }
+        }
     }
 
     fn pending_enable_finalization_owns_completion() -> bool {
