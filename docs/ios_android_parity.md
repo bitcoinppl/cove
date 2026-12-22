@@ -18,6 +18,7 @@ This document covers platform-specific gotchas and patterns for achieving visual
 - [Lifecycle and Effect Modifiers](#lifecycle-and-effect-modifiers)
   - [View Lifecycle](#view-lifecycle)
   - [System Picker Results and the App Lock](#system-picker-results-and-the-app-lock)
+  - [External Requests and the App Lock](#external-requests-and-the-app-lock)
   - [Reactive Value Changes](#reactive-value-changes)
   - [State and Observation](#state-and-observation)
   - [Threading and Dispatch](#threading-and-dispatch)
@@ -437,6 +438,12 @@ iOS document pickers run inside Cove's scene, so opening one doesn't background 
 Compose launchers for external activities must use `rememberLockAwareLauncherForActivityResult` (`android/app/src/main/java/org/bitcoinppl/cove/views/LockAwareActivityResult.kt`) instead of `rememberLauncherForActivityResult`. It holds a result that arrives while the app is locked and handles it after unlock. Without it, alerts appear over the lock screen, where the first PIN tap dismisses them, and routes get pushed where the user can't see them. A held result survives activity recreation and is dropped if the unlock switches between main and decoy mode. detekt's `ForbiddenImport` rule enforces this.
 
 Android dialogs and bottom sheets are separate windows, so `LockView` draws the lock screen in its own full-screen dialog window. That window opens when the app locks, after any dialog or sheet that was already up, so it covers them, and a result held inside a modal such as Backup Export can still reach the PIN. Back on the lock screen sends the app to the background instead of navigating underneath it. Accessibility services can still read the activity window under the lock window, so `LockView` also clears its content from the semantics tree while locked. When the activity is recreated, every window opens again in composition order, so `MainActivityAppShell` keeps the app-wide sheets and alerts inside `LockView`'s content, where they open before the lock window. A dialog or sheet that opens while the app is already locked would appear above the lock window, so the wrappers below keep it from opening until unlock.
+
+### External Requests and the App Lock
+
+On iOS, a link, file, QR code or NFC tag acts only while the app is unlocked. The callback that delivers one makes an `ExternalRequest`, which records how many PIN or Face ID unlocks there have been. Make it in the callback itself, not in an `onChange` or a task: SwiftUI runs those in a later update, and Face ID can open the lock first. `ScanManager` takes only an `ExternalRequest`, and turns it away when it can't make an `UnlockedSession` because the app is locked or a PIN or Face ID opened the lock after the request arrived. Nothing keeps the request for later, so the user opens the link or file again after unlocking. `ExternalRequestHandoff` holds an opened link in memory until the scene is active, because iOS delivers it before a quick return opens the background lock. Work that finishes after the request, such as a payment link's address lookup, checks `UnlockedSession.isCurrent` before it acts, since the lock can close and open again meanwhile. A session that ended stays over, even after the app lock is turned off, because it compares `AuthManager.closedLockGeneration`, which counts only locks that closed the app and never goes back. An import that already wrote its wallet still finishes setting the wallet type, without its message.
+
+[App lock requests](formal/AppLock.md) states the rule, its model and its limits. The rule covers iOS only. Android's handling of external intents is separate and not covered.
 
 ### Dialogs, Sheets, and Menus Behind the App Lock
 

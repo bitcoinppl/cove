@@ -2,5 +2,5 @@ import SwiftUI
 
 struct CoveMainPresentationContext {
     let app: AppManager
-    let scannedCode: Binding<TaggedItem<MultiFormat>?>
+    let onScan: (MultiFormat) -> Void
 }

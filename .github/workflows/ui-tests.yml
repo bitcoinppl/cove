@@ -58,6 +58,7 @@ env:
   # scripted cloud host only to restore a fixture wallet or reach a screen
   IOS_UI_SUITES: >-
     CoveUITests/OnboardingFullLaunchUITests,
+    CoveUITests/ExternalRequestLockFullLaunchUITests,
     CoveUITests/ReceiveTextSizeFullLaunchUITests,
     CoveUITests/ReceiveFailureFullLaunchUITests,
     CoveUITests/WatchOnlyUpgradeFullLaunchUITests,

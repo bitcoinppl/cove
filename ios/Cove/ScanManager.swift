@@ -1,5 +1,9 @@
 import SwiftUI
 
+/// Acts on what a link, file, QR code or NFC tag holds
+///
+/// Each entry point turns its request away while the app is locked, or when a PIN or Face ID opened
+/// the lock after it arrived, and nothing keeps it for later
 @Observable final class ScanManager {
     static let shared = ScanManager()
 
@@ -10,24 +14,45 @@ import SwiftUI
     /// The latest scanned address, so an older address's alert never replaces a newer one's
     @ObservationIgnored private var latestAddressScan = UUID()
 
+    /// The latest work a request left running when its entry point returned, so tests can wait for it
+    @ObservationIgnored private(set) var startedWork: Task<Void, Never>?
+
+    /// The session a request may act in, or nil when the app lock turns the request away
     @MainActor
-    func handleMultiFormat(_ multiFormat: MultiFormat) {
+    func admitRequest(arrival: RequestArrival) -> UnlockedSession? {
+        guard let session = UnlockedSession(AuthManager.shared, arrival: arrival) else {
+            Log.info("Ignored an external request because of the app lock")
+            return nil
+        }
+
+        return session
+    }
+
+    @MainActor
+    func handleMultiFormat(_ request: ExternalRequest<MultiFormat>) {
+        guard let session = admitRequest(arrival: request.arrival) else { return }
+
+        handleMultiFormat(request.payload, in: session)
+    }
+
+    @MainActor
+    func handleMultiFormat(_ multiFormat: MultiFormat, in session: UnlockedSession) {
         do {
-            try handleRecognizedMultiFormat(multiFormat)
+            try handleRecognizedMultiFormat(multiFormat, in: session)
         } catch {
             handleMultiFormatError(error)
         }
     }
 
     @MainActor
-    private func handleRecognizedMultiFormat(_ multiFormat: MultiFormat) throws {
+    private func handleRecognizedMultiFormat(_ multiFormat: MultiFormat, in session: UnlockedSession) throws {
         switch multiFormat {
         case let .mnemonic(mnemonic):
             importHotWallet(mnemonic.words())
         case let .hardwareExport(export):
-            importColdWallet(export)
+            importColdWallet(export, in: session)
         case let .address(addressWithNetwork):
-            handleAddress(addressWithNetwork)
+            handleAddress(addressWithNetwork, in: session)
         case let .transaction(transaction):
             handleTransaction(transaction)
         case let .signedPsbt(psbt):
@@ -83,34 +108,26 @@ import SwiftUI
     }
 
     @MainActor
-    func handleNfcScan(_ nfcMessage: NfcMessage) {
-        do {
-            let multiFormat = try nfcMessage.tryIntoMultiFormat()
-            handleMultiFormat(multiFormat)
-        } catch {
-            switch error {
-            case let multiFormatError as MultiFormatError:
-                Log.error(
-                    "MultiFormat not recognized: \(multiFormatError): \(multiFormatError.description)"
-                )
-                app.alertState = TaggedItem(
-                    .invalidFormat
-                )
+    func handleNfcScan(_ request: ExternalRequest<NfcMessage>) {
+        guard let session = admitRequest(arrival: request.arrival) else { return }
 
-            default:
-                Log.error("Unable to handle scanned code, error: \(error)")
-                app.alertState = TaggedItem(
-                    .invalidFileFormat
-                )
-            }
+        do {
+            let multiFormat = try request.payload.tryIntoMultiFormat()
+            try handleRecognizedMultiFormat(multiFormat, in: session)
+        } catch {
+            handleMultiFormatError(error)
         }
     }
 
     @MainActor
-    func handleOpenURL(_ url: URL) {
+    func handleOpenURL(_ request: ExternalRequest<URL>) {
+        guard let session = admitRequest(arrival: request.arrival) else { return }
+
+        let url = request.payload
+
         do {
-            if let request = try AddressWithNetwork.paymentRequest(from: url) {
-                handleAddress(request)
+            if let payment = try AddressWithNetwork.paymentRequest(from: url) {
+                handleAddress(payment, in: session)
                 return
             }
         } catch {
@@ -118,7 +135,7 @@ import SwiftUI
             return
         }
 
-        if handleKeyTeleportUrl(url) {
+        if handleKeyTeleportUrl(url, in: session) {
             return
         }
 
@@ -136,7 +153,7 @@ import SwiftUI
 
         do {
             let readResult = try fileHandler.read()
-            try handleFileMultiFormat(readResult)
+            try handleFileMultiFormat(readResult, in: session)
         } catch {
             switch error {
             case let FileHandlerError.NotRecognizedFormat(multiFormatError):
@@ -161,14 +178,14 @@ import SwiftUI
     }
 
     @MainActor
-    private func handleFileMultiFormat(_ multiFormat: MultiFormat) throws {
+    private func handleFileMultiFormat(_ multiFormat: MultiFormat, in session: UnlockedSession) throws {
         switch multiFormat {
         case let .mnemonic(mnemonic):
             importHotWallet(mnemonic.words())
         case let .hardwareExport(export):
-            importColdWallet(export)
+            importColdWallet(export, in: session)
         case let .address(addressWithNetwork):
-            handleAddress(addressWithNetwork)
+            handleAddress(addressWithNetwork, in: session)
         case let .transaction(transaction):
             handleTransaction(transaction)
         case let .tapSignerUnused(tapSigner):
@@ -224,7 +241,7 @@ import SwiftUI
     }
 
     @MainActor
-    private func importColdWallet(_ export: HardwareExport) {
+    private func importColdWallet(_ export: HardwareExport, in session: UnlockedSession) {
         do {
             let wallet = try Wallet.newFromExport(export: export)
             let id = wallet.id()
@@ -242,15 +259,21 @@ import SwiftUI
                 return
             }
 
-            Task { @MainActor in
+            startedWork = Task { @MainActor in
+                let alert: AppAlertState
                 do {
                     try await manager.setWalletType(.cold)
-                    app.alertState = TaggedItem(.importedSuccessfully)
+                    alert = .importedSuccessfully
                 } catch {
-                    app.alertState = TaggedItem(
-                        .errorImportingHardwareWallet
-                    )
+                    Log.error("Unable to finish the hardware wallet import: \(error)")
+                    alert = .errorImportingHardwareWallet
                 }
+
+                // the import still finishes after a lock, but its message belongs to the session
+                // that asked for it
+                guard session.isCurrent else { return }
+
+                app.alertState = TaggedItem(alert)
             }
         } catch let WalletError.WalletAlreadyExists(id) {
             app.alertState = TaggedItem(.duplicateWallet(walletId: id))
@@ -266,7 +289,7 @@ import SwiftUI
     }
 
     @MainActor
-    private func handleAddress(_ addressWithNetwork: AddressWithNetwork) {
+    private func handleAddress(_ addressWithNetwork: AddressWithNetwork, in session: UnlockedSession) {
         let currentNetwork = Database().globalConfig().selectedNetwork()
         let address = addressWithNetwork.address()
         let network = addressWithNetwork.network()
@@ -290,13 +313,14 @@ import SwiftUI
         latestAddressScan = scan
         let alertChangesBefore = app.alertChanges
 
-        Task { @MainActor in
+        startedWork = Task { @MainActor in
             let alert = await foundAddressAlert(address: addressWithNetwork)
 
             // anything that happened while the lookup ran makes this alert stale: a newer address,
-            // another alert shown or dismissed from any path, or a wallet or mode switch
+            // another alert shown or dismissed from any path, a wallet or mode switch, or a lock
             let selectedNow = Database().globalConfig().selectedWallet()
-            guard latestAddressScan == scan,
+            guard session.isCurrent,
+                  latestAddressScan == scan,
                   app.alertChanges == alertChangesBefore,
                   selectedNow == selectedWallet
             else { return }

@@ -13,7 +13,7 @@ private struct AppSheetContent: View {
     var body: some View {
         switch sheet {
         case .qr:
-            QrCodeScanView(app: context.app, scannedCode: context.scannedCode)
+            QrCodeScanView(app: context.app, onScan: context.onScan)
 
         case let .tapSigner(route):
             TapSignerContainer(route: route)
