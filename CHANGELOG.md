@@ -8,6 +8,7 @@
 - Fixed a cloud restore or Use Existing on iPhone trusting an old copy of a backup that was deleted from iCloud, which could leave a backup in iCloud that other devices couldn't restore because its key was missing
 - Fixed cloud restore skipping a wallet's seed when a watch-only or hardware copy of that wallet was already on the device
 - Fixed Recover Other Backups deleting the old backup before the cloud had the recovered wallets
+- Fixed Cloud Backup saving a recovery key that belongs to a different backup, which could leave wallets in the backup that a new phone couldn't open. The restore screen now also says when Cloud Backup is off afterwards
 - Turning off Cloud Backup now also deletes backups made with another passkey, leaving a clean slate
 - Added Payjoin fee help: a Payjoin payment offers the receiver up to one input's fee by default, the confirm screen shows the most it can cost and has a switch to send without Payjoin, and the result and transaction details show the fee actually paid
 - Opening a payment link on iPhone while Cove is locked now opens Send with its details once you unlock. Wallet files, label files, and KeyTeleport requests ask before they continue

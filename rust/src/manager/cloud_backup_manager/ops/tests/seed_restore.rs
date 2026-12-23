@@ -251,7 +251,7 @@ fn active_master_key() -> cove_cspp::master_key::MasterKey {
 
 /// Whether the current backup's record of `wallet_id` holds a seed
 async fn active_record_holds_seed(wallet_id: &WalletId) -> bool {
-    let reader = WalletBackupReader::new(
+    let reader = WalletBackupReader::with_critical_key(
         CloudStorage::global_explicit_client(),
         active_namespace(),
         zeroize::Zeroizing::new(active_master_key().critical_data_key()),
@@ -289,7 +289,7 @@ async fn onboarding_restore_brings_back_a_seed_whichever_order_its_watch_only_co
             seed.cloud_backup_with_id(WalletType::Cold, watch_only_id, &master_key).await;
         let watch_only_bytes = match watch_only_type {
             WalletType::Hot => {
-                let reader = WalletBackupReader::new(
+                let reader = WalletBackupReader::with_critical_key(
                     CloudStorage::global_explicit_client(),
                     String::new(),
                     zeroize::Zeroizing::new(master_key.critical_data_key()),
@@ -369,7 +369,7 @@ async fn onboarding_restore_skips_a_seed_backup_without_a_fingerprint_whose_seed
     let (mut backup, _) = seed.cloud_backup(WalletType::Hot, &master_key).await;
     backup.master_fingerprint = None;
     let backup_bytes = seed.cloud_backup_under_id(&backup.id, &master_key).await;
-    let reader = WalletBackupReader::new(
+    let reader = WalletBackupReader::with_critical_key(
         CloudStorage::global_explicit_client(),
         String::new(),
         zeroize::Zeroizing::new(master_key.critical_data_key()),
@@ -652,7 +652,7 @@ fn edit_record(
     master_key: &cove_cspp::master_key::MasterKey,
     edit: impl FnOnce(&mut cove_cspp::backup_data::WalletEntry),
 ) -> Vec<u8> {
-    let reader = WalletBackupReader::new(
+    let reader = WalletBackupReader::with_critical_key(
         CloudStorage::global_explicit_client(),
         String::new(),
         zeroize::Zeroizing::new(master_key.critical_data_key()),
@@ -892,7 +892,7 @@ fn set_record_labels(entry: &mut cove_cspp::backup_data::WalletEntry, jsonl: &st
 
 /// The labels the current backup's record of `wallet_id` holds
 async fn active_record_labels(wallet_id: &WalletId) -> String {
-    let reader = WalletBackupReader::new(
+    let reader = WalletBackupReader::with_critical_key(
         CloudStorage::global_explicit_client(),
         active_namespace(),
         zeroize::Zeroizing::new(active_master_key().critical_data_key()),

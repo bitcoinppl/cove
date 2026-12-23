@@ -10,10 +10,9 @@ mod listing;
 
 use std::collections::{HashMap, HashSet};
 
-use self::listing::CloudOnlyRecord;
 pub(crate) use self::listing::{
-    CloudOnlyFetch, CloudOnlyInventory, CloudOnlyListingUpdate, CloudOnlyRow, RecordRead,
-    RecordReads,
+    CloudOnlyFetch, CloudOnlyInventory, CloudOnlyListingUpdate, CloudOnlyRecord, CloudOnlyRow,
+    RecordRead, RecordReads,
 };
 use crate::manager::cloud_backup_manager::actors::write::ConfigGeneration;
 use crate::manager::cloud_backup_manager::admission::DetailInventory;

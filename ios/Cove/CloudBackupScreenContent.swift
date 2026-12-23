@@ -339,6 +339,25 @@ extension CloudBackupNamedCount {
     }
 }
 
+extension CloudOnlyOperation {
+    /// Why the last restore, delete or Restore All stopped or what it left undone, in the words
+    /// Rust chose for the user
+    ///
+    /// The section's rows fail to load in another state, so a failure here is never a failed load
+    var message: String? {
+        switch self {
+        case let .failed(error): error
+        case let .warning(message, _): message
+        case .idle, .operating: nil
+        }
+    }
+
+    var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}
+
 extension CloudBackupRowActionKind {
     var title: String {
         switch self {

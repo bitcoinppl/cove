@@ -107,7 +107,7 @@ fn cloud_record(globals: &TestGlobals, record_id: &str) -> Option<Vec<u8>> {
 }
 
 /// The status a fresh detail read reports for `record_id`'s wallet
-async fn wallet_status(
+pub(crate) async fn wallet_status(
     manager: &RustCloudBackupManager,
     record_id: &str,
 ) -> CloudBackupWalletStatus {

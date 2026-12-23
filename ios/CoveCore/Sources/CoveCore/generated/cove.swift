@@ -19594,15 +19594,25 @@ public struct CloudBackupRestoreReport: Equatable, Hashable {
     public var failedWalletErrors: [String]
     public var labelsFailedWalletNames: [String]
     public var labelsFailedErrors: [String]
+    /**
+     * Whether the restored wallets have no Cloud Backup, since every folder they came from holds
+     * another backup's key and none could become this device's backup
+     */
+    public var restoredWithoutBackup: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(walletsRestored: UInt32, walletsFailed: UInt32, failedWalletErrors: [String], labelsFailedWalletNames: [String], labelsFailedErrors: [String]) {
+    public init(walletsRestored: UInt32, walletsFailed: UInt32, failedWalletErrors: [String], labelsFailedWalletNames: [String], labelsFailedErrors: [String],
+        /**
+         * Whether the restored wallets have no Cloud Backup, since every folder they came from holds
+         * another backup's key and none could become this device's backup
+         */restoredWithoutBackup: Bool) {
         self.walletsRestored = walletsRestored
         self.walletsFailed = walletsFailed
         self.failedWalletErrors = failedWalletErrors
         self.labelsFailedWalletNames = labelsFailedWalletNames
         self.labelsFailedErrors = labelsFailedErrors
+        self.restoredWithoutBackup = restoredWithoutBackup
     }
 
 
@@ -19625,7 +19635,8 @@ public struct FfiConverterTypeCloudBackupRestoreReport: FfiConverterRustBuffer {
                 walletsFailed: FfiConverterUInt32.read(from: &buf),
                 failedWalletErrors: FfiConverterSequenceString.read(from: &buf),
                 labelsFailedWalletNames: FfiConverterSequenceString.read(from: &buf),
-                labelsFailedErrors: FfiConverterSequenceString.read(from: &buf)
+                labelsFailedErrors: FfiConverterSequenceString.read(from: &buf),
+                restoredWithoutBackup: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -19635,6 +19646,7 @@ public struct FfiConverterTypeCloudBackupRestoreReport: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.failedWalletErrors, into: &buf)
         FfiConverterSequenceString.write(value.labelsFailedWalletNames, into: &buf)
         FfiConverterSequenceString.write(value.labelsFailedErrors, into: &buf)
+        FfiConverterBool.write(value.restoredWithoutBackup, into: &buf)
     }
 }
 

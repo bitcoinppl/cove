@@ -62,7 +62,7 @@ impl RustCloudBackupManager {
 
         // an unreadable keychain, for example while the device is locked, proves nothing is
         // missing, so skip the check instead of reporting issues or persisting a downgrade
-        let LocalBackupKeys { has_master_key, has_prf_salt, stored_credential_id, namespace } =
+        let LocalBackupKeys { master_key, has_prf_salt, stored_credential_id, namespace } =
             match LocalBackupKeys::read(&cspp, &cloud_keychain) {
                 Ok(local_keys) => local_keys,
                 Err(error) => {
@@ -71,11 +71,19 @@ impl RustCloudBackupManager {
                 }
             };
 
-        if !has_master_key {
-            issues.push(CloudBackupIntegrityIssue::MasterKeyMissing);
-        }
-
         let mut downgrade = None;
+
+        // a key of another backup can't write to this one, so a verification recorded while it
+        // was here says nothing about the wallets this phone still has to upload
+        match master_key {
+            LocalMasterKey::Present => {}
+            LocalMasterKey::Missing => issues.push(CloudBackupIntegrityIssue::MasterKeyMissing),
+            LocalMasterKey::OfAnotherBackup => {
+                warn!("Backup integrity: the local master key does not belong to this backup");
+                issues.push(CloudBackupIntegrityIssue::MasterKeyMissing);
+                downgrade = Some(IntegrityDowngrade::Unverified);
+            }
+        }
 
         // keep launch integrity checks non-interactive so app startup never presents passkey UI
         if stored_credential_id.is_none() {
@@ -323,10 +331,46 @@ struct IntegrityReadContext {
 
 /// The local keychain entries the integrity check needs
 struct LocalBackupKeys {
-    has_master_key: bool,
+    master_key: LocalMasterKey,
     has_prf_salt: bool,
     stored_credential_id: Option<Vec<u8>>,
     namespace: Option<String>,
+}
+
+/// What this device's master key entry is to the namespace the keychain holds
+enum LocalMasterKey {
+    /// The namespace's own key, or an entry only a verification can judge
+    Present,
+    Missing,
+    OfAnotherBackup,
+}
+
+impl LocalMasterKey {
+    fn read(
+        cspp: &cove_cspp::Cspp<Keychain>,
+        namespace: Option<&str>,
+    ) -> Result<Self, cove_cspp::CsppError> {
+        if !cspp.has_master_key()? {
+            return Ok(Self::Missing);
+        }
+
+        let master_key = match cspp.load_master_key_from_store() {
+            Ok(master_key) => master_key,
+            Err(error @ cove_cspp::CsppError::Read(_)) => return Err(error),
+            Err(error) => {
+                warn!("Backup integrity: local master key could not be decoded: {error}");
+                return Ok(Self::Present);
+            }
+        };
+
+        Ok(match (master_key, namespace) {
+            (None, _) => Self::Missing,
+            (Some(key), Some(namespace)) if key.namespace_id() != namespace => {
+                Self::OfAnotherBackup
+            }
+            (Some(_), _) => Self::Present,
+        })
+    }
 }
 
 impl LocalBackupKeys {
@@ -336,11 +380,13 @@ impl LocalBackupKeys {
         cspp: &cove_cspp::Cspp<Keychain>,
         cloud_keychain: &CloudBackupKeychain,
     ) -> Result<Self, CloudBackupKeychainError> {
+        let namespace = cloud_keychain.namespace_id()?;
+
         Ok(Self {
-            has_master_key: cspp.has_master_key()?,
+            master_key: LocalMasterKey::read(cspp, namespace.as_deref())?,
             has_prf_salt: cloud_keychain.has_prf_salt()?,
             stored_credential_id: cloud_keychain.load_credential_id()?,
-            namespace: cloud_keychain.namespace_id()?,
+            namespace,
         })
     }
 }

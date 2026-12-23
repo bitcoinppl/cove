@@ -2,7 +2,7 @@
 
 Cove is tested in layers. Each row of the release checklist is decided by the cheapest layer that can catch a regression in it, and a release only sends an agent or a person to the rows that nothing cheaper covers. The manifest that records this is described in [qa/README.md](../qa/README.md).
 
-See [Wallet safety checks](formal/README.md) for the TLA+ models, database commit order and offline Rust regressions.
+See [Wallet safety checks](formal/README.md) for the TLA+ models, database commit order and offline Rust regressions. [Recovery key ownership](formal/RecoveryKey.md) covers the key each Cloud Backup is saved with.
 
 ## Table of Contents
 

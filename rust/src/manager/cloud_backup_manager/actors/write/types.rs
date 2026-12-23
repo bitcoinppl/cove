@@ -78,6 +78,8 @@ pub(crate) enum CloudBackupWriteCompletion {
         revision_hash: String,
         uploaded_at: u64,
     },
+    /// Verify opened the wrapper in `namespace_id` and found another backup's master key
+    RecordForeignMasterKeyWrapper { namespace_id: String },
 }
 
 impl CloudBackupWriteCompletion {
@@ -139,6 +141,9 @@ impl CloudBackupWriteCompletion {
                     revision_hash,
                     uploaded_at,
                 )?;
+            }
+            Self::RecordForeignMasterKeyWrapper { namespace_id } => {
+                manager.mark_master_key_wrapper_foreign(namespace_id)?;
             }
         }
 

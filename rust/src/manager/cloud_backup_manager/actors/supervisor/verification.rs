@@ -452,6 +452,12 @@ impl CloudBackupSupervisor {
                         | DeepVerificationResult::AwaitingUploadConfirmation(_)
                         | DeepVerificationResult::PasskeyConfirmed(_)
                         | DeepVerificationResult::PasskeyMissing(_)
+                        // the wallets no longer count as backed up once the cloud holds
+                        // another backup's key, and only a refresh reads that
+                        | DeepVerificationResult::Failed(DeepVerificationFailure::Retry {
+                            reason: CloudBackupFailureReason::CannotUnlock,
+                            ..
+                        })
                 );
 
         self.settle_verification_evidence(&manager, run.basis, run.read_at, result);

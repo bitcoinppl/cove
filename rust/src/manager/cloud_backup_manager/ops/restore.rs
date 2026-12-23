@@ -4,14 +4,13 @@ use cove_cspp::backup_data::{WalletEntry, wallet_record_id};
 use cove_device::cloud_storage::CloudStorageClient;
 use cove_device::keychain::Keychain;
 use tracing::{info, warn};
-use zeroize::Zeroizing;
 
 use super::blocking_cloud_error;
 use crate::backup::import::LabelRestoreWarning;
 use crate::database::cloud_backup::{PersistedPendingSourceDelete, PersistedSourceReplacement};
 use crate::manager::cloud_backup_manager::actors::CloudBackupWriteClient;
 use crate::manager::cloud_backup_manager::wallets::{
-    DownloadedWalletBackup, NamespaceMatch, WalletBackupLookup, WalletBackupReader,
+    DownloadedWalletBackup, FolderReader, NamespaceMatch, WalletBackupLookup, WalletBackupReader,
     WalletRestoreOutcome, WalletRestoreSession, backup_entry_holds,
 };
 use crate::manager::cloud_backup_manager::{
@@ -100,11 +99,12 @@ impl RustCloudBackupManager {
             failed_wallet_errors: Vec::new(),
             labels_failed_wallet_names: Vec::new(),
             labels_failed_errors: Vec::new(),
+            restored_without_backup: false,
         };
 
         for namespace in namespaces {
             let source_record_ids = cloud
-                .list_wallet_backups(namespace.namespace_id.clone())
+                .list_wallet_backups(namespace.namespace_id().to_owned())
                 .await
                 .map_err(|error| {
                     blocking_cloud_error(
@@ -113,11 +113,7 @@ impl RustCloudBackupManager {
                     )
                 })?;
 
-            let reader = WalletBackupReader::new(
-                cloud.clone(),
-                namespace.namespace_id.clone(),
-                Zeroizing::new(namespace.master_key.critical_data_key()),
-            );
+            let reader = FolderReader::new(cloud.clone(), &namespace.key);
 
             // the current backup's records that hold source records, and the source records
             // whose replacement is the upload of a wallet written in this namespace's batch
@@ -189,7 +185,7 @@ impl RustCloudBackupManager {
             }
 
             let pending = PersistedPendingSourceDelete {
-                source_namespace_id: namespace.namespace_id.clone(),
+                source_namespace_id: namespace.namespace_id().to_owned(),
                 active_namespace_id: current.id.clone(),
                 replacements,
             };
@@ -198,7 +194,7 @@ impl RustCloudBackupManager {
             })?;
             info!(
                 "Recovered cloud backup namespace {} is deleted once its uploads confirm",
-                namespace.namespace_id
+                namespace.namespace_id()
             );
             moved_namespace_count += 1;
         }
@@ -221,7 +217,7 @@ impl RustCloudBackupManager {
     async fn recover_source_record(
         &self,
         session: &mut WalletRestoreSession<'_>,
-        reader: &WalletBackupReader,
+        reader: &FolderReader,
         current: &CurrentNamespace,
         record_id: &str,
         report: &mut CloudBackupRestoreReport,
@@ -364,13 +360,7 @@ fn current_namespace_reader(
     let master_key = cove_cspp::Cspp::new(Keychain::global().clone())
         .load_master_key_from_store()
         .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
-        .filter(|master_key| master_key.namespace_id() == namespace);
+        .and_then(|master_key| master_key.for_namespace(namespace).into_owned());
 
-    Ok(master_key.map(|master_key| {
-        WalletBackupReader::new(
-            cloud.clone(),
-            namespace.to_owned(),
-            Zeroizing::new(master_key.critical_data_key()),
-        )
-    }))
+    Ok(master_key.map(|master_key| WalletBackupReader::new(cloud.clone(), &master_key)))
 }

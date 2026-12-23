@@ -1,3 +1,4 @@
+use cove_cspp::master_key::NamespaceKey;
 use zeroize::Zeroizing;
 
 use crate::manager::cloud_backup_manager::actors::{
@@ -68,13 +69,21 @@ pub(crate) enum CloudBackupEnablePreparation {
     },
 }
 
+/// How Enable goes on from the existing folders a passkey opened
+pub(crate) enum CloudBackupEnableRecoveryStep {
+    /// Merge the folders into one of them
+    Recover(CloudBackupEnableRecoveryPreparation),
+    /// No opened folder has its own key, so its wallets were restored here and the backup is a
+    /// new folder
+    CreateNew { context: CloudBackupEnableContext },
+}
+
 pub(crate) struct CloudBackupEnableRecoveryPreparation {
     pub(crate) context: CloudBackupEnableContext,
     pub(crate) merge_namespaces: Vec<MergeNamespace>,
     pub(crate) active_index: usize,
-    pub(crate) active_namespace_id: String,
-    pub(crate) active_master_key: Zeroizing<cove_cspp::master_key::MasterKey>,
-    pub(crate) active_critical_key: Zeroizing<[u8; 32]>,
+    /// The key of the folder the others merge into, which derives it
+    pub(crate) active_key: NamespaceKey,
 }
 
 pub(crate) struct CloudBackupEnableRecoveryCompletion {

@@ -4,6 +4,19 @@ import SwiftUI
 import XCTest
 
 final class CloudBackupPresentationCoordinatorTests: XCTestCase {
+    func testAFailedCloudOnlyOperationShowsItsOwnReason() {
+        let failed = CloudOnlyOperation.failed(error: "Files are still loading")
+        XCTAssertEqual(failed.message, "Files are still loading")
+        XCTAssertTrue(failed.isFailure)
+
+        let warning = CloudOnlyOperation.warning(message: "Labels were skipped", error: "raw")
+        XCTAssertEqual(warning.message, "Labels were skipped")
+        XCTAssertFalse(warning.isFailure)
+
+        XCTAssertNil(CloudOnlyOperation.idle.message)
+        XCTAssertNil(CloudOnlyOperation.operating(recordId: "record").message)
+    }
+
     func testOnboardingPolicySuppressesVerificationPrompt() {
         let context = presentableContext(presentationPolicy: .onboarding)
 

@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 
 use super::*;
 use cove_cspp::backup_data::MASTER_KEY_RECORD_ID;
+use cove_cspp::master_key::FolderKey;
 use cove_cspp::{MasterKeyPromotionActiveState, MasterKeyPromotionStatus};
 use cove_types::network::Network;
 
 use crate::manager::cloud_backup_manager::admission::ContinuationOwner;
 use crate::manager::cloud_backup_manager::cloud_folders::DownloadedWrapper;
+use crate::manager::cloud_backup_manager::ops::enable::CloudBackupEnableRecoveryPreparation;
 use crate::manager::cloud_backup_manager::{
     CloudBackupOnboardingCompletionReadiness, PendingEnableJournalPhase,
     PendingEnableLocalMetadataSnapshot, PendingWork, PromotionStartError,
@@ -109,24 +111,23 @@ async fn enable_recovery_rolls_back_local_master_key_when_wallet_upload_fails() 
     let cspp = cove_cspp::Cspp::new(Keychain::global().clone());
     let master_key = cove_cspp::master_key::MasterKey::generate();
     let matched = NamespaceMatch {
-        namespace_id: master_key.namespace_id(),
-        master_key,
+        key: FolderKey::Owned(master_key.into()),
         prf_salt: [9; 32],
         credential_id: vec![1, 2, 3],
         provider_hint: None,
         opened_wrapper: DownloadedWrapper::new(b"{}".to_vec()),
     };
 
-    let preparation = manager
-        .prepare_enable_recovery(CloudBackupEnableContext::settings_manual(), vec![matched])
-        .await
-        .unwrap();
+    let preparation = expect_recovery(
+        manager
+            .prepare_enable_recovery(CloudBackupEnableContext::settings_manual(), vec![matched])
+            .await,
+    );
     manager
         .pending_enable
         .save_enable_recovery_master_key(
             preparation.context,
-            &preparation.active_namespace_id,
-            &preparation.active_master_key,
+            &preparation.active_key,
             preparation.recovered_passkey_metadata(),
         )
         .unwrap();
@@ -207,24 +208,23 @@ async fn enable_recovery_writes_back_the_opened_wrapper_before_any_wallet() {
     let namespace_id = master_key.namespace_id();
     let opened_wrapper = b"opened wrapper".to_vec();
     let matched = NamespaceMatch {
-        namespace_id: namespace_id.clone(),
-        master_key,
+        key: FolderKey::Owned(master_key.into()),
         prf_salt: [9; 32],
         credential_id: vec![1, 2, 3],
         provider_hint: None,
         opened_wrapper: DownloadedWrapper::new(opened_wrapper.clone()),
     };
 
-    let preparation = manager
-        .prepare_enable_recovery(CloudBackupEnableContext::settings_manual(), vec![matched])
-        .await
-        .unwrap();
+    let preparation = expect_recovery(
+        manager
+            .prepare_enable_recovery(CloudBackupEnableContext::settings_manual(), vec![matched])
+            .await,
+    );
     manager
         .pending_enable
         .save_enable_recovery_master_key(
             preparation.context,
-            &preparation.active_namespace_id,
-            &preparation.active_master_key,
+            &preparation.active_key,
             preparation.recovered_passkey_metadata(),
         )
         .unwrap();
@@ -264,24 +264,23 @@ async fn enable_recovery_rolls_back_local_master_key_when_keychain_save_fails() 
 
     let master_key = cove_cspp::master_key::MasterKey::generate();
     let matched = NamespaceMatch {
-        namespace_id: master_key.namespace_id(),
-        master_key,
+        key: FolderKey::Owned(master_key.into()),
         prf_salt: [9; 32],
         credential_id: vec![1, 2, 3],
         provider_hint: None,
         opened_wrapper: DownloadedWrapper::new(b"{}".to_vec()),
     };
 
-    let preparation = manager
-        .prepare_enable_recovery(CloudBackupEnableContext::settings_manual(), vec![matched])
-        .await
-        .unwrap();
+    let preparation = expect_recovery(
+        manager
+            .prepare_enable_recovery(CloudBackupEnableContext::settings_manual(), vec![matched])
+            .await,
+    );
     manager
         .pending_enable
         .save_enable_recovery_master_key(
             preparation.context,
-            &preparation.active_namespace_id,
-            &preparation.active_master_key,
+            &preparation.active_key,
             preparation.recovered_passkey_metadata(),
         )
         .unwrap();
@@ -1934,4 +1933,15 @@ async fn wipe_while_enable_awaits_its_saved_passkey_returns_enable_to_idle() {
     permit.complete_after_database_reset().await.unwrap();
 
     assert_eq!(manager.model_snapshot().enable_state, CloudBackupEnableState::Idle);
+}
+
+fn expect_recovery(
+    step: Result<CloudBackupEnableRecoveryStep, CloudBackupError>,
+) -> CloudBackupEnableRecoveryPreparation {
+    match step.unwrap() {
+        CloudBackupEnableRecoveryStep::Recover(preparation) => preparation,
+        CloudBackupEnableRecoveryStep::CreateNew { .. } => {
+            panic!("expected to recover the matched folder")
+        }
+    }
 }

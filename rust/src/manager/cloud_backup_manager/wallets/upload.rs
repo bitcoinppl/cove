@@ -106,8 +106,11 @@ impl WalletUpload {
             return Ok(false);
         };
 
-        let reader =
-            WalletBackupReader::new(cloud.clone(), namespace.to_owned(), critical_key.clone());
+        let reader = WalletBackupReader::with_critical_key(
+            cloud.clone(),
+            namespace.to_owned(),
+            critical_key.clone(),
+        );
 
         let replaced = match reader.summary_if_present(&self.record_id).await? {
             WalletBackupLookup::NotFound => return Ok(false),

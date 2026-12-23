@@ -186,6 +186,9 @@ pub struct CloudBackupRestoreReport {
     pub failed_wallet_errors: Vec<String>,
     pub labels_failed_wallet_names: Vec<String>,
     pub labels_failed_errors: Vec<String>,
+    /// Whether the restored wallets have no Cloud Backup, since every folder they came from holds
+    /// another backup's key and none could become this device's backup
+    pub restored_without_backup: bool,
 }
 
 /// Completed and total counts for long-running cloud backup work

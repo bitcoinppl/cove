@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use act_zero::{Addr, call};
+use cove_cspp::master_key::NamespaceKey;
 use cove_device::cloud_storage::{CloudStorage, CloudStorageClient};
 
 use crate::database::cloud_backup::CloudBackupRecordKey;
@@ -394,18 +395,18 @@ impl CloudBackupWriteClient {
         self.await_done(receiver).await
     }
 
-    /// Saves keys this client's owner proved for `namespace_id`
+    /// Saves writes this client's owner proved with `key`, for the namespace that key derives
     ///
     /// The lane decides the save under the owner's authority and runs it off the actor, so it is
     /// refused once the owner's operation ended or its configuration was replaced, and Turn Off and
     /// a reset wait for a save that already started
     pub(crate) async fn save_keychain(
         &self,
-        namespace_id: String,
+        key: NamespaceKey,
         writes: Vec<OwnedKeychainWrite>,
     ) -> Result<(), CloudBackupError> {
         let class = self.owner.class();
-        let receiver = call!(self.supervisor.save_keychain(class, namespace_id, writes)).await;
+        let receiver = call!(self.supervisor.save_keychain(class, key, writes)).await;
         self.await_done(receiver).await
     }
 

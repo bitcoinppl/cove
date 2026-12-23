@@ -146,7 +146,7 @@ private struct DeviceRestoreTitle: View {
             DeviceRestoreProgressTitle()
 
         case let .complete(report):
-            DeviceRestoreCompleteTitle(failedCount: Int(report.walletsFailed))
+            DeviceRestoreCompleteTitle(report: report)
 
         case .failed:
             DeviceRestoreFailedTitle()
@@ -172,11 +172,21 @@ private struct DeviceRestoreProgressTitle: View {
 }
 
 private struct DeviceRestoreCompleteTitle: View {
-    let failedCount: Int
+    let report: CloudBackupRestoreReport
+
+    private var failedCount: Int {
+        Int(report.walletsFailed)
+    }
+
+    private var title: LocalizedStringKey {
+        if failedCount > 0 { return "Some wallets were restored" }
+
+        return report.restoredWithoutBackup ? "Wallets restored" : "You’re all set"
+    }
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(failedCount == 0 ? "You’re all set" : "Some wallets were restored")
+            Text(title)
                 .font(OnboardingRecoveryTypography.compactTitle)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
@@ -254,6 +264,12 @@ private struct DeviceRestoreCompleteActions: View {
                 )
             }
 
+            if report.restoredWithoutBackup {
+                DeviceRestoreWarningCard(
+                    message: Text("Cloud Backup is off. Enable it in Settings to back up these wallets.")
+                )
+            }
+
             Button("Done", action: onDone)
                 .buttonStyle(OnboardingPrimaryButtonStyle())
         }
@@ -325,7 +341,27 @@ private struct DeviceRestoreWarningCard: View {
                 walletsFailed: 0,
                 failedWalletErrors: [],
                 labelsFailedWalletNames: [],
-                labelsFailedErrors: []
+                labelsFailedErrors: [],
+                restoredWithoutBackup: false
+            )
+        ),
+        combinedProgress: 1,
+        onDone: {},
+        onRetry: {},
+        onContinueWithoutBackup: {}
+    )
+}
+
+#Preview("Restore Without Backup") {
+    DeviceRestoreContent(
+        restoreState: .complete(
+            CloudBackupRestoreReport(
+                walletsRestored: 2,
+                walletsFailed: 0,
+                failedWalletErrors: [],
+                labelsFailedWalletNames: [],
+                labelsFailedErrors: [],
+                restoredWithoutBackup: true
             )
         ),
         combinedProgress: 1,
@@ -343,7 +379,8 @@ private struct DeviceRestoreWarningCard: View {
                 walletsFailed: 1,
                 failedWalletErrors: ["Wallet 4 failed to restore"],
                 labelsFailedWalletNames: ["Wallet 2"],
-                labelsFailedErrors: ["Failed to parse labels: invalid type"]
+                labelsFailedErrors: ["Failed to parse labels: invalid type"],
+                restoredWithoutBackup: false
             )
         ),
         combinedProgress: 1,

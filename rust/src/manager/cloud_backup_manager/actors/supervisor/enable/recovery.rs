@@ -32,18 +32,21 @@ impl CloudBackupSupervisor {
     pub async fn complete_enable_recovery_preparation(
         &mut self,
         claim: CloudBackupExclusiveOperationClaim,
-        result: Result<CloudBackupEnableRecoveryPreparation, CloudBackupError>,
+        result: Result<CloudBackupEnableRecoveryStep, CloudBackupError>,
     ) -> ActorResult<()> {
         let Some(manager) = self.current(claim) else {
             return Produces::ok(());
         };
 
         match result {
-            Ok(preparation) => {
+            Ok(CloudBackupEnableRecoveryStep::CreateNew { context }) => {
+                manager.apply_enable_state(CloudBackupEnableState::CreatingPasskey);
+                self.schedule_create_new_enable_passkey(manager, claim, context);
+            }
+            Ok(CloudBackupEnableRecoveryStep::Recover(preparation)) => {
                 if let Err(error) = manager.pending_enable.save_enable_recovery_master_key(
                     preparation.context,
-                    &preparation.active_namespace_id,
-                    &preparation.active_master_key,
+                    &preparation.active_key,
                     preparation.recovered_passkey_metadata(),
                 ) {
                     self.fail_enable_operation(&manager, claim, error);

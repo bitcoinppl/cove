@@ -15,7 +15,7 @@ async fn cloud_action_uses_existing_master_key_without_recovery() {
     .await
     .unwrap();
 
-    assert_eq!(recovered.as_bytes(), expected.as_bytes());
+    assert_eq!(recovered.master_key().as_bytes(), expected.as_bytes());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -51,12 +51,12 @@ async fn cloud_action_recovers_when_local_master_key_namespace_mismatches() {
     let namespace = expected.namespace_id();
 
     let recovered = load_master_key_for_cloud_action(&cspp, &namespace, || async move {
-        Ok(cove_cspp::master_key::MasterKey::from_bytes(expected_bytes))
+        Ok(cove_cspp::master_key::MasterKey::from_bytes(expected_bytes).into())
     })
     .await
     .unwrap();
 
-    assert_eq!(recovered.as_bytes(), expected.as_bytes());
+    assert_eq!(recovered.master_key().as_bytes(), expected.as_bytes());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -126,16 +126,7 @@ async fn cancelled_master_key_recovery_keeps_cancel_reader_message() {
     globals.passkey.set_authenticate_result(Err(PasskeyError::NotCompleted));
     globals.passkey.set_discover_result(Err(PasskeyError::NotCompleted));
 
-    let writes = current_background_writes(&manager).await;
-    let Err(error) = manager
-        .recover_local_master_key_from_cloud(
-            &writes,
-            &namespace,
-            "recovery required",
-            permit(PermitIntent::RestoreCloudWallet),
-        )
-        .await
-    else {
+    let Err(error) = recover_local_key_for_test(&manager, &namespace).await else {
         panic!("cancelled passkey recovered a master key");
     };
 

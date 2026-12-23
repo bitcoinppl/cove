@@ -324,7 +324,8 @@ can't hold a reset or a lifecycle completion behind its mailbox.
 Workers that prove a passkey or a master key off the actor don't write the
 keychain themselves. They hand the writes to the write lane with the authority
 they read before their work started: the running operation's claim, or the
-background configuration generation, and the namespace the keys were proven for.
+background configuration generation, and the `NamespaceKey` they proved, which
+names the only namespace the save can be for.
 The lane decides the save at its queue head like any other command, so a save
 from an operation that ended or a configuration that was replaced is refused,
 and background saves are refused as paused while Turn Off, an account switch, a
@@ -503,8 +504,12 @@ review warn and ask for a second confirmation (see [Turn Off](#turn-off)).
 The inventory loads silently. Entering the detail screen requests a refresh and
 starts the silent cloud-only and other-backups reads; it never asks for the
 passkey. The cloud-only fetch reads records with the master key already on this
-device, and with no local key for the active namespace it lists every record as
-Unchecked, and each Unchecked row offers Verify. Loading never asks for the
+device. With no local key it lists every record as Unchecked, and each Unchecked
+row offers Verify and Restore. Restore asks for the passkey and reads the record
+with the key in the wrapper, so it also works when that key isn't the namespace's
+own and Verify can't save it. A local key that isn't the namespace's own (see
+[Keys belong to their namespace](#keys-belong-to-their-namespace)) still reads
+the records it opens, and a record it can't open stays Unchecked. Loading never asks for the
 passkey; Verify does, and so does a restore when the local key is gone.
 
 The supervisor embeds a `DetailWorkflow` that owns refresh scheduling. It
@@ -595,7 +600,8 @@ it.
 
 Each listed record is one typed row: Not on This Device, Extra Copy,
 Unsupported, Unreadable (with why: the download, the provider, parsing or
-decryption failed) or Unchecked (no local master key). Only a listing whose
+decryption failed) or Unchecked (no local master key, or one that isn't the
+namespace's own and can't open it). Only a listing whose
 every record was read completes, so Unreadable and Unchecked rows keep Restore
 All off. Turn Off doesn't block on them: since either may be the only copy, its
 review counts them as unreadable or unchecked and asks for a second
@@ -895,6 +901,17 @@ A restore that brings back wallets from a namespace activates it: one commit
 saves the namespace, passkey and master key to the keychain, and, in one
 database transaction, the configured state and a `Dirty` upload row for every
 local wallet. Those wallets upload into the namespace once the restore ends.
+
+Only a namespace opened with its own key is activated. If wallets came only from
+namespaces that hold another key, the restore keeps the wallets and saves no
+key, namespace, passkey or upload row, so on a new phone Cloud Backup stays off.
+The restore report sets `restored_without_backup`, and the final screen says
+that Cloud Backup is off and that Settings turns it on, also when some wallets
+couldn't be read. Turning it on merges the wallets it can read there, creates a
+new namespace and leaves the old one in place. When one passkey opens both kinds, the
+restore brings back the wallets of all of them and activates one that has its
+own key, even if another holds more wallets. Enable's Use Existing chooses the
+same way, and goes on to a new backup when no namespace has its own key.
 
 A restore whose passkey opened the namespace's master key wrapper first writes
 those exact bytes back to the namespace, through the write lane, before it
@@ -1729,6 +1746,70 @@ A deep verification runs once per tap. A connectivity failure leaves the
 verification failed with its retry action, and nothing verifies again by
 itself on reconnect, on foreground or on opening the detail screen, since
 verifying may need a passkey request that only the user's tap may start.
+
+### Keys belong to their namespace
+
+A namespace ID is derived from the master key, so a key belongs to one namespace.
+`MasterKey::for_namespace` in `cove-cspp` turns a key opened for a namespace into
+a `FolderKey`: `Owned`, holding a `NamespaceKey`, or `ReadOnly`. A `NamespaceKey`
+takes its namespace ID from the key, so the two can't disagree. Saving a master
+key, activating a namespace and rebuilding a wrapper all take a `NamespaceKey`,
+and a wallet upload gets its encryption key from one. A `ReadOnly` key can only
+read: it gives out no bytes, and `FolderReader`, the one reader that takes it, is
+a different type from the `WalletBackupReader` that uploads and deletes use. A
+`WalletBackupReader` is built from a `NamespaceKey`, except where a caller was
+handed only that key's encryption key.
+
+Cove v1.3.0 could leave a namespace whose wrapper, wallet backups and local key
+were all under a key that derives another namespace. That key may be the only way
+to read those backups, so Cove never deletes or overwrites it or the namespace
+because they don't match. While the active namespace and the local key don't
+match:
+
+- Verify saves nothing and uploads nothing. If the wrapper holds the namespace's
+  own key, Verify repairs the local key. If neither key matches, or the wrapper
+  is missing, it ends in the failure that offers Reinitialize.
+- The details show the wallets as Unknown or not up to date, since a copy read
+  with that key says nothing about what a new device can open.
+- A new or changed wallet isn't uploaded. Its upload row becomes `Failed`, the
+  wallet still counts as needing a backup, and sync health reports a problem. An
+  upload v1.3.0 left unconfirmed ends the same way.
+- The launch check reports the local key as missing and withdraws an earlier
+  verification, and a pending confirmation ends as a failure.
+- Not on This Device wallets can still be restored, with the local key or the one
+  in the wrapper. Neither key is saved, and no wallet is marked backed up. When
+  the wrapper is missing, which iOS reports as still syncing, the local key is
+  tried alone, and a wallet it can't open reports what stopped the wrapper.
+- Reinitialize creates a new namespace and switches to it only once its wrapper
+  and wallets are uploaded. The old namespace stays and shows under Other
+  Backups. Recover there deletes it by its usual rule, only once the active
+  namespace holds each of its wallets.
+
+If only the wrapper holds another key, the local key still opens the backups, so
+Verify keeps the local key and asks to try again. It doesn't offer Reinitialize
+and doesn't rebuild the wrapper, which may be the only copy of the other key. A
+new device can't open the backups though, so Verify marks this device's wrapper
+row `Failed`. From then on no wallet counts as backed up, the details show
+Unknown instead of a confirmed copy, sync health reports a problem and no source
+namespace is deleted. Only a Verify that opens a wrapper with the namespace's own
+key clears the row. Before a Verify asks for the passkey, Cove can't see which key
+the wrapper holds. Turn Off and then Enable gets out: Turn Off deletes the
+namespace with its wrapper and backups, the wallets on the device stay, and
+Enable uploads them to a new namespace. Wallets that aren't on the device have to
+be restored first.
+
+A Verify that repairs the local key has two steps. Saving the key comes first and
+lasts, even if the wallets can't be read. The result comes from the wallets, so a
+saved repair alone never reads as verified, on screen or after a relaunch.
+
+For a wallet on this device, Cove compares the content revision of its backup with
+the local wallet, shows an older or different backup as not up to date, and Verify
+uploads it again. For a wallet that is only in the cloud, nothing on the device
+says what revision to expect, so Cove restores the backup it finds and doesn't
+report that it could be old.
+
+[Recovery key ownership](formal/RecoveryKey.md) has the model of these rules, its
+limits and the tests.
 
 ### Wipe Data PIN coverage
 

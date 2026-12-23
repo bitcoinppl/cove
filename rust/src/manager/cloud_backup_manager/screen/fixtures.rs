@@ -312,7 +312,7 @@ mod debug {
                     row(
                         "record-unchecked",
                         CloudBackupListedRecord::Unchecked,
-                        vec![CloudBackupRowActionKind::Verify],
+                        vec![CloudBackupRowActionKind::Verify, CloudBackupRowActionKind::Restore],
                     ),
                 ],
                 restore_all: CloudBackupRestoreAllState::StartAvailable { wallet_count: 1 },

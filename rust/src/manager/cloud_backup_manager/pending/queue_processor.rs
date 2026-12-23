@@ -11,7 +11,6 @@ use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorage, CloudSto
 use cove_device::keychain::Keychain;
 use cove_util::json::JsonDecodeError;
 use tracing::{error, info, warn};
-use zeroize::Zeroizing;
 
 use super::MASTER_KEY_UPLOAD_CONFIRMATION_GRACE;
 use super::source_deletes::PendingSourceDeletes;
@@ -334,18 +333,18 @@ impl PendingUploadVerifier {
 
         let cspp = cove_cspp::Cspp::new(Keychain::global().clone());
         let master_key = match cspp.load_master_key_from_store() {
-            Ok(Some(master_key)) => master_key,
-            Ok(None) => {
-                return BlobCheckResult::terminal_failure("no local master key available".into());
+            Ok(master_key) => {
+                master_key.and_then(|key| key.for_namespace(&sync_state.namespace_id).into_owned())
             }
             Err(error) => return BlobCheckResult::master_key_load_failure(error),
         };
 
-        let reader = WalletBackupReader::new(
-            cloud.clone(),
-            sync_state.namespace_id.clone(),
-            Zeroizing::new(master_key.critical_data_key()),
-        );
+        // a copy another backup's key opens is no backup of this one, as if there were no key
+        let Some(master_key) = master_key else {
+            return BlobCheckResult::terminal_failure("no local master key available".into());
+        };
+
+        let reader = WalletBackupReader::new(cloud.clone(), &master_key);
 
         let wallet_download_result = cloud
             .download_wallet_backup(

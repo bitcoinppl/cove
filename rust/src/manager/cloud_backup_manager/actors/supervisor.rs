@@ -68,10 +68,10 @@ use crate::manager::cloud_backup_manager::{
     CloudBackupDetailSnapshotCompletion, CloudBackupDriveAccountSwitchError,
     CloudBackupEnableContext, CloudBackupEnablePasskeyPreparation,
     CloudBackupEnablePasskeyRegistration, CloudBackupEnablePreparation,
-    CloudBackupEnableRecoveryCompletion, CloudBackupEnableRecoveryPreparation,
-    CloudBackupEnableState, CloudBackupError, CloudBackupInventoryAuthority,
-    CloudBackupInventoryIncompleteReason, CloudBackupNoDiscoveryEnablePreparation,
-    CloudBackupOtherBackupsOutcome, CloudBackupOtherBackupsState, CloudBackupPasskeyChoiceIntent,
+    CloudBackupEnableRecoveryCompletion, CloudBackupEnableRecoveryStep, CloudBackupEnableState,
+    CloudBackupError, CloudBackupInventoryAuthority, CloudBackupInventoryIncompleteReason,
+    CloudBackupNoDiscoveryEnablePreparation, CloudBackupOtherBackupsOutcome,
+    CloudBackupOtherBackupsState, CloudBackupPasskeyChoiceIntent,
     CloudBackupPendingEnableCleanupState, CloudBackupPendingEnableRecovery,
     CloudBackupPreparedRestoreAll, CloudBackupPreparedUndecryptableWalletDeletion,
     CloudBackupReadyEnableUpload, CloudBackupRegisteredEnablePasskey, CloudBackupRestoreAllState,
@@ -79,8 +79,8 @@ use crate::manager::cloud_backup_manager::{
     CloudBackupSavedPasskeyConfirmation, CloudBackupStatus,
     CloudBackupUndecryptableWalletDeletionState, CloudBackupUploadedEnableBackup,
     CloudBackupVerificationPresentation, CloudBackupVerificationSource, CloudBackupWalletItem,
-    CloudOnlyOperation, CloudReachable, DeepVerificationReport, DeepVerificationResult,
-    DriveAccountSwitchPlatformState, EnablePasskeyRegistrationFlow,
+    CloudOnlyOperation, CloudReachable, DeepVerificationFailure, DeepVerificationReport,
+    DeepVerificationResult, DriveAccountSwitchPlatformState, EnablePasskeyRegistrationFlow,
     GENERIC_CLOUD_BACKUP_ERROR_MESSAGE, InventoryReadAt, InventoryScope, OtherBackupsOperation,
     PendingEnableJournal, PendingEnableJournalPhase, PendingEnableLocalMetadataSnapshot,
     PendingEnableNamespaceOwnership, PendingEnableSession, PendingUploadVerificationState,
@@ -372,8 +372,7 @@ impl CloudBackupSupervisor {
         lifecycle: &LifecycleWriter,
         commit: RestoredNamespaceCommit,
     ) -> Result<(), CloudBackupError> {
-        let RestoredNamespaceCommit { master_key, passkey, namespace_id, state, wallet_ids } =
-            commit;
+        let RestoredNamespaceCommit { key, passkey, state, wallet_ids } = commit;
         let snapshot = CloudBackupKeychain::global()
             .capture_restore_activation_snapshot()
             .map_err(|error| {
@@ -385,14 +384,14 @@ impl CloudBackupSupervisor {
             .into_iter()
             .map(|wallet_id| {
                 PersistedCloudBlobSyncState::dirty_wallet(
-                    namespace_id.clone(),
+                    key.namespace_id().to_owned(),
                     wallet_id,
                     changed_at,
                 )
             })
             .collect::<Vec<_>>();
 
-        restore::save_restore_keychain_entries(&snapshot, master_key, passkey, namespace_id)?;
+        restore::save_restore_keychain_entries(&snapshot, key, passkey)?;
 
         // keychain, configured state, and dirty-wallet rows are one restore commit
         if let Err(source) = lifecycle.activate_restored_namespace(&state, &dirty_states) {

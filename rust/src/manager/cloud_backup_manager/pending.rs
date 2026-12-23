@@ -217,6 +217,33 @@ impl RustCloudBackupManager {
         });
     }
 
+    /// Records that the wrapper in `namespace_id` holds another backup's master key, so no wallet
+    /// there counts as backed up until a Verify opens one that holds the namespace's own
+    ///
+    /// Only this device's record changes. The wrapper may be the only copy of the other key, so
+    /// the row isn't retryable and nothing uploads over it
+    pub(crate) fn mark_master_key_wrapper_foreign(
+        &self,
+        namespace_id: String,
+    ) -> Result<(), CloudBackupError> {
+        let failed = PersistedCloudBlobState::Failed(CloudBlobFailedState {
+            revision_hash: None,
+            retryable: false,
+            error: "the master key in the cloud belongs to another backup".into(),
+            issue: None,
+            failed_at: cove_util::time::unix_timestamp_secs_or_zero(),
+        });
+        let row = PersistedCloudBlobSyncState::master_key_wrapper(namespace_id, failed);
+
+        Database::global().cloud_blob_sync_states.set(&row).map_err(|source| {
+            CloudBackupError::internal_context("persist failed cloud blob state", source)
+        })?;
+        self.refresh_pending_upload_verification_state();
+        self.refresh_sync_health();
+
+        Ok(())
+    }
+
     /// Puts an upload's row back to Dirty, only while the row is still the one the upload wrote
     ///
     /// A reset or a newer upload may have replaced or removed the row while the upload ran, and

@@ -9,6 +9,30 @@ use crate::backup_data::{
 use crate::error::CsppError;
 use crate::key_derivation::derive_wallet_key;
 
+/// A critical data key that only decrypts wallet backups
+///
+/// It gives its bytes to nobody, so code holding one can't encrypt an upload with it
+#[derive(Clone)]
+pub struct WalletReadKey(Zeroizing<[u8; 32]>);
+
+impl WalletReadKey {
+    pub fn decrypt(&self, backup: &EncryptedWalletBackup) -> Result<WalletEntry, CsppError> {
+        decrypt_wallet_backup(backup, &self.0)
+    }
+}
+
+impl From<Zeroizing<[u8; 32]>> for WalletReadKey {
+    fn from(critical_data_key: Zeroizing<[u8; 32]>) -> Self {
+        Self(critical_data_key)
+    }
+}
+
+impl std::fmt::Debug for WalletReadKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WalletReadKey(<redacted>)")
+    }
+}
+
 /// Encrypt a wallet entry for cloud backup
 ///
 /// Each encrypted wallet backup gets a random wallet salt, and that salt is

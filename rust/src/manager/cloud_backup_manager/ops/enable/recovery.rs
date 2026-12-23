@@ -1,9 +1,11 @@
+use cove_cspp::master_key::NamespaceKey;
 use cove_device::cloud_storage::{CloudStorage, CloudStorageClient};
 use tracing::{info, warn};
 use zeroize::Zeroizing;
 
 use super::types::{
-    CloudBackupEnableRecoveryCompletion, CloudBackupEnableRecoveryPreparation, MergeNamespace,
+    CloudBackupEnableRecoveryCompletion, CloudBackupEnableRecoveryPreparation,
+    CloudBackupEnableRecoveryStep, MergeNamespace,
 };
 use super::{BlockingCloudStep, RustCloudBackupManager, blocking_cloud_error};
 use crate::manager::cloud_backup_manager::actors::{
@@ -11,7 +13,7 @@ use crate::manager::cloud_backup_manager::actors::{
     CloudBackupWriteClient,
 };
 use crate::manager::cloud_backup_manager::wallets::{
-    NamespaceMatch, WalletBackupLookup, WalletBackupReader, WalletRestoreOutcome,
+    FolderReader, NamespaceMatch, WalletBackupLookup, WalletRestoreOutcome,
     restored_content_revision_hash,
 };
 use crate::manager::cloud_backup_manager::{
@@ -25,43 +27,37 @@ struct MergedNamespaceWallets {
 }
 
 impl RustCloudBackupManager {
+    /// Picks the folder an Enable goes on with from those its passkey opened
+    ///
+    /// A folder that holds another backup's key can't become the active one, though its wallets
+    /// are still restored; it stays in the cloud
     pub(crate) async fn prepare_enable_recovery(
         &self,
         context: CloudBackupEnableContext,
         matches: Vec<NamespaceMatch>,
-    ) -> Result<CloudBackupEnableRecoveryPreparation, CloudBackupError> {
+    ) -> Result<CloudBackupEnableRecoveryStep, CloudBackupError> {
         let cloud = CloudStorage::global_explicit_client();
         let merge_namespaces = self.load_enable_merge_namespaces(&cloud, matches).await?;
-        let Some(active_index) = active_merge_namespace_index(&merge_namespaces) else {
-            return Err(CloudBackupError::Internal(
-                "no matching cloud backup namespaces found".into(),
-            ));
+        let Some((active_index, active_key)) = active_merge_namespace(&merge_namespaces) else {
+            info!(
+                "Enable: no opened folder has its own key, restoring from them into a new backup"
+            );
+            self.restore_enable_merge_wallets(&cloud, &merge_namespaces).await?;
+            return Ok(CloudBackupEnableRecoveryStep::CreateNew { context });
         };
-        let active_namespace_id = merge_namespaces[active_index].matched.namespace_id.clone();
-        let active_master_key = cove_cspp::master_key::MasterKey::from_bytes(
-            *merge_namespaces[active_index].matched.master_key.as_bytes(),
-        );
-        if active_master_key.namespace_id() != active_namespace_id {
-            return Err(CloudBackupError::Internal(
-                "recovered master key did not match its cloud namespace".into(),
-            ));
-        }
-        let active_critical_key = active_master_key.critical_data_key();
 
         info!(
             "Enable: merging {} recovered namespace(s) into active namespace {}",
             merge_namespaces.len(),
-            active_namespace_id
+            active_key.namespace_id()
         );
 
-        Ok(CloudBackupEnableRecoveryPreparation {
+        Ok(CloudBackupEnableRecoveryStep::Recover(CloudBackupEnableRecoveryPreparation {
             context,
             merge_namespaces,
             active_index,
-            active_namespace_id,
-            active_master_key: Zeroizing::new(active_master_key),
-            active_critical_key: Zeroizing::new(active_critical_key),
-        })
+            active_key,
+        }))
     }
 
     pub(crate) async fn prepare_enable_recovery_completion(
@@ -70,7 +66,7 @@ impl RustCloudBackupManager {
         writes: CloudBackupWriteClient,
     ) -> Result<CloudBackupEnableRecoveryCompletion, CloudBackupError> {
         let cloud = CloudStorage::global_explicit_client();
-        let active_namespace_id = preparation.active_namespace_id.clone();
+        let active_namespace_id = preparation.active_key.namespace_id().to_owned();
         let merged_wallets =
             self.restore_enable_merge_wallets(&cloud, &preparation.merge_namespaces).await?;
 
@@ -83,10 +79,8 @@ impl RustCloudBackupManager {
         }
 
         let passkey = preparation.recovered_passkey_metadata();
-        self.pending_enable.mark_enable_recovery_remote_writes_started(
-            &preparation.active_namespace_id,
-            passkey.clone(),
-        )?;
+        self.pending_enable
+            .mark_enable_recovery_remote_writes_started(&active_namespace_id, passkey.clone())?;
 
         // the lane runs this enable's writes in order, so the namespace holds its key before any
         // wallet lands there, even if the wrapper the passkey opened was a stale local copy;
@@ -98,7 +92,7 @@ impl RustCloudBackupManager {
             .await
             .map_err(|error| blocking_cloud_error(BlockingCloudStep::Enable, error))?;
 
-        let active_critical_key = preparation.active_critical_key;
+        let active_critical_key = Zeroizing::new(preparation.active_key.critical_data_key());
         let uploaded_wallets = CloudBackupStore::global()
             .upload_all_wallets_with_progress(
                 &writes,
@@ -122,10 +116,15 @@ impl RustCloudBackupManager {
                 )
             })
             .collect();
+
+        // a folder whose key isn't its own stays: this enable saves no key that reads it, so
+        // merging its wallets is no reason to delete it
         let cleanup_sources = merged_wallets
             .into_iter()
-            .filter(|merged| merged.source.namespace_id != active_namespace_id)
-            .map(|merged| merged.source)
+            .zip(&preparation.merge_namespaces)
+            .filter(|(_, namespace)| namespace.matched.key.owned().is_some())
+            .map(|(merged, _)| merged.source)
+            .filter(|source| source.namespace_id != active_namespace_id)
             .collect::<Vec<_>>();
 
         Ok(CloudBackupEnableRecoveryCompletion {
@@ -149,7 +148,7 @@ impl RustCloudBackupManager {
 
         for matched in matches {
             let wallet_record_ids =
-                match cloud.list_wallet_backups(matched.namespace_id.clone()).await {
+                match cloud.list_wallet_backups(matched.namespace_id().to_owned()).await {
                     Ok(wallet_record_ids) => wallet_record_ids,
                     Err(error) => {
                         return Err(blocking_cloud_error(
@@ -174,11 +173,7 @@ impl RustCloudBackupManager {
         let mut merged_namespaces = Vec::with_capacity(namespaces.len());
 
         for namespace in namespaces {
-            let reader = WalletBackupReader::new(
-                cloud.clone(),
-                namespace.matched.namespace_id.clone(),
-                Zeroizing::new(namespace.matched.master_key.critical_data_key()),
-            );
+            let reader = FolderReader::new(cloud.clone(), &namespace.matched.key);
             let mut expected_wallets = Vec::with_capacity(namespace.wallet_record_ids.len());
             let mut restored_wallets = Vec::new();
 
@@ -247,7 +242,7 @@ impl RustCloudBackupManager {
 
             merged_namespaces.push(MergedNamespaceWallets {
                 source: CleanupSourceNamespace {
-                    namespace_id: namespace.matched.namespace_id.clone(),
+                    namespace_id: namespace.matched.namespace_id().to_owned(),
                     expected_wallets,
                 },
                 restored_wallets,
@@ -258,15 +253,18 @@ impl RustCloudBackupManager {
     }
 }
 
-fn active_merge_namespace_index(namespaces: &[MergeNamespace]) -> Option<usize> {
+/// The folder the others merge into and its key: the one with the most wallets, among those whose
+/// key belongs to them
+fn active_merge_namespace(namespaces: &[MergeNamespace]) -> Option<(usize, NamespaceKey)> {
     namespaces
         .iter()
         .enumerate()
-        .max_by(|(_, left), (_, right)| {
+        .filter_map(|(index, namespace)| Some((index, namespace, namespace.matched.key.owned()?)))
+        .max_by(|(_, left, left_key), (_, right, right_key)| {
             left.wallet_record_ids
                 .len()
                 .cmp(&right.wallet_record_ids.len())
-                .then_with(|| right.matched.namespace_id.cmp(&left.matched.namespace_id))
+                .then_with(|| right_key.namespace_id().cmp(left_key.namespace_id()))
         })
-        .map(|(index, _)| index)
+        .map(|(index, _, key)| (index, key.clone()))
 }
