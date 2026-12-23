@@ -265,7 +265,10 @@ async fn signs_a_hardware_draft_that_then_finalizes() {
 
     assert_eq!(record.wallet_id, manager.id);
 
-    let transaction = manager.finalize_psbt(signed).await.expect("signed draft finalizes");
+    let transaction = manager
+        .finalize_psbt(Arc::new(details.clone()), signed)
+        .await
+        .expect("signed draft finalizes");
     assert_matches_draft(&transaction.0, &details, &recipient, |script| {
         (0..10).any(|index| *script == p2wpkh_at(&account, 1, index))
     });

@@ -141,13 +141,14 @@ class WalletManager :
         val start = PaymentAttempts.Initiating(confirmation, mode)
 
         return runPayment(start, host) {
-            initiatePayment(details.psbt(), mode)
+            initiatePayment(details, mode)
             paymentAttempts.accepted(start)
         }
     }
 
     internal fun sendSignedPayment(
         confirmation: UUID,
+        details: ConfirmDetails,
         transaction: BitcoinTransaction,
         host: PaymentAttempts.Host,
     ): Boolean {
@@ -155,7 +156,7 @@ class WalletManager :
 
         // keep the signed transaction alive until the wallet receives the broadcast result
         return runPayment(start, host) {
-            broadcastTransaction(transaction)
+            broadcastTransaction(details, transaction)
             paymentAttempts.broadcasted(start, transaction.txId())
         }
     }
@@ -702,20 +703,20 @@ class WalletManager :
             feeBumpFiatCost(originalFee, newFee, prices)
         }
 
-    suspend fun finalizePsbt(psbt: Psbt): BitcoinTransaction =
+    suspend fun finalizePsbt(details: ConfirmDetails, psbt: Psbt): BitcoinTransaction =
         withRustSuspend {
-            finalizePsbt(psbt)
+            finalizePsbt(details, psbt)
         }
 
-    suspend fun broadcastTransaction(transaction: BitcoinTransaction) {
+    suspend fun broadcastTransaction(details: ConfirmDetails, transaction: BitcoinTransaction) {
         withRustSuspend {
-            broadcastTransaction(transaction)
+            broadcastTransaction(details, transaction)
         }
     }
 
-    suspend fun initiatePayment(psbt: Psbt, mode: UnsignedPaymentMode) {
+    suspend fun initiatePayment(details: ConfirmDetails, mode: UnsignedPaymentMode) {
         withRustSuspend {
-            initiatePayment(psbt, mode)
+            initiatePayment(details, mode)
         }
     }
 

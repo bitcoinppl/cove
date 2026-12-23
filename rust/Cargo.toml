@@ -134,6 +134,7 @@ serde_urlencoded = "0.7.1"
 [dependencies]
 # cove crates
 cove-macros = { path = "./crates/cove-macros" }
+cove-approval = { path = "./crates/cove-approval" }
 cove-spend = { path = "./crates/cove-spend" }
 cove-ur = { path = "./crates/cove-ur" }
 cove-util = { path = "./crates/cove-util" }

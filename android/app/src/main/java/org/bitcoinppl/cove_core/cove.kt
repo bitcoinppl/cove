@@ -3240,7 +3240,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustwalletmanager_balance_presentation_for_state(`ptr`: Long,`ledgerState`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_rustwalletmanager_broadcast_transaction(`ptr`: Long,`signedTransaction`: Long,
+    external fun uniffi_cove_fn_method_rustwalletmanager_broadcast_transaction(`ptr`: Long,`details`: Long,`signedTransaction`: Long,
     ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_convert_from_fiat_string(`ptr`: Long,`fiatAmount`: RustBuffer.ByValue,`prices`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
@@ -3258,7 +3258,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_fees(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_rustwalletmanager_finalize_psbt(`ptr`: Long,`psbt`: Long,
+    external fun uniffi_cove_fn_method_rustwalletmanager_finalize_psbt(`ptr`: Long,`details`: Long,`psbt`: Long,
     ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_first_address(`ptr`: Long,
     ): Long
@@ -3276,7 +3276,7 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cove_fn_method_rustwalletmanager_initial_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_cove_fn_method_rustwalletmanager_initiate_payment(`ptr`: Long,`psbt`: Long,`mode`: RustBuffer.ByValue,
+    external fun uniffi_cove_fn_method_rustwalletmanager_initiate_payment(`ptr`: Long,`details`: Long,`mode`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_cove_fn_method_rustwalletmanager_label_manager(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
@@ -5383,7 +5383,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_balance_presentation_for_state() != 65105.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_broadcast_transaction() != 50937.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_broadcast_transaction() != 15145.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_convert_from_fiat_string() != 26279.toShort()) {
@@ -5410,7 +5410,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_fees() != 63480.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_finalize_psbt() != 27122.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_finalize_psbt() != 64932.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_first_address() != 34209.toShort()) {
@@ -5437,7 +5437,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_initial_state() != 46436.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustwalletmanager_initiate_payment() != 23416.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustwalletmanager_initiate_payment() != 20686.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustwalletmanager_label_manager() != 23571.toShort()) {
@@ -27275,7 +27275,11 @@ public interface RustWalletManagerInterface {
 
     fun `balancePresentationForState`(`ledgerState`: WalletLedgerState): BalancePresentation
 
-    suspend fun `broadcastTransaction`(`signedTransaction`: BitcoinTransaction)
+    /**
+     * Broadcast a transaction signed elsewhere, if it makes the payment that `details` showed
+     * the user and is fully signed
+     */
+    suspend fun `broadcastTransaction`(`details`: ConfirmDetails, `signedTransaction`: BitcoinTransaction)
 
     fun `convertFromFiatString`(`fiatAmount`: kotlin.String, `prices`: PriceResponse): Amount
 
@@ -27308,9 +27312,9 @@ public interface RustWalletManagerInterface {
     fun `fees`(): FeeResponse?
 
     /**
-     * Finalize a signed PSBT
+     * Finalize a signed PSBT, if it makes the payment that `details` showed the user
      */
-    suspend fun `finalizePsbt`(`psbt`: Psbt): BitcoinTransaction
+    suspend fun `finalizePsbt`(`details`: ConfirmDetails, `psbt`: Psbt): BitcoinTransaction
 
     suspend fun `firstAddress`(): AddressInfo
 
@@ -27338,9 +27342,9 @@ public interface RustWalletManagerInterface {
     fun `initialState`(): WalletInitialState
 
     /**
-     * Send entry point for unsigned hot wallet PSBTs
+     * Sign and send the unsigned hot wallet payment that `details` showed the user
      */
-    suspend fun `initiatePayment`(`psbt`: Psbt, `mode`: UnsignedPaymentMode)
+    suspend fun `initiatePayment`(`details`: ConfirmDetails, `mode`: UnsignedPaymentMode)
 
     fun `labelManager`(): LabelManager
 
@@ -27706,14 +27710,19 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
 
 
 
+    /**
+     * Broadcast a transaction signed elsewhere, if it makes the payment that `details` showed
+     * the user and is fully signed
+     */
     @Throws(WalletManagerException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `broadcastTransaction`(`signedTransaction`: BitcoinTransaction) {
+    override suspend fun `broadcastTransaction`(`details`: ConfirmDetails, `signedTransaction`: BitcoinTransaction) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_rustwalletmanager_broadcast_transaction(
                 uniffiHandle,
 
+        FfiConverterTypeConfirmDetails.lower(`details`),
         FfiConverterTypeBitcoinTransaction.lower(`signedTransaction`),
             )
         },
@@ -27871,16 +27880,17 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
 
 
     /**
-     * Finalize a signed PSBT
+     * Finalize a signed PSBT, if it makes the payment that `details` showed the user
      */
     @Throws(WalletManagerException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `finalizePsbt`(`psbt`: Psbt) : BitcoinTransaction {
+    override suspend fun `finalizePsbt`(`details`: ConfirmDetails, `psbt`: Psbt) : BitcoinTransaction {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_rustwalletmanager_finalize_psbt(
                 uniffiHandle,
 
+        FfiConverterTypeConfirmDetails.lower(`details`),
         FfiConverterTypePsbt.lower(`psbt`),
             )
         },
@@ -28046,17 +28056,17 @@ open class RustWalletManager: Disposable, AutoCloseable, RustWalletManagerInterf
 
 
     /**
-     * Send entry point for unsigned hot wallet PSBTs
+     * Sign and send the unsigned hot wallet payment that `details` showed the user
      */
     @Throws(WalletManagerException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `initiatePayment`(`psbt`: Psbt, `mode`: UnsignedPaymentMode) {
+    override suspend fun `initiatePayment`(`details`: ConfirmDetails, `mode`: UnsignedPaymentMode) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_cove_fn_method_rustwalletmanager_initiate_payment(
                 uniffiHandle,
 
-        FfiConverterTypePsbt.lower(`psbt`),
+        FfiConverterTypeConfirmDetails.lower(`details`),
         FfiConverterTypeUnsignedPaymentMode.lower(`mode`),
             )
         },
@@ -67669,6 +67679,43 @@ public object FfiConverterTypePayjoinTransactionKind: FfiConverterRustBuffer<Pay
 
 
 
+/**
+ * Why a payment is not the one the user approved
+ */
+
+enum class PaymentApprovalFailure {
+
+    REVIEW_MISMATCH,
+    TRANSACTION_CHANGED;
+
+
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePaymentApprovalFailure: FfiConverterRustBuffer<PaymentApprovalFailure> {
+    override fun read(buf: ByteBuffer) = try {
+        PaymentApprovalFailure.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PaymentApprovalFailure) = 4UL
+
+    override fun write(value: PaymentApprovalFailure, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 sealed class PendingOrConfirmed {
 
     data class Pending(
@@ -68828,6 +68875,9 @@ sealed class PsbtFinalizeFailure {
     object InvalidSignatures : PsbtFinalizeFailure()
 
 
+    object IncompleteSignatures : PsbtFinalizeFailure()
+
+
     object MalformedInputs : PsbtFinalizeFailure()
 
 
@@ -68869,11 +68919,12 @@ public object FfiConverterTypePsbtFinalizeFailure : FfiConverterRustBuffer<PsbtF
             2 -> PsbtFinalizeFailure.MissingSignatures
             3 -> PsbtFinalizeFailure.SignaturesDoNotMatch
             4 -> PsbtFinalizeFailure.InvalidSignatures
-            5 -> PsbtFinalizeFailure.MalformedInputs
-            6 -> PsbtFinalizeFailure.Finalizer(
+            5 -> PsbtFinalizeFailure.IncompleteSignatures
+            6 -> PsbtFinalizeFailure.MalformedInputs
+            7 -> PsbtFinalizeFailure.Finalizer(
                 FfiConverterString.read(buf),
                 )
-            7 -> PsbtFinalizeFailure.Extract(
+            8 -> PsbtFinalizeFailure.Extract(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -68900,6 +68951,12 @@ public object FfiConverterTypePsbtFinalizeFailure : FfiConverterRustBuffer<PsbtF
             )
         }
         is PsbtFinalizeFailure.InvalidSignatures -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is PsbtFinalizeFailure.IncompleteSignatures -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -68945,17 +69002,21 @@ public object FfiConverterTypePsbtFinalizeFailure : FfiConverterRustBuffer<PsbtF
                 buf.putInt(4)
                 Unit
             }
-            is PsbtFinalizeFailure.MalformedInputs -> {
+            is PsbtFinalizeFailure.IncompleteSignatures -> {
                 buf.putInt(5)
                 Unit
             }
-            is PsbtFinalizeFailure.Finalizer -> {
+            is PsbtFinalizeFailure.MalformedInputs -> {
                 buf.putInt(6)
+                Unit
+            }
+            is PsbtFinalizeFailure.Finalizer -> {
+                buf.putInt(7)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is PsbtFinalizeFailure.Extract -> {
-                buf.putInt(7)
+                buf.putInt(8)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
@@ -79861,6 +79922,14 @@ sealed class WalletManagerException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
 
+    class PaymentNotApproved(
+
+        val v1: PaymentApprovalFailure
+        ) : WalletManagerException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+
     class GetHistoricalPricesException(
 
         val v1: kotlin.String
@@ -80088,41 +80157,44 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
             32 -> WalletManagerException.PsbtFinalizeException(
                 FfiConverterTypePsbtFinalizeFailure.read(buf),
                 )
-            33 -> WalletManagerException.GetHistoricalPricesException(
+            33 -> WalletManagerException.PaymentNotApproved(
+                FfiConverterTypePaymentApprovalFailure.read(buf),
+                )
+            34 -> WalletManagerException.GetHistoricalPricesException(
                 FfiConverterString.read(buf),
                 )
-            34 -> WalletManagerException.CsvCreationException(
+            35 -> WalletManagerException.CsvCreationException(
                 FfiConverterString.read(buf),
                 )
-            35 -> WalletManagerException.AddUtxosException(
+            36 -> WalletManagerException.AddUtxosException(
                 FfiConverterString.read(buf),
                 )
-            36 -> WalletManagerException.OutputLabelsException(
+            37 -> WalletManagerException.OutputLabelsException(
                 FfiConverterString.read(buf),
                 )
-            37 -> WalletManagerException.DatabaseCorruption(
+            38 -> WalletManagerException.DatabaseCorruption(
                 FfiConverterTypeWalletId.read(buf),
                 )
-            38 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
+            39 -> WalletManagerException.PendingUnsignedTransactionsLoadException(
                 FfiConverterString.read(buf),
                 )
-            39 -> WalletManagerException.ReceiveAddressException(
+            40 -> WalletManagerException.ReceiveAddressException(
                 FfiConverterString.read(buf),
                 )
-            40 -> WalletManagerException.ManagerClosed()
-            41 -> WalletManagerException.WalletLifecycle(
+            41 -> WalletManagerException.ManagerClosed()
+            42 -> WalletManagerException.WalletLifecycle(
                 FfiConverterTypeWalletLifecycleFailure.read(buf),
                 )
-            42 -> WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending(
+            43 -> WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending(
                 FfiConverterTypeWalletAddressType.read(buf),
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(buf),
                 )
-            43 -> WalletManagerException.PayjoinUnresolved()
-            44 -> WalletManagerException.PayjoinInputsSpent()
-            45 -> WalletManagerException.PayjoinCurrentInputsSpent()
-            46 -> WalletManagerException.PayjoinCurrentUnresolved()
-            47 -> WalletManagerException.PayjoinCurrentRecorded()
-            48 -> WalletManagerException.PayjoinRecorded()
+            44 -> WalletManagerException.PayjoinUnresolved()
+            45 -> WalletManagerException.PayjoinInputsSpent()
+            46 -> WalletManagerException.PayjoinCurrentInputsSpent()
+            47 -> WalletManagerException.PayjoinCurrentUnresolved()
+            48 -> WalletManagerException.PayjoinCurrentRecorded()
+            49 -> WalletManagerException.PayjoinRecorded()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -80282,6 +80354,11 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
                 + FfiConverterTypePsbtFinalizeFailure.allocationSize(value.v1)
+            )
+            is WalletManagerException.PaymentNotApproved -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterTypePaymentApprovalFailure.allocationSize(value.v1)
             )
             is WalletManagerException.GetHistoricalPricesException -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -80516,78 +80593,83 @@ public object FfiConverterTypeWalletManagerError : FfiConverterRustBuffer<Wallet
                 FfiConverterTypePsbtFinalizeFailure.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.GetHistoricalPricesException -> {
+            is WalletManagerException.PaymentNotApproved -> {
                 buf.putInt(33)
-                FfiConverterString.write(value.v1, buf)
+                FfiConverterTypePaymentApprovalFailure.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.CsvCreationException -> {
+            is WalletManagerException.GetHistoricalPricesException -> {
                 buf.putInt(34)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.AddUtxosException -> {
+            is WalletManagerException.CsvCreationException -> {
                 buf.putInt(35)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.OutputLabelsException -> {
+            is WalletManagerException.AddUtxosException -> {
                 buf.putInt(36)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.DatabaseCorruption -> {
+            is WalletManagerException.OutputLabelsException -> {
                 buf.putInt(37)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.DatabaseCorruption -> {
+                buf.putInt(38)
                 FfiConverterTypeWalletId.write(value.`id`, buf)
                 Unit
             }
             is WalletManagerException.PendingUnsignedTransactionsLoadException -> {
-                buf.putInt(38)
-                FfiConverterString.write(value.v1, buf)
-                Unit
-            }
-            is WalletManagerException.ReceiveAddressException -> {
                 buf.putInt(39)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
-            is WalletManagerException.ManagerClosed -> {
+            is WalletManagerException.ReceiveAddressException -> {
                 buf.putInt(40)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is WalletManagerException.ManagerClosed -> {
+                buf.putInt(41)
                 Unit
             }
             is WalletManagerException.WalletLifecycle -> {
-                buf.putInt(41)
+                buf.putInt(42)
                 FfiConverterTypeWalletLifecycleFailure.write(value.v1, buf)
                 Unit
             }
             is WalletManagerException.AddressTypeSwitchCommittedWithRecoveryPending -> {
-                buf.putInt(42)
+                buf.putInt(43)
                 FfiConverterTypeWalletAddressType.write(value.`addressType`, buf)
                 FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(value.`failures`, buf)
                 Unit
             }
             is WalletManagerException.PayjoinUnresolved -> {
-                buf.putInt(43)
-                Unit
-            }
-            is WalletManagerException.PayjoinInputsSpent -> {
                 buf.putInt(44)
                 Unit
             }
-            is WalletManagerException.PayjoinCurrentInputsSpent -> {
+            is WalletManagerException.PayjoinInputsSpent -> {
                 buf.putInt(45)
                 Unit
             }
-            is WalletManagerException.PayjoinCurrentUnresolved -> {
+            is WalletManagerException.PayjoinCurrentInputsSpent -> {
                 buf.putInt(46)
                 Unit
             }
-            is WalletManagerException.PayjoinCurrentRecorded -> {
+            is WalletManagerException.PayjoinCurrentUnresolved -> {
                 buf.putInt(47)
                 Unit
             }
-            is WalletManagerException.PayjoinRecorded -> {
+            is WalletManagerException.PayjoinCurrentRecorded -> {
                 buf.putInt(48)
+                Unit
+            }
+            is WalletManagerException.PayjoinRecorded -> {
+                buf.putInt(49)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

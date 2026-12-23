@@ -49,6 +49,7 @@ use crate::{
     },
 };
 
+mod approved_payment;
 mod fee_bump;
 
 /// A fake node selected for signet, which puts back the node, wallet lists, selections, network
@@ -661,10 +662,16 @@ async fn sent_payment_details_keep_amount_destination_fee_and_label_as_it_confir
     let destination = bitcoin::Address::from_script(&destination, BitcoinNetwork::Signet).unwrap();
     let pay_to = crate::wallet::Address::new(destination.clone());
     let fee_rate = bitcoin::FeeRate::from_sat_per_vb(2).unwrap();
-    let mut psbt = call!(manager.actor.build_tx(Amount::from_sat(10_000), pay_to, fee_rate))
+    let confirm = manager
+        .confirm_txn(
+            crate::transaction::Amount::from_sat(10_000),
+            Arc::new(pay_to),
+            fee_rate.into(),
+        )
         .await
-        .expect("the wallet actor answers")
         .expect("the payment builds");
+
+    let mut psbt = confirm.psbt.0.clone();
 
     let signer = mnemonic
         .into_descriptors(None, fx.network, WalletAddressType::NativeSegwit)
@@ -679,7 +686,7 @@ async fn sent_payment_details_keep_amount_destination_fee_and_label_as_it_confir
     let sent = signed.compute_txid();
     screen.seen.clear();
     manager
-        .broadcast_transaction(Arc::new(BitcoinTransaction(signed)))
+        .broadcast_transaction(Arc::new(confirm), Arc::new(BitcoinTransaction(signed)))
         .await
         .expect("the payment broadcasts");
 
@@ -1160,7 +1167,7 @@ async fn sign_and_broadcast(hardware: &HardwareSend, draft: &ConfirmDetails) -> 
 
     hardware
         .manager
-        .broadcast_transaction(Arc::new(BitcoinTransaction(signed)))
+        .broadcast_transaction(Arc::new(draft.clone()), Arc::new(BitcoinTransaction(signed)))
         .await
         .expect("the signed draft broadcasts");
 

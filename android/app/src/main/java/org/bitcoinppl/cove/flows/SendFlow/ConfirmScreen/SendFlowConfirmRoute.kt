@@ -146,7 +146,7 @@ internal fun SendFlowConfirmRoute(
         if (input is SendConfirmationInput.SignedPsbt && needsFinalization) {
             val signedPsbt = input.v1
             try {
-                finalizedTransaction = walletManager.finalizePsbt(signedPsbt)
+                finalizedTransaction = walletManager.finalizePsbt(details, signedPsbt)
             } catch (e: WalletManagerException) {
                 Log.e("SendFlowContainer", "Unable to finalize signed transaction", e)
                 app.alertState =
@@ -251,10 +251,11 @@ internal fun SendFlowConfirmRoute(
                         host,
                     )
                 is SendConfirmationInput.SignedTransaction ->
-                    walletManager.sendSignedPayment(confirmation, input.v1, host)
+                    walletManager.sendSignedPayment(confirmation, details, input.v1, host)
                 is SendConfirmationInput.SignedPsbt ->
                     walletManager.sendSignedPayment(
                         confirmation,
+                        details,
                         finalizedTransaction ?: return@submit false,
                         host,
                     )

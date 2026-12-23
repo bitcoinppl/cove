@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use bdk_wallet::KeychainKind;
 use bitcoin::{Amount, Network as BitcoinNetwork, OutPoint, ScriptBuf};
-use cove_types::psbt::Psbt;
 
 use super::*;
 use crate::database::test_support::RestoreWalletTarget;
@@ -271,18 +270,18 @@ impl OriginalWallet {
         screen.until_scan_settles().await;
 
         // spend from the wallet through the hot wallet send path, leaving change on chain
-        let psbt = call!(manager.actor.build_tx(
-            Amount::from_sat(50_000),
-            crate::wallet::Address::preview_new(),
-            bitcoin::FeeRate::from_sat_per_vb(2).expect("fee rate")
-        ))
-        .await
-        .expect("the wallet actor answers")
-        .expect("the send builds");
+        let details = manager
+            .confirm_txn(
+                Amount::from_sat(50_000).into(),
+                Arc::new(crate::wallet::Address::preview_new()),
+                bitcoin::FeeRate::from_sat_per_vb(2).expect("fee rate").into(),
+            )
+            .await
+            .expect("the send builds");
 
-        let send_txid = psbt.unsigned_tx.compute_txid();
+        let send_txid = details.psbt.0.unsigned_tx.compute_txid();
         manager
-            .initiate_payment(Arc::new(Psbt(psbt)), UnsignedPaymentMode::Standard)
+            .initiate_payment(Arc::new(details), UnsignedPaymentMode::Standard)
             .await
             .expect("the send broadcasts");
         screen.until_scan_settles().await;

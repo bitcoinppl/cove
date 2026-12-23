@@ -31,7 +31,7 @@ use crate::{
         loaded_host_wait,
         payjoin::{PayjoinReceiver, PayjoinServices, SilentRelay, TestRelay, TestRelayBehavior},
     },
-    wallet::{Address, WalletAddressType, metadata::WalletMode},
+    wallet::{Address, WalletAddressType, approved_payment::ApprovedPayment, metadata::WalletMode},
     wallet_lifecycle::WalletLifecycleFailure,
 };
 
@@ -208,9 +208,12 @@ async fn different_payment(
 }
 
 async fn assert_new_send_blocked(actor: &act_zero::Addr<super::WalletActor>, later: Psbt) {
-    let result = call!(actor.initiate_payment(later, crate::router::UnsignedPaymentMode::Standard))
-        .await
-        .unwrap();
+    let result = call!(actor.initiate_approved_payment(
+        ApprovedPayment::trusted(later),
+        crate::router::UnsignedPaymentMode::Standard
+    ))
+    .await
+    .unwrap();
     assert_eq!(result, Err(WalletManagerError::PayjoinUnresolved));
 }
 
@@ -777,10 +780,12 @@ impl PayjoinPayment {
         let session_id = intent.session_id.clone();
         let started_secs = unix_now_secs();
         let mode = UnsignedPaymentMode::Payjoin { intent };
-        call!(manager.actor.initiate_payment(psbt.clone(), mode))
-            .await
-            .expect("the wallet actor answers")
-            .expect("the Payjoin session starts");
+        call!(
+            manager.actor.initiate_approved_payment(ApprovedPayment::trusted(psbt.clone()), mode)
+        )
+        .await
+        .expect("the wallet actor answers")
+        .expect("the Payjoin session starts");
         let finished_secs = unix_now_secs();
 
         let found = screen
@@ -1259,9 +1264,19 @@ async fn retry_refused_fallback(retry: Retry) {
     let mode = UnsignedPaymentMode::Payjoin { intent };
     let other = UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint, None) };
     let actor = &payment.manager.actor;
-    let matching = call!(actor.initiate_payment(payment.psbt.clone(), mode.clone())).await.unwrap();
+    let matching =
+        call!(actor.initiate_approved_payment(
+            ApprovedPayment::trusted(payment.psbt.clone()),
+            mode.clone()
+        ))
+        .await
+        .unwrap();
     assert_eq!(matching, Err(WalletManagerError::PayjoinCurrentUnresolved));
-    let unrelated = call!(actor.initiate_payment(payment.psbt.clone(), other)).await.unwrap();
+    let unrelated = call!(
+        actor.initiate_approved_payment(ApprovedPayment::trusted(payment.psbt.clone()), other)
+    )
+    .await
+    .unwrap();
     assert_eq!(unrelated, Err(WalletManagerError::PayjoinUnresolved));
     assert_eq!(payment.status().await, payment.negotiating());
     assert!(fx.node.esplora_broadcast_attempts().is_empty());
@@ -1289,7 +1304,11 @@ async fn retry_refused_fallback(retry: Retry) {
         ),
     };
 
-    let outcome = call!(payment.manager.actor.initiate_payment(psbt, retry_mode)).await.unwrap();
+    let outcome = call!(
+        payment.manager.actor.initiate_approved_payment(ApprovedPayment::trusted(psbt), retry_mode)
+    )
+    .await
+    .unwrap();
     let completed = payment.until_completed().await;
     assert_eq!(completed, payment.completed(&payment.original(), PayjoinTransactionKind::Fallback));
     let attempts = fx.node.esplora_broadcast_attempts();
@@ -1303,8 +1322,14 @@ async fn retry_refused_fallback(retry: Retry) {
         return;
     }
 
-    let recorded =
-        call!(payment.manager.actor.initiate_payment(payment.psbt.clone(), mode)).await.unwrap();
+    let recorded = call!(
+        payment
+            .manager
+            .actor
+            .initiate_approved_payment(ApprovedPayment::trusted(payment.psbt.clone()), mode)
+    )
+    .await
+    .unwrap();
     assert_eq!(recorded, Err(WalletManagerError::PayjoinCurrentRecorded));
     assert_eq!(fx.node.esplora_broadcast_attempts(), attempts);
     assert_eq!(payment.status().await, completed);
@@ -1329,7 +1354,10 @@ async fn retry_refused_fallback(retry: Retry) {
         .unwrap()
         .unwrap();
     let mode = UnsignedPaymentMode::Payjoin { intent: next };
-    call!(payment.manager.actor.initiate_payment(psbt, mode)).await.unwrap().unwrap();
+    call!(payment.manager.actor.initiate_approved_payment(ApprovedPayment::trusted(psbt), mode))
+        .await
+        .unwrap()
+        .unwrap();
     let original = receiver.wait_for_original().await;
     crash::refuse_first_broadcast(&fx);
     receiver.reject(original).await;
@@ -1410,8 +1438,14 @@ async fn payjoin_repeated_refusal_warns_once_per_attempt() {
     payment.screen.clear();
     drain_wallet_requests(&payment.manager.id).await;
 
-    let result =
-        call!(payment.manager.actor.initiate_payment(payment.psbt.clone(), mode)).await.unwrap();
+    let result = call!(
+        payment
+            .manager
+            .actor
+            .initiate_approved_payment(ApprovedPayment::trusted(payment.psbt.clone()), mode)
+    )
+    .await
+    .unwrap();
     assert_eq!(result, Err(WalletManagerError::PayjoinCurrentUnresolved));
     payment.screen.until("gate refusal", |m| is_status(m, &recovery)).await;
     let repeated = payment.screen.unresolved_warnings();

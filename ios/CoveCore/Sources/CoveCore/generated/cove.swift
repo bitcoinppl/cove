@@ -11982,7 +11982,11 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
 
     func balancePresentationForState(ledgerState: WalletLedgerState)  -> BalancePresentation
 
-    func broadcastTransaction(signedTransaction: BitcoinTransaction) async throws
+    /**
+     * Broadcast a transaction signed elsewhere, if it makes the payment that `details` showed
+     * the user and is fully signed
+     */
+    func broadcastTransaction(details: ConfirmDetails, signedTransaction: BitcoinTransaction) async throws
 
     func convertFromFiatString(fiatAmount: String, prices: PriceResponse)  -> Amount
 
@@ -12015,9 +12019,9 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
     func fees()  -> FeeResponse?
 
     /**
-     * Finalize a signed PSBT
+     * Finalize a signed PSBT, if it makes the payment that `details` showed the user
      */
-    func finalizePsbt(psbt: Psbt) async throws  -> BitcoinTransaction
+    func finalizePsbt(details: ConfirmDetails, psbt: Psbt) async throws  -> BitcoinTransaction
 
     func firstAddress() async throws  -> AddressInfo
 
@@ -12045,9 +12049,9 @@ public protocol RustWalletManagerProtocol: AnyObject, Sendable {
     func initialState()  -> WalletInitialState
 
     /**
-     * Send entry point for unsigned hot wallet PSBTs
+     * Sign and send the unsigned hot wallet payment that `details` showed the user
      */
-    func initiatePayment(psbt: Psbt, mode: UnsignedPaymentMode) async throws
+    func initiatePayment(details: ConfirmDetails, mode: UnsignedPaymentMode) async throws
 
     func labelManager()  -> LabelManager
 
@@ -12379,13 +12383,17 @@ open func balancePresentationForState(ledgerState: WalletLedgerState) -> Balance
 })
 }
 
-open func broadcastTransaction(signedTransaction: BitcoinTransaction)async throws   {
+    /**
+     * Broadcast a transaction signed elsewhere, if it makes the payment that `details` showed
+     * the user and is fully signed
+     */
+open func broadcastTransaction(details: ConfirmDetails, signedTransaction: BitcoinTransaction)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_cove_fn_method_rustwalletmanager_broadcast_transaction(
                     self.uniffiCloneHandle(),
-                    FfiConverterTypeBitcoinTransaction_lower(signedTransaction)
+                    FfiConverterTypeConfirmDetails_lower(details),FfiConverterTypeBitcoinTransaction_lower(signedTransaction)
                 )
             },
             pollFunc: ffi_cove_rust_future_poll_void,
@@ -12501,15 +12509,15 @@ open func fees() -> FeeResponse?  {
 }
 
     /**
-     * Finalize a signed PSBT
+     * Finalize a signed PSBT, if it makes the payment that `details` showed the user
      */
-open func finalizePsbt(psbt: Psbt)async throws  -> BitcoinTransaction  {
+open func finalizePsbt(details: ConfirmDetails, psbt: Psbt)async throws  -> BitcoinTransaction  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_cove_fn_method_rustwalletmanager_finalize_psbt(
                     self.uniffiCloneHandle(),
-                    FfiConverterTypePsbt_lower(psbt)
+                    FfiConverterTypeConfirmDetails_lower(details),FfiConverterTypePsbt_lower(psbt)
                 )
             },
             pollFunc: ffi_cove_rust_future_poll_u64,
@@ -12634,15 +12642,15 @@ open func initialState() -> WalletInitialState  {
 }
 
     /**
-     * Send entry point for unsigned hot wallet PSBTs
+     * Sign and send the unsigned hot wallet payment that `details` showed the user
      */
-open func initiatePayment(psbt: Psbt, mode: UnsignedPaymentMode)async throws   {
+open func initiatePayment(details: ConfirmDetails, mode: UnsignedPaymentMode)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_cove_fn_method_rustwalletmanager_initiate_payment(
                     self.uniffiCloneHandle(),
-                    FfiConverterTypePsbt_lower(psbt),FfiConverterTypeUnsignedPaymentMode_lower(mode)
+                    FfiConverterTypeConfirmDetails_lower(details),FfiConverterTypeUnsignedPaymentMode_lower(mode)
                 )
             },
             pollFunc: ffi_cove_rust_future_poll_void,
@@ -47202,6 +47210,75 @@ public func FfiConverterTypePayjoinTransactionKind_lower(_ value: PayjoinTransac
 
 
 
+/**
+ * Why a payment is not the one the user approved
+ */
+
+public enum PaymentApprovalFailure: Equatable, Hashable {
+
+    case reviewMismatch
+    case transactionChanged
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PaymentApprovalFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePaymentApprovalFailure: FfiConverterRustBuffer {
+    typealias SwiftType = PaymentApprovalFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaymentApprovalFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .reviewMismatch
+
+        case 2: return .transactionChanged
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PaymentApprovalFailure, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .reviewMismatch:
+            writeInt(&buf, Int32(1))
+
+
+        case .transactionChanged:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaymentApprovalFailure_lift(_ buf: RustBuffer) throws -> PaymentApprovalFailure {
+    return try FfiConverterTypePaymentApprovalFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaymentApprovalFailure_lower(_ value: PaymentApprovalFailure) -> RustBuffer {
+    return FfiConverterTypePaymentApprovalFailure.lower(value)
+}
+
+
+
 
 public enum PendingOrConfirmed: Equatable, Hashable {
 
@@ -48330,6 +48407,7 @@ public enum PsbtFinalizeFailure: Equatable, Hashable {
     case missingSignatures
     case signaturesDoNotMatch
     case invalidSignatures
+    case incompleteSignatures
     case malformedInputs
     case finalizer(String
     )
@@ -48364,12 +48442,14 @@ public struct FfiConverterTypePsbtFinalizeFailure: FfiConverterRustBuffer {
 
         case 4: return .invalidSignatures
 
-        case 5: return .malformedInputs
+        case 5: return .incompleteSignatures
 
-        case 6: return .finalizer(try FfiConverterString.read(from: &buf)
+        case 6: return .malformedInputs
+
+        case 7: return .finalizer(try FfiConverterString.read(from: &buf)
         )
 
-        case 7: return .extract(try FfiConverterString.read(from: &buf)
+        case 8: return .extract(try FfiConverterString.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -48396,17 +48476,21 @@ public struct FfiConverterTypePsbtFinalizeFailure: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
 
 
-        case .malformedInputs:
+        case .incompleteSignatures:
             writeInt(&buf, Int32(5))
 
 
-        case let .finalizer(v1):
+        case .malformedInputs:
             writeInt(&buf, Int32(6))
+
+
+        case let .finalizer(v1):
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(v1, into: &buf)
 
 
         case let .extract(v1):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(v1, into: &buf)
 
         }
@@ -56812,6 +56896,8 @@ enum WalletManagerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     )
     case PsbtFinalizeError(PsbtFinalizeFailure
     )
+    case PaymentNotApproved(PaymentApprovalFailure
+    )
     case GetHistoricalPricesError(String
     )
     case CsvCreationError(String
@@ -56960,41 +57046,44 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
         case 32: return .PsbtFinalizeError(
             try FfiConverterTypePsbtFinalizeFailure.read(from: &buf)
             )
-        case 33: return .GetHistoricalPricesError(
+        case 33: return .PaymentNotApproved(
+            try FfiConverterTypePaymentApprovalFailure.read(from: &buf)
+            )
+        case 34: return .GetHistoricalPricesError(
             try FfiConverterString.read(from: &buf)
             )
-        case 34: return .CsvCreationError(
+        case 35: return .CsvCreationError(
             try FfiConverterString.read(from: &buf)
             )
-        case 35: return .AddUtxosError(
+        case 36: return .AddUtxosError(
             try FfiConverterString.read(from: &buf)
             )
-        case 36: return .OutputLabelsError(
+        case 37: return .OutputLabelsError(
             try FfiConverterString.read(from: &buf)
             )
-        case 37: return .DatabaseCorruption(
+        case 38: return .DatabaseCorruption(
             id: try FfiConverterTypeWalletId.read(from: &buf)
             )
-        case 38: return .PendingUnsignedTransactionsLoadError(
+        case 39: return .PendingUnsignedTransactionsLoadError(
             try FfiConverterString.read(from: &buf)
             )
-        case 39: return .ReceiveAddressError(
+        case 40: return .ReceiveAddressError(
             try FfiConverterString.read(from: &buf)
             )
-        case 40: return .ManagerClosed
-        case 41: return .WalletLifecycle(
+        case 41: return .ManagerClosed
+        case 42: return .WalletLifecycle(
             try FfiConverterTypeWalletLifecycleFailure.read(from: &buf)
             )
-        case 42: return .AddressTypeSwitchCommittedWithRecoveryPending(
+        case 43: return .AddressTypeSwitchCommittedWithRecoveryPending(
             addressType: try FfiConverterTypeWalletAddressType.read(from: &buf),
             failures: try FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.read(from: &buf)
             )
-        case 43: return .PayjoinUnresolved
-        case 44: return .PayjoinInputsSpent
-        case 45: return .PayjoinCurrentInputsSpent
-        case 46: return .PayjoinCurrentUnresolved
-        case 47: return .PayjoinCurrentRecorded
-        case 48: return .PayjoinRecorded
+        case 44: return .PayjoinUnresolved
+        case 45: return .PayjoinInputsSpent
+        case 46: return .PayjoinCurrentInputsSpent
+        case 47: return .PayjoinCurrentUnresolved
+        case 48: return .PayjoinCurrentRecorded
+        case 49: return .PayjoinRecorded
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -57161,78 +57250,83 @@ public struct FfiConverterTypeWalletManagerError: FfiConverterRustBuffer {
             FfiConverterTypePsbtFinalizeFailure.write(v1, into: &buf)
 
 
-        case let .GetHistoricalPricesError(v1):
+        case let .PaymentNotApproved(v1):
             writeInt(&buf, Int32(33))
-            FfiConverterString.write(v1, into: &buf)
+            FfiConverterTypePaymentApprovalFailure.write(v1, into: &buf)
 
 
-        case let .CsvCreationError(v1):
+        case let .GetHistoricalPricesError(v1):
             writeInt(&buf, Int32(34))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .AddUtxosError(v1):
+        case let .CsvCreationError(v1):
             writeInt(&buf, Int32(35))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .OutputLabelsError(v1):
+        case let .AddUtxosError(v1):
             writeInt(&buf, Int32(36))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case let .DatabaseCorruption(id):
+        case let .OutputLabelsError(v1):
             writeInt(&buf, Int32(37))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case let .DatabaseCorruption(id):
+            writeInt(&buf, Int32(38))
             FfiConverterTypeWalletId.write(id, into: &buf)
 
 
         case let .PendingUnsignedTransactionsLoadError(v1):
-            writeInt(&buf, Int32(38))
-            FfiConverterString.write(v1, into: &buf)
-
-
-        case let .ReceiveAddressError(v1):
             writeInt(&buf, Int32(39))
             FfiConverterString.write(v1, into: &buf)
 
 
-        case .ManagerClosed:
+        case let .ReceiveAddressError(v1):
             writeInt(&buf, Int32(40))
+            FfiConverterString.write(v1, into: &buf)
+
+
+        case .ManagerClosed:
+            writeInt(&buf, Int32(41))
 
 
         case let .WalletLifecycle(v1):
-            writeInt(&buf, Int32(41))
+            writeInt(&buf, Int32(42))
             FfiConverterTypeWalletLifecycleFailure.write(v1, into: &buf)
 
 
         case let .AddressTypeSwitchCommittedWithRecoveryPending(addressType,failures):
-            writeInt(&buf, Int32(42))
+            writeInt(&buf, Int32(43))
             FfiConverterTypeWalletAddressType.write(addressType, into: &buf)
             FfiConverterSequenceTypeAddressTypeSwitchRecoveryFailure.write(failures, into: &buf)
 
 
         case .PayjoinUnresolved:
-            writeInt(&buf, Int32(43))
-
-
-        case .PayjoinInputsSpent:
             writeInt(&buf, Int32(44))
 
 
-        case .PayjoinCurrentInputsSpent:
+        case .PayjoinInputsSpent:
             writeInt(&buf, Int32(45))
 
 
-        case .PayjoinCurrentUnresolved:
+        case .PayjoinCurrentInputsSpent:
             writeInt(&buf, Int32(46))
 
 
-        case .PayjoinCurrentRecorded:
+        case .PayjoinCurrentUnresolved:
             writeInt(&buf, Int32(47))
 
 
-        case .PayjoinRecorded:
+        case .PayjoinCurrentRecorded:
             writeInt(&buf, Int32(48))
+
+
+        case .PayjoinRecorded:
+            writeInt(&buf, Int32(49))
 
         }
     }
@@ -65972,7 +66066,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_balance_presentation_for_state() != 65105) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_broadcast_transaction() != 50937) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_broadcast_transaction() != 15145) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_convert_from_fiat_string() != 26279) {
@@ -65999,7 +66093,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_fees() != 63480) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_finalize_psbt() != 27122) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_finalize_psbt() != 64932) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_first_address() != 34209) {
@@ -66026,7 +66120,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_method_rustwalletmanager_initial_state() != 46436) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_method_rustwalletmanager_initiate_payment() != 23416) {
+    if (uniffi_cove_checksum_method_rustwalletmanager_initiate_payment() != 20686) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_method_rustwalletmanager_label_manager() != 23571) {

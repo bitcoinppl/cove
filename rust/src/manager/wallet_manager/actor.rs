@@ -2259,6 +2259,7 @@ mod tests {
         transaction_watcher::TransactionWatcherEvent,
         wallet::{
             Address, Wallet, WalletAddressType,
+            approved_payment::{ApprovedPayment, SignedPayment},
             metadata::{WalletId, WalletType},
         },
     };
@@ -3769,7 +3770,12 @@ mod tests {
         actor.apply_scan_update(seen(other, 1)).unwrap();
         assert!(actor.wallet.bdk.get_utxo(fixture.unlocked).is_none());
 
-        let result = actor.initiate_payment(psbt, UnsignedPaymentMode::Standard).await;
+        let result = actor
+            .initiate_approved_payment(
+                ApprovedPayment::trusted(psbt),
+                UnsignedPaymentMode::Standard,
+            )
+            .await;
         assert!(matches!(actor_value(result).await, Err(super::Error::LockedOutputsSelected)));
     }
 
@@ -3867,11 +3873,16 @@ mod tests {
         assert_eq!(spent_outpoints(&psbt), HashSet::from([fixture.unlocked]));
         lock_output(&actor, fixture.unlocked);
 
-        let result = actor.initiate_payment(psbt.clone(), UnsignedPaymentMode::Standard).await;
+        let result = actor
+            .initiate_approved_payment(
+                ApprovedPayment::trusted(psbt.clone()),
+                UnsignedPaymentMode::Standard,
+            )
+            .await;
         let error = actor_value(result).await.unwrap_err();
         assert!(matches!(error, super::Error::LockedOutputsSelected), "{error:?}");
 
-        let signed = actor.broadcast_transaction(psbt.unsigned_tx).await;
+        let signed = actor.broadcast_signed_payment(SignedPayment::trusted(psbt.unsigned_tx)).await;
         assert!(matches!(signed, Ok(Produces::Value(Err(super::Error::LockedOutputsSelected)))));
     }
 
@@ -4098,9 +4109,11 @@ mod tests {
         mark_wallet_ledger_ready(&mut wallet);
         let (addr, _receiver) = spawn_test_wallet_actor(wallet);
 
-        let result = call!(addr.broadcast_transaction(test_broadcast_transaction()))
-            .await
-            .expect("broadcast actor responds");
+        let result = call!(
+            addr.broadcast_signed_payment(SignedPayment::trusted(test_broadcast_transaction()))
+        )
+        .await
+        .expect("broadcast actor responds");
 
         restore_default_bitcoin_node();
         server.server.abort();
@@ -4122,10 +4135,12 @@ mod tests {
         mark_wallet_ledger_ready(&mut wallet);
         let (addr, _receiver) = spawn_test_wallet_actor(wallet);
 
-        let error = call!(addr.broadcast_transaction(test_broadcast_transaction()))
-            .await
-            .expect("broadcast actor responds")
-            .expect_err("broadcast node error is returned");
+        let error = call!(
+            addr.broadcast_signed_payment(SignedPayment::trusted(test_broadcast_transaction()))
+        )
+        .await
+        .expect("broadcast actor responds")
+        .expect_err("broadcast node error is returned");
 
         restore_default_bitcoin_node();
         server.server.abort();
@@ -4404,7 +4419,12 @@ mod tests {
         let intent = PayjoinIntent::new("https://payjoin.example/pj".to_string(), None);
         let session_id = intent.session_id.clone();
         let result = actor_value(
-            actor.initiate_payment(psbt, UnsignedPaymentMode::Payjoin { intent }).await,
+            actor
+                .initiate_approved_payment(
+                    ApprovedPayment::trusted(psbt),
+                    UnsignedPaymentMode::Payjoin { intent },
+                )
+                .await,
         )
         .await;
 
@@ -4474,7 +4494,10 @@ mod tests {
             let intent = PayjoinIntent::new("https://payjoin.example/pj".to_string(), None);
             let session_id = intent.session_id.clone();
             let mode = UnsignedPaymentMode::Payjoin { intent };
-            let result = actor_value(actor.initiate_payment(psbt, mode).await).await;
+            let result = actor_value(
+                actor.initiate_approved_payment(ApprovedPayment::trusted(psbt), mode).await,
+            )
+            .await;
             let status = actor_value(actor.payjoin_status().await).await;
 
             if refuse_cleanup {
@@ -4509,9 +4532,12 @@ mod tests {
         assert_eq!(call!(addr.check_payjoin_send_gate_for_test()).await.unwrap(), Ok(()));
         let intent = PayjoinIntent::new("https://payjoin.example/pj".to_string(), None);
         let id = intent.session_id.clone();
-        let result = call!(addr.initiate_payment(psbt, UnsignedPaymentMode::Payjoin { intent }))
-            .await
-            .unwrap();
+        let result = call!(addr.initiate_approved_payment(
+            ApprovedPayment::trusted(psbt),
+            UnsignedPaymentMode::Payjoin { intent }
+        ))
+        .await
+        .unwrap();
         assert_eq!(result, Ok(()));
         let hold = rx.try_recv().expect("real marker has committed");
         let saved = db.get_payjoin_sender_session().unwrap().unwrap();
@@ -4590,9 +4616,12 @@ mod tests {
         // a v1 endpoint fails sender setup after the session record is saved, so the payment
         // takes the fallback without contacting a payjoin directory
         let intent = PayjoinIntent::new("https://payjoin.example/pj".to_string(), None);
-        let result = call!(addr.initiate_payment(psbt, UnsignedPaymentMode::Payjoin { intent }))
-            .await
-            .expect("initiate_payment actor responds");
+        let result = call!(addr.initiate_approved_payment(
+            ApprovedPayment::trusted(psbt),
+            UnsignedPaymentMode::Payjoin { intent }
+        ))
+        .await
+        .expect("initiate_payment actor responds");
 
         // the send gate and failed-quiesce recovery resume the same way
         call!(addr.resume_payjoin_session()).await.expect("actor responds");
@@ -4735,8 +4764,8 @@ mod tests {
         let manager = RustWalletManager::try_new(metadata.id.clone()).unwrap();
         let stop = manager.actor.termination();
 
-        call!(manager.actor.initiate_payment(
-            psbt,
+        call!(manager.actor.initiate_approved_payment(
+            ApprovedPayment::trusted(psbt),
             UnsignedPaymentMode::Payjoin {
                 intent: PayjoinIntent::new("https://payjoin.example/pj".to_string(), None)
             }
@@ -4918,8 +4947,8 @@ mod tests {
         // run the send handler before startup gets its turn to resume the saved session
         let result = actor_value(
             actor
-                .initiate_payment(
-                    psbt,
+                .initiate_approved_payment(
+                    ApprovedPayment::trusted(psbt),
                     UnsignedPaymentMode::Payjoin { intent: PayjoinIntent::new(endpoint, None) },
                 )
                 .await,
@@ -6468,7 +6497,12 @@ mod tests {
         actor.use_test_wallet_data_db(db);
 
         let empty_psbt = bitcoin::Psbt::from_unsigned_tx(fallback_tx).unwrap();
-        let result = actor.initiate_payment(empty_psbt, UnsignedPaymentMode::Standard).await;
+        let result = actor
+            .initiate_approved_payment(
+                ApprovedPayment::trusted(empty_psbt),
+                UnsignedPaymentMode::Standard,
+            )
+            .await;
         let outcome = actor_value(result).await;
 
         assert!(matches!(&outcome, Err(super::Error::PayjoinUnresolved)));
@@ -6775,7 +6809,12 @@ mod tests {
         assert_ne!(fresh, outpoint);
         assert_eq!(later.output, terminal_tx.output);
         let psbt = bitcoin::Psbt::from_unsigned_tx(later).unwrap();
-        let result = actor.initiate_payment(psbt, UnsignedPaymentMode::Standard).await;
+        let result = actor
+            .initiate_approved_payment(
+                ApprovedPayment::trusted(psbt),
+                UnsignedPaymentMode::Standard,
+            )
+            .await;
         let outcome = actor_value(result).await;
 
         let session = actor.db.get_payjoin_sender_session().expect("db query succeeded");
