@@ -313,10 +313,13 @@ csv = "1.4.0"
 strsim = "0.11.1"
 minicbor-serde = { workspace = true }
 
-# macOS uses fcntl for full fsync, and every unix target reads a boot clock for app lock timing and
-# sets disk room aside before clearing typed PINs
+# Apple uses fcntl for full fsync and to set disk room aside before clearing typed PINs, and every
+# unix target reads a boot clock for app lock timing
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.186"
+
+# sets disk room aside before clearing typed PINs. Its Apple version can set aside less than asked
+[target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
 rustix = { version = "1.1.4", features = ["fs"] }
 
 [dev-dependencies]

@@ -7,8 +7,6 @@
 
 use std::{fs::File, io, path::Path};
 
-use rustix::fs::{FallocateFlags, fallocate};
-
 /// Kept for the app while clearing runs, and given back before the database opens again
 pub(crate) const SPARE: u64 = 64 * 1024 * 1024;
 
@@ -61,9 +59,48 @@ pub(crate) fn reserve(dir: &Path, len: u64) -> io::Result<File> {
 
     // without a name it also goes away when the app stops
     std::fs::remove_file(path)?;
-    fallocate(&file, FallocateFlags::empty(), 0, len)?;
+    allocate(&file, len)?;
 
     Ok(file)
+}
+
+/// Give an empty file `len` bytes of disk, or fail when there are fewer
+#[cfg(not(target_vendor = "apple"))]
+fn allocate(file: &File, len: u64) -> io::Result<()> {
+    use rustix::fs::{FallocateFlags, fallocate};
+
+    Ok(fallocate(file, FallocateFlags::empty(), 0, len)?)
+}
+
+/// Give an empty file `len` bytes of disk, or fail when there are fewer
+///
+/// `rustix` asks for the bytes in one piece here, which APFS answers with success after giving only
+/// the first piece it finds, so 64 MB could turn out to be 5 MB
+#[cfg(target_vendor = "apple")]
+fn allocate(file: &File, len: u64) -> io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+
+    let len = libc::off_t::try_from(len).map_err(io::Error::other)?;
+    let mut request = libc::fstore_t {
+        fst_flags: libc::F_ALLOCATEALL,
+        fst_posmode: libc::F_PEOFPOSMODE,
+        fst_offset: 0,
+        fst_length: len,
+        fst_bytesalloc: 0,
+    };
+
+    // SAFETY: the file stays open for the call, and `request` is the struct `F_PREALLOCATE` takes
+    let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut request) };
+
+    if result == -1 {
+        return Err(io::Error::last_os_error());
+    }
+
+    if request.fst_bytesalloc < len {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -76,8 +113,9 @@ mod tests {
     fn room_is_really_set_aside_and_leaves_no_file() {
         let dir = tempfile::tempdir().unwrap();
 
-        let file = reserve(dir.path(), 1024 * 1024).unwrap();
-        assert!(file.metadata().unwrap().blocks() * 512 >= 1024 * 1024);
+        // a disk rarely has this much in one piece, which is what a wrong request on APFS gives
+        let file = reserve(dir.path(), SPARE).unwrap();
+        assert!(file.metadata().unwrap().blocks() * 512 >= SPARE);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 
         // more than any disk has
