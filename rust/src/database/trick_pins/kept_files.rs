@@ -30,6 +30,9 @@ use crate::manager::cloud_backup_manager::harness::checkpoint;
 /// Without a limit one damaged file could then end every launch
 const MAX_STOPPED: u8 = 3;
 
+/// The piece of a kept file that is held besides its copy in memory while it is checked
+const COPIED_AT_ONCE: u64 = 1024 * 1024;
+
 /// Clear each kept file once
 ///
 /// A file that can't be cleared is logged and skipped. Fails only when `main` does. `reserve` sets
@@ -117,8 +120,9 @@ fn closed_cleanly(path: &Path) -> bool {
 
 fn clear_file<R>(path: &Path, room: &Room<R>) -> Result<()> {
     let copy_holds_filler = {
-        let file = std::fs::read(path).map_err_str(Error::DatabaseAccess)?;
-        holds_filler(&check_copy(&file)?)?
+        let file = File::open(path).map_err_str(Error::DatabaseAccess)?;
+        let len = file.metadata().map_err_str(Error::DatabaseAccess)?.len();
+        holds_filler(&check_copy(file, len)?)?
     };
 
     if matches!(room, Room::GiveBack) && !copy_holds_filler {
@@ -136,21 +140,42 @@ fn clear_open_file(db: &redb::Database, recorded_len: impl Fn() -> io::Result<u6
 
 /// Open a copy in memory, and refuse a damaged file before redb opens the file itself, since redb
 /// may write to it to repair it
-fn check_copy(file: &[u8]) -> Result<redb::Database> {
+fn check_copy(mut file: impl io::Read, len: u64) -> Result<redb::Database> {
     let damaged = |reason: &str| Error::DatabaseAccess(format!("the file is damaged: {reason}"));
 
+    let mut chunk = Vec::new();
+    file.by_ref().take(Header::LEN).read_to_end(&mut chunk).map_err_str(Error::DatabaseAccess)?;
+
     // redb panics on a file that was cut short
-    let header = Header::parse(file).ok_or_else(|| damaged("no database header"))?;
-    if !header.matches_len(file.len() as u64) {
+    let header = Header::parse(&chunk).ok_or_else(|| damaged("no database header"))?;
+    if !header.matches_len(len) {
         return Err(damaged("its length is wrong"));
     }
 
     let copy = InMemoryBackend::new();
-    copy.set_len(file.len() as u64).map_err_str(Error::DatabaseAccess)?;
-    copy.write(0, file).map_err_str(Error::DatabaseAccess)?;
+    copy.set_len(len).map_err_str(Error::DatabaseAccess)?;
 
-    let mut db =
-        redb::Database::builder().create_with_backend(copy).map_err_str(Error::DatabaseAccess)?;
+    // copied piece by piece, so a launch never holds the whole file twice
+    let mut offset = 0;
+    while !chunk.is_empty() {
+        copy.write(offset, &chunk).map_err_str(Error::DatabaseAccess)?;
+        offset += chunk.len() as u64;
+        chunk.clear();
+        file.by_ref()
+            .take(COPIED_AT_ONCE)
+            .read_to_end(&mut chunk)
+            .map_err_str(Error::DatabaseAccess)?;
+    }
+
+    if offset != len {
+        return Err(damaged("its length changed"));
+    }
+
+    // redb would cache most of it once more, though it is in memory already
+    let mut db = redb::Database::builder()
+        .set_cache_size(COPIED_AT_ONCE as usize)
+        .create_with_backend(copy)
+        .map_err_str(Error::DatabaseAccess)?;
     let intact = db.check_integrity().map_err_str(Error::DatabaseAccess)?;
 
     if intact { Ok(db) } else { Err(damaged("its pages don't add up")) }
@@ -231,6 +256,10 @@ mod tests {
 
     fn clear_with_room(main: &redb::Database, root_dir: &Path) -> Result<()> {
         clear(main, root_dir, |_| Ok(()))
+    }
+
+    fn check_bytes(file: &[u8]) -> Result<()> {
+        check_copy(file, file.len() as u64).map(drop)
     }
 
     fn main_database() -> redb::Database {
@@ -344,7 +373,7 @@ mod tests {
                 drop(db);
 
                 // the next launch must not take the file this one left for a damaged one
-                check_copy(&storage.bytes()).unwrap();
+                check_bytes(&storage.bytes()).unwrap();
                 let (db, recorded_len) = storage.open().unwrap();
                 clear(&db, &recorded_len).unwrap();
                 assert_eq!(storage.typed_pins(), [0; 3]);
@@ -424,7 +453,7 @@ mod tests {
         let mut damaged = left_open.clone();
         let newest = memchr::memmem::find(&damaged, b"the newest row").unwrap();
         damaged[newest] ^= 1;
-        assert_eq!(check_copy(&damaged).map(drop), Ok(()), "redb notices the damage by itself now");
+        assert_eq!(check_bytes(&damaged), Ok(()), "redb notices the damage by itself now");
 
         for bytes in [damaged, left_open] {
             let main = main_database();
