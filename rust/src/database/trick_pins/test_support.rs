@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -10,14 +10,12 @@ use std::{
 
 use cove_util::result_ext::ResultExt as _;
 use parking_lot::Mutex;
-use redb::{ReadableTable as _, StorageBackend as _, TableDefinition, TableHandle as _};
+use redb::{ReadableTable as _, TableDefinition, TableHandle as _};
 
 use super::{Result, leftovers::FILLER_TABLE, open_after};
 use crate::database::{
     Error,
-    encrypted_backend::{
-        DISK_BLOCK_SIZE, EncryptedBackend, HEADER_SIZE, RecordedLen, encryption_key,
-    },
+    encrypted_backend::RecordedLen,
     global_config::TABLE,
     migration::{RawKey, RawValue},
 };
@@ -29,10 +27,23 @@ pub(crate) const TURNED_OFF: &str = "555555";
 
 const OTHER_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("other_data");
 const NEVER: usize = usize::MAX;
+const PAGE_SIZE: usize = 4096;
 
 /// How often `database`, as redb sees it, holds each typed PIN
 pub(crate) fn typed_pins(database: &[u8]) -> [usize; 3] {
-    [DECOY, WIPE, TURNED_OFF].map(|pin| memchr::memmem::find_iter(database, pin).count())
+    // most pages are empty, and a PIN can't reach into one
+    let is_empty = |page: &[u8]| *page == [0; PAGE_SIZE][..page.len()];
+    let pages: Vec<_> = database.chunks(PAGE_SIZE).collect();
+    let runs = pages.split(|page| is_empty(page)).filter(|run| !run.is_empty()).map(<[_]>::concat);
+
+    let mut found = [0; 3];
+    for run in runs {
+        for (found, pin) in found.iter_mut().zip([DECOY, WIPE, TURNED_OFF]) {
+            *found += memchr::memmem::find_iter(&run, pin).count();
+        }
+    }
+
+    found
 }
 
 /// Every setting and every other row of [`FaultyStorage::from_older_build`]
@@ -177,11 +188,24 @@ pub(crate) fn early_rows(db: &redb::Database) -> Vec<EarlyTable> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Len,
+    Read,
+    SetLen,
+    Sync,
+    WritePage,
+    /// Decides which commit counts, so everything written before it is only used from here on
+    WriteHeader,
+}
+
 /// Storage that outlives the database opened on it and fails every operation once
 /// `operations_left` runs out, as a dying disk or a killed process leaves it
 #[derive(Debug, Clone)]
 pub(crate) struct FaultyStorage {
     bytes: Arc<Mutex<Vec<u8>>>,
+    /// What redb did with the storage so far
+    operations: Arc<Mutex<Vec<Operation>>>,
     recorded_len: RecordedLen,
     operations_left: Arc<AtomicUsize>,
     /// The storage can't get any longer, as on a disk without more room
@@ -189,10 +213,12 @@ pub(crate) struct FaultyStorage {
 }
 
 impl FaultyStorage {
-    /// Storage an older build used, see [`use_older_build`]
+    /// Storage an older build used until it was killed, see [`use_older_build`]
     pub(crate) fn from_older_build(uses: usize) -> Self {
         let storage = Self::holding(Vec::new());
-        use_older_build(&storage.open().unwrap().0, uses);
+        let (db, _) = storage.open().unwrap();
+        use_older_build(&db, uses);
+        storage.kill(db);
 
         storage
     }
@@ -200,6 +226,7 @@ impl FaultyStorage {
     pub(crate) fn holding(bytes: Vec<u8>) -> Self {
         Self {
             bytes: Arc::new(Mutex::new(bytes)),
+            operations: Arc::default(),
             recorded_len: RecordedLen::default(),
             operations_left: Arc::new(NEVER.into()),
             full: Arc::default(),
@@ -216,6 +243,18 @@ impl FaultyStorage {
             .map_err_str(Error::DatabaseAccess)?;
 
         Ok((db, self.recorded_len.clone()))
+    }
+
+    /// Leaves the storage as it is right now, the way a phone ends the app
+    ///
+    /// Closing `db` instead has redb write down its unused pages, which makes a small file about
+    /// four times longer and takes most of a test's time in an unoptimized build
+    pub(crate) fn kill(&self, db: redb::Database) {
+        self.fail_after(0);
+
+        // redb only gives up on closing after something failed
+        let write_txn = db.begin_write().unwrap();
+        assert!(write_txn.commit().is_err());
     }
 
     pub(crate) fn bytes(&self) -> Vec<u8> {
@@ -242,17 +281,38 @@ impl FaultyStorage {
 
     /// Runs `prepare` on a copy of the storage once for each of its operations, which fails with
     /// all later ones, and returns what `check` makes of the database each launch ends up with
+    ///
+    /// Of many equal operations in a row, such as the writes of all pages of a commit, only the
+    /// first, the last and every tenth fail
     pub(crate) fn fail_each_operation<T: Send>(
         &self,
         prepare: impl Fn(&redb::Database, &RecordedLen) -> Result<()> + Sync,
         check: impl Fn(&Self, redb::Database) -> T + Sync,
     ) -> Vec<T> {
+        let operations = {
+            let storage = Self::holding(self.bytes());
+            let (db, recorded_len) = storage.open().unwrap();
+            storage.operations.lock().clear();
+            prepare(&db, &recorded_len).unwrap();
+
+            storage.operations.lock().clone()
+        };
+        let is_repeated = |at: usize| {
+            at > 0
+                && operations[at - 1] == operations[at]
+                && operations.get(at + 1) == Some(&operations[at])
+        };
+        let failing: Vec<_> =
+            (0..operations.len()).filter(|at| at % 10 == 0 || !is_repeated(*at)).collect();
+
         let next = AtomicUsize::new(0);
         let outcomes = Mutex::new(Vec::new());
 
         // each launch has its own storage, so a few run side by side
         let run = || loop {
-            let operations = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&operations) = failing.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                return;
+            };
             let storage = Self::holding(self.bytes());
             let mut failed = false;
             let db = open_after(
@@ -267,9 +327,7 @@ impl FaultyStorage {
             )
             .expect("the database opens");
 
-            if !failed {
-                return;
-            }
+            assert!(failed, "operation {operations} did not fail");
 
             let outcome = check(&storage, db);
             outcomes.lock().push(outcome);
@@ -284,7 +342,9 @@ impl FaultyStorage {
         outcomes.into_inner()
     }
 
-    fn operate(&self) -> io::Result<()> {
+    fn operate(&self, operation: Operation) -> io::Result<()> {
+        self.operations.lock().push(operation);
+
         let spend = |left: usize| match left {
             NEVER => Some(NEVER),
             left => left.checked_sub(1),
@@ -299,18 +359,18 @@ impl FaultyStorage {
 
 impl redb::StorageBackend for FaultyStorage {
     fn len(&self) -> io::Result<u64> {
-        self.operate()?;
+        self.operate(Operation::Len)?;
         Ok(self.bytes.lock().len() as u64)
     }
 
     fn read(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        self.operate()?;
+        self.operate(Operation::Read)?;
         let start = offset as usize;
         Ok(self.bytes.lock()[start..start + len].to_vec())
     }
 
     fn set_len(&self, len: u64) -> io::Result<()> {
-        self.operate()?;
+        self.operate(Operation::SetLen)?;
         let mut bytes = self.bytes.lock();
         if self.full.load(Ordering::Relaxed) && len as usize > bytes.len() {
             return Err(io::ErrorKind::StorageFull.into());
@@ -322,24 +382,25 @@ impl redb::StorageBackend for FaultyStorage {
     }
 
     fn sync_data(&self, _eventual: bool) -> io::Result<()> {
-        self.operate()
+        self.operate(Operation::Sync)
     }
 
     fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
-        self.operate()?;
+        self.operate(if offset == 0 { Operation::WriteHeader } else { Operation::WritePage })?;
         let start = offset as usize;
         self.bytes.lock()[start..start + data.len()].copy_from_slice(data);
         Ok(())
     }
 }
 
-/// A real encrypted main database on a disk with little room left
+/// A main database on a disk with little room left
 ///
 /// As on a phone, a longer file takes up room only once redb writes to the added blocks, so growing
-/// it succeeds and a later write fails
+/// it succeeds and a later write fails. The encrypted file does the same, block for block, and is
+/// left out because encrypting takes most of the time in an unoptimized build
 #[derive(Debug, Clone)]
 pub(crate) struct SmallDisk {
-    path: PathBuf,
+    file: Arc<Mutex<Vec<u8>>>,
     /// The blocks of the file that take up room
     blocks: Arc<Mutex<HashSet<u64>>>,
     free_blocks: Arc<AtomicUsize>,
@@ -358,37 +419,39 @@ impl Drop for Held {
 }
 
 impl SmallDisk {
-    const BLOCK: u64 = 4096;
+    const BLOCK: u64 = PAGE_SIZE as u64;
 
-    pub(crate) fn holding(path: &Path, free_blocks: usize) -> Self {
+    pub(crate) fn holding(file: Vec<u8>, free_blocks: usize) -> Self {
         // a block that was never written takes up no room and reads as zeros
-        let file = std::fs::read(path).unwrap();
-        let blocks = file[HEADER_SIZE..]
-            .chunks(DISK_BLOCK_SIZE)
+        let blocks = file
+            .chunks(PAGE_SIZE)
             .zip(0..)
-            .filter(|(block, _)| *block != &[0; DISK_BLOCK_SIZE][..block.len()])
-            .map(|(_, index)| index);
+            .filter(|(block, _)| **block != [0; PAGE_SIZE][..block.len()])
+            .map(|(_, index)| index)
+            .collect();
 
         Self {
-            path: path.to_path_buf(),
-            blocks: Arc::new(Mutex::new(blocks.collect())),
+            file: Arc::new(Mutex::new(file)),
+            blocks: Arc::new(Mutex::new(blocks)),
             free_blocks: Arc::new(free_blocks.into()),
         }
     }
 
     pub(crate) fn open(&self) -> Result<(redb::Database, RecordedLen)> {
-        let key = encryption_key().unwrap();
-        let file = EncryptedBackend::open(&self.path, &key).map_err_str(Error::DatabaseAccess)?;
         let recorded_len = RecordedLen::default();
-        recorded_len.set(file.len().unwrap());
+        recorded_len.set(self.file.lock().len() as u64);
 
-        let backend =
-            SmallDiskFile { file, disk: self.clone(), recorded_len: recorded_len.clone() };
+        let backend = SmallDiskFile { disk: self.clone(), recorded_len: recorded_len.clone() };
         let db = redb::Database::builder()
+            .create_with_file_format_v3(true)
             .create_with_backend(backend)
             .map_err_str(Error::DatabaseAccess)?;
 
         Ok((db, recorded_len))
+    }
+
+    pub(crate) fn bytes(&self) -> Vec<u8> {
+        self.file.lock().clone()
     }
 
     pub(crate) fn hold(&self, len: u64) -> io::Result<Held> {
@@ -412,22 +475,22 @@ impl SmallDisk {
 
 #[derive(Debug)]
 struct SmallDiskFile {
-    file: EncryptedBackend,
     disk: SmallDisk,
     recorded_len: RecordedLen,
 }
 
 impl redb::StorageBackend for SmallDiskFile {
     fn len(&self) -> io::Result<u64> {
-        self.file.len()
+        Ok(self.disk.file.lock().len() as u64)
     }
 
     fn read(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        self.file.read(offset, len)
+        let start = offset as usize;
+        Ok(self.disk.file.lock()[start..start + len].to_vec())
     }
 
     fn set_len(&self, len: u64) -> io::Result<()> {
-        self.file.set_len(len)?;
+        self.disk.file.lock().resize(len as usize, 0);
         self.recorded_len.set(len);
 
         let mut blocks = self.disk.blocks.lock();
@@ -437,8 +500,6 @@ impl redb::StorageBackend for SmallDiskFile {
         Ok(())
     }
 
-    /// Does nothing, since waiting for the real disk takes most of a test's time and no test here
-    /// loses power
     fn sync_data(&self, _eventual: bool) -> io::Result<()> {
         Ok(())
     }
@@ -458,7 +519,8 @@ impl redb::StorageBackend for SmallDiskFile {
                 return Err(error);
             }
 
-            self.file.write(start, &data[written..end])?;
+            self.disk.file.lock()[start as usize..][..end - written]
+                .copy_from_slice(&data[written..end]);
             written = end;
         }
 

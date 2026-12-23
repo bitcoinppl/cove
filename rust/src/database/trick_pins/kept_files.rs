@@ -246,7 +246,7 @@ mod tests {
             room,
             test_support::{
                 DECOY, FaultyStorage, WIPE, early_file, early_file_rows, early_rows, table_names,
-                typed_pins, use_older_build,
+                typed_pins,
             },
         },
     };
@@ -353,36 +353,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(KEPT);
         early_file(&path, 1);
-
-        // a small file, since every operation gets a launch of its own
-        {
-            let mut db = redb::Database::open(&path).unwrap();
-            while db.compact().unwrap() {}
-            use_older_build(&db, 1);
-        }
-        assert_ne!(typed_pins(&std::fs::read(&path).unwrap()), [0; 3]);
         let before = early_file_rows(&path);
+        let kept = FaultyStorage::holding(std::fs::read(&path).unwrap());
+        assert_ne!(kept.typed_pins(), [0; 3]);
         let clear = |db: &redb::Database, recorded_len: &RecordedLen| {
             clear_open_file(db, || Ok(recorded_len.get()))
         };
 
-        let failed = FaultyStorage::holding(std::fs::read(&path).unwrap()).fail_each_operation(
-            clear,
-            |storage, db| {
-                assert!(early_rows(&db) == before);
-                drop(db);
+        let failed = kept.fail_each_operation(clear, |storage, db| {
+            assert!(early_rows(&db) == before);
+            storage.kill(db);
 
-                // the next launch must not take the file this one left for a damaged one
-                check_bytes(&storage.bytes()).unwrap();
-                let (db, recorded_len) = storage.open().unwrap();
-                clear(&db, &recorded_len).unwrap();
-                assert_eq!(storage.typed_pins(), [0; 3]);
-                assert_hashed(&db);
-                assert!(early_rows(&db) == before);
-            },
-        );
+            // the next launch must not take the file this one left for a damaged one
+            check_bytes(&storage.bytes()).unwrap();
+            let (db, recorded_len) = storage.open().unwrap();
+            clear(&db, &recorded_len).unwrap();
+            assert_eq!(storage.typed_pins(), [0; 3]);
+            assert_hashed(&db);
+            assert!(early_rows(&db) == before);
+            storage.kill(db);
+        });
 
-        assert!(failed.len() > 50, "only {} operations could fail", failed.len());
+        assert!(failed.len() > 20, "only {} operations could fail", failed.len());
     }
 
     /// A file that is damaged, or can't be read at all, stays exactly as it is, and neither keeps

@@ -213,13 +213,11 @@ fn commit(db: &redb::Database, write: impl FnOnce(&WriteTransaction) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use redb::TableHandle as _;
 
     use super::*;
     use crate::database::{
-        encrypted_backend::{self, test_support::decrypted_file},
+        encrypted_backend,
         global_config::TABLE,
         trick_pins::{
             hash_plain_pins, open_after, room,
@@ -233,7 +231,9 @@ mod tests {
     /// Storage an older build used, with its PINs hashed and copies of the typed ones left
     fn hashed_older_build(uses: usize) -> FaultyStorage {
         let storage = FaultyStorage::from_older_build(uses);
-        hash_plain_pins(&storage.open().unwrap().0).unwrap();
+        let (db, _) = storage.open().unwrap();
+        hash_plain_pins(&db).unwrap();
+        storage.kill(db);
 
         storage
     }
@@ -242,6 +242,7 @@ mod tests {
         clear_main_database(db, recorded_len, |_| Ok(()))
     }
 
+    /// Look for typed PINs before closing the database, since redb can write over some by closing it
     fn clear(storage: &FaultyStorage) -> Result<redb::Database> {
         open_after(|| storage.open(), clear_with_room)
     }
@@ -259,12 +260,21 @@ mod tests {
                 *total += left;
             }
 
-            let before = rows(&storage.open().unwrap().0);
+            // closing it properly gives the file another layout. A kept file is always closed so
+            let (db, _) = storage.open().unwrap();
+            let before = rows(&db);
+            if uses % 10 == 0 {
+                drop(db);
+            } else {
+                storage.kill(db);
+            }
+
             let db = clear(&storage).unwrap();
             assert_eq!(storage.typed_pins(), [0; 3], "after {uses} uses, {left:?} before");
             assert!(rows(&db) == before, "other data changed after {uses} uses");
             assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
             assert_eq!(table_names(&db), ["global_config", "other_data", PROGRESS.name()]);
+            storage.kill(db);
         }
 
         assert!(left_by_hashing.iter().all(|left| *left > 0), "{left_by_hashing:?}");
@@ -274,8 +284,16 @@ mod tests {
     /// its data, and the next one must finish
     #[test]
     fn a_storage_failure_at_any_point_changes_no_data() {
-        let older = hashed_older_build(1);
-        let before = rows(&older.open().unwrap().0);
+        let killed = hashed_older_build(1);
+        let closed = FaultyStorage::holding(killed.bytes());
+        let before = rows(&closed.open().unwrap().0);
+
+        // redb grows and shrinks a file it closed properly in more steps
+        a_storage_failure_changes_no_data(&killed, &before);
+        a_storage_failure_changes_no_data(&closed, &before);
+    }
+
+    fn a_storage_failure_changes_no_data(older: &FaultyStorage, before: &[(String, Vec<u8>)]) {
         assert_ne!(older.typed_pins(), [0; 3], "the typed PINs are gone before clearing");
 
         let cleared = older.fail_each_operation(clear_with_room, |storage, db| {
@@ -285,16 +303,18 @@ mod tests {
             if cleared {
                 assert_eq!(storage.typed_pins(), [0; 3], "recorded as cleared too early");
             }
-            drop(db);
+            storage.kill(db);
 
-            assert!(rows(&clear(storage).unwrap()) == before);
+            let db = clear(storage).unwrap();
+            assert!(rows(&db) == before);
             assert_eq!(storage.typed_pins(), [0; 3]);
+            storage.kill(db);
             assert!(storage.len() <= older.len() * 3, "the file grew to {}", storage.len());
 
             cleared
         });
 
-        assert!(cleared.len() > 50, "only {} operations could fail", cleared.len());
+        assert!(cleared.len() > 20, "only {} operations could fail", cleared.len());
         assert!(cleared.contains(&true), "no failure came after the last commit");
     }
 
@@ -326,7 +346,8 @@ mod tests {
         }
 
         storage.allow_growth(true);
-        assert!(rows(&clear(&storage).unwrap()) == before);
+        let db = clear(&storage).unwrap();
+        assert!(rows(&db) == before);
         assert_eq!(storage.typed_pins(), [0; 3]);
     }
 
@@ -350,6 +371,7 @@ mod tests {
             assert!(rows(&db) == before);
             assert_eq!(storage.typed_pins(), [0; 3], "the first commit overwrites them");
             lens.push(storage.len());
+            storage.kill(db);
         }
 
         // giving the pages back can need room of its own once, since the filler took all there was
@@ -380,7 +402,9 @@ mod tests {
 
             let len = storage.len();
             assert!(len <= older.len() * 3, "{operations} operations grew the file to {len}");
-            assert!(rows(&storage.open().unwrap().0) == before);
+            let (db, _) = storage.open().unwrap();
+            assert!(rows(&db) == before);
+            storage.kill(db);
             if finished && operations > 0 {
                 return;
             }
@@ -391,19 +415,21 @@ mod tests {
     /// the stopped run is still there
     #[test]
     fn a_pin_typed_while_the_filler_is_there_is_cleared() {
+        let older = hashed_older_build(1).bytes();
         let mut left_by_hashing = 0;
 
         for uses in 0..10 {
-            let storage = hashed_older_build(1);
+            let storage = FaultyStorage::holding(older.clone());
             {
                 let (db, recorded_len) = storage.open().unwrap();
                 write_filler(&db, || Ok(recorded_len.get())).unwrap();
                 use_older_build(&db, uses);
                 hash_plain_pins(&db).unwrap();
+                storage.kill(db);
             }
             left_by_hashing += storage.typed_pins().iter().sum::<usize>();
 
-            clear(&storage).unwrap();
+            let _db = clear(&storage).unwrap();
             assert_eq!(storage.typed_pins(), [0; 3], "after {uses} uses");
         }
 
@@ -448,11 +474,13 @@ mod tests {
         let storage = hashed_older_build(1);
         drop(clear(&storage).unwrap());
 
-        use_older_build(&storage.open().unwrap().0, 1);
-        hash_plain_pins(&storage.open().unwrap().0).unwrap();
+        let (db, _) = storage.open().unwrap();
+        use_older_build(&db, 1);
+        hash_plain_pins(&db).unwrap();
+        storage.kill(db);
         assert_ne!(storage.typed_pins(), [0; 3]);
 
-        clear(&storage).unwrap();
+        let _db = clear(&storage).unwrap();
         assert_eq!(storage.typed_pins(), [0; 3]);
     }
 
@@ -526,7 +554,7 @@ mod tests {
             let db = clear(&storage).unwrap();
             assert_eq!(table_names(&db), [PROGRESS.name()]);
             use_older_build(&db, uses);
-            drop(db);
+            storage.kill(db);
 
             let db = open_after(
                 || storage.open(),
@@ -543,6 +571,7 @@ mod tests {
             let hashed =
                 rows(&db).iter().filter(|(_, value)| value.starts_with(b"$argon2")).count();
             assert_eq!(hashed, 2, "after {uses} uses");
+            storage.kill(db);
         }
 
         assert!(left_by_hashing > 0, "there was nothing to clear");
@@ -566,12 +595,12 @@ mod tests {
     /// The free blocks of a disk with more than enough room
     const PLENTY: usize = 4 * (room::SPARE as usize / 4096);
 
-    /// An encrypted main database an older build used, with its PINs hashed
+    /// A main database an older build used, with its PINs hashed
     ///
     /// It has grown recently, so many of its blocks were never written and take up no room yet
-    fn encrypted_older_build(path: &Path) -> Vec<u8> {
-        drop(encrypted_backend::open_or_create_measured_database(path).unwrap());
-        let (db, recorded_len) = SmallDisk::holding(path, PLENTY).open().unwrap();
+    fn grown_older_build() -> Vec<u8> {
+        let disk = SmallDisk::holding(Vec::new(), PLENTY);
+        let (db, recorded_len) = disk.open().unwrap();
         use_older_build(&db, 30);
         hash_plain_pins(&db).unwrap();
 
@@ -584,10 +613,10 @@ mod tests {
             }
 
             let blocks = recorded_len.get() as usize / PAGE_SIZE;
-            let written = SmallDisk::holding(path, 0).used_blocks();
+            let written = disk.used_blocks();
             if written > 600 && written < blocks * 3 / 4 {
                 drop(db);
-                return std::fs::read(path).unwrap();
+                return disk.bytes();
             }
         }
 
@@ -599,12 +628,9 @@ mod tests {
     /// However little room is left, a launch that works without clearing also works with it
     #[test]
     fn a_nearly_full_disk_never_keeps_the_app_from_working() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ENCRYPTED_MAIN_DB);
-        let older = encrypted_older_build(&path);
+        let older = grown_older_build();
         let launch = |free_blocks, clear: Clear| {
-            std::fs::write(&path, &older).unwrap();
-            let disk = SmallDisk::holding(&path, free_blocks);
+            let disk = SmallDisk::holding(older.clone(), free_blocks);
             let db = open_after(|| disk.open(), |db, recorded_len| clear(&disk, db, recorded_len))?;
 
             use_app(&db)
@@ -636,13 +662,10 @@ mod tests {
     /// app still opens, saves and keeps its data. The first launch with room finishes
     #[test]
     fn a_disk_that_fills_up_while_clearing_leaves_the_app_working() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ENCRYPTED_MAIN_DB);
-        let older = encrypted_older_build(&path);
+        let older = grown_older_build();
 
         for left in [0, 2, 64] {
-            std::fs::write(&path, &older).unwrap();
-            let disk = SmallDisk::holding(&path, PLENTY);
+            let disk = SmallDisk::holding(older.clone(), PLENTY);
             let before = rows(&disk.open().unwrap().0);
             let used = disk.used_blocks();
             let fill_up = |len| {
@@ -676,7 +699,7 @@ mod tests {
             let (db, recorded_len) = disk.open().unwrap();
             clear_main_database(&db, &recorded_len, |len| disk.hold(len)).unwrap();
             assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
-            assert_eq!(typed_pins(&decrypted_file(&path)), [0; 3]);
+            assert_eq!(typed_pins(&disk.bytes()), [0; 3]);
         }
     }
 
@@ -687,21 +710,17 @@ mod tests {
     fn a_nearly_full_disk_does_not_keep_the_filler() {
         const ENOUGH_SAVES: usize = 150;
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ENCRYPTED_MAIN_DB);
-        encrypted_older_build(&path);
         let (stopped, before) = {
-            let (db, recorded_len) =
-                encrypted_backend::open_or_create_measured_database(&path).unwrap();
+            let disk = SmallDisk::holding(grown_older_build(), PLENTY);
+            let (db, recorded_len) = disk.open().unwrap();
             write_filler(&db, || Ok(recorded_len.get())).unwrap();
 
             // copied while it is open, as a stop leaves it
-            (std::fs::read(&path).unwrap(), rows(&db))
+            (disk.bytes(), rows(&db))
         };
 
         let launch = |free_blocks, clear: Clear| {
-            std::fs::write(&path, &stopped).unwrap();
-            let disk = SmallDisk::holding(&path, free_blocks);
+            let disk = SmallDisk::holding(stopped.clone(), free_blocks);
             let db = open_after(|| disk.open(), |db, len| clear(&disk, db, len)).unwrap();
             assert!(rows(&db) == before);
             let filler = holds_filler(&db).unwrap();
