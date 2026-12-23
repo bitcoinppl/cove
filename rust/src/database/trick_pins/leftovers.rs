@@ -44,19 +44,20 @@ pub(crate) enum Progress {
 }
 
 impl Progress {
-    pub(crate) fn read(main: &redb::Database, file: &str) -> Result<Self> {
+    /// How far `file` is, or nothing if no launch ever started it
+    pub(crate) fn read(main: &redb::Database, file: &str) -> Result<Option<Self>> {
         let read_txn = main.begin_read().map_err_str(Error::DatabaseAccess)?;
         let table = match read_txn.open_table(PROGRESS) {
             Ok(table) => table,
-            Err(TableError::TableDoesNotExist(_)) => return Ok(Self::Unfinished { stopped: 0 }),
+            Err(TableError::TableDoesNotExist(_)) => return Ok(None),
             Err(error) => return Err(Error::TableAccess(error.to_string())),
         };
         let value = table.get(file).map_err_str(Error::DatabaseAccess)?;
 
-        Ok(match value.map_or(0, |value| value.value()) {
+        Ok(value.map(|value| match value.value() {
             CLEARED => Self::Cleared,
             stopped => Self::Unfinished { stopped },
-        })
+        }))
     }
 
     pub(crate) fn save(self, main: &redb::Database, file: &str) -> Result<()> {
@@ -81,7 +82,7 @@ impl Progress {
 /// It runs with no typed PIN saved too, since one that was changed or turned off earlier can still
 /// be there
 pub(crate) fn clear_main_database(db: &redb::Database, recorded_len: &RecordedLen) -> Result<()> {
-    if Progress::read(db, ENCRYPTED_MAIN_DB)? == Progress::Cleared {
+    if Progress::read(db, ENCRYPTED_MAIN_DB)? == Some(Progress::Cleared) {
         return Ok(());
     }
 
@@ -218,7 +219,7 @@ mod tests {
             let db = clear(&storage).unwrap();
             assert_eq!(storage.typed_pins(), [0; 3], "after {uses} uses, {left:?} before");
             assert!(rows(&db) == before, "other data changed after {uses} uses");
-            assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Progress::Cleared));
+            assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
             assert_eq!(table_names(&db), ["global_config", "other_data", PROGRESS.name()]);
         }
 
@@ -235,7 +236,8 @@ mod tests {
 
         let cleared = older.fail_each_operation(clear_main_database, |storage, db| {
             assert!(rows(&db) == before, "a failure changed other data");
-            let cleared = Progress::read(&db, ENCRYPTED_MAIN_DB).unwrap() == Progress::Cleared;
+            let cleared =
+                Progress::read(&db, ENCRYPTED_MAIN_DB).unwrap() == Some(Progress::Cleared);
             if cleared {
                 assert_eq!(storage.typed_pins(), [0; 3], "recorded as cleared too early");
             }
@@ -265,7 +267,7 @@ mod tests {
             assert!(rows(&db) == before);
             assert_eq!(
                 Progress::read(&db, ENCRYPTED_MAIN_DB),
-                Ok(Progress::Unfinished { stopped: 0 })
+                Ok(Some(Progress::Unfinished { stopped: 0 }))
             );
 
             let write_txn = db.begin_write().unwrap();

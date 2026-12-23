@@ -4,7 +4,11 @@
 //! copy of that data. Only its PINs and unused space are written to, in place, and nothing here
 //! deletes or replaces it
 
-use std::{io, path::Path};
+use std::{
+    fs::File,
+    io::{self, Read as _},
+    path::Path,
+};
 
 use cove_util::result_ext::ResultExt as _;
 use redb::{StorageBackend as _, backends::InMemoryBackend};
@@ -40,8 +44,16 @@ pub(crate) fn clear(main: &redb::Database, root_dir: &Path) -> Result<()> {
     for path in files {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
         let stopped = match Progress::read(main, name)? {
-            Progress::Cleared => continue,
-            Progress::Unfinished { stopped } => stopped,
+            Some(Progress::Cleared) => continue,
+            Some(Progress::Unfinished { stopped }) => stopped,
+
+            // once it is started only this code opens the file, so one that is found open later was
+            // left so by a stop or failure here, and undoing that unfinished commit loses no data
+            None if closed_cleanly(&path) => 0,
+            None => {
+                warn!("leaving {name} as it is, it was not closed cleanly or can't be read");
+                continue;
+            }
         };
 
         if stopped >= MAX_STOPPED {
@@ -69,6 +81,17 @@ pub(crate) fn clear(main: &redb::Database, root_dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether redb finished with the file, read without having redb open it
+///
+/// redb may go back a commit when it opens a file that was left open, and then reports it as
+/// intact. In a file this code never opened, that would lose data
+fn closed_cleanly(path: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(Header::LEN).read_to_end(&mut start));
+
+    read.is_ok() && Header::parse(&start).is_some_and(|header| !header.left_open)
 }
 
 fn clear_file(path: &Path) -> Result<()> {
@@ -120,6 +143,9 @@ struct Header {
 impl Header {
     const MAGIC: &[u8] = b"redb\x1A\x0A\xA9\x0D\x0A";
     const LEFT_OPEN: u8 = 2;
+
+    /// More than [`Self::parse`] reads
+    const LEN: u64 = 64;
 
     fn parse(file: &[u8]) -> Option<Self> {
         let rest = file.strip_prefix(Self::MAGIC)?;
@@ -179,7 +205,7 @@ mod tests {
         redb::Database::builder().create_with_backend(InMemoryBackend::new()).unwrap()
     }
 
-    fn progress(main: &redb::Database, file: &str) -> Progress {
+    fn progress(main: &redb::Database, file: &str) -> Option<Progress> {
         Progress::read(main, file).unwrap()
     }
 
@@ -199,6 +225,26 @@ mod tests {
             assert!(matches!(saved, SavedPin::Hashed(_)));
             assert_eq!(saved.matches(pin), Ok(true));
         }
+    }
+
+    /// A kept file as it is on disk right after a commit, while redb still has it open
+    ///
+    /// The file at `path` itself is closed again
+    fn left_open_file(path: &Path) -> Vec<u8> {
+        early_file(path, 1);
+
+        let db = redb::Database::open(path).unwrap();
+        let write_txn = db.begin_write().unwrap();
+        write_txn
+            .open_table(crate::database::global_config::TABLE)
+            .unwrap()
+            .insert("color_scheme", "the newest row".to_string())
+            .unwrap();
+        write_txn.commit().unwrap();
+
+        let bytes = std::fs::read(path).unwrap();
+        assert!(Header::parse(&bytes).unwrap().left_open);
+        bytes
     }
 
     /// Every kept main database loses its typed PINs and keeps every other row of every table,
@@ -230,7 +276,7 @@ mod tests {
         for (name, rows) in kept.into_iter().zip(rows) {
             assert_cleared(&dir.path().join(name));
             assert_eq!(early_file_rows(&dir.path().join(name)), rows, "{name}");
-            assert_eq!(progress(&main, name), Progress::Cleared);
+            assert_eq!(progress(&main, name), Some(Progress::Cleared));
         }
         assert!(others.map(read) == other_bytes, "a file that isn't a kept database changed");
 
@@ -316,9 +362,11 @@ mod tests {
 
             for _ in 0..=MAX_STOPPED {
                 clear(&main, dir.path()).expect("the main database still works");
-                assert_eq!(
-                    progress(&main, KEPT),
-                    Progress::Unfinished { stopped: 0 },
+                assert!(
+                    matches!(
+                        progress(&main, KEPT),
+                        None | Some(Progress::Unfinished { stopped: 0 })
+                    ),
                     "damaged file {index}"
                 );
             }
@@ -331,6 +379,52 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         clear(&main_database(), dir.path()).unwrap();
         assert!(path.is_dir());
+    }
+
+    /// redb goes back to the last commit but one when it opens a file that was left open and whose
+    /// newest commit is damaged, and reports the file as intact. That would lose the newest rows, so
+    /// a file that was already open when it was found is never written to
+    #[test]
+    fn a_file_something_else_left_open_is_never_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEPT);
+        let left_open = left_open_file(&path);
+        let mut damaged = left_open.clone();
+        let newest = memchr::memmem::find(&damaged, b"the newest row").unwrap();
+        damaged[newest] ^= 1;
+        assert_eq!(check_copy(&damaged), Ok(()), "redb notices the damage by itself now");
+
+        for bytes in [damaged, left_open] {
+            let main = main_database();
+            std::fs::write(&path, &bytes).unwrap();
+            let next = dir.path().join("cove.db.preserved.1");
+            early_file(&next, 1);
+
+            for _ in 0..=MAX_STOPPED {
+                clear(&main, dir.path()).unwrap();
+            }
+
+            assert!(std::fs::read(&path).unwrap() == bytes, "the file was written to");
+            assert_cleared(&next);
+            std::fs::remove_file(next).unwrap();
+        }
+    }
+
+    /// A failed attempt can leave the file open too, and the next launch must still finish it
+    #[test]
+    fn a_file_a_failed_attempt_left_open_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEPT);
+        let bytes = left_open_file(&path);
+        let before = early_file_rows(&path);
+        std::fs::write(&path, bytes).unwrap();
+
+        let main = main_database();
+        Progress::Unfinished { stopped: 0 }.save(&main, KEPT).unwrap();
+        clear(&main, dir.path()).unwrap();
+
+        assert_cleared(&path);
+        assert_eq!(early_file_rows(&path), before);
     }
 
     #[test]

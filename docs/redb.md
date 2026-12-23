@@ -102,6 +102,9 @@ The encryption update keeps the unencrypted main database as `cove.db.preserved`
 `cove.db.preserved.N` when it holds a table it can't move. Those files may be the only
 copy of that data. Each one has its typed PINs replaced and its unused pages cleared in
 place, once, and no other row changes. It stays unencrypted. The file is first checked
-in memory, so a damaged one is logged and never written to. After three launches in a
-row stop on the same file, it is left alone, because redb panics on some damage and the
-released app aborts on a panic.
+in memory, so a damaged one is logged and never written to. redb can go back a commit
+when it opens a file that was left open, and still reports it as intact, so a file is
+started only if redb had closed it cleanly. Once it has a progress record, only a stop or
+failure while clearing it leaves it open, and undoing that unfinished commit loses no
+other data. After three launches in a row stop on the same file, it is left alone, because
+redb panics on some damage and the released app aborts on a panic.
