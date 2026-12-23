@@ -24,7 +24,8 @@ again and goes on. The PINs keep working as typed until a launch finishes.
 Opening it again matters because redb refuses every read after one failure,
 and the app PIN is read from the same database.
 
-A saved value is a verifier, a PIN of digits only, or damaged. A damaged
+A saved value is a verifier, a PIN of digits only, or damaged. A verifier
+cut short is damaged too, and so is a cut short app PIN hash. A damaged
 value matches no PIN. Its setting still shows as on, so it can be turned
 off, and no new PIN is saved while one is there, because it could be the
 same PIN.
@@ -118,6 +119,8 @@ them with `cargo nextest run -p cove --lib -E 'test(trick_pin)'` from
   shows that decoy mode was used.
 * A PIN has six digits, so a verifier slows a search for the PIN and does not
   rule one out. The same holds for the app PIN.
+* A verifier whose characters changed but which is still complete can't be
+  told from the verifier of another PIN.
 * `SameCost` counts hashes. It does not measure time, and opening the decoy
   wallets or wiping does work of its own after the answer.
 * The kill test stops the process, not the phone. The storage failure test

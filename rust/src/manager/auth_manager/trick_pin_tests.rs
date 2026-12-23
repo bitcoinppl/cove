@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use super::{
     AuthManagerError, DuplicateTrickPin, NewPinError, RustAuthManager, TrickPinError, UnlockPin,
+    test_support::{AuthTypeGuard, PinGuard},
 };
 use crate::{
     app::FfiApp,
@@ -356,12 +357,13 @@ impl Snapshot {
     }
 }
 
-/// The auth manager in this process, on an empty database
-fn local_manager() -> Arc<RustAuthManager> {
+/// An auth manager in this process, and guards that put the PIN settings back for the next test
+fn local_manager() -> (Arc<RustAuthManager>, (AuthTypeGuard, PinGuard)) {
     crate::database::test_support::init_test_database();
     crate::test_support::init_test_keychain();
+    let saved = (AuthTypeGuard::set(AuthType::Pin), PinGuard::capture());
 
-    RustAuthManager::new()
+    (RustAuthManager::new(), saved)
 }
 
 /// Typing any PIN answers, turns off and tells what it did when trick PINs were text, whether or
@@ -369,7 +371,7 @@ fn local_manager() -> Arc<RustAuthManager> {
 #[test]
 fn every_unlock_answers_as_it_did_for_plain_pins() {
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     let mut answers = Vec::new();
 
     for form in [Form::AsTyped, Form::Replaced] {
@@ -402,7 +404,7 @@ fn every_new_pin_is_refused_or_saved_as_it_was_for_plain_pins() {
     ];
 
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     let mut refused = 0;
 
     for pins in Pins::every_combination().filter(|pins| pins.app.is_some()) {
@@ -428,7 +430,7 @@ fn every_new_pin_is_refused_or_saved_as_it_was_for_plain_pins() {
 #[test]
 fn every_answer_checks_as_many_hashes() {
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     Pins { app: Some(APP), decoy: Some(DECOY), wipe: Some(WIPE) }.save(Form::Replaced);
 
     for typed in [APP, DECOY, WIPE, OTHER] {
@@ -439,17 +441,25 @@ fn every_answer_checks_as_many_hashes() {
     }
 }
 
+/// The verifier of `pin` cut short inside its output, before it, before its salt and after its name
+fn cut_short(pin: &str) -> [String; 4] {
+    let hash = PinHash::new(pin).unwrap();
+    let hash = hash.as_str();
+    let output = hash.rfind('$').unwrap();
+    let salt = hash[..output].rfind('$').unwrap();
+
+    [&hash[..hash.len() - 3], &hash[..output], &hash[..salt], "$argon2id$"].map(String::from)
+}
+
 /// A saved value that is no PIN stays on and opens nothing, blocks every PIN that might equal it,
 /// and goes away when the user turns the PIN off
 #[test]
 fn a_damaged_trick_pin_never_acts_and_never_passes_for_unset() {
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     let config = &Database::global().global_config;
 
-    let hash = PinHash::new(DECOY).unwrap();
-    let truncated = &hash.as_str()[..hash.as_str().rfind('$').unwrap()];
-    for damage in [truncated, "$argon2id$", "22222x"] {
+    for damage in cut_short(DECOY).iter().map(String::as_str).chain(["22222x"]) {
         for trick_pin in TrickPin::ALL {
             let pins = match trick_pin {
                 TrickPin::Decoy => Pins { app: Some(APP), decoy: None, wipe: Some(WIPE) },
@@ -490,20 +500,25 @@ fn a_damaged_trick_pin_never_acts_and_never_passes_for_unset() {
 #[test]
 fn a_damaged_app_pin_refuses_new_trick_pins() {
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     Pins { app: Some(APP), decoy: None, wipe: None }.save(Form::Replaced);
     let config = &Database::global().global_config;
-    write_raw(config, GlobalConfigKey::HashedPinCode, "$argon2id$");
 
-    assert!(matches!(manager.set_decoy_pin(DECOY.into()), Err(AuthManagerError::PinSave(_))));
-    assert!(!manager.is_decoy_pin_enabled());
+    for damage in cut_short(APP) {
+        write_raw(config, GlobalConfigKey::HashedPinCode, &damage);
+
+        for refused in [manager.set_decoy_pin(APP.into()), manager.set_wipe_data_pin(APP.into())] {
+            assert!(matches!(refused, Err(AuthManagerError::PinSave(_))), "{damage}: {refused:?}");
+        }
+        assert!(!manager.is_decoy_pin_enabled() && !manager.is_wipe_data_pin_enabled());
+    }
 }
 
 /// The verifier is what the database holds, so typing it must not work as the PIN
 #[test]
 fn a_verifier_is_never_a_pin() {
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     Pins { app: Some(APP), decoy: Some(DECOY), wipe: Some(WIPE) }.save(Form::Replaced);
 
     for verifier in [saved(GlobalConfigKey::DecoyPin), saved(GlobalConfigKey::WipeDataPin)] {
@@ -520,7 +535,7 @@ fn a_verifier_is_never_a_pin() {
 #[test]
 fn a_new_pin_that_cannot_be_hashed_keeps_the_old_one() {
     let _lock = crate::test_support::global_state_test_lock().blocking_lock();
-    let manager = local_manager();
+    let (manager, _saved) = local_manager();
     Pins { app: Some(APP), decoy: Some(DECOY), wipe: Some(WIPE) }.save(Form::Replaced);
 
     with_failing_hashes(|| {

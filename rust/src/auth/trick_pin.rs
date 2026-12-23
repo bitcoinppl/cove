@@ -3,9 +3,7 @@
 //! A saved value is read into a [`SavedPin`] once, at the settings table, so nothing downstream
 //! compares raw text or can take a verifier for a PIN
 
-use argon2::{Algorithm, password_hash::PasswordHash};
-
-use super::{AuthError, AuthPin, Result};
+use super::{AuthError, AuthPin, Result, parse_hash};
 
 /// A PIN that does something other than open the main wallets
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
@@ -35,12 +33,7 @@ impl PinHash {
     }
 
     fn parse(value: &str) -> Option<Self> {
-        let hash = PasswordHash::new(value).ok()?;
-        let is_complete = hash.algorithm == Algorithm::Argon2id.ident()
-            && hash.salt.is_some()
-            && hash.hash.is_some();
-
-        is_complete.then(|| Self(value.to_string()))
+        parse_hash(value).is_ok().then(|| Self(value.to_string()))
     }
 
     pub(crate) fn as_str(&self) -> &str {

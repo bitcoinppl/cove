@@ -1076,6 +1076,7 @@ crate::manager::reconcile_channel::impl_reconcile_sink!(
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
+    use crate::database::global_config::test_support::write_raw;
 
     pub(crate) fn unlocked_default() -> Arc<RustAuthManager> {
         let manager = RustAuthManager::init();
@@ -1088,13 +1089,77 @@ pub(crate) mod test_support {
         manager.unlock_authenticated();
         manager
     }
+
+    /// Restores the auth type a test replaced
+    pub(crate) struct AuthTypeGuard(AuthType);
+
+    impl AuthTypeGuard {
+        pub(crate) fn set(auth_type: AuthType) -> Self {
+            let config = &Database::global().global_config;
+            let previous = config.auth_type().unwrap_or_default();
+            config.set_auth_type(auth_type).expect("set auth type");
+
+            Self(previous)
+        }
+    }
+
+    impl Drop for AuthTypeGuard {
+        fn drop(&mut self) {
+            let _ = Database::global().global_config.set_auth_type(self.0);
+        }
+    }
+
+    /// Restores the app PIN and trick PINs a test replaced
+    pub(crate) struct PinGuard {
+        hashed_pin: Option<String>,
+        decoy_pin: Option<String>,
+        wipe_data_pin: Option<String>,
+        trick_pin_notice: Option<DuplicateTrickPin>,
+    }
+
+    impl PinGuard {
+        pub(crate) fn capture() -> Self {
+            let config = &Database::global().global_config;
+            let hashed_pin = config.hashed_pin_code().ok().filter(|pin| !pin.is_empty());
+            let decoy_pin = config.get(TrickPin::Decoy.into()).ok().flatten();
+            let wipe_data_pin = config.get(TrickPin::WipeData.into()).ok().flatten();
+            let trick_pin_notice = config.trick_pin_notice();
+
+            Self { hashed_pin, decoy_pin, wipe_data_pin, trick_pin_notice }
+        }
+    }
+
+    impl Drop for PinGuard {
+        fn drop(&mut self) {
+            let config = &Database::global().global_config;
+            let _ = match self.hashed_pin.take() {
+                Some(hashed_pin) => config.set_hashed_pin_code(hashed_pin),
+                None => config.delete_hashed_pin_code(),
+            };
+
+            for (trick_pin, saved) in [
+                (TrickPin::Decoy, self.decoy_pin.take()),
+                (TrickPin::WipeData, self.wipe_data_pin.take()),
+            ] {
+                match saved {
+                    Some(value) => write_raw(config, trick_pin.into(), &value),
+                    None => drop(config.delete_trick_pin(trick_pin)),
+                }
+            }
+
+            let _ = config.set_trick_pin_notice(self.trick_pin_notice.take());
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
 
-    use super::*;
+    use super::{
+        test_support::{AuthTypeGuard, PinGuard},
+        *,
+    };
     use crate::{
         app::reconcile::test_support::AppUpdateTap,
         database::{global_config::test_support::write_raw, test_support::RestoreSignetWallets},
@@ -1126,24 +1191,6 @@ mod tests {
     }
 
     /// Sets the global auth type for one test and restores the previous one afterward
-    struct AuthTypeGuard(AuthType);
-
-    impl AuthTypeGuard {
-        fn set(auth_type: AuthType) -> Self {
-            let config = &Database::global().global_config;
-            let previous = config.auth_type().unwrap_or_default();
-            config.set_auth_type(auth_type).expect("set auth type");
-
-            Self(previous)
-        }
-    }
-
-    impl Drop for AuthTypeGuard {
-        fn drop(&mut self) {
-            let _ = Database::global().global_config.set_auth_type(self.0);
-        }
-    }
-
     /// Runs `test` with a fresh auth manager whose app is unlocked under `auth_type`
     fn with_unlocked_manager(auth_type: AuthType, test: impl FnOnce(Arc<RustAuthManager>)) {
         let _lock = crate::test_support::global_state_test_lock().blocking_lock();
@@ -1251,48 +1298,6 @@ mod tests {
             assert!(!manager.lock(AppLockReason::Background));
             assert!(manager.lock_for_send_confirmation().is_none());
         });
-    }
-
-    /// Restores the app PIN and trick PINs a test replaced
-    struct PinGuard {
-        hashed_pin: Option<String>,
-        decoy_pin: Option<String>,
-        wipe_data_pin: Option<String>,
-        trick_pin_notice: Option<DuplicateTrickPin>,
-    }
-
-    impl PinGuard {
-        fn capture() -> Self {
-            let config = &Database::global().global_config;
-            let hashed_pin = config.hashed_pin_code().ok().filter(|pin| !pin.is_empty());
-            let decoy_pin = config.get(TrickPin::Decoy.into()).ok().flatten();
-            let wipe_data_pin = config.get(TrickPin::WipeData.into()).ok().flatten();
-            let trick_pin_notice = config.trick_pin_notice();
-
-            Self { hashed_pin, decoy_pin, wipe_data_pin, trick_pin_notice }
-        }
-    }
-
-    impl Drop for PinGuard {
-        fn drop(&mut self) {
-            let config = &Database::global().global_config;
-            let _ = match self.hashed_pin.take() {
-                Some(hashed_pin) => config.set_hashed_pin_code(hashed_pin),
-                None => config.delete_hashed_pin_code(),
-            };
-
-            for (trick_pin, saved) in [
-                (TrickPin::Decoy, self.decoy_pin.take()),
-                (TrickPin::WipeData, self.wipe_data_pin.take()),
-            ] {
-                match saved {
-                    Some(value) => write_raw(config, trick_pin.into(), &value),
-                    None => drop(config.delete_trick_pin(trick_pin)),
-                }
-            }
-
-            let _ = config.set_trick_pin_notice(self.trick_pin_notice.take());
-        }
     }
 
     // unlocking checks the app PIN first, so an app PIN equal to a trick PIN would open the main

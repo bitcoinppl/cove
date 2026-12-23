@@ -1,7 +1,7 @@
 pub(crate) mod trick_pin;
 
 use argon2::{
-    Argon2,
+    Algorithm, Argon2, Params,
     password_hash::{
         self, PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng,
     },
@@ -136,15 +136,30 @@ impl AuthPin {
 
         let argon2 = Argon2::default();
 
-        let parsed_hash = PasswordHash::new(hashed_pin).map_err(|error| {
-            AuthError::ParseHashedPinError(format!("unable to parse hashed pin: {error}"))
-        })?;
+        let parsed_hash = parse_hash(hashed_pin)?;
 
         argon2.verify_password(pin.as_bytes(), &parsed_hash).map_err(|error| match error {
             password_hash::Error::Password => AuthError::VerificationFailed(error.to_string()),
             error => AuthError::HashError(format!("to check it: {error}")),
         })
     }
+}
+
+/// Parses a saved hash, refusing one that isn't the complete Argon2id hash [`AuthPin::hash`] makes
+///
+/// A hash cut short can still parse, but no PIN verifies against it, so it would pass for the hash
+/// of some other PIN
+pub(crate) fn parse_hash(hashed_pin: &str) -> Result<PasswordHash<'_>> {
+    let hash = PasswordHash::new(hashed_pin).map_err(|error| {
+        AuthError::ParseHashedPinError(format!("unable to parse hashed pin: {error}"))
+    })?;
+
+    let has_output = hash.hash.is_some_and(|output| output.len() == Params::DEFAULT_OUTPUT_LEN);
+    if hash.algorithm != Algorithm::Argon2id.ident() || hash.salt.is_none() || !has_output {
+        return Err(AuthError::ParseHashedPinError("the hashed pin is incomplete".into()));
+    }
+
+    Ok(hash)
 }
 
 #[uniffi::export]
