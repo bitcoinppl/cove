@@ -63,7 +63,6 @@ class SendToMyWalletFullLaunchTest {
         val DESTINATION_MNEMONIC = List(11) { "zoo" }.plus("wrong").joinToString(" ")
 
         const val TAPSIGNER_BRIDGE_ENV = "COVE_UI_TEST_TAPSIGNER_BRIDGE"
-        const val KEYBOARD_REQUEST_SETTLE_MS = 1_000L
         val DESTINATION_ROW: Pattern = Pattern.compile("sendFlow\\.transferDestination\\..+")
         val SHEET_TITLE: BySelector = By.res("sendFlow.transferDestinations.title")
         val RECIPIENT_NAME: BySelector = By.res("sendFlow.transferRecipient.name")
@@ -286,12 +285,8 @@ class SendToMyWalletFullLaunchTest {
         val deadline = System.currentTimeMillis() + 20_000L
 
         while (System.currentTimeMillis() < deadline) {
-            // Set Amount asks for the keyboard 350 ms after a focus change, which waitForIdle
-            // doesn't wait out, and a covered row stays in the hierarchy, so it closes the keyboard
-            // again after that before trusting the row
-            wallet.dismissKeyboard()
-            Thread.sleep(KEYBOARD_REQUEST_SETTLE_MS)
-            wallet.dismissKeyboard()
+            // a row the keyboard covers stays in the hierarchy, so close it before trusting the row
+            wallet.dismissSendKeyboard()
             if (device.wait(Until.hasObject(target), 1_000L)) return
 
             device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 20)

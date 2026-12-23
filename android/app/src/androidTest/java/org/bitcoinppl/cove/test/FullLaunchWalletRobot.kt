@@ -331,7 +331,7 @@ class FullLaunchWalletRobot(
 
     /** Taps Next and waits for the screen it leads to */
     fun clickNext(expecting: BySelector = By.res("sendFlowConfirm.swipeToSend")) {
-        dismissKeyboard()
+        dismissSendKeyboard()
         device.scrollTo(By.res("sendFlow.next")).click()
         device.waitFor(expecting, timeoutMs = 30_000L)
     }
@@ -356,6 +356,19 @@ class FullLaunchWalletRobot(
 
         device.pressBackInApp()
         waitUntil("expected the keyboard to close") { !isImeVisible() }
+    }
+
+    /**
+     * Closes the keyboard on Set Amount, along with one the screen has asked for but not shown yet
+     *
+     * Set Amount asks for the keyboard 350 ms after a focus change, such as the one that follows
+     * picking a wallet, and waitForIdle doesn't wait that out. The keyboard can then cover a row or
+     * Next just after a single check found it closed, so this checks again once the request is due
+     */
+    fun dismissSendKeyboard() {
+        dismissKeyboard()
+        Thread.sleep(KEYBOARD_REQUEST_SETTLE_MS)
+        dismissKeyboard()
     }
 
     private fun isImeVisible(): Boolean {
@@ -412,6 +425,7 @@ class FullLaunchWalletRobot(
         const val UNCOVERED_ADDRESS_TIMEOUT_MS = 5_000L
         const val CLEAR_ATTEMPTS = 3
         const val CLEAR_TIMEOUT_MS = 2_000L
+        const val KEYBOARD_REQUEST_SETTLE_MS = 1_000L
     }
 }
 
