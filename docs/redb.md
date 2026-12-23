@@ -86,6 +86,13 @@ again, so a typed PIN can outlive its replacement. `overwrite_unused_space` fill
 every unused page of a file in one commit and gives the pages back in the next.
 Neither commit touches a page in use, so a stop or failure changes no data.
 
+A database takes up room on the disk only as redb writes to it, so on a nearly full disk
+the filler would use up the room the app needs for its own saves. Clearing waits for a
+later launch unless the system can set aside twice the length of the file and 64 MB more.
+The 64 MB stays set aside while clearing runs and is given back before the database opens
+again, so the app can still save if something else fills the disk in between. A failed run
+can leave the file larger on the disk until redb shrinks it.
+
 The new `trick_pin_leftovers.progress` table has no previous definition. Its key is
 `&str`, a file name, and its value is `u8`: 255 once the file is cleared, else the
 number of launches in a row that stopped while working on it. It always lives in the

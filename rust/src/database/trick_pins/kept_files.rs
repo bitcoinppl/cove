@@ -17,7 +17,7 @@ use tracing::{error, warn};
 use super::{
     Result,
     leftovers::{Progress, overwrite_unused_space, remove_filler},
-    replace_plain_pins,
+    replace_plain_pins, room,
 };
 use crate::database::{Error, migration::kept_main_databases};
 #[cfg(test)]
@@ -31,8 +31,13 @@ const MAX_STOPPED: u8 = 3;
 
 /// Clear each kept file once
 ///
-/// A file that can't be cleared is logged and skipped. Fails only when `main` does
-pub(crate) fn clear(main: &redb::Database, root_dir: &Path) -> Result<()> {
+/// A file that can't be cleared is logged and skipped. Fails only when `main` does. `reserve` sets
+/// room aside on the disk, see [`room`]
+pub(crate) fn clear<R>(
+    main: &redb::Database,
+    root_dir: &Path,
+    reserve: impl Fn(u64) -> io::Result<R>,
+) -> Result<()> {
     let files = match kept_main_databases(root_dir) {
         Ok(files) => files,
         Err(error) => {
@@ -60,6 +65,15 @@ pub(crate) fn clear(main: &redb::Database, root_dir: &Path) -> Result<()> {
             warn!("leaving {name} as it is, {stopped} launches stopped while clearing its PINs");
             continue;
         }
+
+        let len = std::fs::metadata(&path).map(|file| file.len());
+        let _spare = match len.and_then(|len| room::for_clearing(len, &reserve)) {
+            Ok(spare) => spare,
+            Err(error) => {
+                warn!("clearing {name} on a later launch, there may be too little room: {error}");
+                continue;
+            }
+        };
 
         Progress::Unfinished { stopped: stopped + 1 }.save(main, name)?;
 
@@ -201,6 +215,10 @@ mod tests {
 
     const KEPT: &str = "cove.db.preserved";
 
+    fn clear_with_room(main: &redb::Database, root_dir: &Path) -> Result<()> {
+        clear(main, root_dir, |_| Ok(()))
+    }
+
     fn main_database() -> redb::Database {
         redb::Database::builder().create_with_backend(InMemoryBackend::new()).unwrap()
     }
@@ -271,7 +289,7 @@ mod tests {
             assert!(typed_pins(&read(name)).iter().any(|copies| *copies > 0));
         }
 
-        clear(&main, dir.path()).unwrap();
+        clear_with_room(&main, dir.path()).unwrap();
 
         for (name, rows) in kept.into_iter().zip(rows) {
             assert_cleared(&dir.path().join(name));
@@ -282,7 +300,7 @@ mod tests {
 
         // a cleared file is not opened again
         let cleared = kept.map(read);
-        clear(&main, dir.path()).unwrap();
+        clear_with_room(&main, dir.path()).unwrap();
         assert!(kept.map(read) == cleared);
     }
 
@@ -361,7 +379,7 @@ mod tests {
             std::fs::write(&next, &intact).unwrap();
 
             for _ in 0..=MAX_STOPPED {
-                clear(&main, dir.path()).expect("the main database still works");
+                clear_with_room(&main, dir.path()).expect("the main database still works");
                 assert!(
                     matches!(
                         progress(&main, KEPT),
@@ -377,7 +395,7 @@ mod tests {
 
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        clear(&main_database(), dir.path()).unwrap();
+        clear_with_room(&main_database(), dir.path()).unwrap();
         assert!(path.is_dir());
     }
 
@@ -401,7 +419,7 @@ mod tests {
             early_file(&next, 1);
 
             for _ in 0..=MAX_STOPPED {
-                clear(&main, dir.path()).unwrap();
+                clear_with_room(&main, dir.path()).unwrap();
             }
 
             assert!(std::fs::read(&path).unwrap() == bytes, "the file was written to");
@@ -421,10 +439,36 @@ mod tests {
 
         let main = main_database();
         Progress::Unfinished { stopped: 0 }.save(&main, KEPT).unwrap();
-        clear(&main, dir.path()).unwrap();
+        clear_with_room(&main, dir.path()).unwrap();
 
         assert_cleared(&path);
         assert_eq!(early_file_rows(&path), before);
+    }
+
+    /// A kept file on a disk that is nearly full is not started, and the first launch with room
+    /// clears it
+    #[test]
+    fn a_kept_file_waits_for_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = main_database();
+        let path = dir.path().join(KEPT);
+        early_file(&path, 1);
+        let bytes = std::fs::read(&path).unwrap();
+
+        for free in [0, room::SPARE, room::SPARE + bytes.len() as u64] {
+            let left = std::cell::Cell::new(free);
+            let reserve = |len| {
+                left.set(left.get().checked_sub(len).ok_or(io::ErrorKind::StorageFull)?);
+                Ok(())
+            };
+            clear(&main, dir.path(), reserve).unwrap();
+
+            assert!(std::fs::read(&path).unwrap() == bytes);
+            assert_eq!(progress(&main, KEPT), None);
+        }
+
+        clear_with_room(&main, dir.path()).unwrap();
+        assert_cleared(&path);
     }
 
     #[test]
@@ -432,11 +476,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let main = main_database();
 
-        clear(&main, dir.path()).unwrap();
+        clear_with_room(&main, dir.path()).unwrap();
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 
         let missing: PathBuf = dir.path().join("missing");
-        clear(&main, &missing).unwrap();
+        clear_with_room(&main, &missing).unwrap();
         assert!(!missing.exists());
     }
 

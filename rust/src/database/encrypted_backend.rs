@@ -34,8 +34,8 @@ struct HmacMismatch;
 const BLOCK_SIZE: usize = 4096;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
-const DISK_BLOCK_SIZE: usize = NONCE_LEN + BLOCK_SIZE + TAG_LEN; // 4136
-const HEADER_SIZE: usize = 64;
+pub(crate) const DISK_BLOCK_SIZE: usize = NONCE_LEN + BLOCK_SIZE + TAG_LEN; // 4136
+pub(crate) const HEADER_SIZE: usize = 64;
 const MAGIC: &[u8; 4] = b"COVE";
 const VERSION_V1: u8 = 1;
 const VERSION_V2: u8 = 2;

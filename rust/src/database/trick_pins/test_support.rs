@@ -1,6 +1,7 @@
 use std::{
+    collections::HashSet,
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -9,12 +10,14 @@ use std::{
 
 use cove_util::result_ext::ResultExt as _;
 use parking_lot::Mutex;
-use redb::{ReadableTable as _, TableDefinition, TableHandle as _};
+use redb::{ReadableTable as _, StorageBackend as _, TableDefinition, TableHandle as _};
 
 use super::{Result, leftovers::FILLER_TABLE, open_after};
 use crate::database::{
     Error,
-    encrypted_backend::RecordedLen,
+    encrypted_backend::{
+        DISK_BLOCK_SIZE, EncryptedBackend, HEADER_SIZE, RecordedLen, encryption_key,
+    },
     global_config::TABLE,
     migration::{RawKey, RawValue},
 };
@@ -69,27 +72,35 @@ pub(crate) fn use_older_build(db: &redb::Database, uses: usize) {
         }
         write_txn.commit().unwrap();
     };
-    let save_other_data = |rows: usize| {
+    let save_rows = |rows: usize| {
         for row in 0..rows {
-            let write_txn = db.begin_write().unwrap();
-            let value = vec![b'x'; 40 * (row + 1)];
-            write_txn
-                .open_table(OTHER_TABLE)
-                .unwrap()
-                .insert(format!("row {}", row % 7).as_str(), value.as_slice())
-                .unwrap();
-            write_txn.commit().unwrap();
+            save_other_data(db, [(format!("row {}", row % 7), vec![b'x'; 40 * (row + 1)])]);
         }
     };
 
     set("auth_type", Some("Pin"));
-    save_other_data(uses + 1);
+    save_rows(uses + 1);
     set("decoy_pin", Some(TURNED_OFF));
-    save_other_data(uses / 2);
+    save_rows(uses / 2);
     set("decoy_pin", None);
     set("decoy_pin", Some(DECOY));
     set("wipe_data_pin", Some(WIPE));
-    save_other_data(uses / 3);
+    save_rows(uses / 3);
+}
+
+/// Saves `rows` in one commit
+pub(crate) fn save_other_data(
+    db: &redb::Database,
+    rows: impl IntoIterator<Item = (String, Vec<u8>)>,
+) {
+    let write_txn = db.begin_write().unwrap();
+    {
+        let mut table = write_txn.open_table(OTHER_TABLE).unwrap();
+        for (key, value) in rows {
+            table.insert(key.as_str(), value.as_slice()).unwrap();
+        }
+    }
+    write_txn.commit().unwrap();
 }
 
 const EARLY_FLAGS: TableDefinition<&str, bool> = TableDefinition::new("global_bool_config");
@@ -318,6 +329,137 @@ impl redb::StorageBackend for FaultyStorage {
         self.operate()?;
         let start = offset as usize;
         self.bytes.lock()[start..start + data.len()].copy_from_slice(data);
+        Ok(())
+    }
+}
+
+/// A real encrypted main database on a disk with little room left
+///
+/// As on a phone, a longer file takes up room only once redb writes to the added blocks, so growing
+/// it succeeds and a later write fails
+#[derive(Debug, Clone)]
+pub(crate) struct SmallDisk {
+    path: PathBuf,
+    /// The blocks of the file that take up room
+    blocks: Arc<Mutex<HashSet<u64>>>,
+    free_blocks: Arc<AtomicUsize>,
+}
+
+/// Room set aside on a [`SmallDisk`], given back when dropped
+pub(crate) struct Held {
+    disk: SmallDisk,
+    blocks: usize,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.disk.free_blocks.fetch_add(self.blocks, Ordering::Relaxed);
+    }
+}
+
+impl SmallDisk {
+    const BLOCK: u64 = 4096;
+
+    pub(crate) fn holding(path: &Path, free_blocks: usize) -> Self {
+        // a block that was never written takes up no room and reads as zeros
+        let file = std::fs::read(path).unwrap();
+        let blocks = file[HEADER_SIZE..]
+            .chunks(DISK_BLOCK_SIZE)
+            .zip(0..)
+            .filter(|(block, _)| block.iter().any(|byte| *byte != 0))
+            .map(|(_, index)| index);
+
+        Self {
+            path: path.to_path_buf(),
+            blocks: Arc::new(Mutex::new(blocks.collect())),
+            free_blocks: Arc::new(free_blocks.into()),
+        }
+    }
+
+    pub(crate) fn open(&self) -> Result<(redb::Database, RecordedLen)> {
+        let key = encryption_key().unwrap();
+        let file = EncryptedBackend::open(&self.path, &key).map_err_str(Error::DatabaseAccess)?;
+        let recorded_len = RecordedLen::default();
+        recorded_len.set(file.len().unwrap());
+
+        let backend =
+            SmallDiskFile { file, disk: self.clone(), recorded_len: recorded_len.clone() };
+        let db = redb::Database::builder()
+            .create_with_backend(backend)
+            .map_err_str(Error::DatabaseAccess)?;
+
+        Ok((db, recorded_len))
+    }
+
+    pub(crate) fn hold(&self, len: u64) -> io::Result<Held> {
+        let blocks = len.div_ceil(Self::BLOCK) as usize;
+        self.free_blocks
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |free| free.checked_sub(blocks))
+            .map_err(|_| io::Error::from(io::ErrorKind::StorageFull))?;
+
+        Ok(Held { disk: self.clone(), blocks })
+    }
+
+    /// Something else on the phone uses or frees room
+    pub(crate) fn set_free_blocks(&self, free_blocks: usize) {
+        self.free_blocks.store(free_blocks, Ordering::Relaxed);
+    }
+
+    pub(crate) fn used_blocks(&self) -> usize {
+        self.blocks.lock().len()
+    }
+}
+
+#[derive(Debug)]
+struct SmallDiskFile {
+    file: EncryptedBackend,
+    disk: SmallDisk,
+    recorded_len: RecordedLen,
+}
+
+impl redb::StorageBackend for SmallDiskFile {
+    fn len(&self) -> io::Result<u64> {
+        self.file.len()
+    }
+
+    fn read(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        self.file.read(offset, len)
+    }
+
+    fn set_len(&self, len: u64) -> io::Result<()> {
+        self.file.set_len(len)?;
+        self.recorded_len.set(len);
+
+        let mut blocks = self.disk.blocks.lock();
+        let before = blocks.len();
+        blocks.retain(|block| block * SmallDisk::BLOCK < len);
+        self.disk.free_blocks.fetch_add(before - blocks.len(), Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn sync_data(&self, eventual: bool) -> io::Result<()> {
+        self.file.sync_data(eventual)
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+        let mut written = 0;
+        while written < data.len() {
+            let start = offset + written as u64;
+            let block = start / SmallDisk::BLOCK;
+            let left_in_block = ((block + 1) * SmallDisk::BLOCK - start) as usize;
+            let end = data.len().min(written + left_in_block);
+
+            if self.disk.blocks.lock().insert(block)
+                && let Err(error) = self.disk.hold(SmallDisk::BLOCK).map(std::mem::forget)
+            {
+                self.disk.blocks.lock().remove(&block);
+                return Err(error);
+            }
+
+            self.file.write(start, &data[written..end])?;
+            written = end;
+        }
+
         Ok(())
     }
 }

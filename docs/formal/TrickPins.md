@@ -109,6 +109,7 @@ never happens. It must exit 12, which shows that the case can happen.
 | The encryption update leaves no typed PIN in any file | `the_encryption_update_leaves_no_typed_pin_in_any_file` |
 | A process killed while a file is cleared changes no other data, and the next launch finishes | `a_kill_while_the_main_database_is_cleared_changes_nothing_else`, `a_kill_while_a_kept_file_is_cleared_changes_nothing_else` |
 | A storage failure or a full disk while clearing changes no data | `a_storage_failure_at_any_point_changes_no_data`, `a_storage_failure_at_any_point_changes_no_other_data`, `a_full_disk_only_puts_clearing_off` |
+| Clearing never takes the disk room the app needs | `a_nearly_full_disk_never_keeps_the_app_from_working`, `a_disk_that_fills_up_while_clearing_leaves_the_app_working`, `a_kept_file_waits_for_room` |
 | A kept file loses only its typed PINs, and a damaged one is left as it is | `every_kept_file_is_cleared_and_keeps_all_other_data`, `a_damaged_kept_file_is_left_exactly_as_it_is`, `a_file_something_else_left_open_is_never_written_to` |
 
 They are in [`trick_pin_tests`](../../rust/src/manager/auth_manager/trick_pin_tests.rs)

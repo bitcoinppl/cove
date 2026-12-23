@@ -6,6 +6,7 @@
 
 pub(crate) mod kept_files;
 pub(crate) mod leftovers;
+mod room;
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -34,10 +35,12 @@ pub(crate) fn open_with_hashed_pins(
     root_dir: &Path,
     open: impl Fn() -> Result<(redb::Database, RecordedLen)>,
 ) -> Result<redb::Database> {
+    let reserve = |len| room::reserve(root_dir, len);
+
     open_after(open, |db, recorded_len| {
         hash_plain_pins(db)?;
-        leftovers::clear_main_database(db, recorded_len)?;
-        kept_files::clear(db, root_dir)
+        leftovers::clear_main_database(db, recorded_len, reserve)?;
+        kept_files::clear(db, root_dir, reserve)
     })
 }
 
@@ -206,7 +209,7 @@ mod tests {
         let (db, recorded_len) = storage.open().unwrap();
         let before = (test_support::rows(&db), storage.bytes());
         hash_plain_pins(&db).unwrap();
-        leftovers::clear_main_database(&db, &recorded_len).unwrap();
+        leftovers::clear_main_database(&db, &recorded_len, |_| Ok(())).unwrap();
 
         assert!((test_support::rows(&db), storage.bytes()) == before);
     }

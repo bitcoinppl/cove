@@ -8,8 +8,9 @@ use std::io;
 
 use cove_util::result_ext::ResultExt as _;
 use redb::{TableDefinition, TableError, WriteTransaction};
+use tracing::warn;
 
-use super::Result;
+use super::{Result, room};
 use crate::database::{Error, encrypted_backend::RecordedLen, migration::ENCRYPTED_MAIN_DB};
 #[cfg(test)]
 use crate::manager::cloud_backup_manager::harness::checkpoint;
@@ -79,12 +80,25 @@ impl Progress {
 
 /// Clear the main database once, and again after it held another typed PIN
 ///
+/// Waits for another launch without enough room, see [`room`]. `reserve` sets room aside.
 /// It runs with no typed PIN saved too, since one that was changed or turned off earlier can still
 /// be there
-pub(crate) fn clear_main_database(db: &redb::Database, recorded_len: &RecordedLen) -> Result<()> {
+pub(crate) fn clear_main_database<R>(
+    db: &redb::Database,
+    recorded_len: &RecordedLen,
+    reserve: impl Fn(u64) -> io::Result<R>,
+) -> Result<()> {
     if Progress::read(db, ENCRYPTED_MAIN_DB)? == Some(Progress::Cleared) {
         return Ok(());
     }
+
+    let _spare = match room::for_clearing(recorded_len.get(), reserve) {
+        Ok(spare) => spare,
+        Err(error) => {
+            warn!("clearing typed PINs on a later launch, there may be too little room: {error}");
+            return Ok(());
+        }
+    };
 
     overwrite_unused_space(
         db,
@@ -178,15 +192,20 @@ fn commit(db: &redb::Database, write: impl FnOnce(&WriteTransaction) -> Result<(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use redb::TableHandle as _;
 
     use super::*;
     use crate::database::{
-        encrypted_backend,
+        encrypted_backend::{self, test_support::decrypted_file},
         global_config::TABLE,
         trick_pins::{
             hash_plain_pins, open_after,
-            test_support::{FaultyStorage, rows, table_names, use_older_build},
+            test_support::{
+                FaultyStorage, SmallDisk, rows, save_other_data, table_names, typed_pins,
+                use_older_build,
+            },
         },
     };
 
@@ -198,8 +217,12 @@ mod tests {
         storage
     }
 
+    fn clear_with_room(db: &redb::Database, recorded_len: &RecordedLen) -> Result<()> {
+        clear_main_database(db, recorded_len, |_| Ok(()))
+    }
+
     fn clear(storage: &FaultyStorage) -> Result<redb::Database> {
-        open_after(|| storage.open(), clear_main_database)
+        open_after(|| storage.open(), clear_with_room)
     }
 
     /// Hashing alone leaves typed PINs behind, one that was turned off earlier included. Clearing
@@ -234,7 +257,7 @@ mod tests {
         let before = rows(&older.open().unwrap().0);
         assert_ne!(older.typed_pins(), [0; 3], "the typed PINs are gone before clearing");
 
-        let cleared = older.fail_each_operation(clear_main_database, |storage, db| {
+        let cleared = older.fail_each_operation(clear_with_room, |storage, db| {
             assert!(rows(&db) == before, "a failure changed other data");
             let cleared =
                 Progress::read(&db, ENCRYPTED_MAIN_DB).unwrap() == Some(Progress::Cleared);
@@ -331,7 +354,7 @@ mod tests {
             for _ in 0..6 {
                 let (db, recorded_len) = storage.open().unwrap();
                 storage.fail_after(operations);
-                finished |= clear_main_database(&db, &recorded_len).is_ok();
+                finished |= clear_with_room(&db, &recorded_len).is_ok();
             }
 
             let len = storage.len();
@@ -410,5 +433,134 @@ mod tests {
 
         clear(&storage).unwrap();
         assert_eq!(storage.typed_pins(), [0; 3]);
+    }
+
+    /// What the app does with the database right after it opened
+    fn use_app(db: &redb::Database) -> Result<()> {
+        for theme in ["dark", "light", "system"] {
+            commit(db, |write_txn| {
+                let mut table = write_txn.open_table(TABLE).map_err_str(Error::TableAccess)?;
+                table
+                    .insert("color_scheme", theme.to_string())
+                    .map_err_str(Error::DatabaseAccess)?;
+                Ok(())
+            })?;
+        }
+
+        Ok(())
+    }
+
+    /// An encrypted main database an older build used, with its PINs hashed
+    ///
+    /// It has grown recently, so many of its blocks were never written and take up no room yet
+    fn encrypted_older_build(path: &Path) -> Vec<u8> {
+        let (db, recorded_len) = encrypted_backend::open_or_create_measured_database(path).unwrap();
+        use_older_build(&db, 30);
+        hash_plain_pins(&db).unwrap();
+
+        for save in 0..50 {
+            save_other_data(&db, (0..40).map(|row| (format!("{save} {row}"), vec![b'x'; 3000])));
+
+            // redb gives up unused blocks at the end over a few commits
+            for _ in 0..4 {
+                commit(&db, |_| Ok(())).unwrap();
+            }
+
+            let blocks = recorded_len.get() as usize / PAGE_SIZE;
+            let written = SmallDisk::holding(path, 0).used_blocks();
+            if written > 600 && written < blocks * 3 / 4 {
+                drop(db);
+                return std::fs::read(path).unwrap();
+            }
+        }
+
+        panic!("the file never had many unwritten blocks");
+    }
+
+    type Clear<'a> = &'a dyn Fn(&SmallDisk, &redb::Database, &RecordedLen) -> Result<()>;
+
+    /// However little room is left, a launch that works without clearing also works with it
+    #[test]
+    fn a_nearly_full_disk_never_keeps_the_app_from_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(ENCRYPTED_MAIN_DB);
+        let older = encrypted_older_build(&path);
+        let launch = |free_blocks, clear: Clear| {
+            std::fs::write(&path, &older).unwrap();
+            let disk = SmallDisk::holding(&path, free_blocks);
+            let db = open_after(|| disk.open(), |db, recorded_len| clear(&disk, db, recorded_len))?;
+
+            use_app(&db)
+        };
+
+        let mut broken_by_clearing = 0;
+        for free_blocks in [2, 8, 32, 128] {
+            if launch(free_blocks, &|_, _, _| Ok(())).is_err() {
+                continue;
+            }
+
+            let launched = launch(free_blocks, &|disk, db, recorded_len| {
+                clear_main_database(db, recorded_len, |len| disk.hold(len))
+            });
+            assert_eq!(launched, Ok(()), "with {free_blocks} free blocks");
+
+            // clearing without looking takes the room the app needs
+            if launch(free_blocks, &|_, db, recorded_len| clear_with_room(db, recorded_len))
+                .is_err()
+            {
+                broken_by_clearing += 1;
+            }
+        }
+
+        assert!(broken_by_clearing > 0, "there was always room for clearing");
+    }
+
+    /// Something else can fill the disk after there was enough room. The clearing fails, and the
+    /// app still opens, saves and keeps its data. The first launch with room finishes
+    #[test]
+    fn a_disk_that_fills_up_while_clearing_leaves_the_app_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(ENCRYPTED_MAIN_DB);
+        let older = encrypted_older_build(&path);
+        let plenty = 4 * (room::SPARE as usize / 4096);
+
+        for left in [0, 2, 64] {
+            std::fs::write(&path, &older).unwrap();
+            let disk = SmallDisk::holding(&path, plenty);
+            let before = rows(&disk.open().unwrap().0);
+            let used = disk.used_blocks();
+            let fill_up = |len| {
+                let held = disk.hold(len)?;
+                if len == room::SPARE {
+                    return Ok(Some(held));
+                }
+
+                drop(held);
+                disk.set_free_blocks(left);
+                Ok(None)
+            };
+
+            let mut failed = false;
+            let db = open_after(
+                || disk.open(),
+                |db, recorded_len| {
+                    let result = clear_main_database(db, recorded_len, fill_up);
+                    failed = result.is_err();
+                    result
+                },
+            )
+            .unwrap();
+            assert!(failed, "{left} blocks were enough, {used} used before");
+            assert!(rows(&db) == before);
+            use_app(&db).expect("the app has the spare room");
+            drop(db);
+            assert!(disk.used_blocks() < 2 * used, "{used} blocks became {}", disk.used_blocks());
+
+            disk.set_free_blocks(plenty);
+            let (db, recorded_len) = disk.open().unwrap();
+            clear_main_database(&db, &recorded_len, |len| disk.hold(len)).unwrap();
+            assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
+            assert_eq!(typed_pins(&decrypted_file(&path)), [0; 3]);
+        }
     }
 }
