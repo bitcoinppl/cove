@@ -89,6 +89,10 @@ Neither commit touches a page in use, so a stop or failure changes no data.
 A database takes up room on the disk only as redb writes to it, so on a nearly full disk
 the filler would use up the room the app needs for its own saves. Clearing waits for a
 later launch unless the system can set aside twice the length of the file and 64 MB more.
+A launch that finds the filler of a stopped run only gives the pages back, which needs far
+less: 128 KB and 1/256 of the file. The app can't save to those pages until then, so this
+doesn't wait for the full room. With less than that it is left for a later launch, since
+trying would only use up what is left.
 The 64 MB stays set aside while clearing runs and is given back before the database opens
 again, so the app can still save if something else fills the disk in between. A failed run
 can leave the file larger on the disk until redb shrinks it.

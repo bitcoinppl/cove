@@ -2,7 +2,8 @@
 //!
 //! A longer database takes up room only as redb writes to it, so a disk that is nearly full lets it
 //! grow and then fails the commit, and leaves the app no room for its own data. Clearing can wait
-//! for another launch, so it starts only with plenty of room
+//! for another launch, so it starts only with plenty of room. Giving back what a stopped run filled
+//! makes room for the app, so that waits only when there is too little for it to work
 
 use std::{fs::File, io, path::Path};
 
@@ -11,16 +12,44 @@ use rustix::fs::{FallocateFlags, fallocate};
 /// Kept for the app while clearing runs, and given back before the database opens again
 pub(crate) const SPARE: u64 = 64 * 1024 * 1024;
 
-/// Hold [`SPARE`] while a database of `len` bytes is cleared, if there is also room for the clearing
-///
-/// `reserve` sets room aside until its result is dropped
-pub(crate) fn for_clearing<R>(len: u64, reserve: impl Fn(u64) -> io::Result<R>) -> io::Result<R> {
-    let spare = reserve(SPARE)?;
+/// The least room for giving back the filler of a stopped run, which writes a few pages itself
+const GIVE_BACK: u64 = 128 * 1024;
 
-    // clearing writes at most the unused part of the file and a little more, so this is plenty
-    drop(reserve(2 * len)?);
+/// What there is room for in one database
+pub(crate) enum Room<R> {
+    /// Overwriting its unused space, with [`SPARE`] held for the app until this is dropped
+    Overwrite { _spare: R },
 
-    Ok(spare)
+    /// Only giving back the filler of a run that stopped halfway
+    ///
+    /// The app can't save to the pages the filler holds, so this must not wait for more room
+    GiveBack,
+}
+
+impl<R> Room<R> {
+    /// Look for room to clear a database of `len` bytes, and fail without enough for either
+    ///
+    /// `reserve` sets room aside until its result is dropped
+    pub(crate) fn find(len: u64, reserve: impl Fn(u64) -> io::Result<R>) -> io::Result<Self> {
+        if let Ok(spare) = Self::spare(len, &reserve) {
+            return Ok(Self::Overwrite { _spare: spare });
+        }
+
+        // it took 12 KB in a database of 3 MB and 172 KB in one of 160 MB. With less room than it
+        // takes, trying would only use up what the app has left
+        drop(reserve(GIVE_BACK + len / 256)?);
+
+        Ok(Self::GiveBack)
+    }
+
+    fn spare(len: u64, reserve: impl Fn(u64) -> io::Result<R>) -> io::Result<R> {
+        let spare = reserve(SPARE)?;
+
+        // clearing writes at most the unused part of the file and a little more, so this is plenty
+        drop(reserve(2 * len)?);
+
+        Ok(spare)
+    }
 }
 
 /// Set `len` bytes aside on the disk that holds `dir`, until the file is dropped
@@ -62,8 +91,15 @@ mod tests {
             move |len: u64| (len <= free).then_some(len).ok_or(io::ErrorKind::StorageFull.into())
         };
 
-        assert_eq!(for_clearing(SPARE, has(2 * SPARE)).unwrap(), SPARE);
-        assert!(for_clearing(SPARE, has(2 * SPARE - 1)).is_err());
-        assert!(for_clearing(0, has(SPARE - 1)).is_err());
+        let overwrite =
+            |len, free| matches!(Room::find(len, has(free)), Ok(Room::Overwrite { .. }));
+
+        assert!(overwrite(SPARE, 2 * SPARE));
+        assert!(!overwrite(SPARE, 2 * SPARE - 1));
+        assert!(!overwrite(0, SPARE - 1));
+
+        assert!(matches!(Room::find(0, has(GIVE_BACK)), Ok(Room::GiveBack)));
+        assert!(Room::find(0, has(GIVE_BACK - 1)).is_err());
+        assert!(Room::find(SPARE, has(GIVE_BACK)).is_err());
     }
 }

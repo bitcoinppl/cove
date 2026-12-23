@@ -10,7 +10,7 @@ use cove_util::result_ext::ResultExt as _;
 use redb::{TableDefinition, TableError, WriteTransaction};
 use tracing::warn;
 
-use super::{Result, room};
+use super::{Result, room::Room};
 use crate::database::{Error, encrypted_backend::RecordedLen, migration::ENCRYPTED_MAIN_DB};
 #[cfg(test)]
 use crate::manager::cloud_backup_manager::harness::checkpoint;
@@ -80,7 +80,7 @@ impl Progress {
 
 /// Clear the main database once, and again after it held another typed PIN
 ///
-/// Waits for another launch without enough room, see [`room`]. `reserve` sets room aside.
+/// Waits for another launch without enough room, see [`Room`]. `reserve` sets room aside.
 /// It runs with no typed PIN saved too, since one that was changed or turned off earlier can still
 /// be there
 pub(crate) fn clear_main_database<R>(
@@ -92,13 +92,19 @@ pub(crate) fn clear_main_database<R>(
         return Ok(());
     }
 
-    let _spare = match room::for_clearing(recorded_len.get(), reserve) {
-        Ok(spare) => spare,
+    // holds the spare room until the end
+    let room = match Room::find(recorded_len.get(), reserve) {
+        Ok(room) => room,
         Err(error) => {
             warn!("clearing typed PINs on a later launch, there may be too little room: {error}");
             return Ok(());
         }
     };
+
+    if matches!(room, Room::GiveBack) && !holds_filler(db)? {
+        warn!("clearing typed PINs on a later launch, there is too little room");
+        return Ok(());
+    }
 
     overwrite_unused_space(
         db,
@@ -119,7 +125,8 @@ pub(crate) fn remove_filler(write_txn: &WriteTransaction) -> Result<()> {
     write_txn.delete_table(FILLER_TABLE).map(drop).map_err_str(Error::TableAccess)
 }
 
-fn holds_filler(db: &redb::Database) -> Result<bool> {
+/// Whether a run stopped halfway, which leaves only its pages to give back
+pub(crate) fn holds_filler(db: &redb::Database) -> Result<bool> {
     let read_txn = db.begin_read().map_err_str(Error::DatabaseAccess)?;
 
     match read_txn.open_table(FILLER_TABLE) {
@@ -201,7 +208,7 @@ mod tests {
         encrypted_backend::{self, test_support::decrypted_file},
         global_config::TABLE,
         trick_pins::{
-            hash_plain_pins, open_after,
+            hash_plain_pins, open_after, room,
             test_support::{
                 FaultyStorage, SmallDisk, rows, save_other_data, table_names, typed_pins,
                 use_older_build,
@@ -561,6 +568,61 @@ mod tests {
             clear_main_database(&db, &recorded_len, |len| disk.hold(len)).unwrap();
             assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
             assert_eq!(typed_pins(&decrypted_file(&path)), [0; 3]);
+        }
+    }
+
+    /// A launch that stops between the two commits leaves the filler in the space the app would
+    /// save to. The next one gives it back even with little room left, and with too little even for
+    /// that it takes nothing from the app
+    #[test]
+    fn a_nearly_full_disk_does_not_keep_the_filler() {
+        const ENOUGH_SAVES: usize = 150;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(ENCRYPTED_MAIN_DB);
+        encrypted_older_build(&path);
+        let (stopped, before) = {
+            let (db, recorded_len) =
+                encrypted_backend::open_or_create_measured_database(&path).unwrap();
+            write_filler(&db, || Ok(recorded_len.get())).unwrap();
+
+            // copied while it is open, as a stop leaves it
+            (std::fs::read(&path).unwrap(), rows(&db))
+        };
+
+        let launch = |free_blocks, clear: Clear| {
+            std::fs::write(&path, &stopped).unwrap();
+            let disk = SmallDisk::holding(&path, free_blocks);
+            let db = open_after(|| disk.open(), |db, len| clear(&disk, db, len)).unwrap();
+            assert!(rows(&db) == before);
+            let filler = holds_filler(&db).unwrap();
+
+            let save = |row: &usize| {
+                commit(&db, |write_txn| {
+                    let mut table = write_txn.open_table(TABLE).map_err_str(Error::TableAccess)?;
+                    table
+                        .insert(row.to_string().as_str(), "x".repeat(3000))
+                        .map_err_str(Error::DatabaseAccess)?;
+                    Ok(())
+                })
+                .is_ok()
+            };
+
+            (filler, (0..ENOUGH_SAVES).take_while(save).count())
+        };
+
+        for (free_blocks, given_back) in [(2, false), (4, false), (64, true), (128, true)] {
+            let (_, without) = launch(free_blocks, &|_, _, _| Ok(()));
+            let (filler, saves) = launch(free_blocks, &|disk, db, recorded_len| {
+                clear_main_database(db, recorded_len, |len| disk.hold(len))
+            });
+
+            assert_eq!(filler, !given_back, "with {free_blocks} free blocks");
+            assert!(saves >= without, "{free_blocks} free blocks: {saves} saves, not {without}");
+            if given_back {
+                assert!(without < ENOUGH_SAVES, "the filler never kept the app from saving");
+                assert_eq!(saves, ENOUGH_SAVES, "with {free_blocks} free blocks");
+            }
         }
     }
 }

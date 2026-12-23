@@ -16,8 +16,9 @@ use tracing::{error, warn};
 
 use super::{
     Result,
-    leftovers::{Progress, overwrite_unused_space, remove_filler},
-    replace_plain_pins, room,
+    leftovers::{Progress, holds_filler, overwrite_unused_space, remove_filler},
+    replace_plain_pins,
+    room::Room,
 };
 use crate::database::{Error, migration::kept_main_databases};
 #[cfg(test)]
@@ -32,7 +33,7 @@ const MAX_STOPPED: u8 = 3;
 /// Clear each kept file once
 ///
 /// A file that can't be cleared is logged and skipped. Fails only when `main` does. `reserve` sets
-/// room aside on the disk, see [`room`]
+/// room aside on the disk, see [`Room`]
 pub(crate) fn clear<R>(
     main: &redb::Database,
     root_dir: &Path,
@@ -48,7 +49,8 @@ pub(crate) fn clear<R>(
 
     for path in files {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
-        let stopped = match Progress::read(main, name)? {
+        let progress = Progress::read(main, name)?;
+        let stopped = match progress {
             Some(Progress::Cleared) => continue,
             Some(Progress::Unfinished { stopped }) => stopped,
 
@@ -67,8 +69,13 @@ pub(crate) fn clear<R>(
         }
 
         let len = std::fs::metadata(&path).map(|file| file.len());
-        let _spare = match len.and_then(|len| room::for_clearing(len, &reserve)) {
-            Ok(spare) => spare,
+        let room = match len.and_then(|len| Room::find(len, &reserve)) {
+            // only a file an earlier launch started can hold filler to give back
+            Ok(Room::GiveBack) if progress.is_none() => {
+                warn!("clearing {name} on a later launch, there is too little room");
+                continue;
+            }
+            Ok(room) => room,
             Err(error) => {
                 warn!("clearing {name} on a later launch, there may be too little room: {error}");
                 continue;
@@ -80,7 +87,7 @@ pub(crate) fn clear<R>(
         #[cfg(test)]
         checkpoint("kept file started");
 
-        let progress = match clear_file(&path) {
+        let progress = match clear_file(&path, &room) {
             Ok(()) => Progress::Cleared,
             Err(error) => {
                 error!("unable to clear the PINs in {name}, trying again next launch: {error}");
@@ -108,8 +115,15 @@ fn closed_cleanly(path: &Path) -> bool {
     read.is_ok() && Header::parse(&start).is_some_and(|header| !header.left_open)
 }
 
-fn clear_file(path: &Path) -> Result<()> {
-    check_copy(&std::fs::read(path).map_err_str(Error::DatabaseAccess)?)?;
+fn clear_file<R>(path: &Path, room: &Room<R>) -> Result<()> {
+    let copy_holds_filler = {
+        let file = std::fs::read(path).map_err_str(Error::DatabaseAccess)?;
+        holds_filler(&check_copy(&file)?)?
+    };
+
+    if matches!(room, Room::GiveBack) && !copy_holds_filler {
+        return Err(Error::DatabaseAccess("there is too little room".into()));
+    }
 
     let db = redb::Database::open(path).map_err_str(Error::DatabaseAccess)?;
     clear_open_file(&db, || Ok(std::fs::metadata(path)?.len()))
@@ -120,8 +134,9 @@ fn clear_open_file(db: &redb::Database, recorded_len: impl Fn() -> io::Result<u6
     overwrite_unused_space(db, recorded_len, |_| Ok(()))
 }
 
-/// Refuse a damaged file before redb opens it, since redb may write to it to repair it
-fn check_copy(file: &[u8]) -> Result<()> {
+/// Open a copy in memory, and refuse a damaged file before redb opens the file itself, since redb
+/// may write to it to repair it
+fn check_copy(file: &[u8]) -> Result<redb::Database> {
     let damaged = |reason: &str| Error::DatabaseAccess(format!("the file is damaged: {reason}"));
 
     // redb panics on a file that was cut short
@@ -134,13 +149,11 @@ fn check_copy(file: &[u8]) -> Result<()> {
     copy.set_len(file.len() as u64).map_err_str(Error::DatabaseAccess)?;
     copy.write(0, file).map_err_str(Error::DatabaseAccess)?;
 
-    let intact = redb::Database::builder()
-        .create_with_backend(copy)
-        .map_err_str(Error::DatabaseAccess)?
-        .check_integrity()
-        .map_err_str(Error::DatabaseAccess)?;
+    let mut db =
+        redb::Database::builder().create_with_backend(copy).map_err_str(Error::DatabaseAccess)?;
+    let intact = db.check_integrity().map_err_str(Error::DatabaseAccess)?;
 
-    if intact { Ok(()) } else { Err(damaged("its pages don't add up")) }
+    if intact { Ok(db) } else { Err(damaged("its pages don't add up")) }
 }
 
 /// The part of redb's file header that gives the length of the file
@@ -205,6 +218,7 @@ mod tests {
         database::encrypted_backend::RecordedLen,
         database::trick_pins::{
             leftovers::FILLER_TABLE,
+            room,
             test_support::{
                 DECOY, FaultyStorage, WIPE, early_file, early_file_rows, early_rows, table_names,
                 typed_pins, use_older_build,
@@ -410,7 +424,7 @@ mod tests {
         let mut damaged = left_open.clone();
         let newest = memchr::memmem::find(&damaged, b"the newest row").unwrap();
         damaged[newest] ^= 1;
-        assert_eq!(check_copy(&damaged), Ok(()), "redb notices the damage by itself now");
+        assert_eq!(check_copy(&damaged).map(drop), Ok(()), "redb notices the damage by itself now");
 
         for bytes in [damaged, left_open] {
             let main = main_database();
@@ -469,6 +483,43 @@ mod tests {
 
         clear_with_room(&main, dir.path()).unwrap();
         assert_cleared(&path);
+    }
+
+    /// The filler of a launch that stopped halfway goes with little room left, and a started file
+    /// without any is still left alone until there is room to overwrite it
+    #[test]
+    fn a_stopped_kept_file_gives_the_filler_back_with_little_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEPT);
+        let little =
+            |len| (len <= 1024 * 1024).then_some(()).ok_or(io::ErrorKind::StorageFull.into());
+        early_file(&path, 1);
+        let before = early_file_rows(&path);
+        let bytes = std::fs::read(&path).unwrap();
+
+        let main = main_database();
+        Progress::Unfinished { stopped: 0 }.save(&main, KEPT).unwrap();
+        clear(&main, dir.path(), little).unwrap();
+        assert!(std::fs::read(&path).unwrap() == bytes);
+        assert_eq!(progress(&main, KEPT), Some(Progress::Unfinished { stopped: 0 }));
+
+        {
+            let db = redb::Database::open(&path).unwrap();
+            replace_plain_pins(&db, remove_filler).unwrap();
+            let len = || Ok(std::fs::metadata(&path)?.len());
+            overwrite_unused_space(&db, len, |_| Err(Error::DatabaseAccess("stopped".into())))
+                .unwrap_err();
+        }
+
+        let full = |_| Err::<(), _>(io::ErrorKind::StorageFull.into());
+        let stopped = std::fs::read(&path).unwrap();
+        clear(&main, dir.path(), full).unwrap();
+        assert!(std::fs::read(&path).unwrap() == stopped);
+
+        clear(&main, dir.path(), little).unwrap();
+        assert_eq!(progress(&main, KEPT), Some(Progress::Cleared));
+        assert_cleared(&path);
+        assert_eq!(early_file_rows(&path), before);
     }
 
     #[test]
