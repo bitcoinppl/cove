@@ -5,7 +5,7 @@
 //! tests need the real persisted wallet, label database and wallet manager rather than a
 //! preview wallet with an in-memory label store
 
-use std::sync::Arc;
+use std::{pin::pin, sync::Arc};
 
 use bdk_wallet::{
     KeychainKind,
@@ -18,10 +18,11 @@ use bdk_wallet::{
 };
 
 use bip329::OutputRecord;
+use tokio::sync::oneshot;
 
 use crate::{
     database::{Database, test_support::RestoreWalletTarget, wallet_data::WalletDataDb},
-    manager::wallet_manager::RustWalletManager,
+    manager::wallet_manager::{RustWalletManager, actor::WalletActor},
     test_support::hardware_signing::{
         SIGNER_MNEMONIC, TestSigner, external_address, init_signet_globals,
     },
@@ -151,7 +152,37 @@ impl OfflineChain {
     }
 }
 
+impl WalletActor {
+    /// Keeps every later message waiting in the actor's queue until `release` is sent or dropped
+    async fn hold_queue(&mut self, release: oneshot::Receiver<()>) {
+        let _ = release.await;
+    }
+}
+
 impl LockTestWallet {
+    /// Queues the wallet actor messages of `first` and `second` in that order, before the actor
+    /// can answer either, then returns both results
+    ///
+    /// Each future must send its message on its first poll. The actor runs on another thread, so
+    /// joining them is not enough: it could answer `first`, and take the next message that sends,
+    /// before `second` is queued
+    pub(crate) async fn queue_in_order<A, B>(
+        &self,
+        first: impl Future<Output = A>,
+        second: impl Future<Output = B>,
+    ) -> (A, B) {
+        let (release, held) = oneshot::channel();
+        act_zero::send!(self.manager.actor.hold_queue(held));
+
+        let mut first = pin!(first);
+        let mut second = pin!(second);
+        assert!(futures::poll!(&mut first).is_pending(), "the held actor answered the first");
+        assert!(futures::poll!(&mut second).is_pending(), "the held actor answered the second");
+        release.send(()).expect("the actor holds its queue");
+
+        futures::join!(first, second)
+    }
+
     pub(crate) fn output_record(&self, outpoint: OutPoint) -> Option<OutputRecord> {
         self.labels
             .labels

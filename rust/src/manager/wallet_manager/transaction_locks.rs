@@ -67,17 +67,6 @@ mod tests {
         transaction::{Amount, FeeRate, TxId},
     };
 
-    impl crate::manager::wallet_manager::actor::WalletActor {
-        async fn hold_toggle_queue(
-            &mut self,
-            ready: tokio::sync::oneshot::Sender<()>,
-            release: tokio::sync::oneshot::Receiver<()>,
-        ) {
-            ready.send(()).unwrap();
-            release.await.unwrap();
-        }
-    }
-
     fn fee_rate() -> FeeRate {
         FeeRate::from_sat_per_vb(2.0)
     }
@@ -135,20 +124,11 @@ mod tests {
         let manager = &wallet.manager;
         let txid = coins[0].txid;
 
-        let (ready, held) = tokio::sync::oneshot::channel();
-        let (release, resume) = tokio::sync::oneshot::channel();
-        act_zero::send!(manager.actor.hold_toggle_queue(ready, resume));
-        held.await.unwrap();
+        let (first, second) =
+            wallet.queue_in_order(toggle(manager, txid), toggle(manager, txid)).await;
 
-        // the actor cannot reply before both requests have entered its mailbox
-        let mut first = std::pin::pin!(toggle(manager, txid));
-        let mut second = std::pin::pin!(toggle(manager, txid));
-        assert!(futures::poll!(&mut first).is_pending());
-        assert!(futures::poll!(&mut second).is_pending());
-        release.send(()).unwrap();
-
-        assert_eq!(first.await, TransactionLockState::Locked);
-        assert_eq!(second.await, TransactionLockState::Unlocked);
+        assert_eq!(first, TransactionLockState::Locked);
+        assert_eq!(second, TransactionLockState::Unlocked);
         assert!(coins.iter().all(|coin| !wallet.is_locked(*coin)));
 
         wallet.lock(&coins[..1]);

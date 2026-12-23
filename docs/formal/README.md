@@ -391,7 +391,7 @@ toggle. A label operation has no authority to change that bit.
 
 The model checks admission of a new payment. A competing pending spend
 can hide its input. Fee bump eligibility and independent text are checked
-in Rust. The [two-caller test](../../rust/src/manager/wallet_manager/transaction_locks.rs#L130)
+in Rust. The [two-caller test](../../rust/src/manager/wallet_manager/transaction_locks.rs#L119)
 holds the actor at a barrier until both toggles are queued. Adjacent tests
 cover mixed and spent outputs. The [conflict test](../../rust/src/manager/wallet_manager/actor.rs#L3604)
 and [payment test](../../rust/src/manager/wallet_manager/actor.rs#L3704)

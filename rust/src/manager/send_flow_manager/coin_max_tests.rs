@@ -242,12 +242,13 @@ async fn a_coin_locked_while_a_send_is_built_never_reaches_approval() {
         let wallet = chain.open();
         let tx_id = Arc::new(TxId::from(coin.txid));
 
-        // the first poll of each queues its actor message, so the lock lands after the wallet
-        // picked the coin and before it answers with what to approve
-        let (built, locked) = tokio::join!(
-            build.run(&wallet, coin),
-            wallet.manager.toggle_transaction_lock_state(tx_id.clone()),
-        );
+        // the lock lands after the wallet picked the coin and before it answers with what to approve
+        let (built, locked) = wallet
+            .queue_in_order(
+                build.run(&wallet, coin),
+                wallet.manager.toggle_transaction_lock_state(tx_id.clone()),
+            )
+            .await;
 
         assert_eq!(locked.expect("the lock saves"), TransactionLockState::Locked);
         assert!(
