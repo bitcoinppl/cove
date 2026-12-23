@@ -323,6 +323,9 @@ fn delete_registered_wallet(
         failure(wallet_id, WalletDeletionStage::WalletData, source.to_string())
     })?;
 
+    #[cfg(test)]
+    test_support::durable_step("wallet data directory");
+
     crate::bdk_store::sync_wallet_store_directory().map_err(|source| {
         failure(wallet_id, WalletDeletionStage::DirectorySync, source.to_string())
     })?;
@@ -332,11 +335,17 @@ fn delete_registered_wallet(
         failure(wallet_id, WalletDeletionStage::UnsignedTransactions, source.to_string())
     })?;
 
+    #[cfg(test)]
+    test_support::durable_step("unsigned transactions");
+
     // main and decoy selections are only rewritten on a mode switch, so a stale id
     // would re-select the deleted wallet the next time the mode changes
     database.global_config.forget_wallet(wallet_id).map_err(|source| {
         failure(wallet_id, WalletDeletionStage::WalletSelection, source.to_string())
     })?;
+
+    #[cfg(test)]
+    test_support::durable_step("wallet selection");
 
     for location in &target.locations {
         let removed = database
@@ -356,6 +365,9 @@ fn delete_registered_wallet(
                 ),
             ));
         }
+
+        #[cfg(test)]
+        test_support::durable_step(&format!("metadata row {}", location.wallet_mode));
     }
 
     crate::app::reconcile::Updater::send_update(
@@ -375,6 +387,40 @@ fn failure(
         source_detail: source_detail.into(),
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use parking_lot::Mutex;
+
+    use crate::manager::cloud_backup_manager::harness::checkpoint;
+
+    /// Steps reached since [`watch_steps`], or `None` while no test watches
+    static STEPS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+    /// Starts recording steps, and lets the harness kill the process at any of them
+    pub(crate) fn watch_steps() {
+        *STEPS.lock() = Some(Vec::new());
+    }
+
+    /// Stops recording and returns the steps in the order they were reached
+    pub(crate) fn take_steps() -> Vec<String> {
+        STEPS.lock().take().unwrap_or_default()
+    }
+
+    /// Marks the point just after a deletion made one change that survives a restart
+    pub(crate) fn durable_step(name: &str) {
+        {
+            let mut steps = STEPS.lock();
+            let Some(steps) = steps.as_mut() else { return };
+            steps.push(name.to_string());
+        }
+
+        checkpoint(name);
+    }
+}
+
+#[cfg(test)]
+mod restart_tests;
 
 #[cfg(test)]
 mod tests {

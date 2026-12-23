@@ -52,7 +52,7 @@ impl std::error::Error for WalletMigrationError {}
 
 const LEGACY_MAIN_DB: &str = "cove.db";
 const LEGACY_WALLET_DB: &str = "wallet_data.json";
-const ENCRYPTED_MAIN_DB: &str = "cove.encrypted.db";
+pub(crate) const ENCRYPTED_MAIN_DB: &str = "cove.encrypted.db";
 const ENCRYPTED_WALLET_DB: &str = "wallet_data.encrypted.json.redb";
 pub(crate) const HISTORICAL_MAIN_REDB_TABLES: &[&str] = &[
     "global_bool_config",
@@ -92,6 +92,53 @@ fn wallet_database_paths(wallet_dir: &Path) -> DatabasePaths {
         tmp: dest.with_extension("redb.tmp"),
         dest,
     }
+}
+
+/// Delete the main database and every copy of it that a migration or its recovery left behind
+///
+/// Startup turns some of these copies into the main database again once the live file is gone, so
+/// the live file goes last and an interrupted deletion is never undone
+pub(crate) fn delete_main_database_files(root_dir: &Path) -> std::io::Result<()> {
+    let mut copies = Vec::new();
+    for entry in std::fs::read_dir(root_dir)? {
+        let name = entry?.file_name();
+        if let Some(name) = name.to_str().filter(|name| is_main_database_copy(name)) {
+            copies.push(name.to_string());
+        }
+    }
+
+    // startup also turns some copies back into the database under its old name when that is gone,
+    // and they are named by adding to that name, so reverse order removes them first
+    copies.sort_unstable();
+    for name in copies.iter().rev() {
+        remove_main_database_file(root_dir, name)?;
+    }
+
+    // the copies must be gone from the disk before the live file is
+    std::fs::File::open(root_dir)?.sync_all()?;
+    remove_main_database_file(root_dir, ENCRYPTED_MAIN_DB)
+}
+
+fn remove_main_database_file(root_dir: &Path, name: &str) -> std::io::Result<()> {
+    match std::fs::remove_file(root_dir.join(name)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    #[cfg(test)]
+    crate::wallet::deletion::test_support::durable_step(name);
+
+    Ok(())
+}
+
+/// Whether a file is the main database under its old name, or was named by adding to either name
+///
+/// Migration and recovery name every copy that way, numbered ones included
+fn is_main_database_copy(name: &str) -> bool {
+    let extends = |database| name.strip_prefix(database).is_some_and(|rest| rest.starts_with('.'));
+
+    name == LEGACY_MAIN_DB || extends(LEGACY_MAIN_DB) || extends(ENCRYPTED_MAIN_DB)
 }
 
 pub fn recover_interrupted_main_migration() -> Result<()> {

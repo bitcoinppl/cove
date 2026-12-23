@@ -8,7 +8,10 @@ use std::{
 use eyre::{Context as _, Result, bail, eyre};
 use tracing::{error, info, warn};
 
-use crate::bootstrap::Migration;
+use crate::{
+    bdk_store::{SQLITE_STORE_PREFIX, SqliteStoreFile},
+    bootstrap::Migration,
+};
 use cove_common::consts::ROOT_DATA_DIR;
 
 use self::recovery::{
@@ -193,8 +196,8 @@ fn migrate_single_bdk_database(path: &Path) -> Result<()> {
         .ok_or_else(|| eyre::eyre!("encryption key must be set before BDK migration"))?;
     let hex_key = format!("x'{}'", hex::encode(key));
 
-    let tmp_path = path.with_extension("db.enc.tmp");
-    let bak_path = path.with_extension("db.bak");
+    let tmp_path = SqliteStoreFile::MigrationOutput.beside(path);
+    let bak_path = SqliteStoreFile::MigrationBackup.beside(path);
 
     let conn = rusqlite::Connection::open(path).context("failed to open plaintext BDK database")?;
 
@@ -257,7 +260,7 @@ pub fn recover_interrupted_bdk_migrations() -> Result<()> {
 /// Check whether a file is a BDK wallet database that needs migration
 fn needs_bdk_migration(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    name.starts_with("bdk_wallet_sqlite_") && name.ends_with(".db") && is_plaintext_sqlite(path)
+    name.starts_with(SQLITE_STORE_PREFIX) && name.ends_with(".db") && is_plaintext_sqlite(path)
 }
 
 /// Count BDK databases in ROOT_DATA_DIR that are plaintext SQLite
