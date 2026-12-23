@@ -457,11 +457,15 @@ mod tests {
         Ok(())
     }
 
+    /// The free blocks of a disk with more than enough room
+    const PLENTY: usize = 4 * (room::SPARE as usize / 4096);
+
     /// An encrypted main database an older build used, with its PINs hashed
     ///
     /// It has grown recently, so many of its blocks were never written and take up no room yet
     fn encrypted_older_build(path: &Path) -> Vec<u8> {
-        let (db, recorded_len) = encrypted_backend::open_or_create_measured_database(path).unwrap();
+        drop(encrypted_backend::open_or_create_measured_database(path).unwrap());
+        let (db, recorded_len) = SmallDisk::holding(path, PLENTY).open().unwrap();
         use_older_build(&db, 30);
         hash_plain_pins(&db).unwrap();
 
@@ -529,11 +533,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(ENCRYPTED_MAIN_DB);
         let older = encrypted_older_build(&path);
-        let plenty = 4 * (room::SPARE as usize / 4096);
 
         for left in [0, 2, 64] {
             std::fs::write(&path, &older).unwrap();
-            let disk = SmallDisk::holding(&path, plenty);
+            let disk = SmallDisk::holding(&path, PLENTY);
             let before = rows(&disk.open().unwrap().0);
             let used = disk.used_blocks();
             let fill_up = |len| {
@@ -563,7 +566,7 @@ mod tests {
             drop(db);
             assert!(disk.used_blocks() < 2 * used, "{used} blocks became {}", disk.used_blocks());
 
-            disk.set_free_blocks(plenty);
+            disk.set_free_blocks(PLENTY);
             let (db, recorded_len) = disk.open().unwrap();
             clear_main_database(&db, &recorded_len, |len| disk.hold(len)).unwrap();
             assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));

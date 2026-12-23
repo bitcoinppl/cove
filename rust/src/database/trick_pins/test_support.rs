@@ -366,7 +366,7 @@ impl SmallDisk {
         let blocks = file[HEADER_SIZE..]
             .chunks(DISK_BLOCK_SIZE)
             .zip(0..)
-            .filter(|(block, _)| block.iter().any(|byte| *byte != 0))
+            .filter(|(block, _)| *block != &[0; DISK_BLOCK_SIZE][..block.len()])
             .map(|(_, index)| index);
 
         Self {
@@ -437,8 +437,10 @@ impl redb::StorageBackend for SmallDiskFile {
         Ok(())
     }
 
-    fn sync_data(&self, eventual: bool) -> io::Result<()> {
-        self.file.sync_data(eventual)
+    /// Does nothing, since waiting for the real disk takes most of a test's time and no test here
+    /// loses power
+    fn sync_data(&self, _eventual: bool) -> io::Result<()> {
+        Ok(())
     }
 
     fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {

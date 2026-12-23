@@ -374,6 +374,17 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# tests read and write whole encrypted databases, which takes about three times as long without
+# optimization
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+
+[profile.dev.package.chacha20]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1   # Reduce number of codegen units to increase optimizations.
 strip = "debuginfo"
