@@ -74,9 +74,10 @@ FinishVerify == /\ phase = "wallets"
                 /\ UNCHANGED <<local, folder, details, wrapper, listable, opened,
                                saved, restored, start>>
 
-\* A reinitialize stages its key and switches key and folder together once the
-\* new folder holds its wrapper. Without StageNewKey the key is saved at once.
-BeginReinit == /\ Idle /\ folder \notin {0, Fresh}
+\* A reinitialize, or an enable on a phone with no backup, stages its key and
+\* switches key and folder together once the new folder holds its wrapper.
+\* Without StageNewKey the key is saved at once.
+BeginReinit == /\ Idle /\ folder # Fresh
                /\ phase' = "reinit" /\ result' = "none"
                /\ local' = IF StageNewKey THEN local ELSE Fresh
                /\ UNCHANGED <<folder, details, wrapper, listable, opened, saved,
@@ -144,5 +145,7 @@ NeverRebuilt == ~(start.wrapper = 0 /\ folder = 1 /\ result = "verified")
 NeverReplacedMismatch == ~(start.local = 2 /\ local = Fresh /\ folder = Fresh)
 NeverRestoredOwned == ~(start.folder = 0 /\ restored /\ folder = 1)
 NeverRestoredOnly == ~(restored /\ folder = 0 /\ phase = "idle")
+NeverEnabledAfterRestore == ~(start.wrapper = 2 /\ start.folder = 0 /\ restored
+                              /\ local = Fresh /\ folder = Fresh)
 NeverRefusedWorking == ~(phase = "refused" /\ result = "retry")
 =============================================================================

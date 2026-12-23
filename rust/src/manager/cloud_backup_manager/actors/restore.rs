@@ -11,7 +11,6 @@ use cove_device::passkey::{PasskeyAccess, PasskeyError};
 use futures::stream::{self, StreamExt as _};
 use tokio::time::Instant;
 use tracing::{info, warn};
-use zeroize::Zeroizing;
 
 use crate::database::cloud_backup::PersistedCloudBackupState;
 use crate::manager::cloud_backup_manager::cloud_folders::DownloadedWrapper;
@@ -19,9 +18,9 @@ use crate::manager::cloud_backup_manager::ops::{
     CLOUD_BACKUP_LOAD_FAILED_MESSAGE, try_restore_from_local_master_key,
 };
 use crate::manager::cloud_backup_manager::wallets::{
-    DownloadedWalletBackup, NamespaceMatch, NamespaceMatchOutcome, NamespaceMatchSnapshotOutcome,
-    NamespacePasskeyMatcher, PasskeyRequestAuthority, Unopened, UnopenedReason, WalletBackupLookup,
-    WalletBackupReader, WalletRestoreOutcome,
+    DownloadedWalletBackup, FolderReader, NamespaceMatch, NamespaceMatchOutcome,
+    NamespaceMatchSnapshotOutcome, NamespacePasskeyMatcher, PasskeyRequestAuthority, Unopened,
+    UnopenedReason, WalletBackupLookup, WalletRestoreOutcome,
 };
 
 use crate::manager::cloud_backup_manager::{
@@ -193,7 +192,7 @@ impl RestoreResolution {
 }
 
 pub(crate) async fn lookup_wallet_backup(
-    reader: WalletBackupReader,
+    reader: FolderReader,
     record_id: String,
 ) -> (String, Result<WalletBackupLookup<DownloadedWalletBackup>, CloudBackupError>) {
     let lookup = reader.lookup(&record_id).await;
@@ -353,6 +352,7 @@ impl RestoreOperation {
             failed_wallet_errors: Vec::new(),
             labels_failed_wallet_names: Vec::new(),
             labels_failed_errors: Vec::new(),
+            restored_without_backup: false,
         };
         let downloaded_wallets = self
             .download_namespace_wallets(
@@ -373,6 +373,8 @@ impl RestoreOperation {
 
         let restored_status =
             self.resolve_restored_status(applied.resolution, &namespace_wallets).await?;
+        report.restored_without_backup =
+            applied.resolution.found_wallets && restored_status == CloudBackupStatus::Disabled;
 
         self.apply_outcome(CloudBackupRestoreOutcome::ProgressCleared).await?;
         self.apply_status(restored_status).await?;
@@ -498,11 +500,7 @@ impl RestoreOperation {
         for (namespace_index, (namespace, wallet_record_ids)) in
             namespace_wallets.iter().enumerate()
         {
-            let reader = WalletBackupReader::new(
-                cloud.clone(),
-                namespace.key.namespace_id().to_owned(),
-                Zeroizing::new(namespace.key.critical_data_key()),
-            );
+            let reader = FolderReader::new(cloud.clone(), &namespace.key);
 
             let namespace_downloaded = self
                 .download_wallets_for_restore(
@@ -676,7 +674,7 @@ impl RestoreOperation {
 
     async fn download_wallets_for_restore(
         &self,
-        reader: &WalletBackupReader,
+        reader: &FolderReader,
         namespace_id: &str,
         wallet_record_ids: &[String],
         report: &mut CloudBackupRestoreReport,
@@ -979,10 +977,9 @@ mod tests {
             record_ids.push(record_id);
         }
 
-        let reader = WalletBackupReader::new(
+        let reader = FolderReader::new(
             CloudStorage::global_explicit_client(),
-            namespace.clone(),
-            Zeroizing::new(master_key.critical_data_key()),
+            &master_key.for_namespace(&namespace),
         );
         let operation = new_restore_operation_for_test(&manager).await;
         let mut report = CloudBackupRestoreReport {
@@ -991,6 +988,7 @@ mod tests {
             failed_wallet_errors: Vec::new(),
             labels_failed_wallet_names: Vec::new(),
             labels_failed_errors: Vec::new(),
+            restored_without_backup: false,
         };
         let mut progress = RestoreDownloadProgress { completed: 0, total: record_ids.len() as u32 };
         let download = operation.download_wallets_for_restore(

@@ -11,7 +11,7 @@ use crate::backup::import::LabelRestoreWarning;
 use crate::database::cloud_backup::{PersistedPendingSourceDelete, PersistedSourceReplacement};
 use crate::manager::cloud_backup_manager::actors::CloudBackupWriteClient;
 use crate::manager::cloud_backup_manager::wallets::{
-    DownloadedWalletBackup, NamespaceMatch, WalletBackupLookup, WalletBackupReader,
+    DownloadedWalletBackup, FolderReader, NamespaceMatch, WalletBackupLookup, WalletBackupReader,
     WalletRestoreOutcome, WalletRestoreSession, backup_entry_holds,
 };
 use crate::manager::cloud_backup_manager::{
@@ -100,6 +100,7 @@ impl RustCloudBackupManager {
             failed_wallet_errors: Vec::new(),
             labels_failed_wallet_names: Vec::new(),
             labels_failed_errors: Vec::new(),
+            restored_without_backup: false,
         };
 
         for namespace in namespaces {
@@ -113,11 +114,7 @@ impl RustCloudBackupManager {
                     )
                 })?;
 
-            let reader = WalletBackupReader::new(
-                cloud.clone(),
-                namespace.namespace_id().to_owned(),
-                Zeroizing::new(namespace.key.critical_data_key()),
-            );
+            let reader = FolderReader::new(cloud.clone(), &namespace.key);
 
             // the current backup's records that hold source records, and the source records
             // whose replacement is the upload of a wallet written in this namespace's batch
@@ -221,7 +218,7 @@ impl RustCloudBackupManager {
     async fn recover_source_record(
         &self,
         session: &mut WalletRestoreSession<'_>,
-        reader: &WalletBackupReader,
+        reader: &FolderReader,
         current: &CurrentNamespace,
         record_id: &str,
         report: &mut CloudBackupRestoreReport,

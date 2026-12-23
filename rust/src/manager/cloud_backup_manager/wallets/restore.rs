@@ -1,7 +1,8 @@
 use std::str::FromStr as _;
 
 use cove_cspp::backup_data::{EncryptedWalletBackup, WalletBackupVersion, WalletEntry};
-use cove_cspp::wallet_crypto;
+use cove_cspp::master_key::FolderKey;
+use cove_cspp::wallet_crypto::WalletReadKey;
 use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorageClient, CloudStorageError};
 use cove_device::keychain::{
     Keychain, KeychainError, WalletSecret as KeychainWalletSecret, WalletXprv,
@@ -75,7 +76,7 @@ impl From<WalletBackupReadError> for CloudBackupError {
 pub(crate) struct WalletBackupReader {
     cloud: Option<CloudStorageClient>,
     namespace: String,
-    critical_key: Zeroizing<[u8; 32]>,
+    read_key: WalletReadKey,
 }
 
 // the key never reaches a log
@@ -91,7 +92,7 @@ impl WalletBackupReader {
         namespace: String,
         critical_key: Zeroizing<[u8; 32]>,
     ) -> Self {
-        Self { cloud: Some(cloud), namespace, critical_key }
+        Self { cloud: Some(cloud), namespace, read_key: critical_key.into() }
     }
 
     /// The namespace this reader downloads from
@@ -283,7 +284,49 @@ impl WalletBackupReader {
         &self,
         encrypted: &EncryptedWalletBackup,
     ) -> Result<WalletEntry, cove_cspp::CsppError> {
-        wallet_crypto::decrypt_wallet_backup(encrypted, &self.critical_key)
+        self.read_key.decrypt(encrypted)
+    }
+}
+
+/// Reads a folder's wallets with a key found with it, which may be another folder's
+///
+/// The write lane and the unreadable deletes take a [`WalletBackupReader`], and this never hands
+/// out the one it wraps, so what such a key can or can't open never decides an upload or a delete
+#[derive(Clone, Debug)]
+pub(crate) struct FolderReader(WalletBackupReader);
+
+impl FolderReader {
+    pub(crate) fn new(cloud: CloudStorageClient, key: &FolderKey) -> Self {
+        Self(WalletBackupReader {
+            cloud: Some(cloud),
+            namespace: key.namespace_id().to_owned(),
+            read_key: key.wallet_read_key(),
+        })
+    }
+
+    pub(crate) fn namespace(&self) -> &str {
+        self.0.namespace()
+    }
+
+    pub(crate) async fn download(
+        &self,
+        record_id: &str,
+    ) -> Result<DownloadedWalletBackup, CloudBackupError> {
+        self.0.download(record_id).await
+    }
+
+    pub(crate) async fn lookup(
+        &self,
+        record_id: &str,
+    ) -> Result<WalletBackupLookup<DownloadedWalletBackup>, CloudBackupError> {
+        self.0.lookup(record_id).await
+    }
+
+    pub(crate) async fn read(
+        &self,
+        record_id: &str,
+    ) -> Result<WalletBackupLookup<DownloadedWalletBackup>, WalletBackupReadError> {
+        self.0.read(record_id).await
     }
 }
 
@@ -866,11 +909,12 @@ mod tests {
         let metadata = WalletMetadata::preview_new();
         let entry = test_wallet_entry(&metadata);
         let critical_key = [7; 32];
-        let encrypted = wallet_crypto::encrypt_wallet_entry(&entry, &critical_key).unwrap();
+        let encrypted =
+            cove_cspp::wallet_crypto::encrypt_wallet_entry(&entry, &critical_key).unwrap();
         let reader = WalletBackupReader {
             cloud: None,
             namespace: "test-namespace".into(),
-            critical_key: Zeroizing::new(critical_key),
+            read_key: Zeroizing::new(critical_key).into(),
         };
 
         let decrypted = reader.decrypt_entry(&encrypted).unwrap();

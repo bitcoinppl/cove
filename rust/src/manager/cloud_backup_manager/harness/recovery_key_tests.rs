@@ -1,5 +1,5 @@
-//! A reinitialize from a folder whose key isn't its own ends with a matching key and folder or
-//! with what it began from, and leaves that folder in place, wherever it stops
+//! A reinitialize or an enable beside a folder whose key isn't its own ends with a matching key
+//! and folder or with what it began from, and leaves that folder in place, wherever it stops
 //!
 //! Each test body runs in child processes; see [`super::run_case`]
 #![cfg(test)]
@@ -15,7 +15,8 @@ use cove_device::passkey::{DiscoveredPasskeyResult, PasskeyError};
 use super::process::checkpoint;
 use super::{
     CloudCall, CloudFault, FakeAccount, NextAction as N, PhaseEnd, TestApp, change_a_wallet,
-    keychain_namespace, load_detail, persisted, run_case,
+    finish_wipe, keychain_namespace, load_detail, persisted, run_case, seed_verifiable_master_key,
+    verifiable_wrapper,
 };
 use crate::database::Database;
 use crate::database::cloud_backup::PersistedCloudBackupStatus;
@@ -26,11 +27,16 @@ use crate::manager::cloud_backup_manager::ops::test_support::{
     FOREIGN_WRAPPER_PRF_KEY, leave_folder_with_another_key, wallet_entry_with_labels,
     xpub_only_wallet_metadata,
 };
+use crate::manager::cloud_backup_manager::recovery_coverage::{
+    CloudBackupRecovery, CloudBackupWalletRecovery,
+};
 use crate::manager::cloud_backup_manager::screen::CloudBackupSavedPasskeyControl as Control;
 use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::manager::cloud_backup_manager::{
-    CloudBackupManagerAction, CloudBackupStore, VerificationState,
+    CloudBackupEnableContext, CloudBackupManagerAction, CloudBackupStore,
+    CloudBackupVerificationSource, CloudBackupWalletStatus, VerificationState,
 };
+use crate::wallet::metadata::WalletId;
 
 const NEW_CREDENTIAL: [u8; 3] = [4, 5, 6];
 const PASSKEY_AVAILABILITY_WAIT: Duration = Duration::from_secs(3);
@@ -136,6 +142,13 @@ fn assert_reinitialized(app: &TestApp, old_namespace: &str) {
 fn assert_never_deleted(app: &TestApp) {
     assert_eq!(app.cloud.count(CloudCall::DeleteNamespace), 0, "{}", app.describe());
     assert_eq!(app.cloud.count(CloudCall::DeleteWallet), 0, "{}", app.describe());
+}
+
+/// Nothing deleted the folder, whatever happened to one a killed attempt staged
+fn assert_kept(app: &TestApp, old_namespace: &str) {
+    assert!(!app.cloud.calls().iter().any(|(id, namespace)| {
+        id.kind == CloudCall::DeleteNamespace && namespace.as_deref() == Some(old_namespace)
+    }));
 }
 
 /// Uses the app the way it runs after a reinitialize: a wallet changes, uploads settle, the
@@ -301,9 +314,7 @@ fn a_killed_reinitialize(test: &str, stop: Stop) {
         }
         assert_reinitialized_key_only(&app, &old);
         assert_eq!(folder(&app, &old), before, "{}", app.describe());
-        assert!(!app.cloud.calls().iter().any(|(id, namespace)| {
-            id.kind == CloudCall::DeleteNamespace && namespace.as_deref() == Some(old.as_str())
-        }));
+        assert_kept(&app, &old);
     });
 }
 
@@ -333,4 +344,234 @@ killed_reinitializes! {
         Stop::Cloud(CloudCall::UploadWallet, Side::After);
     a_reinitialize_killed_saving_its_configuration_makes_no_mismatch =>
         Stop::SavingTheConfiguration;
+}
+
+/// Makes this device a new phone on the same cloud account: nothing Cove saved is left
+fn become_a_new_phone(app: &mut TestApp) {
+    let wallets = wallet_ids();
+    let manager = app.manager().clone();
+    let permit = app
+        .block_on("the reset to be ready", async move { manager.prepare_local_reset().await })
+        .expect("reset permit");
+    app.event("the wipe completes", |app| finish_wipe(app, permit)).then_can(&[N::Enable]);
+    for wallet in wallets {
+        let _ = crate::wallet::delete_wallet_specific_data(&wallet);
+        Keychain::global().delete_wallet_items(&wallet);
+    }
+
+    assert!(wallet_ids().is_empty());
+    assert_eq!(saved(app), (None, vec![None; 3]));
+}
+
+fn wallet_ids() -> Vec<WalletId> {
+    let mut wallets: Vec<_> = CloudBackupStore::global()
+        .all_wallets()
+        .expect("read the wallets")
+        .into_iter()
+        .map(|wallet| wallet.id)
+        .collect();
+    wallets.sort();
+    wallets
+}
+
+fn restore(app: &mut TestApp) {
+    answer_passkeys(app, Passkey::OpensTheFolder);
+    app.dispatch(CloudBackupManagerAction::RestoreFromCloudBackup)
+        .then_cannot(&[N::ConfirmDisable]);
+    app.quiesce().then_cannot(&[N::ConfirmDisable]);
+}
+
+/// Runs an enable as far as it goes with the passkey the folder was made with
+fn enable(app: &mut TestApp, passkey: Passkey) {
+    answer_passkeys(app, passkey);
+    let context = CloudBackupEnableContext::settings_manual();
+    app.dispatch(CloudBackupManagerAction::EnableCloudBackup(context))
+        .then_cannot(&[N::ConfirmDisable]);
+    app.advance_clock(PASSKEY_AVAILABILITY_WAIT).then_cannot(&[N::ConfirmDisable]);
+    if app.saved_passkey_confirmation().is_some() {
+        app.tap_saved_passkey(Control::Confirm).then_cannot(&[N::ConfirmDisable]);
+    }
+    app.advance_clock(Duration::from_secs(60)).then_cannot(&[N::ConfirmDisable]);
+}
+
+/// A new phone restores the folder's wallets and Cloud Backup stays off; turning it on, killed at
+/// `stop`, relaunched and finished, leaves this device and the next new phone with a matching
+/// folder that holds every wallet, and the first folder as it was
+fn an_enable_after_a_restore(test: &str, stop: Stop) {
+    run_case(test, &[PhaseEnd::KillAt(KILL), PhaseEnd::Exit], |phase| {
+        let mut app = TestApp::launch();
+        app.cloud.inner.set_reflect_uploaded_wallets_in_listing(true);
+        if phase == 0 {
+            let old = seed_mismatched_folder(&mut app);
+            let before = folder(&app, &old);
+            become_a_new_phone(&mut app);
+            restore(&mut app);
+            assert_eq!(wallet_ids().len(), 2, "{}", app.describe());
+            assert_eq!(saved(&app), (None, vec![None; 3]), "{}", app.describe());
+            assert_eq!(persisted().status(), PersistedCloudBackupStatus::Disabled);
+
+            let bytes = serde_json::to_vec(&(&old, before)).unwrap();
+            std::fs::write(before_file(), bytes).expect("keep what the kill is compared with");
+            script_kill(&app, stop, &old);
+            enable(&mut app, Passkey::OpensTheFolder);
+            panic!("the enable wasn't stopped at {stop:?}\n{}", app.describe());
+        }
+
+        let bytes = std::fs::read(before_file()).expect("what the kill is compared with");
+        let (old, before): (String, Folder) = serde_json::from_slice(&bytes).unwrap();
+        app.current().then_cannot(&[N::ConfirmDisable]);
+        app.advance_clock(Duration::from_secs(120)).then_cannot(&[N::ConfirmDisable]);
+
+        // the kill left Cloud Backup off with no key, or on with its own folder
+        match keychain_namespace() {
+            None => assert_eq!(active_key().map(|key| key.namespace_id()), None),
+            Some(_) => assert_reinitialized_key_only(&app, &old),
+        }
+        assert_eq!(folder(&app, &old), before, "{}", app.describe());
+
+        if keychain_namespace().is_none() {
+            app.dispatch(CloudBackupManagerAction::DiscardPendingEnableCloudBackup)
+                .then_can(&[N::Enable]);
+            enable(&mut app, Passkey::OpensTheFolder);
+        }
+        assert_reinitialized_key_only(&app, &old);
+        keep_using_the_app(&mut app);
+        let new = keychain_namespace().expect("a configured folder");
+        assert_eq!(folder(&app, &new).len(), 3, "a wrapper and both wallets\n{}", app.describe());
+        assert_eq!(folder(&app, &old), before, "{}", app.describe());
+
+        // the old folder still opens with the same passkey, and only the new one is adopted
+        let wallets = wallet_ids();
+        become_a_new_phone(&mut app);
+        restore(&mut app);
+        assert_eq!(wallet_ids(), wallets, "{}", app.describe());
+        assert_eq!(keychain_namespace(), Some(new), "{}", app.describe());
+        assert_reinitialized_key_only(&app, &old);
+        assert_eq!(folder(&app, &old), before, "{}", app.describe());
+        assert_kept(&app, &old);
+    });
+}
+
+macro_rules! killed_enables {
+    ($($name:ident => $stop:expr;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                an_enable_after_a_restore(concat!(module_path!(), "::", stringify!($name)), $stop);
+            }
+        )*
+    };
+}
+
+killed_enables! {
+    an_enable_after_a_restore_killed_before_its_wrapper_upload_makes_no_mismatch =>
+        Stop::Cloud(CloudCall::UploadMasterKey, Side::Before);
+    an_enable_after_a_restore_killed_after_its_wrapper_upload_makes_no_mismatch =>
+        Stop::Cloud(CloudCall::UploadMasterKey, Side::After);
+    an_enable_after_a_restore_killed_before_its_wallet_upload_makes_no_mismatch =>
+        Stop::Cloud(CloudCall::UploadWallet, Side::Before);
+    an_enable_after_a_restore_killed_after_its_wallet_upload_makes_no_mismatch =>
+        Stop::Cloud(CloudCall::UploadWallet, Side::After);
+    an_enable_after_a_restore_killed_saving_its_configuration_makes_no_mismatch =>
+        Stop::SavingTheConfiguration;
+}
+
+fn verify(app: &mut TestApp) {
+    let source = CloudBackupVerificationSource::CloudBackupDetail;
+    app.dispatch(CloudBackupManagerAction::StartVerification(source)).then_cannot(&[N::Enable]);
+    app.advance_clock(Duration::from_secs(60)).then_cannot(&[N::Enable]);
+}
+
+fn is_verified(app: &TestApp) -> bool {
+    matches!(app.manager().model_snapshot().verification, VerificationState::Verified(_))
+}
+
+/// Whether anything Cove shows says the device's wallets are backed up: each wallet's recovery
+/// and its row in the details
+fn says_backed_up(app: &TestApp) -> (bool, bool) {
+    let recovery = CloudBackupRecovery::load();
+    let recoverable = wallet_ids()
+        .into_iter()
+        .any(|wallet| recovery.wallet(wallet) == CloudBackupWalletRecovery::Confirmed);
+    let snapshot = app.manager().model_snapshot();
+    let detail = snapshot.detail.as_ref().expect("the details loaded");
+    let row = detail
+        .up_to_date
+        .iter()
+        .chain(&detail.needs_sync)
+        .any(|wallet| wallet.sync_status == CloudBackupWalletStatus::Confirmed);
+
+    (recoverable, row)
+}
+
+/// The folder's wrapper holds another backup's key while this device holds the folder's own
+///
+/// Verify changes neither key nor wrapper and no wallet counts as backed up from then on, a
+/// changed one included. Turning Cloud Backup off and on is the way out: it deletes the folder,
+/// wrapper and all, keeps the wallets here, and uploads them to a folder with its own key
+#[test]
+fn turning_off_and_on_leaves_a_folder_with_another_backups_wrapper() {
+    let test = concat!(
+        module_path!(),
+        "::turning_off_and_on_leaves_a_folder_with_another_backups_wrapper"
+    );
+    run_case(test, &[PhaseEnd::Exit], |_| {
+        let mut app = TestApp::launch();
+        app.cloud.inner.set_reflect_uploaded_wallets_in_listing(true);
+        let old = FakeAccount::new(2, 0).seed(&app);
+        seed_verifiable_master_key(&app, &old);
+        load_detail(&mut app);
+        verify(&mut app);
+        assert!(is_verified(&app), "{}", app.describe());
+        app.event("a local wallet changed", |app| {
+            change_a_wallet(app).expect("a wallet to change");
+        })
+        .then_cannot(&[N::Enable]);
+        app.advance_clock(Duration::from_secs(120)).then_cannot(&[N::Enable]);
+        load_detail(&mut app);
+        assert_eq!(says_backed_up(&app), (true, true), "{}", app.describe());
+
+        let wrapper = verifiable_wrapper(&MasterKey::generate());
+        app.cloud.inner.set_master_key_backup(old.clone(), wrapper.clone());
+        app.cloud.persist();
+        let before = saved(&app);
+        for _ in 0..2 {
+            verify(&mut app);
+            let verification = app.manager().model_snapshot().verification;
+            assert!(matches!(verification, VerificationState::Failed(_)), "{}", app.describe());
+            assert_eq!(says_backed_up(&app), (false, false), "{}", app.describe());
+
+            app.event("a local wallet changed", |app| {
+                change_a_wallet(app).expect("a wallet to change");
+            })
+            .then_cannot(&[N::Enable]);
+            app.advance_clock(Duration::from_secs(120)).then_cannot(&[N::Enable]);
+            app.relaunch().then_cannot(&[N::Enable]);
+            load_detail(&mut app);
+            assert_eq!(says_backed_up(&app), (false, false), "{}", app.describe());
+            assert!(!is_verified(&app), "{}", app.describe());
+            assert_eq!(saved(&app), before);
+            assert_eq!(app.cloud.inner.master_key_backup_bytes(&old), Some(wrapper.clone()));
+        }
+
+        let wallets = wallet_ids();
+        app.dispatch(CloudBackupManagerAction::DisableCloudBackup).then_can(&[N::ConfirmDisable]);
+        app.confirm_turn_off().then_can(&[N::Enable]);
+        assert_eq!(wallet_ids(), wallets, "turning off keeps the wallets here");
+        assert_eq!(folder(&app, &old), vec![], "turning off deletes the folder");
+
+        enable(&mut app, Passkey::None);
+        assert_reinitialized(&app, &old);
+        app.advance_clock(Duration::from_secs(120)).then_cannot(&[N::Enable]);
+        load_detail(&mut app);
+        assert_eq!(wallet_ids(), wallets);
+        assert_eq!(says_backed_up(&app), (true, true), "{}", app.describe());
+        let new = keychain_namespace().expect("a configured folder");
+        assert_eq!(folder(&app, &new).len(), 3, "a wrapper and both wallets");
+
+        become_a_new_phone(&mut app);
+        restore(&mut app);
+        assert_eq!(wallet_ids(), wallets, "{}", app.describe());
+        assert_eq!(keychain_namespace(), Some(new));
+    });
 }

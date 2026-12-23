@@ -1,5 +1,6 @@
 //! A recovery key on this device must belong to the active Cloud Backup
 
+use super::key_material::wallet_status;
 use super::*;
 use cove_cspp::backup_data::WalletEntry;
 use cove_cspp::master_key::{MasterKey, NamespaceKey};
@@ -142,6 +143,70 @@ async fn verify_keeps_the_local_key_when_the_cloud_key_belongs_to_another_backup
         "the key here still works, so nothing may offer to replace the backup: {result:?}"
     );
     assert_eq!(globals.cloud.uploads().len(), 0);
+}
+
+/// With another backup's key in the cloud a new phone can't open what this device uploads, so
+/// once Verify finds it no wallet reads as backed up, a new one included, until a Verify opens a
+/// wrapper that holds the backup's own key
+#[tokio::test(flavor = "current_thread")]
+async fn no_wallet_looks_backed_up_beside_another_backups_wrapper() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+    let namespace = configured_backup(&manager, globals);
+    CONNECTIVITY_MANAGER.set_connection_state(true);
+    globals.cloud.set_reflect_uploaded_wallets_in_listing(true);
+    globals.cloud.set_wallet_files(namespace.clone(), Vec::new());
+    let own = local_key().unwrap();
+    put_wrapper(globals, &namespace, &own);
+    let old = save_hot_wallet("Old", random_mnemonic());
+    back_up(&manager, &old).await;
+    assert!(matches!(
+        deep_verify_for_test(&manager, true).await,
+        DeepVerificationResult::Verified(_)
+    ));
+    assert!(!CloudBackupRecoveryCoverage::load().needs_backup(&old));
+
+    put_wrapper(globals, &namespace, &MasterKey::generate());
+    answer_with_the_backup_passkey(globals);
+    let wrapper = globals.cloud.master_key_backup_bytes(&namespace);
+    let before = saved_key_entries();
+    let result = deep_verify_for_test(&manager, true).await;
+    assert!(matches!(result, DeepVerificationResult::Failed(_)), "{result:?}");
+    let new = save_hot_wallet("New", random_mnemonic());
+    back_up(&manager, &new).await;
+
+    let coverage = CloudBackupRecoveryCoverage::load();
+    assert!(coverage.needs_backup(&old) && coverage.needs_backup(&new));
+    let health = manager.compute_sync_health().await;
+    assert!(matches!(health, CloudSyncHealth::Failed(_)), "{health:?}");
+    assert_eq!(saved_key_entries(), before);
+    assert_eq!(globals.cloud.master_key_backup_bytes(&namespace), wrapper);
+
+    put_wrapper(globals, &namespace, &own);
+    answer_with_the_backup_passkey(globals);
+    assert!(matches!(
+        deep_verify_for_test(&manager, true).await,
+        DeepVerificationResult::Verified(_)
+    ));
+    verify_pending_uploads_once_for_test_async(&manager).await;
+    let coverage = CloudBackupRecoveryCoverage::load();
+    assert!(!coverage.needs_backup(&old) && !coverage.needs_backup(&new));
+
+    clear_wallet_upload_runtime_for_test_async(&manager).await;
+}
+
+/// Uploads `wallet` and confirms what landed
+async fn back_up(manager: &Arc<RustCloudBackupManager>, wallet: &WalletMetadata) {
+    persist_dirty_blob_state(wallet.id.clone());
+    run_wallet_upload_for_test_async(manager, wallet.id.clone()).await;
+    verify_pending_uploads_once_for_test_async(manager).await;
+    let row = Database::global()
+        .cloud_blob_sync_states
+        .get(&wallet_record_id(wallet.id.as_ref()))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(row.state, PersistedCloudBlobState::Confirmed(_)), "{row:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -357,6 +422,33 @@ async fn a_new_wallet_does_not_look_backed_up_beside_another_backups_key() {
     clear_wallet_upload_runtime_for_test_async(&manager).await;
 }
 
+/// A copy this device can read only with another backup's key is no proof that the active backup
+/// holds the wallet, though the same copy under the backup's own key is
+#[tokio::test(flavor = "current_thread")]
+async fn a_wallet_under_another_backups_key_does_not_look_backed_up() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+    let namespace = configured_backup(&manager, globals);
+    let own = local_key().unwrap();
+    let wallet = save_hot_wallet("Kept", random_mnemonic());
+    let entry = prepare_wallet_backup(&wallet, wallet.wallet_mode).await.unwrap().entry;
+    let record_id = wallet_record_id(wallet.id.as_ref());
+
+    globals.cloud.set_wallet_backup(
+        namespace,
+        record_id.clone(),
+        encrypted_wallet_backup_bytes_for_entry(&entry, &own, 1),
+    );
+    assert_eq!(wallet_status(&manager, &record_id).await, CloudBackupWalletStatus::Confirmed);
+
+    leave_folder_with_another_key(&globals.cloud, &[entry]);
+    assert_eq!(
+        wallet_status(&manager, &record_id).await,
+        CloudBackupWalletStatus::RemoteStateUnknown
+    );
+}
+
 /// A backup v1.3.0 left verified under another key stops reading as verified at the next launch
 #[tokio::test(flavor = "current_thread")]
 async fn the_launch_check_withdraws_a_verification_made_with_another_backups_key() {
@@ -479,6 +571,7 @@ async fn a_new_phone_restores_a_mismatched_folder_and_leaves_backup_off() {
     let report = restore_like_onboarding(&manager).await;
 
     assert_eq!((report.wallets_restored, report.wallets_failed), (2, 0), "{report:?}");
+    assert!(report.restored_without_backup, "the user is told Cloud Backup is off");
     assert_eq!(local_wallet_names(), ["Savings", "Spending"]);
     assert_eq!(saved_key_entries(), before);
     assert_eq!(
@@ -543,6 +636,7 @@ async fn a_restore_activates_only_a_folder_with_its_own_key() {
         vec![cove_cspp::backup_data::wallet_filename_from_record_id(&record_id)],
     );
 
+    let folder = folder_contents(&mismatched, &entries);
     let cloud = globals.cloud.durable_contents();
     for enable in [false, true] {
         reset_cloud_backup_test_state(&manager, globals);
@@ -553,6 +647,9 @@ async fn a_restore_activates_only_a_folder_with_its_own_key() {
         }
         CONNECTIVITY_MANAGER.set_connection_state(true);
         globals.cloud.restore_durable_contents(cloud.clone());
+
+        // without this, cleanup can't prove a merged wallet and keeps every folder anyway
+        globals.cloud.set_reflect_uploaded_wallets_in_listing(true);
         answer_with_the_backup_passkey(globals);
 
         if enable {
@@ -565,14 +662,56 @@ async fn a_restore_activates_only_a_folder_with_its_own_key() {
         } else {
             let report = restore_like_onboarding(&manager).await;
             assert_eq!((report.wallets_restored, report.wallets_failed), (3, 0), "{report:?}");
+            assert!(!report.restored_without_backup);
         }
 
         assert_eq!(local_wallet_names(), ["Savings", "Spending", "Third"], "enable: {enable}");
         assert_eq!(active_folder(), own_folder, "enable: {enable}");
         assert_eq!(local_key().unwrap().as_bytes(), own.as_bytes());
-        assert!(globals.cloud.has_master_key_backup(&mismatched) || enable);
+
+        // merging the folder's wallets is no reason to delete it, even once every one of them
+        // is confirmed in the folder that became this device's backup
+        settle_cleanup(&manager).await;
+        verify_pending_uploads_once_for_test_async(&manager).await;
+        let state = Database::global().cloud_backup_state.get().unwrap();
+        assert!(state.pending_source_deletes().is_empty(), "{state:?}");
+        assert_eq!(folder_contents(&mismatched, &entries), folder, "enable: {enable}");
+        assert_eq!(globals.cloud.delete_namespace_attempt_count(), 0);
         clear_wallet_upload_runtime_for_test_async(&manager).await;
     }
+}
+
+async fn settle_cleanup(manager: &RustCloudBackupManager) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !call!(manager.supervisor.cleanup_idle_for_test()).await.expect("cleanup idle") {
+        assert!(tokio::time::Instant::now() < deadline, "cleanup should finish");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A wallet that can't be read doesn't hide that the restored ones have no Cloud Backup
+#[tokio::test(flavor = "current_thread")]
+async fn a_partial_restore_of_a_mismatched_folder_still_reports_backup_off() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+    let namespace = configured_backup(&manager, globals);
+    let entries = entries_of_wallets_left_behind().await;
+    leave_folder_with_another_key(&globals.cloud, &entries);
+    let unreadable = wallet_record_id(&entries[1].wallet_id);
+    globals.cloud.set_wallet_backup(namespace, unreadable, b"not a backup".to_vec());
+
+    let cloud = globals.cloud.durable_contents();
+    reset_cloud_backup_test_state(&manager, globals);
+    CONNECTIVITY_MANAGER.set_connection_state(true);
+    globals.cloud.restore_durable_contents(cloud);
+    answer_with_the_backup_passkey(globals);
+
+    let report = restore_like_onboarding(&manager).await;
+
+    assert_eq!((report.wallets_restored, report.wallets_failed), (1, 1), "{report:?}");
+    assert!(report.restored_without_backup);
+    assert!(saved_key_entries().iter().all(|(_, value)| value.is_none()));
 }
 
 /// Before reinitializing, the user can still restore the wallets only the mismatched folder

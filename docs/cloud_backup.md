@@ -903,7 +903,10 @@ local wallet. Those wallets upload into the namespace once the restore ends.
 Only a namespace opened with its own key is activated. If wallets came only from
 namespaces that hold another key, the restore keeps the wallets and saves no
 key, namespace, passkey or upload row, so on a new phone Cloud Backup stays off.
-Turning it on creates a new namespace. When one passkey opens both kinds, the
+The restore report sets `restored_without_backup`, and the final screen says
+that Cloud Backup is off and that Settings turns it on, also when some wallets
+couldn't be read. Turning it on merges the wallets it can read there, creates a
+new namespace and leaves the old one in place. When one passkey opens both kinds, the
 restore brings back the wallets of all of them and activates one that has its
 own key, even if another holds more wallets. Enable's Use Existing chooses the
 same way, and goes on to a new backup when no namespace has its own key.
@@ -1750,7 +1753,8 @@ a `FolderKey`: `Owned`, holding a `NamespaceKey`, or `ReadOnly`. A `NamespaceKey
 takes its namespace ID from the key, so the two can't disagree. Saving a master
 key, activating a namespace and rebuilding a wrapper all take a `NamespaceKey`,
 and a wallet upload gets its encryption key from one. A `ReadOnly` key can only
-read.
+read: it gives out no bytes, and `FolderReader`, the one reader that takes it, is
+a different type from the `WalletBackupReader` that uploads and deletes use.
 
 Cove v1.3.0 could leave a namespace whose wrapper, wallet backups and local key
 were all under a key that derives another namespace. That key may be the only way
@@ -1761,6 +1765,8 @@ match:
 - Verify saves nothing and uploads nothing. If the wrapper holds the namespace's
   own key, Verify repairs the local key. If neither key matches, or the wrapper
   is missing, it ends in the failure that offers Reinitialize.
+- The details show the wallets as Unknown or not up to date, since a copy read
+  with that key says nothing about what a new device can open.
 - A new or changed wallet isn't uploaded. Its upload row becomes `Failed`, the
   wallet still counts as needing a backup, and sync health reports a problem.
 - The launch check reports the local key as missing and withdraws an earlier
@@ -1773,7 +1779,16 @@ match:
 
 If only the wrapper holds another key, the local key still opens the backups, so
 Verify keeps the local key and asks to try again. It doesn't offer Reinitialize
-and doesn't rebuild the wrapper.
+and doesn't rebuild the wrapper, which may be the only copy of the other key. A
+new device can't open the backups though, so Verify marks this device's wrapper
+row `Failed`. From then on no wallet counts as backed up, the details show
+Unknown instead of a confirmed copy, sync health reports a problem and no source
+namespace is deleted. Only a Verify that opens a wrapper with the namespace's own
+key clears the row. Before a Verify asks for the passkey, Cove can't see which key
+the wrapper holds. Turn Off and then Enable gets out: Turn Off deletes the
+namespace with its wrapper and backups, the wallets on the device stay, and
+Enable uploads them to a new namespace. Wallets that aren't on the device have to
+be restored first.
 
 A Verify that repairs the local key has two steps. Saving the key comes first and
 lasts, even if the wallets can't be read. The result comes from the wallets, so a

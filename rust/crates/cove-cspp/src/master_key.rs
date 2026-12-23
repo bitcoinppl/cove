@@ -1,5 +1,7 @@
 use rand::RngExt as _;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::wallet_crypto::WalletReadKey;
 
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct MasterKey([u8; 32]);
@@ -100,9 +102,22 @@ impl std::fmt::Debug for NamespaceKey {
 
 /// A master key found with a namespace it doesn't derive
 ///
-/// It may be the only key that reads the wallets stored there, so it stays usable for reading.
-/// It can't become a [`NamespaceKey`] of the namespace it was found with, so nothing can save it
-/// as that namespace's key or write there with it
+/// It may be the only key that reads the wallets stored there, so it stays usable for reading,
+/// through [`FolderKey::wallet_read_key`]. Its bytes have no accessor and it can't become a
+/// [`NamespaceKey`], so nothing can save it or encrypt an upload with it
+///
+/// ```
+/// use cove_cspp::master_key::{FolderKey, MasterKey};
+///
+/// let FolderKey::ReadOnly(_key) = MasterKey::generate().for_namespace("another") else { panic!() };
+/// ```
+///
+/// ```compile_fail
+/// use cove_cspp::master_key::{FolderKey, MasterKey};
+///
+/// let FolderKey::ReadOnly(_key) = MasterKey::generate().for_namespace("another") else { panic!() };
+/// let _ = _key.critical_data_key();
+/// ```
 pub struct ReadOnlyKey {
     master_key: MasterKey,
     namespace_id: String,
@@ -125,12 +140,14 @@ impl FolderKey {
         }
     }
 
-    /// Derive the critical data encryption key, to read the namespace's wallets
-    pub fn critical_data_key(&self) -> [u8; 32] {
-        match self {
-            Self::Owned(key) => key.critical_data_key(),
-            Self::ReadOnly(key) => key.master_key.critical_data_key(),
-        }
+    /// The key that reads the namespace's wallets and can do nothing else
+    pub fn wallet_read_key(&self) -> WalletReadKey {
+        let master_key = match self {
+            Self::Owned(key) => &key.master_key,
+            Self::ReadOnly(key) => &key.master_key,
+        };
+
+        WalletReadKey::from(Zeroizing::new(master_key.critical_data_key()))
     }
 
     pub fn owned(&self) -> Option<&NamespaceKey> {
@@ -160,6 +177,8 @@ impl std::fmt::Debug for FolderKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backup_data::WalletEntry;
+    use crate::wallet_crypto::encrypt_wallet_entry;
 
     #[test]
     fn different_keys_different_namespace_ids() {
@@ -172,6 +191,20 @@ mod tests {
     fn a_key_is_owned_only_by_the_namespace_it_derives() {
         let bytes = [42; 32];
         let namespace = "09de28c398e0c687af61e0aef0dc89d4";
+        let entry: WalletEntry = serde_json::from_value(serde_json::json!({
+            "wallet_id": "wallet",
+            "secret": "WatchOnly",
+            "metadata": {},
+            "descriptors": null,
+            "xpub": null,
+            "wallet_mode": "Main",
+            "labels_zstd_jsonl": null,
+            "content_revision_hash": "revision",
+            "updated_at": 1,
+        }))
+        .unwrap();
+        let critical_data_key = MasterKey::from_bytes(bytes).critical_data_key();
+        let backup = encrypt_wallet_entry(&entry, &critical_data_key).unwrap();
 
         let owned = MasterKey::from_bytes(bytes).for_namespace(namespace);
         assert_eq!(owned.owned().map(NamespaceKey::namespace_id), Some(namespace));
@@ -182,11 +215,7 @@ mod tests {
             let key = MasterKey::from_bytes(bytes).for_namespace(found_with);
 
             assert_eq!(key.namespace_id(), found_with);
-            assert_eq!(
-                key.critical_data_key(),
-                MasterKey::from_bytes(bytes).critical_data_key(),
-                "a read-only key still reads"
-            );
+            assert_eq!(key.wallet_read_key().decrypt(&backup).unwrap().wallet_id, "wallet");
             assert!(key.into_owned().is_none(), "{found_with}");
         }
     }

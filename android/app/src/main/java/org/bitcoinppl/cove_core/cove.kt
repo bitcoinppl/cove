@@ -37739,6 +37739,12 @@ data class CloudBackupRestoreReport (
     var `labelsFailedWalletNames`: List<kotlin.String>
     ,
     var `labelsFailedErrors`: List<kotlin.String>
+    ,
+    /**
+     * Whether the restored wallets have no Cloud Backup, since every folder they came from holds
+     * another backup's key and none could become this device's backup
+     */
+    var `restoredWithoutBackup`: kotlin.Boolean
 
 ){
 
@@ -37760,6 +37766,7 @@ public object FfiConverterTypeCloudBackupRestoreReport: FfiConverterRustBuffer<C
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -37768,7 +37775,8 @@ public object FfiConverterTypeCloudBackupRestoreReport: FfiConverterRustBuffer<C
             FfiConverterUInt.allocationSize(value.`walletsFailed`) +
             FfiConverterSequenceString.allocationSize(value.`failedWalletErrors`) +
             FfiConverterSequenceString.allocationSize(value.`labelsFailedWalletNames`) +
-            FfiConverterSequenceString.allocationSize(value.`labelsFailedErrors`)
+            FfiConverterSequenceString.allocationSize(value.`labelsFailedErrors`) +
+            FfiConverterBoolean.allocationSize(value.`restoredWithoutBackup`)
     )
 
     override fun write(value: CloudBackupRestoreReport, buf: ByteBuffer) {
@@ -37777,6 +37785,7 @@ public object FfiConverterTypeCloudBackupRestoreReport: FfiConverterRustBuffer<C
             FfiConverterSequenceString.write(value.`failedWalletErrors`, buf)
             FfiConverterSequenceString.write(value.`labelsFailedWalletNames`, buf)
             FfiConverterSequenceString.write(value.`labelsFailedErrors`, buf)
+            FfiConverterBoolean.write(value.`restoredWithoutBackup`, buf)
     }
 }
 

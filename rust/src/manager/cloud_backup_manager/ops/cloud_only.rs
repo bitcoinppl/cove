@@ -25,8 +25,8 @@ use crate::manager::cloud_backup_manager::owner::inventory::RecordRead;
 use crate::manager::cloud_backup_manager::screen::CloudBackupUnreadableKind;
 use crate::manager::cloud_backup_manager::verify::PasskeyAuthPolicy;
 use crate::manager::cloud_backup_manager::wallets::{
-    DownloadedWalletBackup, PasskeyRequestAuthority, WalletBackupLookup, WalletBackupReadError,
-    WalletBackupReader, WalletRestoreOutcome, WalletRestoreSession,
+    DownloadedWalletBackup, FolderReader, PasskeyRequestAuthority, WalletBackupLookup,
+    WalletBackupReadError, WalletBackupReader, WalletRestoreOutcome, WalletRestoreSession,
 };
 use crate::manager::cloud_backup_manager::{
     BlockingCloudStep, CloudBackupError, CloudBackupStore, CloudBackupWalletItem,
@@ -38,12 +38,12 @@ use crate::wallet_identity::{LocalWalletIdentities, NamedWalletCoverage};
 /// The keys a wallet restore from the active namespace may read with
 pub(crate) enum CloudBackupPreparedWalletRestore {
     /// The namespace's own key, so a record it reads is this backup's copy of the wallet
-    Owned(WalletBackupReader),
+    Owned(FolderReader),
     /// Keys of other backups found with the namespace, tried in order
     ///
     /// They can bring a wallet back, but a record one of them reads is never counted as this
     /// backup's copy, since no upload can write another one like it
-    ReadOnly { first: WalletBackupReader, second: Option<WalletBackupReader> },
+    ReadOnly { first: FolderReader, second: Option<FolderReader> },
 }
 
 impl CloudBackupPreparedWalletRestore {
@@ -220,11 +220,7 @@ impl RustCloudBackupManager {
             return Ok(CloudOnlyFetch { rows, listing_generation, namespace_id: namespace });
         };
 
-        let reader = WalletBackupReader::new(
-            cloud.clone(),
-            namespace.clone(),
-            Zeroizing::new(master_key.critical_data_key()),
-        );
+        let reader = FolderReader::new(cloud.clone(), &master_key);
 
         // collected once per fetch, so a record whose recovery material a local wallet already
         // holds under another record ID shows as an extra copy instead of restorable
@@ -392,13 +388,7 @@ impl RustCloudBackupManager {
             .load_master_key_from_store()
             .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
             .map(|master_key| master_key.for_namespace(&namespace));
-        let reader = |key: &FolderKey| {
-            WalletBackupReader::new(
-                cloud.clone(),
-                namespace.clone(),
-                Zeroizing::new(key.critical_data_key()),
-            )
-        };
+        let reader = |key: &FolderKey| FolderReader::new(cloud.clone(), key);
 
         if let Some(key @ FolderKey::Owned(_)) = &local_key {
             return Ok(CloudBackupPreparedWalletRestore::Owned(reader(key)));
@@ -552,7 +542,7 @@ pub(crate) async fn read_record(
 }
 
 async fn read_listed_record(
-    reader: WalletBackupReader,
+    reader: FolderReader,
     record_id: String,
 ) -> (String, Result<WalletBackupLookup<DownloadedWalletBackup>, WalletBackupReadError>) {
     let read = reader.read(&record_id).await;

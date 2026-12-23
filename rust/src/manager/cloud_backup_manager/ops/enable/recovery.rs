@@ -13,7 +13,7 @@ use crate::manager::cloud_backup_manager::actors::{
     CloudBackupWriteClient,
 };
 use crate::manager::cloud_backup_manager::wallets::{
-    NamespaceMatch, WalletBackupLookup, WalletBackupReader, WalletRestoreOutcome,
+    FolderReader, NamespaceMatch, WalletBackupLookup, WalletRestoreOutcome,
     restored_content_revision_hash,
 };
 use crate::manager::cloud_backup_manager::{
@@ -116,10 +116,15 @@ impl RustCloudBackupManager {
                 )
             })
             .collect();
+
+        // a folder whose key isn't its own stays: this enable saves no key that reads it, so
+        // merging its wallets is no reason to delete it
         let cleanup_sources = merged_wallets
             .into_iter()
-            .filter(|merged| merged.source.namespace_id != active_namespace_id)
-            .map(|merged| merged.source)
+            .zip(&preparation.merge_namespaces)
+            .filter(|(_, namespace)| namespace.matched.key.owned().is_some())
+            .map(|(merged, _)| merged.source)
+            .filter(|source| source.namespace_id != active_namespace_id)
             .collect::<Vec<_>>();
 
         Ok(CloudBackupEnableRecoveryCompletion {
@@ -168,11 +173,7 @@ impl RustCloudBackupManager {
         let mut merged_namespaces = Vec::with_capacity(namespaces.len());
 
         for namespace in namespaces {
-            let reader = WalletBackupReader::new(
-                cloud.clone(),
-                namespace.matched.namespace_id().to_owned(),
-                Zeroizing::new(namespace.matched.key.critical_data_key()),
-            );
+            let reader = FolderReader::new(cloud.clone(), &namespace.matched.key);
             let mut expected_wallets = Vec::with_capacity(namespace.wallet_record_ids.len());
             let mut restored_wallets = Vec::new();
 

@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::wallets::{BackupSecret, RemoteWalletBackupSummary};
 use super::{
-    CloudBackupDetail, CloudBackupError, CloudBackupInventoryAuthority, CloudBackupListedDetail,
-    CloudBackupStore, CloudBackupWalletItem, CloudBackupWalletStatus, CloudCopySecret,
-    OwnSecretFacts,
+    CloudBackupDetail, CloudBackupError, CloudBackupInventoryAuthority, CloudBackupKeychain,
+    CloudBackupListedDetail, CloudBackupStore, CloudBackupWalletItem, CloudBackupWalletStatus,
+    CloudCopySecret, OwnSecretFacts,
 };
 use crate::database::Database;
 use crate::database::cloud_backup::{
@@ -69,6 +69,9 @@ pub(crate) struct CloudWalletInventory {
     sync_states_by_record_id: HashMap<String, PersistedCloudBlobSyncState>,
     remote_wallet_truth: RemoteWalletTruth,
     strict_cloud_presence: bool,
+    /// Whether this device gave up on the master key in the cloud, or read another backup's
+    /// there, so a new phone can't open even a copy that matches
+    master_key_failed: bool,
 }
 
 impl CloudWalletInventory {
@@ -81,6 +84,14 @@ impl CloudWalletInventory {
         let local_wallets = store.local_inventory_snapshots().await?;
         let last_sync = store.last_sync();
         let sync_states_by_record_id = store.sync_states_by_record_id()?;
+        let namespace = CloudBackupKeychain::global().namespace_id().map_err(|source| {
+            CloudBackupError::internal_context("read cloud backup namespace", source)
+        })?;
+        let master_key_failed = sync_states_by_record_id.values().any(|row| {
+            row.is_master_key_wrapper()
+                && Some(&row.namespace_id) == namespace.as_ref()
+                && matches!(row.state, PersistedCloudBlobState::Failed(_))
+        });
 
         Ok(Self {
             last_sync,
@@ -89,6 +100,7 @@ impl CloudWalletInventory {
             sync_states_by_record_id,
             remote_wallet_truth,
             strict_cloud_presence: false,
+            master_key_failed,
         })
     }
 
@@ -241,7 +253,7 @@ impl CloudWalletInventory {
                 .map(|summary| summary.label_count)
                 .or(Some(wallet.local_label_count)),
             backup_updated_at: self.backup_updated_at_for_wallet(wallet),
-            sync_status: self.sync_status_for_wallet(wallet),
+            sync_status: self.shown_sync_status(wallet),
             restore_failure: None,
             record_id: wallet.record_id.clone(),
         }
@@ -258,6 +270,17 @@ impl CloudWalletInventory {
                 Some(PersistedCloudBlobState::Uploading(_))
                     | Some(PersistedCloudBlobState::UploadedPendingConfirmation(_))
             ),
+        }
+    }
+
+    /// The status a wallet's row shows, which claims a backup only while the master key that
+    /// opens it is one the cloud holds, by the same rule as the Wipe Data PIN's coverage
+    fn shown_sync_status(&self, wallet: &LocalWalletSnapshot) -> CloudBackupWalletStatus {
+        match self.sync_status_for_wallet(wallet) {
+            CloudBackupWalletStatus::Confirmed if self.master_key_failed => {
+                CloudBackupWalletStatus::RemoteStateUnknown
+            }
+            status => status,
         }
     }
 
@@ -483,6 +506,7 @@ mod tests {
                 unknown_record_ids: HashSet::new(),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(inventory.sync_status_for_wallet(&wallet), CloudBackupWalletStatus::Confirmed);
@@ -521,6 +545,7 @@ mod tests {
                 unknown_record_ids: HashSet::new(),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(inventory.backup_updated_at_for_wallet(&wallet), Some(10));
@@ -562,6 +587,7 @@ mod tests {
                 unknown_record_ids: HashSet::new(),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(
@@ -590,6 +616,7 @@ mod tests {
                 unknown_record_ids: HashSet::from([wallet.record_id.clone()]),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(
@@ -623,6 +650,7 @@ mod tests {
                 unknown_record_ids: HashSet::from([wallet.record_id.clone()]),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(inventory.sync_status_for_wallet(&wallet), CloudBackupWalletStatus::Dirty);
@@ -659,6 +687,7 @@ mod tests {
                 unknown_record_ids: HashSet::from([wallet.record_id.clone()]),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(inventory.sync_status_for_wallet(&wallet), CloudBackupWalletStatus::Failed);
@@ -688,6 +717,7 @@ mod tests {
             sync_states_by_record_id: HashMap::new(),
             remote_wallet_truth: RemoteWalletTruth::default(),
             strict_cloud_presence: true,
+            master_key_failed: false,
         };
 
         let unsynced = inventory.upload_candidate_wallets();
@@ -771,6 +801,7 @@ mod tests {
                 unknown_record_ids: HashSet::new(),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         let upload_candidates = inventory.upload_candidate_wallets();
@@ -810,6 +841,7 @@ mod tests {
                 unknown_record_ids: HashSet::new(),
             },
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         assert_eq!(
@@ -881,6 +913,7 @@ mod tests {
             sync_states_by_record_id: HashMap::new(),
             remote_wallet_truth,
             strict_cloud_presence: false,
+            master_key_failed: false,
         };
 
         let listed = inventory.build_detail();

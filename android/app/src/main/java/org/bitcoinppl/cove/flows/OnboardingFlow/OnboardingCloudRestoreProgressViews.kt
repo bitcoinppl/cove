@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.localizedMessage
 import org.bitcoinppl.cove_core.CloudBackupRestoreFlow
+import org.bitcoinppl.cove_core.CloudBackupRestoreReport
 import org.bitcoinppl.cove_core.OnboardingRestoreState
 
 internal fun combinedRestoreProgress(restoreState: OnboardingRestoreState): Float {
@@ -131,37 +132,7 @@ private fun OnboardingRestoreContent(
                         Spacer(modifier = Modifier.size(18.dp))
                         OnboardingThinProgressBar(progress = combinedProgress)
                     }
-                    is OnboardingRestoreState.Complete -> {
-                        val failedCount = restoreState.v1.walletsFailed.toInt()
-                        Text(
-                            text =
-                                if (failedCount == 0) {
-                                    stringResource(R.string.onboarding_restore_all_set)
-                                } else {
-                                    stringResource(R.string.onboarding_restore_some_wallets_restored)
-                                },
-                            color = Color.White,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Text(
-                            text =
-                                if (failedCount == 0) {
-                                    stringResource(R.string.onboarding_restore_wallets_restored)
-                                } else {
-                                    pluralStringResource(
-                                        R.plurals.onboarding_restore_wallets_failed,
-                                        failedCount,
-                                        failedCount,
-                                    )
-                                },
-                            color = OnboardingTextSecondary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+                    is OnboardingRestoreState.Complete -> OnboardingRestoreCompleteText(restoreState.v1)
                     is OnboardingRestoreState.Failed -> {
                         Text(
                             text = stringResource(R.string.onboarding_restore_failed_title),
@@ -187,34 +158,7 @@ private fun OnboardingRestoreContent(
                     OnboardingRestoreState.Idle,
                     is OnboardingRestoreState.Restoring,
                     -> Unit
-                    is OnboardingRestoreState.Complete -> {
-                        val report = restoreState.v1
-                        if (report.walletsFailed.toInt() > 0) {
-                            val failedWallets = report.walletsFailed.toInt()
-                            OnboardingInlineMessage(
-                                text =
-                                    pluralStringResource(
-                                        R.plurals.onboarding_restore_wallets_failed_inline,
-                                        failedWallets,
-                                        failedWallets,
-                                    ),
-                            )
-                            Spacer(modifier = Modifier.size(16.dp))
-                        }
-                        if (report.labelsFailedWalletNames.isNotEmpty()) {
-                            val failedLabels = report.labelsFailedWalletNames.size
-                            OnboardingInlineMessage(
-                                text =
-                                    pluralStringResource(
-                                        R.plurals.onboarding_restore_labels_failed_inline,
-                                        failedLabels,
-                                        failedLabels,
-                                    ),
-                            )
-                            Spacer(modifier = Modifier.size(16.dp))
-                        }
-                        OnboardingPrimaryButton(text = stringResource(R.string.wallet_send_done), onClick = onDone)
-                    }
+                    is OnboardingRestoreState.Complete -> OnboardingRestoreCompleteActions(restoreState.v1, onDone)
                     is OnboardingRestoreState.Failed -> {
                         OnboardingInlineMessage(text = restoreState.failure.localizedMessage().asString())
                         Spacer(modifier = Modifier.size(18.dp))
@@ -231,4 +175,77 @@ private fun OnboardingRestoreContent(
             }
         }
     }
+}
+
+@Composable
+private fun OnboardingRestoreCompleteText(report: CloudBackupRestoreReport) {
+    val failedCount = report.walletsFailed.toInt()
+    Text(
+        text =
+            when {
+                failedCount > 0 ->
+                    stringResource(R.string.onboarding_restore_some_wallets_restored)
+                report.restoredWithoutBackup ->
+                    stringResource(R.string.onboarding_restore_without_backup_title)
+                else -> stringResource(R.string.onboarding_restore_all_set)
+            },
+        color = Color.White,
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+    )
+    Spacer(modifier = Modifier.size(10.dp))
+    Text(
+        text =
+            if (failedCount == 0) {
+                stringResource(R.string.onboarding_restore_wallets_restored)
+            } else {
+                pluralStringResource(
+                    R.plurals.onboarding_restore_wallets_failed,
+                    failedCount,
+                    failedCount,
+                )
+            },
+        color = OnboardingTextSecondary,
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun OnboardingRestoreCompleteActions(
+    report: CloudBackupRestoreReport,
+    onDone: () -> Unit,
+) {
+    if (report.walletsFailed.toInt() > 0) {
+        val failedWallets = report.walletsFailed.toInt()
+        OnboardingInlineMessage(
+            text =
+                pluralStringResource(
+                    R.plurals.onboarding_restore_wallets_failed_inline,
+                    failedWallets,
+                    failedWallets,
+                ),
+        )
+        Spacer(modifier = Modifier.size(16.dp))
+    }
+    if (report.labelsFailedWalletNames.isNotEmpty()) {
+        val failedLabels = report.labelsFailedWalletNames.size
+        OnboardingInlineMessage(
+            text =
+                pluralStringResource(
+                    R.plurals.onboarding_restore_labels_failed_inline,
+                    failedLabels,
+                    failedLabels,
+                ),
+        )
+        Spacer(modifier = Modifier.size(16.dp))
+    }
+    if (report.restoredWithoutBackup) {
+        OnboardingInlineMessage(
+            text = stringResource(R.string.onboarding_restore_without_backup_warning),
+        )
+        Spacer(modifier = Modifier.size(16.dp))
+    }
+    OnboardingPrimaryButton(text = stringResource(R.string.wallet_send_done), onClick = onDone)
 }

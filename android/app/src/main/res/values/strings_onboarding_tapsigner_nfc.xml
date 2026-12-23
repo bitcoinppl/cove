@@ -190,6 +190,8 @@
     <string name="onboarding_restoring_from_drive">Restoring from Google Drive...</string>
     <string name="onboarding_restore_might_take_minutes">This might take a few minutes</string>
     <string name="onboarding_restore_all_set">You\'re all set</string>
+    <string name="onboarding_restore_without_backup_title">Wallets restored</string>
+    <string name="onboarding_restore_without_backup_warning">Cloud Backup is off. Enable it in Settings to back up these wallets.</string>
     <string name="onboarding_restore_some_wallets_restored">Some wallets were restored</string>
     <string name="onboarding_restore_wallets_restored">Your wallets have been restored.</string>
     <plurals name="onboarding_restore_wallets_failed">

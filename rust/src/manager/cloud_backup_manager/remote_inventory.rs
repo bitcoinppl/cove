@@ -17,7 +17,8 @@ impl RustCloudBackupManager {
     /// Reads the revision of every local wallet's backup in `namespace`
     ///
     /// The caller names the namespace, so the truth is from the namespace it holds, even if the
-    /// keychain moved to another one meanwhile
+    /// keychain moved to another one meanwhile. What this shows decides which wallets count as
+    /// backed up, so a local key of another namespace reads nothing here, as a missing one does
     pub(crate) async fn load_remote_wallet_truth(
         &self,
         namespace: &str,
@@ -27,10 +28,11 @@ impl RustCloudBackupManager {
         let db = Database::global();
         let local_wallets = CloudBackupStore::new(&db).all_wallets()?;
         let cspp = cove_cspp::Cspp::new(Keychain::global().clone());
-        let Some(master_key) = cspp.load_master_key_from_store().map_err(|source| {
-            CloudBackupError::internal_context("load local master key", source)
-        })?
-        else {
+        let master_key = cspp
+            .load_master_key_from_store()
+            .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
+            .and_then(|master_key| master_key.for_namespace(namespace).into_owned());
+        let Some(master_key) = master_key else {
             return Ok(RemoteWalletTruth {
                 unknown_record_ids: wallet_record_ids.iter().cloned().collect(),
                 ..RemoteWalletTruth::default()

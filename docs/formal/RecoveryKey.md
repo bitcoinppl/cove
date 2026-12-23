@@ -58,21 +58,22 @@ legitimate never happens. It must exit 12, which shows that it can.
 
 | Configuration | Generated | Distinct | Depth | Result |
 |---|---:|---:|---:|---|
-| RecoveryKey | 1844 | 652 | 12 | Pass |
-| RecoveryKeyOwnerBefore | 167 | 99 | 3 | `NoNewMismatch` failed. Any opened key is saved |
-| RecoveryKeyRebuildBefore | 113 | 73 | 3 | `FolderKeys` failed. A wrapper is rebuilt from any local key |
-| RecoveryKeyDetailsBefore | 167 | 99 | 3 | `DetailsFollowKey` failed. Passkey details are saved before the key is checked |
+| RecoveryKey | 2136 | 758 | 12 | Pass |
+| RecoveryKeyOwnerBefore | 185 | 109 | 3 | `NoNewMismatch` failed. Any opened key is saved |
+| RecoveryKeyRebuildBefore | 119 | 79 | 3 | `FolderKeys` failed. A wrapper is rebuilt from any local key |
+| RecoveryKeyDetailsBefore | 185 | 109 | 3 | `DetailsFollowKey` failed. Passkey details are saved before the key is checked |
 | RecoveryKeyStageBefore | 26 | 26 | 2 | `NoNewMismatch` failed. A reinitialize saves its key before the new folder is ready |
-| RecoveryKeyReadBefore | 125 | 77 | 3 | `VerifiedWasRead` failed. A saved repair counts as verified |
-| RecoveryKeyAdviceBefore | 179 | 105 | 3 | `WorkingKeyKept` failed. Every mismatch offers a replacement |
-| RecoveryKeyRepairedWitness | 254 | 142 | 4 | A key is repaired and the backup verified |
-| RecoveryKeyRepairedOnlyWitness | 245 | 137 | 4 | A key is repaired and the wallets can't be read |
-| RecoveryKeyStoppedAfterSaveWitness | 246 | 138 | 4 | The app stops after the repair is saved |
-| RecoveryKeyRebuiltWitness | 227 | 129 | 4 | A missing wrapper is rebuilt from the folder's own key |
-| RecoveryKeyReplacedMismatchWitness | 236 | 133 | 4 | A reinitialize leaves a mismatch for a matching key and folder |
-| RecoveryKeyRestoredOwnedWitness | 161 | 95 | 3 | A new phone restores and takes the folder over |
-| RecoveryKeyRestoredOnlyWitness | 203 | 117 | 3 | A new phone restores a mismatched folder and stays off |
-| RecoveryKeyRefusedWorkingWitness | 179 | 105 | 3 | A refused key leaves a working local key and a retry |
+| RecoveryKeyReadBefore | 137 | 85 | 3 | `VerifiedWasRead` failed. A saved repair counts as verified |
+| RecoveryKeyAdviceBefore | 197 | 115 | 3 | `WorkingKeyKept` failed. Every mismatch offers a replacement |
+| RecoveryKeyRepairedWitness | 284 | 158 | 4 | A key is repaired and the backup verified |
+| RecoveryKeyRepairedOnlyWitness | 275 | 153 | 4 | A key is repaired and the wallets can't be read |
+| RecoveryKeyStoppedAfterSaveWitness | 276 | 154 | 4 | The app stops after the repair is saved |
+| RecoveryKeyRebuiltWitness | 251 | 141 | 4 | A missing wrapper is rebuilt from the folder's own key |
+| RecoveryKeyReplacedMismatchWitness | 260 | 145 | 4 | A reinitialize leaves a mismatch for a matching key and folder |
+| RecoveryKeyRestoredOwnedWitness | 176 | 104 | 3 | A new phone restores and takes the folder over |
+| RecoveryKeyRestoredOnlyWitness | 224 | 128 | 3 | A new phone restores a mismatched folder and stays off |
+| RecoveryKeyEnabledAfterRestoreWitness | 978 | 465 | 6 | A new phone restores a mismatched folder, then turns Cloud Backup on in a new one |
+| RecoveryKeyRefusedWorkingWitness | 197 | 115 | 3 | A refused key leaves a working local key and a retry |
 
 Counts are from one run. The search stops at a violation, so parallel
 scheduling can change the counts of the failing rows.
@@ -86,7 +87,10 @@ id from the key itself, so no code can pair it with another folder. Key saves
 and the restore's activation in
 [`keychain.rs`](../../rust/src/manager/cloud_backup_manager/keychain.rs) take
 only a `NamespaceKey`, and a save is refused if the keychain holds another
-folder.
+folder. A `ReadOnlyKey` gives out nothing but a `WalletReadKey`, which decrypts
+wallet backups and can't encrypt. The app reads with it only through
+`FolderReader`, which the write and delete paths don't accept, so using such a
+key there doesn't compile.
 
 | App behavior | Test |
 |---|---|
@@ -95,8 +99,13 @@ folder.
 | A missing or outdated key is repaired, from a wrapper without metadata too | `a_missing_or_stale_local_key_is_repaired_from_the_backups_own_wrapper` |
 | A saved repair isn't a verified backup | `a_saved_repair_is_not_a_verified_backup` |
 | The write lane refuses another folder's key | `the_write_lane_saves_nothing_with_another_folders_key` |
-| In the v1.3.0 state no status claims a backup | `a_new_wallet_does_not_look_backed_up_beside_another_backups_key`, `the_launch_check_withdraws_a_verification_made_with_another_backups_key`, `a_pending_confirmation_is_not_verified_with_another_backups_key` |
+| In the v1.3.0 state no status claims a backup | `a_new_wallet_does_not_look_backed_up_beside_another_backups_key`, `a_wallet_under_another_backups_key_does_not_look_backed_up`, `the_launch_check_withdraws_a_verification_made_with_another_backups_key`, `a_pending_confirmation_is_not_verified_with_another_backups_key` |
 | Restore brings back the wallets of a mismatched folder and never activates it | `a_new_phone_restores_a_mismatched_folder_and_leaves_backup_off`, `a_restore_activates_only_a_folder_with_its_own_key`, `cloud_only_wallets_of_a_mismatched_folder_restore_without_saving_a_key` |
+| The restore report says when the wallets have no Cloud Backup, also when some couldn't be read | `a_new_phone_restores_a_mismatched_folder_and_leaves_backup_off`, `a_partial_restore_of_a_mismatched_folder_still_reports_backup_off` |
+| Enable merges the wallets of a mismatched folder and never deletes it | `a_restore_activates_only_a_folder_with_its_own_key` |
+| Restore, then Enable killed at each stage and finished, then a restore on another phone, all end with a matching folder | [`recovery_key_tests`](../../rust/src/manager/cloud_backup_manager/harness/recovery_key_tests.rs) |
+| Once Verify finds another backup's key in the wrapper, no wallet counts as backed up | `no_wallet_looks_backed_up_beside_another_backups_wrapper` |
+| Turning Cloud Backup off and on leaves that state with every wallet | `turning_off_and_on_leaves_a_folder_with_another_backups_wrapper` in [`recovery_key_tests`](../../rust/src/manager/cloud_backup_manager/harness/recovery_key_tests.rs) |
 | Reinitialize leaves the mismatched folder, and a failed upload or a killed app makes no mismatch | [`recovery_key_tests`](../../rust/src/manager/cloud_backup_manager/harness/recovery_key_tests.rs) |
 
 Tests without a link are in
@@ -120,4 +129,9 @@ process and start another on the same data.
 * Neither the model nor the app decides whether a wallet backup in the right
   folder is older than expected.
 * A device whose local key is the folder's own but whose wrapper isn't keeps
-  its key, and Verify asks to try again. Cove doesn't rebuild the wrapper.
+  its key, and Verify asks to try again. Cove doesn't rebuild the wrapper. Only
+  opening the wrapper with the passkey shows the wrong key, so until a Verify
+  does, the wallets still count as backed up. The way out is Turn Off and then
+  Enable. Turn Off deletes the folder with its wrapper and every wallet backup in
+  it, including those of wallets that aren't on the device. The model doesn't
+  cover Turn Off.

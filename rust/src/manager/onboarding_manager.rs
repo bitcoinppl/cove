@@ -2687,6 +2687,7 @@ mod tests {
             failed_wallet_errors: Vec::new(),
             labels_failed_wallet_names: Vec::new(),
             labels_failed_errors: Vec::new(),
+            restored_without_backup: false,
         }
     }
 

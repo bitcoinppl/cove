@@ -689,7 +689,7 @@ impl VerificationSession {
             }
             // nothing here may be saved, the passkey that opened it included
             Ok(FolderKey::ReadOnly(_)) => {
-                Ok(MasterKeyResolution::Finished(self.foreign_cloud_key_result()))
+                Ok(MasterKeyResolution::Finished(self.finish_with_foreign_cloud_key().await))
             }
 
             // the passkey worked but the wrapper is stale; use the local key to replace it
@@ -1095,8 +1095,9 @@ impl VerificationSession {
     /// The cloud copy of the master key belongs to another backup, so nothing was saved from it
     ///
     /// With the backup's own key still on this device the wallets there stay protected by it, so
-    /// this offers another try and never a replacement of the backup
-    fn foreign_cloud_key_result(&self) -> DeepVerificationResult {
+    /// this offers another try and never a replacement of the backup. A new phone can't open them
+    /// though, so none of them counts as backed up from here on
+    async fn finish_with_foreign_cloud_key(&self) -> DeepVerificationResult {
         if self.owned_local_key().is_none() {
             return self.reinitialize_result(
                 "neither the cloud nor the local master key belongs to this backup",
@@ -1104,6 +1105,13 @@ impl VerificationSession {
         }
 
         warn!("Verify: the cloud master key belongs to another backup, keeping the local one");
+        let foreign = CloudBackupWriteCompletion::RecordForeignMasterKeyWrapper {
+            namespace_id: self.namespace.clone(),
+        };
+        if let Err(error) = self.writes.apply_completion(foreign).await {
+            warn!("Verify: couldn't record the other backup's master key: {error}");
+        }
+
         self.retry_result(CloudBackupFailureReason::CannotUnlock)
     }
 

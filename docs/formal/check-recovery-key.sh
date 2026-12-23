@@ -43,6 +43,6 @@ check RecoveryKeyStageBefore 12 NoNewMismatch
 check RecoveryKeyReadBefore 12 VerifiedWasRead
 check RecoveryKeyAdviceBefore 12 WorkingKeyKept
 for witness in Repaired RepairedOnly StoppedAfterSave Rebuilt ReplacedMismatch RestoredOwned \
-    RestoredOnly RefusedWorking; do
+    RestoredOnly EnabledAfterRestore RefusedWorking; do
     check "RecoveryKey${witness}Witness" 12 "Never$witness"
 done

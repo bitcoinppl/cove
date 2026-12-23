@@ -128,7 +128,7 @@ pub(crate) use payload::{
     restored_content_revision_hash, wallet_metadata_change_requires_upload,
 };
 pub(crate) use restore::{
-    WalletBackupLookup, WalletBackupReadError, WalletBackupReader, WalletRestoreOutcome,
-    WalletRestoreSession,
+    FolderReader, WalletBackupLookup, WalletBackupReadError, WalletBackupReader,
+    WalletRestoreOutcome, WalletRestoreSession,
 };
 pub(crate) use upload::WalletUpload;
