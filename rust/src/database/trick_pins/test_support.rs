@@ -26,7 +26,6 @@ pub(crate) const WIPE: &str = "333333";
 pub(crate) const TURNED_OFF: &str = "555555";
 
 const OTHER_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("other_data");
-const NEVER: usize = usize::MAX;
 const PAGE_SIZE: usize = 4096;
 
 /// How often `database`, as redb sees it, holds each typed PIN
@@ -195,19 +194,92 @@ enum Operation {
     SetLen,
     Sync,
     WritePage,
-    /// Decides which commit counts, so everything written before it is only used from here on
+    /// Decides which commit counts
     WriteHeader,
 }
 
-/// Storage that outlives the database opened on it and fails every operation once
-/// `operations_left` runs out, as a dying disk or a killed process leaves it
+/// Where storage dies, described by the operations it was asked for until then
+///
+/// It can't be a position in an earlier run, since redb writes the header and the pages of a commit
+/// in a new random order every time
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailurePoint {
+    /// This kind of operation, after `earlier` others of the same kind
+    Nth { operation: Operation, earlier: usize },
+    /// Whatever follows this many header writes, often with pages of the same commit still unwritten
+    AfterHeaders(usize),
+}
+
+impl FailurePoint {
+    /// Every point of a run that asked for `operations`, but not every page of a commit, only the
+    /// first, the last and every tenth it writes
+    fn all(operations: &[Operation]) -> Vec<Self> {
+        use Operation::{Len, Read, SetLen, Sync, WriteHeader, WritePage};
+
+        let count = |operations: &[Operation], kind| {
+            operations.iter().filter(|operation| **operation == kind).count()
+        };
+        let mut points: Vec<_> = [Len, Read, SetLen, Sync, WriteHeader]
+            .into_iter()
+            .flat_map(|operation| {
+                (0..count(operations, operation))
+                    .map(move |earlier| Self::Nth { operation, earlier })
+            })
+            .collect();
+        points.extend((1..=count(operations, WriteHeader)).map(Self::AfterHeaders));
+
+        // redb syncs after the pages of each commit
+        let mut earlier = 0;
+        for commit in operations.split(|operation| *operation == Sync) {
+            let pages = count(commit, WritePage);
+            let tried = (0..pages).filter(|page| page % 10 == 0 || page + 1 == pages);
+            points.extend(
+                tried.map(|page| Self::Nth { operation: WritePage, earlier: earlier + page }),
+            );
+            earlier += pages;
+        }
+
+        points
+    }
+
+    /// Whether the last of `operations` is this point
+    fn is_last_of(self, operations: &[Operation]) -> bool {
+        let Some((last, before)) = operations.split_last() else { return false };
+        let count = |kind| before.iter().filter(|operation| **operation == kind).count();
+
+        match self {
+            Self::Nth { operation, earlier } => *last == operation && count(operation) == earlier,
+            Self::AfterHeaders(headers) => {
+                before.last() == Some(&Operation::WriteHeader)
+                    && count(Operation::WriteHeader) == headers
+            }
+        }
+    }
+}
+
+/// When a [`FaultyStorage`] stops working, which it does until it is opened again
+#[derive(Debug, Default)]
+enum Faults {
+    #[default]
+    Never,
+    /// Never, and keeps what it was asked for
+    Recording(Vec<Operation>),
+    AfterOperations(usize),
+    At {
+        point: FailurePoint,
+        operations: Vec<Operation>,
+    },
+    /// Stopped working at a [`FailurePoint`], the last of these operations
+    Failed(Vec<Operation>),
+}
+
+/// Storage that outlives the database opened on it and can stop working at any operation, as a
+/// dying disk or a killed process leaves it
 #[derive(Debug, Clone)]
 pub(crate) struct FaultyStorage {
     bytes: Arc<Mutex<Vec<u8>>>,
-    /// What redb did with the storage so far
-    operations: Arc<Mutex<Vec<Operation>>>,
     recorded_len: RecordedLen,
-    operations_left: Arc<AtomicUsize>,
+    faults: Arc<Mutex<Faults>>,
     /// The storage can't get any longer, as on a disk without more room
     full: Arc<AtomicBool>,
 }
@@ -226,15 +298,14 @@ impl FaultyStorage {
     pub(crate) fn holding(bytes: Vec<u8>) -> Self {
         Self {
             bytes: Arc::new(Mutex::new(bytes)),
-            operations: Arc::default(),
             recorded_len: RecordedLen::default(),
-            operations_left: Arc::new(NEVER.into()),
+            faults: Arc::default(),
             full: Arc::default(),
         }
     }
 
     pub(crate) fn open(&self) -> Result<(redb::Database, RecordedLen)> {
-        self.operations_left.store(NEVER, Ordering::Relaxed);
+        *self.faults.lock() = Faults::Never;
         self.recorded_len.set(self.bytes.lock().len() as u64);
 
         let db = redb::Database::builder()
@@ -276,58 +347,51 @@ impl FaultyStorage {
 
     /// Fails every operation after the next `operations`, until the storage is opened again
     pub(crate) fn fail_after(&self, operations: usize) {
-        self.operations_left.store(operations, Ordering::Relaxed);
+        *self.faults.lock() = Faults::AfterOperations(operations);
     }
 
-    /// Runs `prepare` on a copy of the storage once for each of its operations, which fails with
-    /// all later ones, and returns what `check` makes of the database each launch ends up with
-    ///
-    /// Of many equal operations in a row, such as the writes of all pages of a commit, only the
-    /// first, the last and every tenth fail
+    /// Runs `prepare` on a copy of the storage once for each of its [`FailurePoint`]s, where the
+    /// storage stops working, and returns what `check` makes of the database each launch ends up with
     pub(crate) fn fail_each_operation<T: Send>(
         &self,
         prepare: impl Fn(&redb::Database, &RecordedLen) -> Result<()> + Sync,
         check: impl Fn(&Self, redb::Database) -> T + Sync,
     ) -> Vec<T> {
-        let operations = {
+        let find_points = || {
             let storage = Self::holding(self.bytes());
             let (db, recorded_len) = storage.open().unwrap();
-            storage.operations.lock().clear();
+            *storage.faults.lock() = Faults::Recording(Vec::new());
             prepare(&db, &recorded_len).unwrap();
 
-            storage.operations.lock().clone()
+            let Faults::Recording(operations) = std::mem::take(&mut *storage.faults.lock()) else {
+                panic!("the storage was opened again");
+            };
+            FailurePoint::all(&operations)
         };
-        let is_repeated = |at: usize| {
-            at > 0
-                && operations[at - 1] == operations[at]
-                && operations.get(at + 1) == Some(&operations[at])
-        };
-        let failing: Vec<_> =
-            (0..operations.len()).filter(|at| at % 10 == 0 || !is_repeated(*at)).collect();
+        let points = find_points();
+
+        // only the order within a commit may differ, or the last page of one could go untried
+        assert_eq!(find_points(), points, "two runs did not ask for the same operations");
 
         let next = AtomicUsize::new(0);
         let outcomes = Mutex::new(Vec::new());
 
         // each launch has its own storage, so a few run side by side
         let run = || loop {
-            let Some(&operations) = failing.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                return;
-            };
+            let Some(&point) = points.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
             let storage = Self::holding(self.bytes());
-            let mut failed = false;
             let db = open_after(
                 || storage.open(),
                 |db, recorded_len| {
-                    storage.fail_after(operations);
+                    storage.fail_at(point);
                     let result = prepare(db, recorded_len);
-                    failed = result.is_err();
+                    storage.assert_failed_at(point);
+                    assert!(result.is_err(), "failing at {point:?} went unnoticed");
 
                     result
                 },
             )
             .expect("the database opens");
-
-            assert!(failed, "operation {operations} did not fail");
 
             let outcome = check(&storage, db);
             outcomes.lock().push(outcome);
@@ -342,18 +406,44 @@ impl FaultyStorage {
         outcomes.into_inner()
     }
 
-    fn operate(&self, operation: Operation) -> io::Result<()> {
-        self.operations.lock().push(operation);
+    fn fail_at(&self, point: FailurePoint) {
+        *self.faults.lock() = Faults::At { point, operations: Vec::new() };
+    }
 
-        let spend = |left: usize| match left {
-            NEVER => Some(NEVER),
-            left => left.checked_sub(1),
+    fn assert_failed_at(&self, point: FailurePoint) {
+        match &*self.faults.lock() {
+            Faults::Failed(operations) => {
+                assert!(point.is_last_of(operations), "{operations:?} did not fail at {point:?}");
+            }
+            faults => panic!("{point:?} was never reached: {faults:?}"),
+        }
+    }
+
+    fn operate(&self, operation: Operation) -> io::Result<()> {
+        let mut faults = self.faults.lock();
+        let fails = match &mut *faults {
+            Faults::Never => false,
+            Faults::Recording(operations) => {
+                operations.push(operation);
+                false
+            }
+            Faults::AfterOperations(0) | Faults::Failed(_) => true,
+            Faults::AfterOperations(left) => {
+                *left -= 1;
+                false
+            }
+            Faults::At { point, operations } => {
+                operations.push(operation);
+                let reached = point.is_last_of(operations);
+                if reached {
+                    *faults = Faults::Failed(std::mem::take(operations));
+                }
+
+                reached
+            }
         };
 
-        self.operations_left
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, spend)
-            .map(drop)
-            .map_err(|_| io::Error::other("injected"))
+        if fails { Err(io::Error::other("injected")) } else { Ok(()) }
     }
 }
 

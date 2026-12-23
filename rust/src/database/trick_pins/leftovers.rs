@@ -280,8 +280,8 @@ mod tests {
         assert!(left_by_hashing.iter().all(|left| *left > 0), "{left_by_hashing:?}");
     }
 
-    /// Storage dies at each operation in turn. The same launch must still get a database with all
-    /// its data, and the next one must finish
+    /// Storage dies at each kind of operation in turn. The same launch must still get a database with
+    /// all its data, and the next one must finish
     #[test]
     fn a_storage_failure_at_any_point_changes_no_data() {
         let killed = hashed_older_build(1);

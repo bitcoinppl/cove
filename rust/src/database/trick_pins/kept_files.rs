@@ -347,7 +347,8 @@ mod tests {
         assert!(kept.map(read) == cleared);
     }
 
-    /// Storage dies at each operation in turn, and the next launch finishes with every row intact
+    /// Storage dies at each kind of operation in turn, and the next launch finishes with every row
+    /// intact
     #[test]
     fn a_storage_failure_at_any_point_changes_no_other_data() {
         let dir = tempfile::tempdir().unwrap();

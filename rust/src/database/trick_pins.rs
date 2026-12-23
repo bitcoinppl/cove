@@ -166,8 +166,8 @@ mod tests {
         decoy
     }
 
-    /// Storage dies at each operation in turn. The same launch must still get a working database
-    /// with both PINs in it, and the next one must finish
+    /// Storage dies at each kind of operation in turn. The same launch must still get a working
+    /// database with both PINs in it, and the next one must finish
     #[test]
     fn a_storage_failure_at_any_point_keeps_both_pins_until_a_launch_finishes() {
         let older = FaultyStorage::from_older_build(0);
