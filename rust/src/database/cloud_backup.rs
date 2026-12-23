@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use ::redb::{Database as RedbDatabase, ReadableTable as _, WriteTransaction};
 
+use cove_cspp::backup_data::wallet_record_id;
 use cove_util::result_ext::ResultExt as _;
 
 use super::Error;
 use crate::manager::cloud_backup_manager::LifecycleCapability;
+use crate::wallet::metadata::WalletId;
 
 mod compat;
 mod compatibility;
@@ -154,6 +156,43 @@ impl CloudBlobSyncStateTable {
         Ok(())
     }
 
+    /// Records a wallet change at `changed_at` as a row waiting to upload
+    ///
+    /// A change made in the same second as the one already waiting gets a later time, so its row
+    /// differs and a writer that read the earlier row can't replace it
+    pub(crate) fn record_wallet_change(
+        &self,
+        namespace_id: String,
+        wallet_id: WalletId,
+        changed_at: u64,
+    ) -> Result<(), Error> {
+        let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
+
+        {
+            let mut table = write_txn
+                .open_table(CLOUD_BLOB_SYNC_STATE_TABLE)
+                .map_err_str(Error::TableAccess)?;
+
+            let record_id = wallet_record_id(wallet_id.as_ref());
+            let waiting =
+                table.get(record_id.as_str()).map_err_str(Error::TableAccess)?.and_then(|stored| {
+                    match stored.value().state {
+                        PersistedCloudBlobState::Dirty(dirty) => Some(dirty.changed_at),
+                        _ => None,
+                    }
+                });
+            let changed_at =
+                waiting.map_or(changed_at, |waiting| changed_at.max(waiting.saturating_add(1)));
+
+            let change =
+                PersistedCloudBlobSyncState::dirty_wallet(namespace_id, wallet_id, changed_at);
+            table.insert(change.record_id(), &change).map_err_str(Error::TableAccess)?;
+        }
+        write_txn.commit().map_err_str(Error::DatabaseAccess)?;
+
+        Ok(())
+    }
+
     /// Inserts `value` only when no row holds its record, so it never replaces another writer's
     pub fn set_if_absent(&self, value: &PersistedCloudBlobSyncState) -> Result<bool, Error> {
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
@@ -199,6 +238,56 @@ impl CloudBlobSyncStateTable {
             }
 
             table.insert(next.record_id(), next).map_err_str(Error::TableAccess)?;
+        }
+        write_txn.commit().map_err_str(Error::DatabaseAccess)?;
+
+        Ok(true)
+    }
+
+    /// Writes `next` only while its record's row is still `current` and Cloud Backup still waits on
+    /// `completion`
+    ///
+    /// Both are checked in the transaction that writes, so a row never comes back after Turn Off
+    /// and never replaces one that a newer backup or a wallet change wrote
+    pub(crate) fn set_while_confirming(
+        &self,
+        completion: &PersistedPendingVerificationCompletion,
+        current: Option<&PersistedCloudBlobSyncState>,
+        next: &PersistedCloudBlobSyncState,
+    ) -> Result<bool, Error> {
+        debug_assert!(current.is_none_or(|current| current.record_id() == next.record_id()));
+
+        let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
+
+        {
+            let states =
+                write_txn.open_table(CLOUD_BACKUP_STATE_TABLE).map_err_str(Error::TableAccess)?;
+            let state = states
+                .get(CURRENT_KEY)
+                .map_err_str(Error::TableAccess)?
+                .map(|value| value.value())
+                .unwrap_or_default();
+
+            // a Turn Off in progress still carries the completion of the backup it deletes
+            if state.disabling().is_some()
+                || state.pending_verification_completion() != Some(completion)
+            {
+                return Ok(false);
+            }
+
+            let mut rows = write_txn
+                .open_table(CLOUD_BLOB_SYNC_STATE_TABLE)
+                .map_err_str(Error::TableAccess)?;
+            let stored = rows
+                .get(next.record_id())
+                .map_err_str(Error::TableAccess)?
+                .map(|stored| stored.value());
+
+            if stored.as_ref() != current {
+                return Ok(false);
+            }
+
+            rows.insert(next.record_id(), next).map_err_str(Error::TableAccess)?;
         }
         write_txn.commit().map_err_str(Error::DatabaseAccess)?;
 

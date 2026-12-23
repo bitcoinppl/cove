@@ -5,6 +5,8 @@ protocols. Ten correspond to earlier behavior. PayjoinBefore is a negative
 control that removes the existing session mutex. The Rust tests exercise
 these boundaries and check coin selection and encodings on concrete data.
 
+[Cloud backup recovery](CloudRecovery.md) has its own model and script.
+
 The TLA+ checks use finite state spaces. Verus checks the Rust models
 below for arbitrary finite input sizes.
 

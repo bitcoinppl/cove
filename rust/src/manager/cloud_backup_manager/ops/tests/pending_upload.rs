@@ -1,10 +1,16 @@
 use super::*;
 use crate::database::cloud_backup::{CloudBlobConfirmedState, PersistedBackupVerificationState};
+use crate::database::wallet_data::wallet_data_storage_gate;
 use crate::manager::cloud_backup_manager::CloudBackupFailureReason;
 use crate::manager::cloud_backup_manager::DriveAccountSwitchPlatformResult;
 use crate::manager::cloud_backup_manager::owner::operation::OperationId;
+use crate::manager::cloud_backup_manager::pending::test_support::{
+    HeldVerifierPass, hold_verifier_pass,
+};
+use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::test_support::loaded_host_wait;
 use cove_tokio::FutureTimeoutExt as _;
+use futures::FutureExt as _;
 
 #[tokio::test(flavor = "current_thread")]
 async fn pending_upload_state_changes_do_not_dismiss_verification_prompt() {
@@ -1028,4 +1034,239 @@ async fn pending_upload_settle_read_before_a_configuration_change_is_dropped() {
         configured.verification
     );
     assert!(manager.pending_verification_completion().is_some());
+}
+
+/// A wallet whose upload the stored completion names and no row does, as an Enable stopped
+/// between the two leaves it
+struct InterruptedUpload {
+    manager: Arc<RustCloudBackupManager>,
+    wallet: WalletMetadata,
+    record_id: String,
+    revision: String,
+    namespace_id: String,
+    // the manager's own verifier would record the upload beside the test
+    _verifier: HeldVerifierPass,
+}
+
+impl InterruptedUpload {
+    async fn new(globals: &TestGlobals) -> Self {
+        let verifier = hold_verifier_pass().await;
+        let manager = init_manager();
+        configure_enabled_cloud_backup(&manager, globals, 1);
+
+        let wallet = xpub_only_wallet_metadata();
+        persist_xpub_wallets(vec![wallet.clone()]);
+        let prepared = prepare_wallet_backup(&wallet, wallet.wallet_mode).await.unwrap();
+        let namespace_id = CloudBackupKeychain::global().namespace_id().unwrap().unwrap();
+
+        let interrupted = Self {
+            manager,
+            wallet,
+            record_id: prepared.record_id,
+            revision: prepared.revision_hash,
+            namespace_id,
+            _verifier: verifier,
+        };
+        interrupted.wait_for_uploads_to(&interrupted.namespace_id);
+
+        assert_eq!(interrupted.row(), None);
+        interrupted
+    }
+
+    /// Stores the completion of a backup in `namespace_id` that uploaded the wallet
+    fn wait_for_uploads_to(&self, namespace_id: &str) {
+        let report = DeepVerificationReport {
+            master_key_wrapper_repaired: false,
+            local_master_key_repaired: false,
+            credential_recovered: false,
+            wallets_verified: 0,
+            wallet_issues: Default::default(),
+            detail: None,
+        };
+        let upload = PendingVerificationUpload::new(self.record_id.clone(), self.revision.clone());
+
+        self.manager
+            .replace_pending_verification_completion(
+                &crate::manager::cloud_backup_manager::owner::lifecycle::test_support::writer(),
+                PendingVerificationCompletion::new(report, namespace_id.to_owned(), vec![upload]),
+            )
+            .unwrap();
+    }
+
+    fn row(&self) -> Option<PersistedCloudBlobSyncState> {
+        Database::global().cloud_blob_sync_states.get(&self.record_id).unwrap()
+    }
+
+    fn row_in(
+        &self,
+        namespace_id: &str,
+        state: PersistedCloudBlobState,
+    ) -> PersistedCloudBlobSyncState {
+        PersistedCloudBlobSyncState::wallet(
+            namespace_id.to_owned(),
+            self.wallet.id.clone(),
+            self.record_id.clone(),
+            state,
+        )
+    }
+
+    fn dirty_row(&self, changed_at: u64) -> PersistedCloudBlobSyncState {
+        self.row_in(
+            &self.namespace_id,
+            PersistedCloudBlobState::Dirty(CloudBlobDirtyState { changed_at }),
+        )
+    }
+
+    /// Records a change to the wallet at second 7, as editing it does
+    fn change_wallet(&self) {
+        Database::global()
+            .cloud_blob_sync_states
+            .record_wallet_change(self.namespace_id.clone(), self.wallet.id.clone(), 7)
+            .unwrap();
+    }
+
+    /// Runs `landing` while the wallet is being read to record its upload
+    async fn record_while(&self, landing: impl FnOnce()) {
+        self.while_reading_wallet(self.manager.record_uploads_missing_blob_rows(), landing).await;
+    }
+
+    /// Runs `landing` once `work` has started to read the wallet, then lets `work` finish
+    async fn while_reading_wallet<T>(
+        &self,
+        work: impl Future<Output = T>,
+        landing: impl FnOnce(),
+    ) -> T {
+        tokio::pin!(work);
+
+        {
+            // the wallet's labels open on another thread, which can finish before the first poll
+            // looks unless it is held here
+            let gate = wallet_data_storage_gate(&self.wallet.id);
+            let _reading = gate.lock();
+
+            assert!(work.as_mut().now_or_never().is_none());
+            landing();
+        }
+
+        work.await
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_interrupted_upload_is_recorded_from_its_completion() {
+    let _guard = async_test_lock().lock().await;
+    let upload = InterruptedUpload::new(test_globals()).await;
+
+    upload.record_while(|| {}).await;
+
+    let row = upload.row().expect("the upload is recorded");
+    assert_eq!(row.namespace_id, upload.namespace_id);
+    assert!(matches!(
+        row.state,
+        PersistedCloudBlobState::UploadedPendingConfirmation(state)
+            if state.revision_hash == upload.revision
+    ));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn recording_an_interrupted_upload_keeps_a_change_made_meanwhile() {
+    let _guard = async_test_lock().lock().await;
+    let upload = InterruptedUpload::new(test_globals()).await;
+
+    upload.record_while(|| upload.change_wallet()).await;
+
+    assert_eq!(upload.row(), Some(upload.dirty_row(7)));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn recording_an_interrupted_upload_keeps_a_newer_backups_row() {
+    let _guard = async_test_lock().lock().await;
+    let upload = InterruptedUpload::new(test_globals()).await;
+    let uploaded = upload.row_in(
+        "newer-namespace",
+        PersistedCloudBlobState::UploadedPendingConfirmation(
+            CloudBlobUploadedPendingConfirmationState {
+                revision_hash: upload.revision.clone(),
+                uploaded_at: 7,
+                attempt_count: 0,
+                last_checked_at: None,
+            },
+        ),
+    );
+
+    // the newer backup commits its completion first, so its row may still be missing
+    upload.record_while(|| upload.wait_for_uploads_to("newer-namespace")).await;
+    assert_eq!(upload.row(), None);
+
+    upload.wait_for_uploads_to(&upload.namespace_id);
+    upload.record_while(|| Database::global().cloud_blob_sync_states.set(&uploaded).unwrap()).await;
+    assert_eq!(upload.row(), Some(uploaded));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn recording_an_interrupted_upload_stops_at_a_turn_off() {
+    let _guard = async_test_lock().lock().await;
+    let upload = InterruptedUpload::new(test_globals()).await;
+    let state = &Database::global().cloud_backup_state;
+    let PersistedCloudBackupState::Configured(configured) = state.get().unwrap() else {
+        panic!("Cloud Backup is configured");
+    };
+
+    // the record of a Turn Off in progress still carries the completion
+    let disabling =
+        PersistedCloudBackupState::disabling_transition(PersistedDisablingCloudBackup {
+            previous_configured: configured.clone(),
+            namespace_id: upload.namespace_id.clone(),
+            disposition: PersistedDisableDisposition::DeleteRemote,
+            disable_generation: 1,
+            delete_started_at: None,
+            try_again_failed: false,
+            other_namespace_ids: Default::default(),
+            started_at: 1,
+            last_error: None,
+            retry_after: None,
+        });
+    assert!(disabling.pending_verification_completion().is_some());
+    upload.record_while(|| state.set(&disabling).unwrap()).await;
+    assert_eq!(upload.row(), None);
+
+    state.set(&PersistedCloudBackupState::Configured(configured)).unwrap();
+    upload.record_while(|| state.set(&PersistedCloudBackupState::Disabled).unwrap()).await;
+    assert_eq!(upload.row(), None);
+}
+
+/// The rows of a finished Enable are marked beside wallet changes too
+#[tokio::test(flavor = "current_thread")]
+async fn marking_a_wallet_uploaded_keeps_a_change_made_meanwhile() {
+    let _guard = async_test_lock().lock().await;
+    let upload = InterruptedUpload::new(test_globals()).await;
+    let table = &Database::global().cloud_blob_sync_states;
+    let confirmed = upload.row_in(
+        &upload.namespace_id,
+        PersistedCloudBlobState::Confirmed(CloudBlobConfirmedState {
+            revision_hash: upload.revision.clone(),
+            confirmed_at: 1,
+        }),
+    );
+
+    // a second change in the same second still writes a row of its own
+    let changed_before = upload.dirty_row(7);
+    for (before, changed_at) in [(None, 7), (Some(confirmed), 7), (Some(changed_before), 8)] {
+        table.delete(&upload.record_id).unwrap();
+        if let Some(before) = &before {
+            table.set(before).unwrap();
+        }
+
+        let marking = upload.manager.mark_wallet_uploaded_pending_confirmation_if_revision_current(
+            &upload.namespace_id,
+            upload.wallet.id.clone(),
+            upload.record_id.clone(),
+            upload.revision.clone(),
+            1,
+        );
+        upload.while_reading_wallet(marking, || upload.change_wallet()).await.unwrap();
+
+        let changed = upload.dirty_row(changed_at);
+        assert_eq!(upload.row(), Some(changed), "the row before was {before:?}");
+    }
 }

@@ -762,6 +762,12 @@ impl RustCloudBackupManager {
         revision_hash: String,
         uploaded_at: u64,
     ) -> Result<(), CloudBackupError> {
+        // read before the wallet is, so a change that lands meanwhile keeps the row it wrote
+        let current_state =
+            Database::global().cloud_blob_sync_states.get(&record_id).map_err(|source| {
+                CloudBackupError::internal_context("read cloud blob sync state", source)
+            })?;
+
         let Some(current_metadata) = CloudBackupStore::global()
             .all_wallets()?
             .into_iter()
@@ -784,27 +790,23 @@ impl RustCloudBackupManager {
             return Ok(());
         }
 
-        let current_state =
-            Database::global().cloud_blob_sync_states.get(&record_id).map_err(|source| {
-                CloudBackupError::internal_context("read cloud blob sync state", source)
-            })?;
-
-        if let Some(current_state) = current_state {
-            let _ = self.mark_blob_uploaded_pending_confirmation_if_current(
+        match current_state {
+            Some(current_state) => self.mark_blob_uploaded_pending_confirmation_if_current(
                 &current_state,
                 namespace_id,
                 revision_hash,
                 uploaded_at,
-            )?;
-            return Ok(());
-        }
+            )?,
 
-        self.mark_blob_uploaded_pending_confirmation(
-            namespace_id,
-            CloudBackupRecordKey::Wallet(wallet_id, record_id),
-            revision_hash,
-            uploaded_at,
-        )
+            None => self.mark_blob_uploaded_pending_confirmation_if_absent(
+                namespace_id,
+                CloudBackupRecordKey::Wallet(wallet_id, record_id),
+                revision_hash,
+                uploaded_at,
+            )?,
+        };
+
+        Ok(())
     }
 
     fn is_stale_uploading_state(started_at: u64) -> bool {

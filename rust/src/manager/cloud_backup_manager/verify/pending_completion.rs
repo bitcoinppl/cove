@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use ahash::HashMap;
+use cove_cspp::backup_data::wallet_record_id;
 use cove_device::cloud_storage::CloudStorage;
 use cove_device::keychain::Keychain;
 use tracing::{debug, error, info, warn};
@@ -12,14 +13,17 @@ use super::{
     RustCloudBackupManager,
 };
 use crate::database::Database;
-use crate::database::cloud_backup::{CloudBlobConfirmedState, PersistedCloudBlobState};
+use crate::database::cloud_backup::{
+    CloudBlobConfirmedState, PersistedCloudBlobState, PersistedCloudBlobSyncState,
+};
 use crate::manager::cloud_backup_manager::actors::ConfigGeneration;
 use crate::manager::cloud_backup_manager::actors::supervisor::EvidenceBasis;
 use crate::manager::cloud_backup_manager::verify::coordinator::CloudBackupVerificationCoordinator;
 use crate::manager::cloud_backup_manager::{
-    CloudBackupDetail, CloudBackupFailureReason, InventoryReadAt, PendingEnableJournalPhase,
-    PendingVerificationUpload, master_key_wrapper_revision_hash,
-    wallets::{WalletBackupLookup, WalletBackupReader},
+    CloudBackupDetail, CloudBackupFailureReason, CloudBackupStore, InventoryReadAt,
+    PendingEnableJournalPhase, PendingVerificationUpload, master_key_wrapper_revision_hash,
+    pending::uploaded_pending_confirmation,
+    wallets::{WalletBackupLookup, WalletBackupReader, prepare_wallet_backup},
 };
 
 enum PendingWalletVerificationOutcome {
@@ -104,6 +108,82 @@ impl RustCloudBackupManager {
             };
 
         Some(PendingVerificationSettlement { basis, read_at, completion, result })
+    }
+
+    /// Records the wallet uploads the pending completion names but no blob row does
+    ///
+    /// An Enable commits its completion before the rows of the wallets it uploaded, so an app
+    /// stopped between the two relaunches with a confirmation nothing would ever read. The
+    /// completion keeps each record and revision, which is all a row needs
+    pub(crate) async fn record_uploads_missing_blob_rows(&self) {
+        if Self::pending_enable_finalization_owns_completion() {
+            return;
+        }
+
+        let Some(completion) = self.pending_verification_completion() else { return };
+        for upload in completion.uploads() {
+            if let Err(error) = self.record_upload_missing_blob_row(&completion, upload).await {
+                error!("Pending verification: failed to record an interrupted upload: {error}");
+            }
+        }
+    }
+
+    /// Records one upload of `completion` unless a row in its namespace already does
+    ///
+    /// This runs beside the write lane, so a wallet change, a newer backup or a Turn Off can land
+    /// while the wallet is read. The row is read first and written only if none did
+    async fn record_upload_missing_blob_row(
+        &self,
+        completion: &PendingVerificationCompletion,
+        upload: &PendingVerificationUpload,
+    ) -> Result<(), CloudBackupError> {
+        let (Some(record_id), Some(revision)) =
+            (upload.wallet_record_id(), upload.wallet_revision())
+        else {
+            return Ok(());
+        };
+
+        let table = &Database::global().cloud_blob_sync_states;
+        let row = table.get(record_id).map_err(|source| {
+            CloudBackupError::internal_context("read cloud blob sync state", source)
+        })?;
+        if row.as_ref().is_some_and(|row| row.namespace_id == completion.namespace_id()) {
+            return Ok(());
+        }
+
+        let wallets = CloudBackupStore::global().all_wallets()?;
+        let Some(wallet) =
+            wallets.iter().find(|wallet| wallet_record_id(wallet.id.as_ref()) == record_id)
+        else {
+            return Ok(());
+        };
+
+        // a wallet changed since the upload is uploaded again, which writes its own row
+        let prepared = prepare_wallet_backup(wallet, wallet.wallet_mode).await?;
+        if prepared.revision_hash != revision {
+            return Ok(());
+        }
+
+        let recorded = PersistedCloudBlobSyncState::wallet(
+            completion.namespace_id().to_owned(),
+            wallet.id.clone(),
+            record_id.to_owned(),
+            uploaded_pending_confirmation(
+                revision.to_owned(),
+                cove_util::time::unix_timestamp_secs_or_zero(),
+            ),
+        );
+        let written =
+            table.set_while_confirming(completion, row.as_ref(), &recorded).map_err(|source| {
+                CloudBackupError::internal_context("persist uploaded cloud blob state", source)
+            })?;
+
+        if written {
+            info!("Pending verification: recorded an interrupted upload record_id={record_id}");
+            self.show_upload_state(&recorded);
+        }
+
+        Ok(())
     }
 
     fn pending_enable_finalization_owns_completion() -> bool {

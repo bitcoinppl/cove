@@ -1666,6 +1666,19 @@ to a new namespace under a new master key. If a wallet's row still named the
 replaced namespace, the verifier would read the replaced backup with the new
 key and record a permanent decryption failure for an upload that landed.
 
+An Enable or reinitialize commits its pending completion before the rows of the
+wallets it uploaded, so an app stopped between the two relaunches with uploads
+no row names. The completion keeps each record and its revision, so the
+verifier writes the missing rows from it at the start of a pass
+(`record_uploads_missing_blob_rows`). It waits while an unfinished local
+promotion still owns the completion. The verifier runs beside the write lane, so
+each row is written only if, in the same transaction, the completion is still
+the stored one, no Turn Off is in progress, and the record's row has not changed
+since before the wallet was read. A wallet edit, a newer backup or a Turn Off
+that lands meanwhile wins. Changes are timed in whole seconds, so an edit in the
+same second as the one already waiting is recorded one second later
+(`record_wallet_change`); its row then differs, and the write sees it.
+
 A detail refresh or a verification pass that reads a wallet's revision can also
 confirm an upload waiting for it. The read is tagged with the namespace it read
 and the configuration generation its producer started under
@@ -1906,6 +1919,8 @@ starts over as not verified on every launch.
 
 ## Related Notes
 
+- Read `docs/formal/CloudRecovery.md` for what an interrupted replacement, merge
+  or restore must keep, and the model and kill tests that check it
 - Read `docs/passkeys.md` before changing passkey registration, targeted auth,
   presence checks, or passkey repair
 - Read `docs/icloud_drive.md` before changing iCloud discovery, metadata query,
