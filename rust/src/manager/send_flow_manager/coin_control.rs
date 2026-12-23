@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use cove_spend::max::{self, CoinEntry};
 use cove_types::{
     amount::Amount,
     unit::BitcoinUnit,
@@ -7,7 +8,11 @@ use cove_types::{
 };
 use tracing::debug;
 
-use super::{RustSendFlowManager, amount_input::apply_amount, state::EnterMode};
+use super::{
+    RustSendFlowManager,
+    amount_input::{apply_amount, unset_max_selected},
+    state::EnterMode,
+};
 
 enum CoinAmount {
     Entered(Amount),
@@ -16,11 +21,10 @@ enum CoinAmount {
 
 impl CoinAmount {
     fn priced(amount: Amount, maximum: Amount) -> Self {
-        let select_max = match soft_maximum(maximum) {
-            Some(limit) => amount > limit,
-            None => maximum > Amount::ZERO && amount >= maximum,
-        };
-        if select_max { Self::Max(maximum) } else { Self::Entered(amount) }
+        match max::coin_entry(amount.to_sat(), maximum.to_sat()) {
+            CoinEntry::Amount(sats) => Self::Entered(Amount::from_sat(sats)),
+            CoinEntry::Max(sats) => Self::Max(Amount::from_sat(sats)),
+        }
     }
 
     fn apply(
@@ -40,8 +44,7 @@ impl CoinAmount {
 }
 
 pub(crate) fn soft_maximum(maximum: Amount) -> Option<Amount> {
-    let minimum_change = Amount::from_sat(600);
-    (maximum > minimum_change).then(|| maximum - minimum_change)
+    max::soft_maximum(maximum.to_sat()).map(Amount::from_sat)
 }
 
 impl RustSendFlowManager {
@@ -143,6 +146,9 @@ impl RustSendFlowManager {
 
         self.update_state(|state, sender| {
             state.clear_warning_acknowledgements();
+
+            // a whole-wallet Max prices a drain, which is not what these coins pay
+            unset_max_selected(state, sender);
             state.mode = EnterMode::coin_control_max(utxo_list.clone());
             if let Some(selection) = state.invalidate_stale_quote() {
                 sender.queue(super::Message::UpdateFeeSelection(selection));

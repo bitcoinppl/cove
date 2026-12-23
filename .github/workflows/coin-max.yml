@@ -1,0 +1,79 @@
+name: Coin Control and Max
+
+on:
+  pull_request:
+    paths:
+      - 'docs/formal/CoinMax*'
+      - 'docs/formal/check-coin-max.sh'
+      - 'rust/crates/cove-spend/src/max.rs'
+      - 'rust/Cargo.lock'
+      - '.github/workflows/coin-max.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'docs/formal/CoinMax*'
+      - 'docs/formal/check-coin-max.sh'
+      - 'rust/crates/cove-spend/src/max.rs'
+      - 'rust/Cargo.lock'
+      - '.github/workflows/coin-max.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WARPSPEC_REV: aae97c11862f563dbc66e7d2477f34aa0a60fef9
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore WarpSpec
+        id: warpspec
+        uses: actions/cache@v6
+        with:
+          path: ~/warpspec
+          key: warpspec-${{ runner.os }}-${{ env.WARPSPEC_REV }}
+
+      - name: Build WarpSpec
+        if: steps.warpspec.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --git https://github.com/praveenperera/warpspec \
+            --rev "$WARPSPEC_REV" --root ~/warpspec warpspec
+
+      - name: Check the model and its controls
+        run: WARPSPEC=~/warpspec/bin/warpspec docs/formal/check-coin-max.sh
+
+  arithmetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Kani 0.68.0
+        run: |
+          cargo install --locked kani-verifier --version '=0.68.0'
+          cargo kani setup
+
+      - name: Verify the Max arithmetic
+        run: |
+          cargo kani -p cove-spend --harness max:: --output-format terse \
+            | tee "$RUNNER_TEMP/kani.log"
+
+      # Kani passes a proof whose cover properties can't be reached, or a filter that matches nothing
+      - name: Check that all 4 proofs ran and every cover property is reachable
+        run: |
+          grep -q '^Complete - 4 successfully verified harnesses, 0 failures, 4 total' \
+            "$RUNNER_TEMP/kani.log"
+          awk '/cover properties satisfied/ && $2 != $4 { print; bad = 1 } END { exit bad }' \
+            "$RUNNER_TEMP/kani.log"

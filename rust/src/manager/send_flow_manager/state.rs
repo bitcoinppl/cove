@@ -260,7 +260,8 @@ impl FeeQuote {
     }
 }
 
-/// A rate refresh has no totals yet. An edit to an already priced payment needs a new quote
+/// A rate refresh has no totals yet. An already priced payment needs a new quote after an edit, or
+/// after a transaction built for it paid another fee
 #[derive(Debug, Clone)]
 pub(crate) enum FeePricing {
     Pending,
@@ -326,6 +327,22 @@ impl SendFlowManagerState {
         self.fee_pricing = FeePricing::Repricing { slider };
         let selection = self.fee_selection.as_mut()?;
         selection.clear_totals();
+        Some(selection.clone())
+    }
+
+    /// Drops the whole quote after a transaction built for it paid another fee
+    ///
+    /// The coins changed under every speed, not only the selected one, so no quoted total holds.
+    /// The selected speed keeps the fee just paid, in case the wallet can't price them all again
+    pub(crate) fn contradict_quote(&mut self, paid: Amount) -> Option<FeeSelection> {
+        self.fee_pricing = FeePricing::Repricing { slider: None };
+
+        // Send Anyway answered a warning about the quoted fee
+        self.clear_warning_acknowledgements();
+
+        let selection = self.fee_selection.as_mut()?;
+        selection.clear_totals();
+        Arc::make_mut(&mut selection.selected).total_fee = Some(paid);
         Some(selection.clone())
     }
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use act_zero::call;
+use act_zero::{call, send};
 use tracing::debug;
 
 use crate::{
@@ -31,11 +31,23 @@ impl RustWalletManager {
         let psbt = call!(actor.build_tx(amount, address, fee_rate))
             .await
             .map_err(|_| Error::ActorNotFound)??;
-        let details = call!(self.actor.get_confirm_details(psbt, fee_rate))
+        self.confirm_details(psbt, fee_rate).await
+    }
+
+    /// Build a send of every coin an automatic payment may spend, with no change
+    ///
+    /// The wallet decides the amount, so the caller compares it with the Max it showed
+    pub(crate) async fn confirm_max_txn(
+        &self,
+        address: Arc<Address>,
+        fee_rate: FeeRate,
+    ) -> Result<ConfirmDetails, Error> {
+        let address = Arc::unwrap_or_clone(address);
+        let psbt = call!(self.actor.build_ephemeral_drain_tx(address, fee_rate))
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
-        Ok(details)
+        self.confirm_details(psbt, fee_rate.into()).await
     }
 
     pub async fn confirm_manual_txn(
@@ -56,10 +68,25 @@ impl RustWalletManager {
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
+        self.confirm_details(psbt, fee_rate).await
+    }
+
+    /// What the user approves for a built transaction, releasing its change when it can't be shown
+    async fn confirm_details(
+        &self,
+        psbt: bitcoin::Psbt,
+        fee_rate: bitcoin::FeeRate,
+    ) -> Result<ConfirmDetails, Error> {
+        let unsigned = psbt.unsigned_tx.clone();
         let details = call!(self.actor.get_confirm_details(psbt, fee_rate))
             .await
-            .map_err(|_| Error::ActorNotFound)??;
-        Ok(details)
+            .map_err(|_| Error::ActorNotFound)?;
+
+        if details.is_err() {
+            send!(self.actor.cancel_txn(unsigned));
+        }
+
+        details
     }
 
     /// What a Payjoin payment of `details` offers the receiver toward its coin's fee, under the
@@ -114,10 +141,6 @@ impl RustWalletManager {
             .await
             .map_err(|_| Error::ActorNotFound)??;
 
-        let details = call!(self.actor.get_confirm_details(psbt, fee_rate))
-            .await
-            .map_err(|_| Error::ActorNotFound)??;
-
-        Ok(details)
+        Ok(self.confirm_details(psbt, fee_rate).await?)
     }
 }
