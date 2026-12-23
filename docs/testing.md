@@ -82,7 +82,7 @@ CI's jobs fall into tiers, by how often their signal is worth the runner time:
 | Tier | Jobs | When they run |
 | --- | --- | --- |
 | 0 | `rustfmt`, `swift-lint`, `ktlint`, `qa-manifest`, and the quarantine expiry checks `quarantine` and `ios-quarantine` | Every push; the quarantine checks run whatever changed, since an entry expires on a date |
-| 1 | `clippy`, `test (ubuntu-24.04)`, `tapsigner-emulator`, `compile-android` with its instrumented test compile, and `compile-ios` up to its build | Every push |
+| 1 | `clippy`, `test (ubuntu-24.04)` and the `test-ubuntu-part` jobs it reports, `tapsigner-emulator`, `compile-android` with its instrumented test compile, and `compile-ios` up to its build | Every push |
 | 2, the merge tier | `test (macos-latest)`, `compile-ios`'s iOS unit tests step, and the Android instrumented tests | Pull requests to master, the top of a stack, pushes to master and nightly; on a pull request the Android tests run only with the `ui-tests` label, which works on a slice too |
 | 3 | The iOS UI tests and CodeQL's Swift analysis | Nightly and in manual runs |
 
@@ -176,7 +176,9 @@ These Rust tests run the PSBT signing loops that a release pass would otherwise 
 
 ## Running the Rust tests
 
-`just test` runs the workspace's tests with [cargo-nextest](https://nexte.st), which runs each test in a process of its own, as many at once as the machine has cores. CI's `test (ubuntu-24.04)` and `test (macos-latest)` jobs run `cargo nextest run --locked --workspace --profile ci`, then the doctests with `cargo test --locked --workspace --doc`, since nextest can't run doctests. `just test-gh` runs the same two commands. `just ctest` runs the suite under libtest, which puts every test of a crate in one process; use it only to check something libtest does differently.
+`just test` runs the workspace's tests with [cargo-nextest](https://nexte.st), which runs each test in a process of its own, as many at once as the machine has cores. CI's `test (macos-latest)` job runs `cargo nextest run --locked --workspace --profile ci`, then the doctests with `cargo test --locked --workspace --doc`, since nextest can't run doctests. `just test-gh` runs the same two commands. `just ctest` runs the suite under libtest, which puts every test of a crate in one process; use it only to check something libtest does differently.
+
+On Linux, CI splits the same tests across the three `test-ubuntu-part` jobs. Part `<n>` adds `--partition slice:<n>/3`, which runs every third test, and part 1 also runs the doctests. The build takes 2 to 3 minutes of each part and the tests are most of the rest, so splitting the tests is what shortens the check. To add a part, extend the `part` list in `ci.yml`; the number of parts follows from it. The required check `test (ubuntu-24.04)` runs no tests itself: it passes only when every part passed, and fails when one failed, timed out, was cancelled or was skipped while the change needed it. It skips, which counts as passed, only when the job filter skips the parts. [`test_ci_linux_tests.py`](../.github/scripts/test_ci_linux_tests.py) checks the parts and each of those results. Only part 1 saves the build cache on master, and every part restores it.
 
 ### Time limits
 
@@ -188,7 +190,7 @@ Every Rust test run has a hard limit, so a test that hangs fails within minutes 
 | The full-scan tests in `ops::tests::restored_history` | 5 minutes, in periods of 60 seconds |
 | Doctests | 10 minutes, as a step limit in CI and with GNU `timeout` in `just test-gh` |
 | `just ctest` | 20 minutes for the whole run, with GNU `timeout`, since libtest has no per-test limit |
-| CI's `test` jobs | 20 minutes for `test (ubuntu-24.04)`, 30 for `test (macos-latest)`, whose hosted runners vary about 4x in speed, and 12 for `tapsigner-emulator`, a cold build included |
+| CI's `test` jobs | 20 minutes for each `test-ubuntu-part`, about twice what the longest needs on a slow runner, 30 for `test (macos-latest)`, whose hosted runners vary about 4x in speed, and 12 for `tapsigner-emulator`, a cold build included |
 | The nightly model test in `model-nightly.yml` | 90 minutes for the job. It runs one long `cargo test` of `model_sequences` on purpose, so it stays on libtest |
 
 The per-test limits live in [`rust/.config/nextest.toml`](../rust/.config/nextest.toml), with the measurements behind them. On 2026-11-11, p99 was 5 to 7 seconds, and the slowest test outside `restored_history` took 26 seconds even with every core of a 24-core machine busy. Those tests wait on timers and the fake node more than on the CPU, so load stretched them by at most a quarter. The `ci` profile keeps the default profile's limits and doesn't stop at the first failure. When a test needs longer, give it an override with its measured time, as `restored_history` has, rather than raising the default. nextest prints each test's time, so `cargo nextest run --workspace 2>&1 | grep -E 'PASS|SLOW' | sort -t'[' -k2 -r | head` lists the slowest.
