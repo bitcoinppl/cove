@@ -1679,6 +1679,21 @@ pub(crate) mod test_support {
     };
     use crate::wallet::metadata::WalletId;
 
+    /// Issues the attempt ID a wallet deletion gets when an open wallet does not stop in time
+    pub(crate) fn blocked_deletion(wallet_id: WalletId) -> ShutdownAttemptId {
+        let blocked = WalletLifecycleCoordinator::global().finish_blocked_attempt(
+            DestructiveIntent::Delete(wallet_id),
+            Vec::new(),
+            ShutdownDeadlineTier::Initial,
+            None,
+        );
+        let WalletLifecycleFailure::ShutdownBlocked { attempt_id, .. } = blocked else {
+            unreachable!("a blocked attempt reports its ID")
+        };
+
+        attempt_id
+    }
+
     pub(crate) struct TerminalPreparation {
         coordinator: &'static WalletLifecycleCoordinator,
     }

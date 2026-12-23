@@ -84,6 +84,9 @@ pub(crate) struct PendingUploadVerifier(pub(crate) RustCloudBackupManager);
 
 impl PendingUploadVerifier {
     pub(crate) async fn run_once(&self) -> PendingUploadVerificationState {
+        // before the rows are listed, so this pass already checks what it records
+        self.0.record_uploads_missing_blob_rows().await;
+
         let table = &Database::global().cloud_blob_sync_states;
         let states = match table.list() {
             Ok(states) => states,

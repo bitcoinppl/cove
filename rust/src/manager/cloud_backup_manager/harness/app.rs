@@ -14,7 +14,9 @@ use tokio::runtime::Handle;
 
 use super::clock::HarnessClock;
 use super::deadline::Deadline;
-use super::fakes::{self, HarnessCloud, HarnessKeychain, HarnessPasskey};
+use super::fakes::{
+    self, CLOUD_FILE, HarnessCloud, HarnessKeychain, HarnessPasskey, KEYCHAIN_FILE,
+};
 use super::invariants::{Boundary, Invariants, PendingWork, Violation};
 use super::process::child_root;
 use super::runtime;
@@ -248,8 +250,8 @@ fn env() -> &'static HarnessEnv {
         crate::test_support::init_test_device();
 
         let globals = install_test_globals(TestGlobals::unregistered());
-        let keychain = HarnessKeychain::load(globals.keychain.clone(), root.join("keychain.json"));
-        let cloud = HarnessCloud::load(globals.cloud.clone(), root.join("cloud.json"));
+        let keychain = HarnessKeychain::load(globals.keychain.clone(), root.join(KEYCHAIN_FILE));
+        let cloud = HarnessCloud::load(globals.cloud.clone(), root.join(CLOUD_FILE));
         let passkey = HarnessPasskey::new(globals.passkey.clone());
 
         let _ = Keychain::new(Box::new(keychain.clone()));

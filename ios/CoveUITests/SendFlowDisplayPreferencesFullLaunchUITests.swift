@@ -208,7 +208,7 @@ final class SendFlowDisplayPreferencesFullLaunchUITests: XCTestCase {
         openManageUtxos()
         selectAllCoins()
         app.tapButton(named: "coinControl.continue", until: coinControlAmount)
-        app.enterAddress(XCUIApplication.externalAddress)
+        app.enterCoinControlAddress(XCUIApplication.externalAddress)
 
         // both coins less the fee, so the amount itself is read back rather than assumed
         selectCoinControlUnit("btc")
@@ -228,6 +228,30 @@ final class SendFlowDisplayPreferencesFullLaunchUITests: XCTestCase {
 
         let send = try node.waitForBroadcasts(count: 1)[0]
         XCTAssertEqual(send.sentToExternal, 199_023, "coin control must send the 199,023 sats it showed")
+    }
+
+    /// Going back to a valid address on coin control's amount screen brings the keyboard back with
+    /// its toolbar, whose Done closes it again so Next can be reached, also after Back from Confirm
+    func testCoinControlKeyboardClosesFromItsDoneButton() throws {
+        try app.launchFundedWallet(node: node)
+
+        openManageUtxos()
+        selectAllCoins()
+        app.tapButton(named: "coinControl.continue", until: coinControlAmount)
+        app.enterCoinControlAddress(XCUIApplication.externalAddress)
+
+        closeCoinControlKeyboardWithDone()
+        app.tapNext()
+        XCTAssertTrue(app.element("sendFlowConfirm.swipeToSend").waitForExistence(timeout: 30))
+
+        app.goBack()
+        XCTAssertTrue(coinControlAmount.waitForExistence(timeout: 15))
+        closeCoinControlKeyboardWithDone()
+        app.tapNext()
+        app.swipeToSend()
+
+        let send = try node.waitForBroadcasts(count: 1)[0]
+        XCTAssertEqual(send.sentToExternal, 199_023, "coin control must send both coins less the fee")
     }
 
     /// A payment request scanned while the wallet shows fiat opens Send with its amount in fiat
@@ -405,6 +429,18 @@ final class SendFlowDisplayPreferencesFullLaunchUITests: XCTestCase {
         waitForLabel(selectAll, equalTo: "Select All", timeout: 10)
         selectAll.tap()
         waitForLabel(selectAll, equalTo: "Deselect All", timeout: 5)
+    }
+
+    private func closeCoinControlKeyboardWithDone() {
+        let address = app.textViews["sendFlow.address"]
+        waitUntil(address, matches: NSPredicate(format: "hittable == true"), timeout: 10, "the address is covered")
+        address.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the address didn't open the keyboard")
+
+        let done = app.buttons["Done"].firstMatch
+        waitUntil(done, matches: NSPredicate(format: "hittable == true"), timeout: 10, "the keyboard has no usable Done button")
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "Done left the keyboard open")
     }
 
     private func selectCoinControlUnit(_ unit: String) {

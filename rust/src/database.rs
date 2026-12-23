@@ -100,15 +100,10 @@ impl Database {
     pub(crate) fn dangerous_reset_all_data(&self) -> Result<bool, error::DatabaseError> {
         let completed_onboarding = self.global_flag.get(GlobalFlagKey::CompletedOnboarding)?;
 
-        match std::fs::remove_file(database_location()) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error::DatabaseError::DatabaseAccess(format!(
-                    "unable to delete database cove_main: {error}"
-                )));
-            }
-        }
+        migration::delete_main_database_files(&ROOT_DATA_DIR).map_err_prefix(
+            "unable to delete database cove_main",
+            error::DatabaseError::DatabaseAccess,
+        )?;
 
         if let Err(error) = cove_common::logging::capture::clear_default_logs_dir() {
             error!("unable to clear diagnostics logs during data reset: {error}");
@@ -239,7 +234,7 @@ pub(crate) fn database_location() -> PathBuf {
     DATABASE_LOCATION_OVERRIDE
         .get()
         .cloned()
-        .unwrap_or_else(|| ROOT_DATA_DIR.join("cove.encrypted.db"))
+        .unwrap_or_else(|| ROOT_DATA_DIR.join(migration::ENCRYPTED_MAIN_DB))
 }
 
 #[cfg(test)]

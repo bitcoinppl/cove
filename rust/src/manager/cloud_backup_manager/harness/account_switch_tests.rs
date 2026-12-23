@@ -53,6 +53,9 @@ use crate::manager::cloud_backup_manager::{
 /// How long a newly registered passkey is given before Cove asks the user to confirm it
 const PASSKEY_AVAILABILITY_WAIT: Duration = Duration::from_secs(3);
 
+/// How long uploads may stay unconfirmed before Cove asks the user to verify them
+const UPLOAD_CONFIRMATION_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Android answers the step Rust asked for with `result`
 fn platform_reports(app: &mut TestApp, result: Platform) -> Step<'_> {
     app.event(&format!("the platform reports {result:?}"), |app| {
@@ -461,7 +464,7 @@ fn try_again_after_a_failed_commit_verifies_under_its_own_tap() {
 
 /// A commit no tap stands behind, as the launch report's after a restart, ends the switch
 /// without verifying the new backup, which would need its passkey, and offers the user's Verify
-/// instead
+/// once nothing confirmed the uploads in time
 #[test]
 fn a_launch_commit_settles_without_verifying_and_offers_verify() {
     let test =
@@ -474,13 +477,17 @@ fn a_launch_commit_settles_without_verifying_and_offers_verify() {
         }
 
         let mut app = TestApp::launch();
+
+        // the new backup is still on its way up, so the background upload confirmation, which
+        // presents nothing, cannot verify it and any verification here is the commit's own
+        app.cloud.inner.set_uploaded_master_key_pending_confirmation(true);
+
         let transition_id = launch_report_asks_for_the_commit(&mut app);
 
         platform_reports(&mut app, Platform::Committed(transition_id)).then_cannot(&[N::Enable]);
         assert_eq!(requested_steps(&app), vec![Step_::Finalize(transition_id)]);
         assert!(!app.runs_operation(), "{}", app.describe());
-        // no verification of the new backup ran: it would have asked for the passkey. The
-        // background upload confirmation may still settle on its own, since it presents nothing
+        // no verification of the new backup ran: it would have asked for the passkey
         assert!(app.passkey.interactive_calls().is_empty(), "{}", app.describe());
         assert!(
             !matches!(app.manager().model_snapshot().verification, VerificationState::Verified(_)),
@@ -489,9 +496,15 @@ fn a_launch_commit_settles_without_verifying_and_offers_verify() {
         );
 
         platform_reports(&mut app, Platform::Finalized(transition_id))
-            .then_can(&[N::TurnOff, N::Verify])
+            .then_can(&[N::TurnOff])
             .then_cannot(&[N::Enable]);
         assert_eq!(switch_phase(), None);
+
+        // nothing confirmed the uploads in the time they get, so only the user can verify them
+        app.advance_clock(UPLOAD_CONFIRMATION_LIFETIME)
+            .then_can(&[N::TurnOff, N::Verify])
+            .then_cannot(&[N::Enable]);
+        assert!(app.passkey.interactive_calls().is_empty(), "{}", app.describe());
     });
 }
 

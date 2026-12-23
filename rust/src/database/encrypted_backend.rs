@@ -3,17 +3,21 @@ use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use std::collections::HashMap;
 use std::fmt::{self, Debug};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use arc_swap::ArcSwapOption;
 use cove_util::result_ext::ResultExt as _;
+use parking_lot::Mutex;
 use tracing::error;
+
+use super::error::{DatabaseError, UnsupportedDbVersion};
 
 /// Typed marker for unsupported database version errors, embedded inside `io::Error`
 /// so `io_err_to_db_error` can downcast instead of string-matching
@@ -158,13 +162,7 @@ fn decrypt_disk_block(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("decryption failed: {e}")))
 }
 
-fn verify_v1_database_key(
-    file: &File,
-    path: &str,
-    key: &[u8; 32],
-) -> Result<(), super::error::DatabaseError> {
-    use super::error::DatabaseError;
-
+fn verify_v1_database_key(file: &File, path: &str, key: &[u8; 32]) -> Result<(), DatabaseError> {
     let file_len = file
         .metadata()
         .map_err(|e| DatabaseError::BackendOpen { path: path.to_string(), error: e.to_string() })?
@@ -280,22 +278,6 @@ impl EncryptedBackend {
         })
     }
 
-    /// Create a new encrypted database or open an existing one.
-    /// Handles the TOCTOU race where a concurrent thread creates the file between
-    /// our existence check and the create call
-    pub fn create_or_open(path: impl AsRef<Path>, key: &[u8; 32]) -> io::Result<Self> {
-        let path = path.as_ref();
-        if path.exists() {
-            return Self::open(path, key);
-        }
-
-        match Self::create(path, key) {
-            Ok(b) => Ok(b),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Self::open(path, key),
-            Err(e) => Err(e),
-        }
-    }
-
     /// Check if a file at `path` is an encrypted database (has the COVE magic header)
     pub fn is_encrypted(path: impl AsRef<Path>) -> bool {
         let Ok(file) = File::open(path.as_ref()) else {
@@ -313,9 +295,7 @@ impl EncryptedBackend {
 /// Verify the encryption key matches an existing database without fully opening it.
 /// Returns Ok(()) if the key is valid or the file doesn't exist.
 /// Returns Err(HeaderIntegrity) on key mismatch
-pub fn verify_database_key(path: &Path) -> Result<(), super::error::DatabaseError> {
-    use super::error::{DatabaseError, UnsupportedDbVersion};
-
+pub fn verify_database_key(path: &Path) -> Result<(), DatabaseError> {
     if !path.exists() {
         return Ok(());
     }
@@ -352,13 +332,68 @@ pub fn verify_database_key(path: &Path) -> Result<(), super::error::DatabaseErro
     Ok(())
 }
 
+/// Name suffix of a database file whose creation has not finished
+const CREATING_SUFFIX: &str = ".creating";
+
+/// The lock each file is created under, so callers racing to create one share the first one's
+///
+/// Each file has its own, since a refresh opens the databases of many wallets at once. This covers
+/// one process, which is all that opens these files: the app has no extension or second process
+/// on either platform
+static CREATION_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+fn creation_lock(path: &Path) -> Arc<Mutex<()>> {
+    CREATION_LOCKS.lock().entry(path.to_owned()).or_default().clone()
+}
+
+/// Creates the database at `path` whole, or not at all
+///
+/// redb fills a new file in several synced steps and can't open one that stopped partway, so a
+/// process killed during them would leave a file every later open rejects. The steps run beside
+/// `path` and the finished file is renamed into place; an unfinished one is replaced by the next
+/// attempt
+fn create_database(path: &Path, key: &[u8; 32]) -> Result<redb::Database, DatabaseError> {
+    let path_str = path.display().to_string();
+    let open_error = |error: io::Error| DatabaseError::BackendOpen {
+        path: path_str.clone(),
+        error: error.to_string(),
+    };
+
+    let mut creating = path.as_os_str().to_owned();
+    creating.push(CREATING_SUFFIX);
+    let creating = PathBuf::from(creating);
+
+    match std::fs::remove_file(&creating) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(open_error(error)),
+    }
+
+    let backend = EncryptedBackend::create(&creating, key)
+        .map_err(|error| io_err_to_db_error(&path_str, error))?;
+    let database = open_redb(&path_str, backend)?;
+
+    std::fs::rename(&creating, path).map_err(open_error)?;
+    if let Some(parent) = path.parent() {
+        File::open(parent).and_then(|parent| parent.sync_all()).map_err(open_error)?;
+    }
+
+    Ok(database)
+}
+
+fn open_redb(path: &str, backend: EncryptedBackend) -> Result<redb::Database, DatabaseError> {
+    redb::Database::builder()
+        .create_with_file_format_v3(true)
+        .create_with_backend(backend)
+        .map_err_str(|error| DatabaseError::BackendOpen { path: path.to_owned(), error })
+}
+
 /// Open or create a redb database at the given path, handling 3 cases:
 /// - File doesn't exist → create encrypted
 /// - File exists + encrypted → open with EncryptedBackend
 /// - File exists + NOT encrypted → error
-pub fn open_or_create_database(path: &Path) -> Result<redb::Database, super::error::DatabaseError> {
-    use super::error::DatabaseError;
-
+pub fn open_or_create_database(path: &Path) -> Result<redb::Database, DatabaseError> {
     let path_str = path.display().to_string();
     let key = encryption_key().ok_or(DatabaseError::EncryptionKeyNotSet)?;
 
@@ -374,19 +409,24 @@ pub fn open_or_create_database(path: &Path) -> Result<redb::Database, super::err
         })?;
     }
 
-    let backend = EncryptedBackend::create_or_open(path, &key)
-        .map_err(|e| io_err_to_db_error(&path_str, e))?;
+    if !path.exists() {
+        let lock = creation_lock(path);
+        let _creating = lock.lock();
 
-    redb::Database::builder()
-        .create_with_file_format_v3(true)
-        .create_with_backend(backend)
-        .map_err(|e| DatabaseError::BackendOpen { path: path_str, error: e.to_string() })
+        // another caller may have finished creating the file while we waited
+        if !path.exists() {
+            return create_database(path, &key);
+        }
+    }
+
+    let backend =
+        EncryptedBackend::open(path, &key).map_err(|e| io_err_to_db_error(&path_str, e))?;
+
+    open_redb(&path_str, backend)
 }
 
 /// Map an io::Error to the appropriate DatabaseError variant
-fn io_err_to_db_error(path: &str, e: io::Error) -> super::error::DatabaseError {
-    use super::error::{DatabaseError, UnsupportedDbVersion};
-
+fn io_err_to_db_error(path: &str, e: io::Error) -> DatabaseError {
     // downcast typed inner errors before falling back to error kind
     if let Some(v) =
         e.get_ref().and_then(|inner| inner.downcast_ref::<UnsupportedDatabaseVersion>())
@@ -580,21 +620,36 @@ impl redb::StorageBackend for EncryptedBackend {
         if eventual {
             use std::os::unix::io::AsRawFd as _;
             let code = unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_BARRIERFSYNC) };
-            if code == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
+            if code == -1 {
+                return Err(io::Error::last_os_error());
+            }
         } else {
-            self.file.sync_data()
+            self.file.sync_data()?;
         }
+
+        #[cfg(test)]
+        test_support::commit_synced();
+
+        Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
     fn sync_data(&self, _eventual: bool) -> Result<(), io::Error> {
-        self.file.sync_data()
+        self.file.sync_data()?;
+
+        #[cfg(test)]
+        test_support::commit_synced();
+
+        Ok(())
     }
 
     fn write(&self, offset: u64, data: &[u8]) -> Result<(), io::Error> {
         if data.is_empty() {
             return Ok(());
         }
+
+        #[cfg(test)]
+        test_support::before_commit_write();
 
         let mut bytes_written = 0usize;
 
@@ -634,6 +689,45 @@ impl redb::StorageBackend for EncryptedBackend {
     }
 }
 
+/// Tells a test where each redb commit starts, so it can stop the process there
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::cell::Cell;
+    use std::sync::OnceLock;
+
+    type CommitHook = Box<dyn Fn() + Send + Sync>;
+
+    static BEFORE_COMMIT: OnceLock<CommitHook> = OnceLock::new();
+
+    thread_local! {
+        /// Whether this thread wrote pages of a commit it has not synced yet
+        static COMMITTING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Runs `hook` on the committing thread before the first page of every later commit
+    ///
+    /// redb buffers a transaction in memory and writes its pages, header included, only when it
+    /// commits, all on the committing thread and followed by one sync. Before the first page the
+    /// file still holds the previous commit, whole
+    pub(crate) fn before_each_commit(hook: impl Fn() + Send + Sync + 'static) {
+        assert!(BEFORE_COMMIT.set(Box::new(hook)).is_ok(), "the commit hook is set once");
+    }
+
+    pub(crate) fn before_commit_write() {
+        if COMMITTING.replace(true) {
+            return;
+        }
+
+        if let Some(hook) = BEFORE_COMMIT.get() {
+            hook();
+        }
+    }
+
+    pub(crate) fn commit_synced() {
+        COMMITTING.set(false);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -645,6 +739,11 @@ pub(crate) mod tests {
     /// The one database encryption key of a test process, which `bootstrap::tests` installs
     /// before any test runs
     pub(crate) const TEST_ENCRYPTION_KEY: [u8; 32] = [0xAB; 32];
+
+    /// Returns the process to having no key, so a test can start the app as a new process does
+    pub(crate) fn forget_encryption_key() {
+        ENCRYPTION_KEY.store(None);
+    }
 
     fn test_key() -> [u8; 32] {
         TEST_ENCRYPTION_KEY
@@ -1218,6 +1317,57 @@ pub(crate) mod tests {
             ),
             "empty file during creation race should not be rejected as plaintext"
         );
+    }
+
+    /// A process killed while it created a database leaves the unfinished file beside the path,
+    /// and the next open creates the database again instead of rejecting it for good
+    #[test]
+    fn an_unfinished_creation_is_replaced_by_the_next_open() {
+        let dir = TempDir::new().unwrap();
+        let path = test_path(&dir, "wallet.enc");
+        let unfinished = test_path(&dir, "wallet.enc.creating");
+        let table: redb::TableDefinition<&str, &str> = redb::TableDefinition::new("test");
+
+        // what redb leaves when it stops after sizing the file: a length, and no database in it
+        {
+            let backend = EncryptedBackend::create(&unfinished, &test_key()).unwrap();
+            backend.set_len(1 << 20).unwrap();
+        }
+        assert!(
+            open_redb("unfinished", EncryptedBackend::open(&unfinished, &test_key()).unwrap())
+                .is_err()
+        );
+
+        {
+            let db = open_or_create_database(&path).unwrap();
+            let write = db.begin_write().unwrap();
+            write.open_table(table).unwrap().insert("hello", "world").unwrap();
+            write.commit().unwrap();
+        }
+        assert!(!unfinished.exists());
+
+        let db = open_or_create_database(&path).unwrap();
+        let read = db.begin_read().unwrap();
+        let hello = read.open_table(table).unwrap().get("hello").unwrap().unwrap();
+        assert_eq!(hello.value(), "world");
+    }
+
+    #[test]
+    fn creating_a_database_does_not_wait_for_another() {
+        let dir = TempDir::new().unwrap();
+        let other = creation_lock(&test_path(&dir, "other.enc"));
+        let _creating_other = other.lock();
+
+        let path = test_path(&dir, "wallet.enc");
+        let (created, wait) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let path = path.clone();
+            move || created.send(open_or_create_database(&path).is_ok())
+        });
+
+        let limit = crate::test_support::loaded_host_wait(std::time::Duration::from_secs(5));
+        assert_eq!(wait.recv_timeout(limit), Ok(true));
+        assert!(path.exists());
     }
 
     #[test]

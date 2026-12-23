@@ -1,0 +1,47 @@
+name: Cloud recovery
+
+on:
+  pull_request:
+    paths:
+      - 'docs/formal/CloudRecovery*'
+      - 'docs/formal/check-cloud-recovery.sh'
+      - '.github/workflows/cloud-recovery.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'docs/formal/CloudRecovery*'
+      - 'docs/formal/check-cloud-recovery.sh'
+      - '.github/workflows/cloud-recovery.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WARPSPEC_REV: aae97c11862f563dbc66e7d2477f34aa0a60fef9
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore WarpSpec
+        id: warpspec
+        uses: actions/cache@v6
+        with:
+          path: ~/warpspec
+          key: warpspec-${{ runner.os }}-${{ env.WARPSPEC_REV }}
+
+      - name: Build WarpSpec
+        if: steps.warpspec.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --git https://github.com/praveenperera/warpspec \
+            --rev "$WARPSPEC_REV" --root ~/warpspec warpspec
+
+      - name: Check the model and its controls
+        run: WARPSPEC=~/warpspec/bin/warpspec docs/formal/check-cloud-recovery.sh

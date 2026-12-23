@@ -751,6 +751,55 @@ extension WalletTransitionTests {
         XCTAssertFalse(replacement.canApplyReconcileMessages)
     }
 
+    /// Coin control has no amount field, so when Rust moves the focus there while the first fee
+    /// loads, the keyboard must close rather than stay with the address under an empty toolbar
+    ///
+    /// Confirm brings its own presenter, which the amount screen uses after Back, so it has to
+    /// keep the kind of the send it continues
+    @MainActor
+    func testOnlyANormalSendFocusesTheAmount() throws {
+        let walletManager = WalletManager(preview: .only)
+        defer { walletManager.close() }
+
+        let id = walletManager.id
+        let confirm = SendRoute.hardwareExport(id: id, details: confirmDetailsPreviewNew())
+        let cases: [(SendRoute, SendFlowPresenter.FocusField?)] = [
+            (.setAmount(id: id, request: nil), .amount),
+            (.coinControlSetAmount(id: id, utxos: []), nil),
+        ]
+
+        for (amountRoute, focusAfterAmountRequest) in cases {
+            let cache = makeSendFlowManagerCache()
+            defer { cache.clearSendFlowManager() }
+
+            // reading AppManager.shared before startup ends stops the test host, and only the routes matter here
+            let router = Router(
+                app: FfiApp(noHandle: .init()),
+                default: .settings(.main),
+                routes: [.send(amountRoute), .send(confirm)]
+            )
+
+            for route in [amountRoute, confirm] {
+                let presenter = SendFlowPresenter(routing: TestSendFlowRouting(), manager: walletManager)
+                presenter.focusField = .amount
+
+                let manager = try XCTUnwrap(cache.ensureSendFlowManager(
+                    walletManager,
+                    presenter: presenter,
+                    router: router,
+                    for: route
+                ))
+                XCTAssertEqual(presenter.focusField, focusAfterAmountRequest, "joining \(amountRoute.sessionKind() as Any)")
+
+                manager.apply(.updateFocusField(.address))
+                XCTAssertEqual(presenter.focusField, .address)
+
+                manager.apply(.updateFocusField(.amount))
+                XCTAssertEqual(presenter.focusField, focusAfterAmountRequest, "\(amountRoute.sessionKind() as Any)")
+            }
+        }
+    }
+
     /// A send screen animating out after its route is gone must not leave a manager behind, since
     /// the next send screen reused it with the unit the wallet had when it was made
     @MainActor

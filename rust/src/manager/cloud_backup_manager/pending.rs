@@ -36,6 +36,21 @@ pub(crate) fn build_pending_upload_backoff() -> backon::FibonacciBackoff {
         .build()
 }
 
+/// The state of an upload that returned and that nothing has checked at the provider yet
+pub(crate) fn uploaded_pending_confirmation(
+    revision_hash: String,
+    uploaded_at: u64,
+) -> PersistedCloudBlobState {
+    PersistedCloudBlobState::UploadedPendingConfirmation(
+        CloudBlobUploadedPendingConfirmationState {
+            revision_hash,
+            uploaded_at,
+            attempt_count: 0,
+            last_checked_at: None,
+        },
+    )
+}
+
 impl RustCloudBackupManager {
     /// Hands remote revision evidence to the supervisor, the one owner that confirms uploads
     /// from it
@@ -67,38 +82,45 @@ impl RustCloudBackupManager {
         revision_hash: String,
         uploaded_at: u64,
     ) -> Result<(), CloudBackupError> {
-        let starts_master_key_grace = record_key.is_master_key_wrapper();
-        let state = PersistedCloudBlobState::UploadedPendingConfirmation(
-            CloudBlobUploadedPendingConfirmationState {
-                revision_hash,
-                uploaded_at,
-                attempt_count: 0,
-                last_checked_at: None,
-            },
-        );
         let sync_state = PersistedCloudBlobSyncState::from_record_key(
             namespace_id.to_string(),
             record_key,
-            state,
+            uploaded_pending_confirmation(revision_hash, uploaded_at),
         );
 
         Database::global().cloud_blob_sync_states.set(&sync_state).map_err(|source| {
             CloudBackupError::internal_context("persist uploaded cloud blob state", source)
         })?;
-        self.show_upload_state(&sync_state);
-
-        if starts_master_key_grace {
-            send!(
-                self.supervisor
-                    .start_master_key_upload_confirmation_grace(namespace_id.to_string())
-            );
-        }
-
-        self.reconcile_pending_upload_verification(PendingUploadVerificationState::Confirming);
-        self.wake_pending_upload_verifier();
-        self.start_pending_upload_verification_loop();
+        self.start_confirming_upload(&sync_state);
 
         Ok(())
+    }
+
+    /// Marks the upload to `namespace_id` pending confirmation, only while no row holds its record
+    pub(crate) fn mark_blob_uploaded_pending_confirmation_if_absent(
+        &self,
+        namespace_id: &str,
+        record_key: CloudBackupRecordKey,
+        revision_hash: String,
+        uploaded_at: u64,
+    ) -> Result<bool, CloudBackupError> {
+        let sync_state = PersistedCloudBlobSyncState::from_record_key(
+            namespace_id.to_string(),
+            record_key,
+            uploaded_pending_confirmation(revision_hash, uploaded_at),
+        );
+        let inserted = Database::global()
+            .cloud_blob_sync_states
+            .set_if_absent(&sync_state)
+            .map_err(|source| {
+                CloudBackupError::internal_context("persist uploaded cloud blob state", source)
+            })?;
+
+        if inserted {
+            self.start_confirming_upload(&sync_state);
+        }
+
+        Ok(inserted)
     }
 
     /// Marks the upload to `namespace_id` pending confirmation, only while the row is still
@@ -110,17 +132,8 @@ impl RustCloudBackupManager {
         revision_hash: String,
         uploaded_at: u64,
     ) -> Result<bool, CloudBackupError> {
-        let next_state = current_state.uploaded_to(
-            namespace_id,
-            PersistedCloudBlobState::UploadedPendingConfirmation(
-                CloudBlobUploadedPendingConfirmationState {
-                    revision_hash,
-                    uploaded_at,
-                    attempt_count: 0,
-                    last_checked_at: None,
-                },
-            ),
-        );
+        let next_state = current_state
+            .uploaded_to(namespace_id, uploaded_pending_confirmation(revision_hash, uploaded_at));
         let updated = Database::global()
             .cloud_blob_sync_states
             .set_if_current(current_state, &next_state)
@@ -128,24 +141,27 @@ impl RustCloudBackupManager {
                 CloudBackupError::internal_context("persist uploaded cloud blob state", source)
             })?;
 
-        if !updated {
-            return Ok(false);
+        if updated {
+            self.start_confirming_upload(&next_state);
         }
 
-        self.show_upload_state(&next_state);
+        Ok(updated)
+    }
 
-        if next_state.is_master_key_wrapper() {
+    /// Shows an upload just marked pending confirmation and sets the verifier on it
+    fn start_confirming_upload(&self, sync_state: &PersistedCloudBlobSyncState) {
+        self.show_upload_state(sync_state);
+
+        if sync_state.is_master_key_wrapper() {
             send!(
                 self.supervisor
-                    .start_master_key_upload_confirmation_grace(namespace_id.to_string())
+                    .start_master_key_upload_confirmation_grace(sync_state.namespace_id.clone())
             );
         }
 
         self.reconcile_pending_upload_verification(PendingUploadVerificationState::Confirming);
         self.wake_pending_upload_verifier();
         self.start_pending_upload_verification_loop();
-
-        Ok(true)
     }
 
     pub(crate) fn mark_blob_failed_if_current(

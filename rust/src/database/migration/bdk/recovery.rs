@@ -6,7 +6,7 @@ use std::{
 use eyre::{Context as _, Result, bail};
 use tracing::{info, warn};
 
-use crate::bdk_store::sqlite_auxiliary_path;
+use crate::bdk_store::{SQLITE_STORE_PREFIX, SqliteStoreFile, sqlite_auxiliary_path};
 
 /// Checkpoint WAL data into the main DB file before removing auxiliary files
 ///
@@ -108,17 +108,15 @@ pub(crate) fn recover_interrupted_bdk_migrations_in_dir(dir: &Path) -> Result<()
 
 pub(crate) fn recovery_target_path(path: &Path) -> Option<PathBuf> {
     let name = path.file_name().and_then(|n| n.to_str())?;
-    if !name.starts_with("bdk_wallet_sqlite_") {
+    if !name.starts_with(SQLITE_STORE_PREFIX) {
         return None;
     }
 
-    // check longer suffixes first so `.db.enc.tmp` and `.db.bak` don't match `.db`
-    if let Some(base_name) = name.strip_suffix(".db.enc.tmp") {
-        return Some(path.with_file_name(format!("{base_name}.db")));
-    }
-
-    if let Some(base_name) = name.strip_suffix(".db.bak") {
-        return Some(path.with_file_name(format!("{base_name}.db")));
+    // a leftover of an interrupted migration names the live store it belongs to
+    for leftover in [SqliteStoreFile::MigrationOutput, SqliteStoreFile::MigrationBackup] {
+        if let Some(base_name) = leftover.strip_from(name) {
+            return Some(path.with_file_name(format!("{base_name}.db")));
+        }
     }
 
     if name.ends_with(".db") {
@@ -129,8 +127,8 @@ pub(crate) fn recovery_target_path(path: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn recover_at_path(db_path: &Path) -> Result<()> {
-    let bak_path = db_path.with_extension("db.bak");
-    let tmp_path = db_path.with_extension("db.enc.tmp");
+    let bak_path = SqliteStoreFile::MigrationBackup.beside(db_path);
+    let tmp_path = SqliteStoreFile::MigrationOutput.beside(db_path);
 
     // only clean WAL/SHM when recovery artifacts (.bak/.enc.tmp) are present,
     // otherwise a normal DB's uncommitted WAL data would be lost
