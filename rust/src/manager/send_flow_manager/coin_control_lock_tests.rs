@@ -298,18 +298,31 @@ async fn scanned_request_keeps_custom_rate_across_the_balance_limit() {
         let uri = format!("bitcoin:{}?amount={amount}", external_recipient());
         let request = AddressWithNetwork::try_new(&uri).unwrap();
         send.clone().dispatch(Action::SetScannedPaymentRequest(Arc::new(request)));
-        crate::test_support::fake_node::wait_until("scan fees", || {
-            send.selected_fee_rate().is_some_and(|fee| fee.total_fee.is_some())
-        })
-        .await;
-        let fee = send.selected_fee_rate().unwrap();
-        let alerts: Vec<_> = drain_reconcile_messages(&send)
-            .into_iter()
-            .filter_map(|m| match m {
+        let new_alerts = || {
+            drain_reconcile_messages(&send).into_iter().filter_map(|m| match m {
                 Message::SetAlert(alert) => Some(alert),
                 _ => None,
             })
-            .collect();
+        };
+
+        // the total is stored before the amount check that can alert, so the total alone is
+        // too early to read the alerts
+        let mut alerts = vec![];
+        crate::test_support::fake_node::wait_until("scan fees and any expected alert", || {
+            alerts.extend(new_alerts());
+            let priced = send.selected_fee_rate().is_some_and(|fee| fee.total_fee.is_some());
+            priced && (!short || !alerts.is_empty())
+        })
+        .await;
+
+        // the calculation that stored the total holds this turn until its amount check has run
+        // and its messages are sent, so an unexpected alert has arrived too
+        {
+            let _calculation_finished = send.address_entry.lock();
+        }
+
+        alerts.extend(new_alerts());
+        let fee = send.selected_fee_rate().unwrap();
         assert_eq!(fee.fee_rate, selected.fee_rate, "alerts {alerts:?}, selection {fee:?}");
         let total = fee.total_fee.unwrap().to_sat();
         assert_eq!(fee.fee_speed, selected.fee_speed);
