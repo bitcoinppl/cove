@@ -102,6 +102,9 @@ The new `trick_pin_leftovers.progress` table has no previous definition. Its key
 number of launches in a row that stopped while working on it. It always lives in the
 main database. The main database records itself as cleared in the commit that gives
 its pages back, and replacing a typed PIN resets that record in the same commit.
+A main database without any table is new and holds nothing to clear, so it is only recorded as
+cleared. Typed PINs were always in `global_config`, which the app never deletes, so a database
+that ever held one has a table.
 
 `trick_pin_leftovers.filler` (`u64` key, `&[u8]` value) exists only between the two
 commits. While it is there, the unused space has been overwritten, so a run that finds it

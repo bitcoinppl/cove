@@ -82,7 +82,7 @@ impl Progress {
 ///
 /// Waits for another launch without enough room, see [`Room`]. `reserve` sets room aside.
 /// It runs with no typed PIN saved too, since one that was changed or turned off earlier can still
-/// be there
+/// be there. A new database is only recorded as cleared
 pub(crate) fn clear_main_database<R>(
     db: &redb::Database,
     recorded_len: &RecordedLen,
@@ -90,6 +90,12 @@ pub(crate) fn clear_main_database<R>(
 ) -> Result<()> {
     if Progress::read(db, ENCRYPTED_MAIN_DB)? == Some(Progress::Cleared) {
         return Ok(());
+    }
+
+    // a new install. A database that ever held a typed PIN keeps the table it was in, and replacing
+    // one that is saved or copied here later has the database cleared again
+    if holds_no_table(db)? {
+        return Progress::Cleared.save(db, ENCRYPTED_MAIN_DB);
     }
 
     // holds the spare room until the end
@@ -111,6 +117,14 @@ pub(crate) fn clear_main_database<R>(
         || Ok(recorded_len.get()),
         |write_txn| Progress::Cleared.write(write_txn, ENCRYPTED_MAIN_DB),
     )
+}
+
+/// Whether nothing was ever saved in `db`
+fn holds_no_table(db: &redb::Database) -> Result<bool> {
+    let read_txn = db.begin_read().map_err_str(Error::DatabaseAccess)?;
+    let mut tables = read_txn.list_tables().map_err_str(Error::DatabaseAccess)?;
+
+    Ok(tables.next().is_none())
 }
 
 /// Have the main database cleared again, for the commit that replaces a typed PIN in it
@@ -210,7 +224,7 @@ mod tests {
         trick_pins::{
             hash_plain_pins, open_after, room,
             test_support::{
-                FaultyStorage, SmallDisk, rows, save_other_data, table_names, typed_pins,
+                DECOY, FaultyStorage, SmallDisk, rows, save_other_data, table_names, typed_pins,
                 use_older_build,
             },
         },
@@ -440,6 +454,98 @@ mod tests {
 
         clear(&storage).unwrap();
         assert_eq!(storage.typed_pins(), [0; 3]);
+    }
+
+    /// A new install has nothing to clear, so its first launch needs no room and only records that
+    #[test]
+    fn a_new_database_is_only_recorded_as_cleared() {
+        let storage = FaultyStorage::holding(Vec::new());
+        let (db, recorded_len) = storage.open().unwrap();
+        let len = storage.len();
+
+        clear_main_database(&db, &recorded_len, |len| -> io::Result<()> {
+            panic!("set {len} bytes aside")
+        })
+        .unwrap();
+
+        assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
+        assert_eq!(table_names(&db), [PROGRESS.name()]);
+        assert_eq!(storage.len(), len, "the file grew");
+    }
+
+    type Create<'a> = &'a dyn Fn(&WriteTransaction) -> Result<()>;
+
+    /// One table is enough for a full clearing, even without a row in it
+    #[test]
+    fn a_database_with_any_table_is_cleared() {
+        let other_table = TableDefinition::<&str, &[u8]>::new("other_data");
+        let empty_table = |write_txn: &WriteTransaction| {
+            write_txn.open_table(other_table).map(drop).map_err_str(Error::TableAccess)
+        };
+        let progress = |write_txn: &WriteTransaction| {
+            Progress::Unfinished { stopped: 0 }.write(write_txn, ENCRYPTED_MAIN_DB)
+        };
+
+        let cases: [(&str, Create); 2] =
+            [("other_data", &empty_table), (PROGRESS.name(), &progress)];
+        for (table, create) in cases {
+            let storage = FaultyStorage::holding(Vec::new());
+            let (db, recorded_len) = storage.open().unwrap();
+            save_other_data(&db, (0..40).map(|row| (row.to_string(), DECOY.repeat(400).into())));
+            commit(&db, |write_txn| {
+                write_txn.delete_table(other_table).map_err_str(Error::TableAccess)?;
+                create(write_txn)
+            })
+            .unwrap();
+            assert_eq!(table_names(&db), [table]);
+            assert_ne!(storage.typed_pins(), [0; 3], "{table}: there was nothing to clear");
+
+            clear_with_room(&db, &recorded_len).unwrap();
+            assert_eq!(storage.typed_pins(), [0; 3], "{table}");
+            assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
+        }
+
+        // the filler of a stopped run is given back
+        let storage = FaultyStorage::holding(Vec::new());
+        let (db, recorded_len) = storage.open().unwrap();
+        write_filler(&db, || Ok(recorded_len.get())).unwrap();
+        assert_eq!(table_names(&db), [FILLER_TABLE.name()]);
+
+        clear_with_room(&db, &recorded_len).unwrap();
+        assert_eq!(table_names(&db), [PROGRESS.name()]);
+        assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
+    }
+
+    /// Recording a new database as cleared doesn't keep a PIN an older build types later
+    #[test]
+    fn a_pin_typed_into_a_new_database_is_cleared_too() {
+        let mut left_by_hashing = 0;
+
+        for uses in 0..10 {
+            let storage = FaultyStorage::holding(Vec::new());
+            let db = clear(&storage).unwrap();
+            assert_eq!(table_names(&db), [PROGRESS.name()]);
+            use_older_build(&db, uses);
+            drop(db);
+
+            let db = open_after(
+                || storage.open(),
+                |db, recorded_len| {
+                    hash_plain_pins(db)?;
+                    left_by_hashing += storage.typed_pins().iter().sum::<usize>();
+                    clear_with_room(db, recorded_len)
+                },
+            )
+            .unwrap();
+
+            assert_eq!(storage.typed_pins(), [0; 3], "after {uses} uses");
+            assert_eq!(Progress::read(&db, ENCRYPTED_MAIN_DB), Ok(Some(Progress::Cleared)));
+            let hashed =
+                rows(&db).iter().filter(|(_, value)| value.starts_with(b"$argon2")).count();
+            assert_eq!(hashed, 2, "after {uses} uses");
+        }
+
+        assert!(left_by_hashing > 0, "there was nothing to clear");
     }
 
     /// What the app does with the database right after it opened

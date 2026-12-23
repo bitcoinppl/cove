@@ -106,6 +106,7 @@ never happens. It must exit 12, which shows that the case can happen.
 | A replaced wipe data PIN still wipes | `a_replaced_wipe_data_pin_still_wipes` |
 | The text of a verifier is not a PIN | `a_verifier_is_never_a_pin` |
 | No typed PIN stays in unused space, one turned off earlier included | `no_typed_pin_is_left_in_the_unused_space` |
+| Only a new database skips clearing, and a PIN typed into it later is still cleared | `a_new_database_is_only_recorded_as_cleared`, `a_database_with_any_table_is_cleared`, `a_pin_typed_into_a_new_database_is_cleared_too` |
 | The encryption update leaves no typed PIN in any file | `the_encryption_update_leaves_no_typed_pin_in_any_file` |
 | A process killed while a file is cleared changes no other data, and the next launch finishes | `a_kill_while_the_main_database_is_cleared_changes_nothing_else`, `a_kill_while_a_kept_file_is_cleared_changes_nothing_else` |
 | A storage failure or a full disk while clearing changes no data | `a_storage_failure_at_any_point_changes_no_data`, `a_storage_failure_at_any_point_changes_no_other_data`, `a_full_disk_only_puts_clearing_off` |
