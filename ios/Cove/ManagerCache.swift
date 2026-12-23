@@ -390,9 +390,11 @@ struct WalletManagerCacheState: Equatable {
 
         let requestedKind = sendRoute.sessionKind()
         if let sendFlowManager = cachedSendFlowManager(id: walletManager.id),
+           let sendFlowSessionKind,
            requestedKind == nil || requestedKind == sendFlowSessionKind
         {
             logger.debug("found and using sendflow manager for \(walletManager.id)")
+            presenter.sessionKind = sendFlowSessionKind
             sendFlowManager.presenter = presenter
             return sendFlowManager
         }
@@ -400,9 +402,12 @@ struct WalletManagerCacheState: Equatable {
         logger.debug("no SendFlowManager for \(walletManager.id) serves \(String(describing: requestedKind)), creating new")
         clearSendFlowManager()
 
+        let sessionKind = requestedKind ?? .normal
+        presenter.sessionKind = sessionKind
+
         let sendFlowManager = try makeSendFlowManager(walletManager, presenter)
         self.sendFlowManager = sendFlowManager
-        sendFlowSessionKind = requestedKind ?? .normal
+        sendFlowSessionKind = sessionKind
         return sendFlowManager
     }
 
