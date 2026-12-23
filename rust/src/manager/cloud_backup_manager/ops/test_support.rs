@@ -1786,7 +1786,7 @@ pub(crate) async fn restore_like_onboarding(
 
     let receiver = manager.restore_from_cloud_backup_with_events();
 
-    loop {
+    let report = loop {
         let event = tokio::time::timeout(Duration::from_secs(30), receiver.recv_async())
             .await
             .expect("restore finishes")
@@ -1794,11 +1794,20 @@ pub(crate) async fn restore_like_onboarding(
 
         match event {
             CloudBackupRestoreEvent::Progress(_) => {}
-            CloudBackupRestoreEvent::Complete(report) => return report,
+            CloudBackupRestoreEvent::Complete(report) => break report,
             CloudBackupRestoreEvent::NoBackupFound => panic!("restore found no backup"),
             CloudBackupRestoreEvent::Failed(message) => panic!("restore failed: {message:?}"),
         }
-    }
+    };
+
+    // the report is sent just before the restore gives up its claim, and the status reads as
+    // restoring until it does
+    wait_for_test_condition(Duration::from_secs(30), "the restore ends", || {
+        manager.projected_exclusive_operation().is_none()
+    })
+    .await;
+
+    report
 }
 
 fn label_lines(jsonl: &str) -> Vec<serde_json::Value> {
