@@ -8,6 +8,7 @@ paths = [
     "rust/src/manager/auth_manager.rs",
     "rust/src/manager/auth_manager/**",
     "rust/src/auth.rs",
+    "rust/src/auth/**",
     "ios/Cove/Views/LockView.swift",
     "ios/Cove/Views/NumberPadPinView.swift",
     "ios/Cove/AuthManager.swift",

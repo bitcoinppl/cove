@@ -6,7 +6,10 @@ use tracing::warn;
 
 use crate::{
     app::reconcile::{Update, Updater},
-    auth::AuthType,
+    auth::{
+        AuthType,
+        trick_pin::{PinHash, SavedPin, TrickPin},
+    },
     color_scheme::ColorSchemeSelection,
     custom_block_explorer::{
         BlockExplorerOption, CustomBlockExplorerError, CustomBlockExplorerTemplate, PREVIEW_TXID,
@@ -180,6 +183,15 @@ impl GlobalConfigTable {
     }
 }
 
+impl From<TrickPin> for GlobalConfigKey {
+    fn from(pin: TrickPin) -> Self {
+        match pin {
+            TrickPin::Decoy => Self::DecoyPin,
+            TrickPin::WipeData => Self::WipeDataPin,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Hash, Eq, PartialEq, uniffi::Error, thiserror::Error)]
 #[uniffi::export(Display)]
 pub enum GlobalConfigTableError {
@@ -233,8 +245,6 @@ impl GlobalConfigTable {
         Update::PayjoinFeeHelpChanged
     );
 
-    string_config_accessor!(pub wipe_data_pin, GlobalConfigKey::WipeDataPin, String);
-    string_config_accessor!(pub decoy_pin, GlobalConfigKey::DecoyPin, String);
     string_config_accessor!(priv_hashed_pin_code, GlobalConfigKey::HashedPinCode, String);
 }
 
@@ -767,11 +777,31 @@ impl GlobalConfigTable {
 
     pub(crate) fn set(&self, key: GlobalConfigKey, value: String) -> Result<()> {
         Self::require_non_scope_key(key)?;
+
+        // trick PINs are written through `set_trick_pin`, which only takes a hash
+        if matches!(key, GlobalConfigKey::DecoyPin | GlobalConfigKey::WipeDataPin) {
+            return Err(GlobalConfigTableError::PinCodeMustBeHashed.into());
+        }
+
         self.write_setting(key, value)
     }
 }
 
 impl GlobalConfigTable {
+    /// The saved PIN, none when it isn't set
+    pub(crate) fn trick_pin(&self, pin: TrickPin) -> Result<Option<SavedPin>> {
+        Ok(self.get(pin.into())?.and_then(|value| SavedPin::parse(&value)))
+    }
+
+    /// Set the PIN `hash` verifies, replacing the previous one
+    pub(crate) fn set_trick_pin(&self, pin: TrickPin, hash: &PinHash) -> Result<()> {
+        self.write_setting(pin.into(), hash.as_str().to_string())
+    }
+
+    pub(crate) fn delete_trick_pin(&self, pin: TrickPin) -> Result<()> {
+        self.delete(pin.into())
+    }
+
     fn write_setting(&self, key: GlobalConfigKey, value: String) -> Result<()> {
         let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
 
@@ -828,6 +858,24 @@ pub(crate) mod test_support {
 
     pub(crate) fn corrupt_mode(config: &GlobalConfigTable) {
         config.write_setting(GlobalConfigKey::InDecoyMode, "invalid".into()).unwrap();
+    }
+
+    /// Writes a setting exactly as given, as another build or a fault could have left it
+    pub(crate) fn write_raw(config: &GlobalConfigTable, key: GlobalConfigKey, value: &str) {
+        config.write_setting(key, value.into()).unwrap();
+    }
+
+    /// Replaces trick PINs saved as typed, as opening the database does
+    pub(crate) fn hash_plain_pins(config: &GlobalConfigTable) {
+        crate::database::trick_pins::hash_plain_pins(&config.db).unwrap();
+    }
+
+    /// Every value the table holds
+    pub(crate) fn live_values(config: &GlobalConfigTable) -> Vec<String> {
+        let read = config.db.begin_read().unwrap();
+        let table = read.open_table(TABLE).unwrap();
+
+        table.iter().unwrap().map(|row| row.unwrap().1.value()).collect()
     }
 }
 

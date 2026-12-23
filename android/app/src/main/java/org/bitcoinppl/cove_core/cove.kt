@@ -1606,8 +1606,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_checkdecoypin(
     ): Short
-    external fun uniffi_cove_checksum_method_rustauthmanager_checkwipedatapin(
-    ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_delete_decoy_pin(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_delete_wipe_data_pin(
@@ -1655,8 +1653,6 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cove_checksum_method_rustauthmanager_unlock_authenticated(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_unlock_if_auth_disabled(
-    ): Short
-    external fun uniffi_cove_checksum_method_rustauthmanager_validate_pin_settings(
     ): Short
     external fun uniffi_cove_checksum_method_rustauthmanager_validate_security_action(
     ): Short
@@ -2882,8 +2878,6 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_method_rustauthmanager_checkdecoypin(`ptr`: Long,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_cove_fn_method_rustauthmanager_checkwipedatapin(`ptr`: Long,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): Byte
     external fun uniffi_cove_fn_method_rustauthmanager_delete_decoy_pin(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_cove_fn_method_rustauthmanager_delete_wipe_data_pin(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -2932,8 +2926,6 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cove_fn_method_rustauthmanager_unlock_if_auth_disabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_cove_fn_method_rustauthmanager_validate_pin_settings(`ptr`: Long,`pin`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): Unit
     external fun uniffi_cove_fn_method_rustauthmanager_validate_security_action(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_clone_rustcloudbackupmanager(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -4999,9 +4991,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustauthmanager_checkdecoypin() != 62177.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustauthmanager_checkwipedatapin() != 60799.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_delete_decoy_pin() != 4703.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -5044,7 +5033,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_method_rustauthmanager_release_send_confirmation_lock() != 16591.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_method_rustauthmanager_resolve_unlock_pin() != 46218.toShort()) {
+    if (lib.uniffi_cove_checksum_method_rustauthmanager_resolve_unlock_pin() != 14325.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_secret_export_access() != 37851.toShort()) {
@@ -5072,9 +5061,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_unlock_if_auth_disabled() != 13357.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_cove_checksum_method_rustauthmanager_validate_pin_settings() != 26176.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_method_rustauthmanager_validate_security_action() != 56071.toShort()) {
@@ -21942,11 +21928,6 @@ public interface RustAuthManagerInterface {
     fun `checkDecoyPin`(`pin`: kotlin.String): kotlin.Boolean
 
     /**
-     * Check to see if the passed in PIN matches the wipe data PIN
-     */
-    fun `checkWipeDataPin`(`pin`: kotlin.String): kotlin.Boolean
-
-    /**
      * Delete the decoy pin
      */
     fun `deleteDecoyPin`()
@@ -22024,8 +22005,7 @@ public interface RustAuthManagerInterface {
      * An app PIN equal to a trick PIN saved by an older build turns that trick PIN off, since it
      * could never act, and keeps a notice for Security Settings instead of saying so at the
      * lock, where whoever holds the phone would read it. The decoy wallets stay saved and open
-     * again with a new decoy PIN. The trick PINs are saved as plain text, so checking them costs
-     * this unlock no extra hash
+     * again with a new decoy PIN
      */
     fun `resolveUnlockPin`(`pin`: kotlin.String): UnlockPin
 
@@ -22074,11 +22054,6 @@ public interface RustAuthManagerInterface {
      * Clear every lock when no authentication is set up, returns whether the app is locked
      */
     fun `unlockIfAuthDisabled`(): kotlin.Boolean
-
-    /**
-     * Validate if we have the correct settings to be able to set a decoy or wipe data pin
-     */
-    fun `validatePinSettings`(`pin`: kotlin.String)
 
     /**
      * Validate a security settings action and return what UI to show
@@ -22221,23 +22196,6 @@ open class RustAuthManager: Disposable, AutoCloseable, RustAuthManagerInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_cove_fn_method_rustauthmanager_checkdecoypin(
-        it,
-
-        FfiConverterString.lower(`pin`),_status)
-}
-    }
-    )
-    }
-
-
-
-    /**
-     * Check to see if the passed in PIN matches the wipe data PIN
-     */override fun `checkWipeDataPin`(`pin`: kotlin.String): kotlin.Boolean {
-            return FfiConverterBoolean.lift(
-    callWithHandle {
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_cove_fn_method_rustauthmanager_checkwipedatapin(
         it,
 
         FfiConverterString.lower(`pin`),_status)
@@ -22482,8 +22440,7 @@ open class RustAuthManager: Disposable, AutoCloseable, RustAuthManagerInterface
      * An app PIN equal to a trick PIN saved by an older build turns that trick PIN off, since it
      * could never act, and keeps a notice for Security Settings instead of saying so at the
      * lock, where whoever holds the phone would read it. The decoy wallets stay saved and open
-     * again with a new decoy PIN. The trick PINs are saved as plain text, so checking them costs
-     * this unlock no extra hash
+     * again with a new decoy PIN
      */override fun `resolveUnlockPin`(`pin`: kotlin.String): UnlockPin {
             return FfiConverterTypeUnlockPin.lift(
     callWithHandle {
@@ -22643,23 +22600,6 @@ open class RustAuthManager: Disposable, AutoCloseable, RustAuthManagerInterface
     }
     )
     }
-
-
-
-    /**
-     * Validate if we have the correct settings to be able to set a decoy or wipe data pin
-     */
-    @Throws(TrickPinException::class)override fun `validatePinSettings`(`pin`: kotlin.String)
-        =
-    callWithHandle {
-    uniffiRustCallWithError(TrickPinException) { _status ->
-    UniffiLib.uniffi_cove_fn_method_rustauthmanager_validate_pin_settings(
-        it,
-
-        FfiConverterString.lower(`pin`),_status)
-}
-    }
-
 
 
 

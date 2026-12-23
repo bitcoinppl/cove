@@ -16,6 +16,7 @@ pub mod migration;
 pub(crate) mod portfolio;
 pub(crate) mod read_health;
 pub mod record;
+pub(crate) mod trick_pins;
 pub mod unsigned_transactions;
 pub mod wallet;
 pub mod wallet_data;
@@ -227,7 +228,9 @@ impl Database {
 }
 
 fn get_or_create_main_database() -> Result<redb::Database, error::DatabaseError> {
-    encrypted_backend::open_or_create_database(&database_location())
+    trick_pins::open_with_hashed_pins(|| {
+        encrypted_backend::open_or_create_database(&database_location())
+    })
 }
 
 pub(crate) fn database_location() -> PathBuf {

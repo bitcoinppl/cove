@@ -1,4 +1,6 @@
 mod app_lock;
+#[cfg(test)]
+mod trick_pin_tests;
 mod wipe_data_pin;
 
 use std::sync::{Arc, LazyLock};
@@ -11,7 +13,10 @@ use cove_types::WalletId;
 
 use crate::{
     app::reconcile::{AppStateReconcileMessage, Updater},
-    auth::{AuthError, AuthPin, AuthType},
+    auth::{
+        AuthError, AuthPin, AuthType,
+        trick_pin::{PinHash, TrickPin},
+    },
     database::{self, Database},
     manager::{cloud_backup_manager::CLOUD_BACKUP_MANAGER, reconcile_channel::ReconcileChannel},
     wallet::metadata::WalletMode,
@@ -461,19 +466,27 @@ impl RustAuthManager {
     /// An app PIN equal to a trick PIN saved by an older build turns that trick PIN off, since it
     /// could never act, and keeps a notice for Security Settings instead of saying so at the
     /// lock, where whoever holds the phone would read it. The decoy wallets stay saved and open
-    /// again with a new decoy PIN. The trick PINs are saved as plain text, so checking them costs
-    /// this unlock no extra hash
+    /// again with a new decoy PIN
     pub fn resolve_unlock_pin(&self, pin: String) -> UnlockPin {
-        if AuthPin::new().check(&pin) {
-            self.turn_off_trick_pins_equal_to(&pin);
+        // each check costs a hash, so every PIN is checked whatever the others answer, and no
+        // answer takes longer than another
+        let is_app = AuthPin::new().check(&pin);
+        let is_decoy = self.check_trick_pin(TrickPin::Decoy, &pin);
+        let is_wipe_data = self.check_trick_pin(TrickPin::WipeData, &pin);
+
+        if is_app {
+            if let Some(duplicates) = DuplicateTrickPin::from_flags(is_decoy, is_wipe_data) {
+                self.turn_off_duplicates(duplicates);
+            }
+
             return UnlockPin::App;
         }
 
-        if self.check_decoy_pin(&pin) {
+        if is_decoy {
             return UnlockPin::Decoy;
         }
 
-        if self.check_wipe_data_pin(&pin) {
+        if is_wipe_data {
             return UnlockPin::WipeData;
         }
 
@@ -549,8 +562,8 @@ impl RustAuthManager {
     pub fn release_background_lock_on_foreground(&self) -> bool {
         let config = &Database::global().global_config;
         let settings = config.auth_type().and_then(|auth_type| {
-            let decoy_pin = config.decoy_pin()?;
-            Ok((auth_type, !decoy_pin.is_empty()))
+            let decoy_pin = config.trick_pin(TrickPin::Decoy)?;
+            Ok((auth_type, decoy_pin.is_some()))
         });
 
         let mut app_lock = self.app_lock.lock();
@@ -590,9 +603,7 @@ impl RustAuthManager {
 
     /// Check if decoy pin is enabled, not if the user is in decoy mode
     pub fn is_decoy_pin_enabled(&self) -> bool {
-        let pin = pin_setting_or_unset("decoy", Database::global().global_config.decoy_pin());
-
-        !pin.is_empty()
+        self.is_trick_pin_set(TrickPin::Decoy)
     }
 
     /// The trick PINs an unlock turned off for matching the app PIN, for Security Settings to show
@@ -616,14 +627,14 @@ impl RustAuthManager {
     /// Check to see if the passed in PIN matches the decoy pin
     #[uniffi::method(name = "checkDecoyPin")]
     pub fn _check_decoy_pin(&self, pin: String) -> bool {
-        self.check_decoy_pin(&pin)
+        self.check_trick_pin(TrickPin::Decoy, &pin)
     }
 
     /// Delete the decoy pin
     pub fn delete_decoy_pin(&self) {
         debug!("deleting decoy pin");
 
-        if let Err(error) = Database::global().global_config.delete_decoy_pin() {
+        if let Err(error) = Database::global().global_config.delete_trick_pin(TrickPin::Decoy) {
             error!("unable to delete decoy pin: {error:?}");
         }
 
@@ -632,10 +643,11 @@ impl RustAuthManager {
 
     /// Set the decoy pin
     pub fn set_decoy_pin(&self, pin: String) -> Result<()> {
-        self.validate_pin_settings(&pin).map_err(AuthManagerError::DecoySet)?;
+        self.validate_pin_settings(&pin, AuthManagerError::DecoySet)?;
 
         // set the pin
-        Database::global().global_config.set_decoy_pin(pin)?;
+        let hash = PinHash::new(&pin).map_err(AuthManagerError::PinSave)?;
+        Database::global().global_config.set_trick_pin(TrickPin::Decoy, &hash)?;
         self.send(Message::DecoyPinChanged(true));
         self.drop_from_trick_pin_notice(DuplicateTrickPin::Decoy);
 
@@ -668,15 +680,12 @@ impl RustAuthManager {
 
     /// Check if the wipe data pin is enabled
     pub fn is_wipe_data_pin_enabled(&self) -> bool {
-        let pin =
-            pin_setting_or_unset("wipe data", Database::global().global_config.wipe_data_pin());
-
-        !pin.is_empty()
+        self.is_trick_pin_set(TrickPin::WipeData)
     }
 
     /// Set the wipe data pin
     pub fn set_wipe_data_pin(&self, pin: String) -> Result<()> {
-        self.validate_pin_settings(&pin).map_err(AuthManagerError::WipeDataSet)?;
+        self.validate_pin_settings(&pin, AuthManagerError::WipeDataSet)?;
 
         // the toggle checked before the PIN sheet opened, and a backup can fail while it is open,
         // so every save checks again
@@ -685,23 +694,19 @@ impl RustAuthManager {
         }
 
         // set the pin
-        Database::global().global_config.set_wipe_data_pin(pin)?;
+        let hash = PinHash::new(&pin).map_err(AuthManagerError::PinSave)?;
+        Database::global().global_config.set_trick_pin(TrickPin::WipeData, &hash)?;
         self.send(Message::WipeDataPinChanged(true));
         self.drop_from_trick_pin_notice(DuplicateTrickPin::WipeData);
 
         Ok(())
-    }
-    /// Check to see if the passed in PIN matches the wipe data PIN
-    #[uniffi::method(name = "checkWipeDataPin")]
-    pub fn _check_wipe_data_pin(&self, pin: String) -> bool {
-        self.check_wipe_data_pin(&pin)
     }
 
     /// Delete the wipe data pin
     pub fn delete_wipe_data_pin(&self) {
         debug!("deleting wipe data pin");
 
-        if let Err(error) = Database::global().global_config.delete_wipe_data_pin() {
+        if let Err(error) = Database::global().global_config.delete_trick_pin(TrickPin::WipeData) {
             error!("unable to delete wipe data pin: {error:?}");
         }
 
@@ -709,30 +714,6 @@ impl RustAuthManager {
     }
 
     // private
-
-    /// Validate if we have the correct settings to be able to set a decoy or wipe data pin
-    fn validate_pin_settings(&self, pin: &str) -> Result<(), TrickPinError> {
-        let auth_type = self.auth_type();
-
-        if auth_type == AuthType::None {
-            return Err(TrickPinError::PinNotEnabled);
-        }
-
-        if auth_type == AuthType::Biometric || auth_type == AuthType::Both {
-            return Err(TrickPinError::BiometricsEnabled);
-        }
-
-        if AuthPin::new().check(pin) {
-            return Err(TrickPinError::SameAsCurrentPin);
-        }
-
-        if self.check_decoy_pin(pin) || self.check_wipe_data_pin(pin) {
-            return Err(TrickPinError::SameAsAnotherPin);
-        }
-
-        // valid
-        Ok(())
-    }
 
     fn set_auth_type(&self, auth_type: AuthType) {
         match Database::global().global_config.set_auth_type(auth_type) {
@@ -909,29 +890,55 @@ impl RustAuthManager {
     /// Reads the trick PINs strictly: an unreadable one could be the same PIN, so the new PIN is
     /// refused instead of treated as clear
     fn validate_new_pin(&self, pin: &str) -> Result<()> {
-        let config = &Database::global().global_config;
-        let matches = |trick_pin: String| !trick_pin.is_empty() && trick_pin == pin;
-
-        if matches(config.wipe_data_pin()?) {
+        if self.matches_trick_pin(TrickPin::WipeData, pin)? {
             return Err(AuthManagerError::PinSet(NewPinError::SameAsWipeDataPin));
         }
 
-        if matches(config.decoy_pin()?) {
+        if self.matches_trick_pin(TrickPin::Decoy, pin)? {
             return Err(AuthManagerError::PinSet(NewPinError::SameAsDecoyPin));
         }
 
         Ok(())
     }
 
-    /// Turns off each trick PIN equal to the app PIN `pin`, returning the ones it turned off
+    /// Validate if we have the correct settings to be able to set a decoy or wipe data pin
+    ///
+    /// Reads the saved PINs strictly: an unreadable one could be the same PIN, so the new PIN is
+    /// refused instead of treated as clear
+    fn validate_pin_settings(
+        &self,
+        pin: &str,
+        refused: impl Fn(TrickPinError) -> AuthManagerError,
+    ) -> Result<()> {
+        let auth_type = self.auth_type();
+
+        if auth_type == AuthType::None {
+            return Err(refused(TrickPinError::PinNotEnabled));
+        }
+
+        if auth_type == AuthType::Biometric || auth_type == AuthType::Both {
+            return Err(refused(TrickPinError::BiometricsEnabled));
+        }
+
+        if AuthPin::new().matches(pin).map_err(AuthManagerError::PinSave)? {
+            return Err(refused(TrickPinError::SameAsCurrentPin));
+        }
+
+        for trick_pin in TrickPin::ALL {
+            if self.matches_trick_pin(trick_pin, pin)? {
+                return Err(refused(TrickPinError::SameAsAnotherPin));
+            }
+        }
+
+        // valid
+        Ok(())
+    }
+
+    /// Turns off the trick PINs found equal to the app PIN
     ///
     /// A delete that fails leaves that PIN for the next unlock to retry, so the alert never says
     /// a PIN was turned off while it is still saved
-    fn turn_off_trick_pins_equal_to(&self, pin: &str) {
-        let decoy = self.check_decoy_pin(pin);
-        let wipe_data = self.check_wipe_data_pin(pin);
-        let Some(found) = DuplicateTrickPin::from_flags(decoy, wipe_data) else { return };
-
+    fn turn_off_duplicates(&self, found: DuplicateTrickPin) {
         // the notice is saved before any PIN is deleted, so the user always hears about a PIN
         // that is gone; if the app stops between the two, the next unlock repeats both
         let config = &Database::global().global_config;
@@ -941,16 +948,16 @@ impl RustAuthManager {
             return;
         }
 
-        let decoy_kept = decoy
+        let decoy_kept = found.includes_decoy()
             && !self.turned_off(
                 "decoy",
-                config.delete_decoy_pin(),
+                config.delete_trick_pin(TrickPin::Decoy),
                 Message::DecoyPinChanged(false),
             );
-        let wipe_data_kept = wipe_data
+        let wipe_data_kept = found.includes_wipe_data()
             && !self.turned_off(
                 "wipe data",
-                config.delete_wipe_data_pin(),
+                config.delete_trick_pin(TrickPin::WipeData),
                 Message::WipeDataPinChanged(false),
             );
 
@@ -1026,34 +1033,33 @@ impl RustAuthManager {
             .is_ok_and(|auth_type| auth_type == AuthType::None)
     }
 
-    fn check_wipe_data_pin(&self, pin: &str) -> bool {
-        if pin.is_empty() {
-            return false;
+    /// Whether the trick PIN is on, which a damaged one still is so the user can turn it off
+    fn is_trick_pin_set(&self, trick_pin: TrickPin) -> bool {
+        match Database::global().global_config.trick_pin(trick_pin) {
+            Ok(saved) => saved.is_some(),
+            Err(error) => {
+                error!("failed to read {trick_pin} PIN setting, treating it as unset: {error}");
+                false
+            }
         }
-
-        let wipe_data_pin =
-            pin_setting_or_unset("wipe data", Database::global().global_config.wipe_data_pin());
-
-        pin == wipe_data_pin
     }
 
-    fn check_decoy_pin(&self, pin: &str) -> bool {
-        if pin.is_empty() {
-            return false;
-        }
+    /// Whether `pin` is the saved trick PIN, an error when that can't be told
+    fn matches_trick_pin(&self, trick_pin: TrickPin, pin: &str) -> Result<bool> {
+        let Some(saved) = Database::global().global_config.trick_pin(trick_pin)? else {
+            return Ok(false);
+        };
 
-        let decoy_pin = pin_setting_or_unset("decoy", Database::global().global_config.decoy_pin());
-
-        pin == decoy_pin
+        saved.matches(pin).map_err(AuthManagerError::PinSave)
     }
-}
 
-/// Treats an unreadable PIN setting as unset, logging the read error but never the PIN
-fn pin_setting_or_unset(kind: &str, read: Result<String, crate::database::Error>) -> String {
-    read.unwrap_or_else(|error| {
-        error!("failed to read {kind} PIN setting, treating it as unset: {error}");
-        String::new()
-    })
+    /// Whether `pin` acts as the saved trick PIN, which an unreadable one never does
+    fn check_trick_pin(&self, trick_pin: TrickPin, pin: &str) -> bool {
+        self.matches_trick_pin(trick_pin, pin).unwrap_or_else(|error| {
+            error!("unable to check the {trick_pin} PIN: {error}");
+            false
+        })
+    }
 }
 
 #[uniffi::export(callback_interface)]
@@ -1070,6 +1076,7 @@ crate::manager::reconcile_channel::impl_reconcile_sink!(
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
+    use crate::database::global_config::test_support::write_raw;
 
     pub(crate) fn unlocked_default() -> Arc<RustAuthManager> {
         let manager = RustAuthManager::init();
@@ -1082,16 +1089,83 @@ pub(crate) mod test_support {
         manager.unlock_authenticated();
         manager
     }
+
+    /// Restores the auth type a test replaced
+    pub(crate) struct AuthTypeGuard(AuthType);
+
+    impl AuthTypeGuard {
+        pub(crate) fn set(auth_type: AuthType) -> Self {
+            let config = &Database::global().global_config;
+            let previous = config.auth_type().unwrap_or_default();
+            config.set_auth_type(auth_type).expect("set auth type");
+
+            Self(previous)
+        }
+    }
+
+    impl Drop for AuthTypeGuard {
+        fn drop(&mut self) {
+            let _ = Database::global().global_config.set_auth_type(self.0);
+        }
+    }
+
+    /// Restores the app PIN and trick PINs a test replaced
+    pub(crate) struct PinGuard {
+        hashed_pin: Option<String>,
+        decoy_pin: Option<String>,
+        wipe_data_pin: Option<String>,
+        trick_pin_notice: Option<DuplicateTrickPin>,
+    }
+
+    impl PinGuard {
+        pub(crate) fn capture() -> Self {
+            let config = &Database::global().global_config;
+            let hashed_pin = config.hashed_pin_code().ok().filter(|pin| !pin.is_empty());
+            let decoy_pin = config.get(TrickPin::Decoy.into()).ok().flatten();
+            let wipe_data_pin = config.get(TrickPin::WipeData.into()).ok().flatten();
+            let trick_pin_notice = config.trick_pin_notice();
+
+            Self { hashed_pin, decoy_pin, wipe_data_pin, trick_pin_notice }
+        }
+    }
+
+    impl Drop for PinGuard {
+        fn drop(&mut self) {
+            let config = &Database::global().global_config;
+            let _ = match self.hashed_pin.take() {
+                Some(hashed_pin) => config.set_hashed_pin_code(hashed_pin),
+                None => config.delete_hashed_pin_code(),
+            };
+
+            for (trick_pin, saved) in [
+                (TrickPin::Decoy, self.decoy_pin.take()),
+                (TrickPin::WipeData, self.wipe_data_pin.take()),
+            ] {
+                match saved {
+                    Some(value) => write_raw(config, trick_pin.into(), &value),
+                    None => drop(config.delete_trick_pin(trick_pin)),
+                }
+            }
+
+            let _ = config.set_trick_pin_notice(self.trick_pin_notice.take());
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
 
-    use super::*;
+    use super::{
+        test_support::{AuthTypeGuard, PinGuard},
+        *,
+    };
     use crate::{
-        app::reconcile::test_support::AppUpdateTap, database::test_support::RestoreSignetWallets,
-        manager::deferred_sender::SingleOrMany, network::Network, wallet::Wallet,
+        app::reconcile::test_support::AppUpdateTap,
+        database::{global_config::test_support::write_raw, test_support::RestoreSignetWallets},
+        manager::deferred_sender::SingleOrMany,
+        network::Network,
+        wallet::Wallet,
     };
 
     #[test]
@@ -1117,24 +1191,6 @@ mod tests {
     }
 
     /// Sets the global auth type for one test and restores the previous one afterward
-    struct AuthTypeGuard(AuthType);
-
-    impl AuthTypeGuard {
-        fn set(auth_type: AuthType) -> Self {
-            let config = &Database::global().global_config;
-            let previous = config.auth_type().unwrap_or_default();
-            config.set_auth_type(auth_type).expect("set auth type");
-
-            Self(previous)
-        }
-    }
-
-    impl Drop for AuthTypeGuard {
-        fn drop(&mut self) {
-            let _ = Database::global().global_config.set_auth_type(self.0);
-        }
-    }
-
     /// Runs `test` with a fresh auth manager whose app is unlocked under `auth_type`
     fn with_unlocked_manager(auth_type: AuthType, test: impl FnOnce(Arc<RustAuthManager>)) {
         let _lock = crate::test_support::global_state_test_lock().blocking_lock();
@@ -1242,48 +1298,6 @@ mod tests {
             assert!(!manager.lock(AppLockReason::Background));
             assert!(manager.lock_for_send_confirmation().is_none());
         });
-    }
-
-    /// Restores the app PIN and trick PINs a test replaced
-    struct PinGuard {
-        hashed_pin: Option<String>,
-        decoy_pin: Option<String>,
-        wipe_data_pin: Option<String>,
-        trick_pin_notice: Option<DuplicateTrickPin>,
-    }
-
-    impl PinGuard {
-        fn capture() -> Self {
-            let config = &Database::global().global_config;
-            let hashed_pin = config.hashed_pin_code().ok().filter(|pin| !pin.is_empty());
-            let decoy_pin = config.decoy_pin().ok().filter(|pin| !pin.is_empty());
-            let wipe_data_pin = config.wipe_data_pin().ok().filter(|pin| !pin.is_empty());
-            let trick_pin_notice = config.trick_pin_notice();
-
-            Self { hashed_pin, decoy_pin, wipe_data_pin, trick_pin_notice }
-        }
-    }
-
-    impl Drop for PinGuard {
-        fn drop(&mut self) {
-            let config = &Database::global().global_config;
-            let _ = match self.hashed_pin.take() {
-                Some(hashed_pin) => config.set_hashed_pin_code(hashed_pin),
-                None => config.delete_hashed_pin_code(),
-            };
-
-            let _ = match self.decoy_pin.take() {
-                Some(decoy_pin) => config.set_decoy_pin(decoy_pin),
-                None => config.delete_decoy_pin(),
-            };
-
-            let _ = match self.wipe_data_pin.take() {
-                Some(wipe_data_pin) => config.set_wipe_data_pin(wipe_data_pin),
-                None => config.delete_wipe_data_pin(),
-            };
-
-            let _ = config.set_trick_pin_notice(self.trick_pin_notice.take());
-        }
     }
 
     // unlocking checks the app PIN first, so an app PIN equal to a trick PIN would open the main
@@ -1554,7 +1568,7 @@ mod tests {
 
             AuthPin::new().set("111111".to_string()).unwrap();
             let decoy = save_unverified_hot_wallet(WalletMode::Decoy);
-            config.set_decoy_pin("111111".to_string()).expect("an older build saves the duplicate");
+            write_raw(config, TrickPin::Decoy.into(), "111111");
 
             drained_messages(&manager);
             assert_eq!(manager.resolve_unlock_pin("111111".to_string()), UnlockPin::App);
@@ -1598,14 +1612,14 @@ mod tests {
             let _ = config.set_trick_pin_notice(None);
 
             AuthPin::new().set("111111".to_string()).unwrap();
-            config.set_wipe_data_pin("111111".to_string()).expect("an older build saves it");
+            write_raw(config, TrickPin::WipeData.into(), "111111");
 
             assert_eq!(manager.resolve_unlock_pin("111111".to_string()), UnlockPin::App);
             assert!(!manager.is_wipe_data_pin_enabled(), "the duplicate wipe PIN is still saved");
             assert_eq!(manager.trick_pin_notice(), Some(DuplicateTrickPin::WipeData));
 
             // a decoy duplicate found later joins the notice that is still up
-            config.set_decoy_pin("111111".to_string()).expect("an older build saves it");
+            write_raw(config, TrickPin::Decoy.into(), "111111");
             assert_eq!(manager.resolve_unlock_pin("111111".to_string()), UnlockPin::App);
             assert_eq!(manager.trick_pin_notice(), Some(DuplicateTrickPin::DecoyAndWipeData));
 

@@ -1105,7 +1105,13 @@ mod tests {
     use super::*;
     use crate::manager::cloud_backup_manager::{CloudBackupError, CloudBackupResetRecovery};
     use crate::router::SettingsRoute;
-    use crate::{auth::AuthType, manager::auth_manager::AuthSettings};
+    use crate::{
+        auth::{
+            AuthType,
+            trick_pin::{PinHash, TrickPin},
+        },
+        manager::auth_manager::AuthSettings,
+    };
 
     #[test]
     fn orphan_sweep_removes_wallet_data_without_deleting_unknown_entries() {
@@ -1252,8 +1258,10 @@ mod tests {
         database.global_flag.mark_onboarding_complete().expect("onboarding completion is saved");
         database.global_config.select_wallet(first.id.clone()).expect("wallet is selected");
         database.global_config.set_auth_type(AuthType::Pin).expect("auth type is saved");
-        database.global_config.set_wipe_data_pin("wipe".into()).expect("wipe PIN is saved");
-        database.global_config.set_decoy_pin("decoy".into()).expect("decoy PIN is saved");
+        for (trick_pin, pin) in [(TrickPin::WipeData, "333333"), (TrickPin::Decoy, "222222")] {
+            let hash = PinHash::new(pin).expect("the PIN hashes");
+            database.global_config.set_trick_pin(trick_pin, &hash).expect("the PIN is saved");
+        }
         database
             .global_config
             .set_color_scheme(ColorSchemeSelection::Dark)
