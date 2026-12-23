@@ -7,6 +7,7 @@ use cove_cspp::backup_data::{
     WalletEntry, WalletMode as CloudWalletMode, WalletSecret, wallet_filename_from_record_id,
     wallet_record_id,
 };
+use cove_cspp::master_key::NamespaceKey;
 use cove_device::cloud_storage::{
     CloudAccessPolicy, CloudStorage, CloudStorageError, CloudSyncHealth,
 };
@@ -44,7 +45,9 @@ use crate::manager::cloud_backup_manager::screen::{
     CloudBackupDisableReview, CloudBackupDisableScreen, CloudBackupFinishingDisableStage,
     CloudBackupScreenBody, CloudBackupTurnOffFailure,
 };
-use crate::manager::cloud_backup_manager::verify::CloudBackupDeepVerificationStep;
+use crate::manager::cloud_backup_manager::verify::{
+    CloudBackupDeepVerificationStep, PasskeyAuthPolicy,
+};
 use crate::manager::cloud_backup_manager::wallets::PermitIntent;
 use crate::manager::cloud_backup_manager::wallets::{
     NamespaceMatch, WalletRestoreOutcome, WalletRestoreSession,
@@ -296,6 +299,26 @@ async fn run_enable_operation(
     }
 }
 
+/// Recovers the local key the way a restore of a cloud wallet does when it is missing: opens the
+/// wrapper with a passkey the user picks, then saves it
+async fn recover_local_key_for_test(
+    manager: &RustCloudBackupManager,
+    namespace: &str,
+) -> Result<NamespaceKey, CloudBackupError> {
+    let writes = current_background_writes(manager).await;
+    let opened = manager
+        .open_cloud_master_key(
+            namespace,
+            "recovery required",
+            PasskeyAuthPolicy::StoredThenDiscover,
+            CloudStorage::global_explicit_client(),
+            permit(PermitIntent::RestoreCloudWallet),
+        )
+        .await?;
+
+    opened.save(&writes, "recovery required").await
+}
+
 async fn run_reinitialize_backup_operation(
     manager: &RustCloudBackupManager,
 ) -> Result<(), CloudBackupError> {
@@ -532,6 +555,7 @@ mod master_key;
 mod other_backups;
 mod passkey;
 mod pending_upload;
+mod recovery_key;
 mod restore;
 mod restored_history;
 mod round_trip;

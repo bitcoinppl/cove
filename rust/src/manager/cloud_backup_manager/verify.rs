@@ -9,7 +9,7 @@ use crate::manager::cloud_backup_manager::actors::OwnedKeychainWrite;
 use crate::manager::cloud_backup_manager::owner::lifecycle::LifecycleWriter;
 use act_zero::send;
 use cove_cspp::backup_data::{EncryptedMasterKeyBackup, MasterKeyBackupVersion};
-use cove_cspp::master_key::MasterKey;
+use cove_cspp::master_key::{FolderKey, NamespaceKey};
 use cove_cspp::master_key_crypto;
 use cove_device::cloud_storage::{CloudStorage, CloudStorageError};
 use cove_device::keychain::Keychain;
@@ -19,7 +19,8 @@ use crate::manager::cloud_backup_manager::wallets::PasskeyRequestAuthority;
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
 
-use self::passkey_auth::{PasskeyAuthOutcome, PasskeyAuthPolicy, PasskeyAuthenticator};
+pub(crate) use self::passkey_auth::PasskeyAuthPolicy;
+use self::passkey_auth::{PasskeyAuthOutcome, PasskeyAuthenticator};
 pub(crate) use self::pending_completion::PendingVerificationSettlement;
 use self::session::VerificationSession;
 pub(crate) use self::session::{
@@ -150,7 +151,8 @@ impl RustCloudBackupManager {
         writes: CloudBackupWriteClient,
     ) -> Result<CloudBackupUploadedDeepVerificationAutoSync, CloudBackupError> {
         self.ensure_cloud_connectivity(BlockingCloudStep::Verify)?;
-        let (namespace_id, wallets, master_key) = upload.into_parts();
+        let (wallets, master_key) = upload.into_parts();
+        let namespace_id = master_key.namespace_id().to_owned();
         let critical_key = Zeroizing::new(master_key.critical_data_key());
         let cloud = CloudStorage::global_explicit_client();
         let uploaded_wallets = match self
@@ -254,7 +256,10 @@ impl RustCloudBackupManager {
         let local_master_key = cspp
             .load_master_key_from_store()
             .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
-            .ok_or_else(|| CloudBackupError::Internal("no local master key".into()))?;
+            .and_then(|master_key| master_key.for_namespace(&namespace).into_owned())
+            .ok_or_else(|| {
+                CloudBackupError::Internal("no local master key belongs to this backup".into())
+            })?;
 
         let wallet_record_ids = match cloud.list_wallet_backups(namespace.clone()).await {
             Ok(ids) => ids,
@@ -263,7 +268,7 @@ impl RustCloudBackupManager {
             }
         };
 
-        let repair = WrapperRepairOperation::new(&cloud, passkey, &authority, &namespace);
+        let repair = WrapperRepairOperation::new(&cloud, passkey, &authority);
         repair.prepare(&local_master_key, &wallet_record_ids, strategy).await.map_err(Into::into)
     }
 
@@ -359,30 +364,12 @@ impl RustCloudBackupManager {
         VerificationSession::new(self, writes, config, force_discoverable, authority)?.run().await
     }
 
-    /// Recovers the local master key from the cloud wrapper, for a producer writing through
-    /// `writes`
+    /// Recovers the local master key from the cloud wrapper with the stored passkey only, for a
+    /// producer writing through `writes`
     ///
     /// The lane saves the recovered keys only while `writes`' owner still holds its authority and
-    /// `namespace` is the namespace the keychain holds
-    pub(crate) async fn recover_local_master_key_from_cloud(
-        &self,
-        writes: &CloudBackupWriteClient,
-        namespace: &str,
-        recovery_message: &str,
-        authority: PasskeyRequestAuthority,
-    ) -> Result<MasterKey, CloudBackupError> {
-        self.recover_local_master_key_from_cloud_with_policy(
-            writes,
-            namespace,
-            recovery_message,
-            PasskeyAuthPolicy::StoredThenDiscover,
-            CloudStorage::global_explicit_client(),
-            authority,
-        )
-        .await
-    }
-
-    /// [`Self::recover_local_master_key_from_cloud`] with the stored passkey only
+    /// `namespace` is the namespace the keychain holds. A wrapper whose key doesn't derive
+    /// `namespace` saves nothing and fails with `recovery_message`
     ///
     /// Background callers pass `Silent`, so with a stored credential they get `NeedsPasskey`
     /// rather than a passkey sheet, and without one `RecoveryRequired` as before
@@ -392,27 +379,29 @@ impl RustCloudBackupManager {
         namespace: &str,
         recovery_message: &str,
         authority: PasskeyRequestAuthority,
-    ) -> Result<MasterKey, CloudBackupError> {
-        self.recover_local_master_key_from_cloud_with_policy(
-            writes,
-            namespace,
-            recovery_message,
-            PasskeyAuthPolicy::StoredOnly,
-            CloudStorage::global_silent_client(),
-            authority,
-        )
-        .await
+    ) -> Result<NamespaceKey, CloudBackupError> {
+        let opened = self
+            .open_cloud_master_key(
+                namespace,
+                recovery_message,
+                PasskeyAuthPolicy::StoredOnly,
+                CloudStorage::global_silent_client(),
+                authority,
+            )
+            .await?;
+
+        opened.save(writes, recovery_message).await
     }
 
-    async fn recover_local_master_key_from_cloud_with_policy(
+    /// Opens the cloud wrapper of `namespace` with a passkey, saving nothing
+    pub(crate) async fn open_cloud_master_key(
         &self,
-        writes: &CloudBackupWriteClient,
         namespace: &str,
         recovery_message: &str,
         auth_policy: PasskeyAuthPolicy,
         cloud: cove_device::cloud_storage::CloudStorageClient,
         authority: PasskeyRequestAuthority,
-    ) -> Result<MasterKey, CloudBackupError> {
+    ) -> Result<OpenedCloudMasterKey, CloudBackupError> {
         let keychain = Keychain::global();
         let passkey = PasskeyAccess::global();
 
@@ -462,33 +451,65 @@ impl RustCloudBackupManager {
             }
         };
 
-        let master_key = master_key_crypto::decrypt_master_key(&encrypted, &authenticated.prf_key)
-            .map_err(|error| match auth_policy {
-                PasskeyAuthPolicy::StoredOnly => {
-                    warn!(
-                        "Master key recovery needs a new backup: stored passkey did not decrypt the master key: {error}"
-                    );
-                    CloudBackupError::RecoveryRequired(recovery_message.into())
-                }
-                PasskeyAuthPolicy::StoredThenDiscover | PasskeyAuthPolicy::DiscoverOnly => {
-                    CloudBackupError::Passkey(
-                        "selected passkey didn't unlock this cloud backup".into(),
-                    )
-                }
-            })?;
+        let key = master_key_crypto::open_namespace_master_key(
+            &encrypted,
+            &authenticated.prf_key,
+            namespace,
+        )
+        .map_err(|error| match auth_policy {
+            PasskeyAuthPolicy::StoredOnly => {
+                warn!(
+                    "Master key recovery needs a new backup: stored passkey did not decrypt the master key: {error}"
+                );
+                CloudBackupError::RecoveryRequired(recovery_message.into())
+            }
+            PasskeyAuthPolicy::StoredThenDiscover | PasskeyAuthPolicy::DiscoverOnly => {
+                CloudBackupError::Passkey("selected passkey didn't unlock this cloud backup".into())
+            }
+        })?;
 
-        let keys = vec![
-            OwnedKeychainWrite::Passkey {
-                credential_id: authenticated.credential_id.clone(),
+        Ok(OpenedCloudMasterKey {
+            key,
+            passkey: OwnedKeychainWrite::Passkey {
+                credential_id: authenticated.credential_id,
                 prf_salt: encrypted.prf_salt,
-                provider_hint: encrypted.passkey_provider_hint.clone(),
+                provider_hint: encrypted.passkey_provider_hint,
             },
-            OwnedKeychainWrite::MasterKey(MasterKey::from_bytes(*master_key.as_bytes())),
-        ];
-        writes.save_keychain(namespace.to_string(), keys).await?;
+        })
+    }
+}
+
+/// A cloud wrapper a passkey opened, before anything from it is saved
+pub(crate) struct OpenedCloudMasterKey {
+    key: FolderKey,
+    passkey: OwnedKeychainWrite,
+}
+
+impl OpenedCloudMasterKey {
+    pub(crate) fn key(&self) -> &FolderKey {
+        &self.key
+    }
+
+    /// Replaces this device's key and passkey details with the opened ones
+    ///
+    /// # Errors
+    ///
+    /// Returns `recovery_message` without saving anything when the key belongs to another backup
+    pub(crate) async fn save(
+        self,
+        writes: &CloudBackupWriteClient,
+        recovery_message: &str,
+    ) -> Result<NamespaceKey, CloudBackupError> {
+        let Self { key, passkey } = self;
+        let FolderKey::Owned(key) = key else {
+            warn!("Master key recovery saved nothing: the cloud key belongs to another backup");
+            return Err(CloudBackupError::RecoveryRequired(recovery_message.into()));
+        };
+
+        writes.save_keychain(key.clone(), vec![passkey, OwnedKeychainWrite::MasterKey]).await?;
 
         info!("Recovered local master key from cloud");
-        Ok(master_key)
+        Ok(key)
     }
 }
 

@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use cove_cspp::backup_data::PasskeyProviderHint;
+use cove_cspp::master_key::FolderKey;
+use cove_cspp::master_key_crypto;
 use cove_device::passkey::{PasskeyAccess, PasskeyError};
 use tracing::{info, warn};
 
@@ -20,8 +22,8 @@ use crate::manager::cloud_backup_manager::{CloudBackupError, CloudBackupPasskeyH
 use cove_device::cloud_storage::CloudStorageClient;
 
 pub(crate) struct NamespaceMatch {
-    pub(crate) namespace_id: String,
-    pub(crate) master_key: cove_cspp::master_key::MasterKey,
+    /// The key the wrapper held, sorted by whether it derives the namespace it was found in
+    pub(crate) key: FolderKey,
     pub(crate) prf_salt: [u8; 32],
     pub(crate) credential_id: Vec<u8>,
     /// Where the matched passkey was created, from the wrapper it opened
@@ -29,6 +31,12 @@ pub(crate) struct NamespaceMatch {
     /// The wrapper the passkey opened, as downloaded, which a restore writes back to the
     /// namespace it activates
     pub(crate) opened_wrapper: DownloadedWrapper,
+}
+
+impl NamespaceMatch {
+    pub(crate) fn namespace_id(&self) -> &str {
+        self.key.namespace_id()
+    }
 }
 
 pub(crate) enum NamespaceMatchOutcome {
@@ -433,13 +441,14 @@ impl NamespacePasskeyMatchSession {
 
             self.attempted_candidates.insert(identity);
             let prf_key = prf_output_to_key(prf_output)?;
-            if let Ok(master_key) =
-                cove_cspp::master_key_crypto::decrypt_master_key(&candidate.encrypted, &prf_key)
-            {
+            if let Ok(key) = master_key_crypto::open_namespace_master_key(
+                &candidate.encrypted,
+                &prf_key,
+                &candidate.namespace_id,
+            ) {
                 matches.push(NamespaceMatch {
                     provider_hint: provider_hint(candidate),
-                    namespace_id: candidate.namespace_id.clone(),
-                    master_key,
+                    key,
                     prf_salt: candidate.encrypted.prf_salt,
                     credential_id,
                     opened_wrapper: candidate.wrapper.clone(),

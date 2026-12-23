@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use act_zero::{Addr, call};
 use cove_cspp::backup_data::PasskeyProviderHint;
-use cove_cspp::master_key::MasterKey;
+use cove_cspp::master_key::{FolderKey, NamespaceKey};
 use cove_device::cloud_storage::{CloudStorage, CloudStorageClient};
 use cove_device::keychain::Keychain;
 use cove_device::passkey::{PasskeyAccess, PasskeyError};
@@ -35,7 +35,7 @@ use crate::manager::cloud_backup_manager::{
 use crate::wallet::metadata::WalletId;
 
 use crate::manager::cloud_backup_manager::keychain::{
-    CloudBackupKeychain, RestoreActivationKeychainSnapshot,
+    CloudBackupKeychain, RestoreActivationKeychainSnapshot, RestoredPasskeyMaterial,
 };
 use crate::manager::cloud_backup_manager::model::CloudBackupExclusiveOperationClaim;
 use crate::manager::cloud_backup_manager::timing::log_elapsed;
@@ -52,8 +52,7 @@ pub(crate) enum CloudBackupRestoreEvent {
 }
 
 struct RestorableNamespace {
-    namespace_id: String,
-    master_key: MasterKey,
+    key: FolderKey,
     passkey: Option<RestorableNamespacePasskey>,
 }
 
@@ -113,7 +112,7 @@ fn merge_namespace_matches(accumulated: &mut Vec<NamespaceMatch>, discovered: Ve
     for namespace_match in discovered {
         if let Some(existing) = accumulated
             .iter_mut()
-            .find(|existing| existing.namespace_id == namespace_match.namespace_id)
+            .find(|existing| existing.namespace_id() == namespace_match.namespace_id())
         {
             *existing = namespace_match;
         } else {
@@ -125,12 +124,17 @@ fn merge_namespace_matches(accumulated: &mut Vec<NamespaceMatch>, discovered: Ve
 /// A downloaded wallet backup paired with the record id it was listed under
 type DownloadedWalletRecord = (String, DownloadedWalletBackup);
 
-/// What the apply phase found, keyed by the first namespace that produced each outcome
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RestoreResolution {
-    Restored { namespace_index: usize },
-    OnlyDuplicates { namespace_index: usize },
-    Nothing,
+/// What the apply phase found, and which folders it could make this device's backup
+///
+/// Only a folder whose key belongs to it is remembered, so a restore from any other folder keeps
+/// its wallets and activates nothing
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct RestoreResolution {
+    found_wallets: bool,
+    /// The first such folder that restored a wallet
+    restored_from: Option<usize>,
+    /// The first such folder that held a wallet already on this device
+    duplicate_from: Option<usize>,
 }
 
 /// What applying the downloaded wallets produced locally
@@ -173,17 +177,17 @@ impl RestoreFailureCategory {
 }
 
 impl RestoreResolution {
-    fn restored(self, namespace_index: usize) -> Self {
-        match self {
-            Self::Restored { .. } => self,
-            Self::OnlyDuplicates { .. } | Self::Nothing => Self::Restored { namespace_index },
+    fn restored(&mut self, namespace_index: usize, key: &FolderKey) {
+        self.found_wallets = true;
+        if key.owned().is_some() {
+            self.restored_from.get_or_insert(namespace_index);
         }
     }
 
-    fn skipped_duplicate(self, namespace_index: usize) -> Self {
-        match self {
-            Self::Nothing => Self::OnlyDuplicates { namespace_index },
-            Self::Restored { .. } | Self::OnlyDuplicates { .. } => self,
+    fn skipped_duplicate(&mut self, namespace_index: usize, key: &FolderKey) {
+        self.found_wallets = true;
+        if key.owned().is_some() {
+            self.duplicate_from.get_or_insert(namespace_index);
         }
     }
 }
@@ -313,14 +317,12 @@ impl RestoreOperation {
 
     pub(crate) async fn commit_restored_namespace(
         &self,
-        master_key: MasterKey,
+        key: NamespaceKey,
         passkey: Option<RestoredPasskeyMaterial>,
-        namespace_id: String,
         state: PersistedCloudBackupState,
         wallet_ids: Vec<WalletId>,
     ) -> Result<(), CloudBackupError> {
-        let commit =
-            RestoredNamespaceCommit { master_key, passkey, namespace_id, state, wallet_ids };
+        let commit = RestoredNamespaceCommit { key, passkey, state, wallet_ids };
 
         call!(self.supervisor.commit_restore_namespace_activation(self.operation_claim, commit))
             .await
@@ -360,10 +362,11 @@ impl RestoreOperation {
                 &mut report,
             )
             .await?;
-        let applied =
-            self.apply_downloaded_wallets(manager, &downloaded_wallets, &mut report).await?;
+        let applied = self
+            .apply_downloaded_wallets(manager, &namespace_wallets, &downloaded_wallets, &mut report)
+            .await?;
 
-        if matches!(applied.resolution, RestoreResolution::Nothing) && report.wallets_failed > 0 {
+        if !applied.resolution.found_wallets && report.wallets_failed > 0 {
             self.apply_outcome(CloudBackupRestoreOutcome::ProgressCleared).await?;
             return Err(applied.failures.all_failed_error());
         }
@@ -391,7 +394,7 @@ impl RestoreOperation {
             self.ensure_current().await?;
             let result = log_elapsed(
                 "Restore: cloud wallet listing",
-                cloud.list_wallet_backups(namespace.namespace_id.clone()),
+                cloud.list_wallet_backups(namespace.key.namespace_id().to_owned()),
             )
             .await;
             self.ensure_current().await?;
@@ -419,8 +422,7 @@ impl RestoreOperation {
                 return Ok(matches
                     .into_iter()
                     .map(|matched| RestorableNamespace {
-                        namespace_id: matched.namespace_id,
-                        master_key: matched.master_key,
+                        key: matched.key,
                         passkey: Some(RestorableNamespacePasskey {
                             credential_id: matched.credential_id,
                             prf_salt: matched.prf_salt,
@@ -465,13 +467,13 @@ impl RestoreOperation {
         let cspp = cove_cspp::Cspp::new(Keychain::global().clone());
         let fallback = try_restore_from_local_master_key(cloud, &cspp).await;
         self.ensure_current().await?;
-        let (master_key, namespace_id) = fallback
+        let key = fallback
             .map_err(|error| blocking_cloud_error(BlockingCloudStep::Restore, error))?
             .ok_or(error)?;
 
         // the local master key opens the namespace without reading its wrapper, so there is no
         // wrapper to write back when it activates
-        Ok(vec![RestorableNamespace { namespace_id, master_key, passkey: None }])
+        Ok(vec![RestorableNamespace { key: FolderKey::Owned(key), passkey: None }])
     }
 
     /// Download every listed wallet, tagging each with the index of its namespace
@@ -498,14 +500,14 @@ impl RestoreOperation {
         {
             let reader = WalletBackupReader::new(
                 cloud.clone(),
-                namespace.namespace_id.clone(),
-                Zeroizing::new(namespace.master_key.critical_data_key()),
+                namespace.key.namespace_id().to_owned(),
+                Zeroizing::new(namespace.key.critical_data_key()),
             );
 
             let namespace_downloaded = self
                 .download_wallets_for_restore(
                     &reader,
-                    &namespace.namespace_id,
+                    namespace.key.namespace_id(),
                     wallet_record_ids,
                     report,
                     &mut download_progress,
@@ -524,12 +526,13 @@ impl RestoreOperation {
     async fn apply_downloaded_wallets(
         &self,
         manager: &RustCloudBackupManager,
+        namespace_wallets: &[(RestorableNamespace, Vec<String>)],
         downloaded_wallets: &[(usize, DownloadedWalletRecord)],
         report: &mut CloudBackupRestoreReport,
     ) -> Result<RestoreApplication, CloudBackupError> {
         let mut restore_session = manager.restore_session()?;
         let restore_total = downloaded_wallets.len() as u32;
-        let mut resolution = RestoreResolution::Nothing;
+        let mut resolution = RestoreResolution::default();
         // download failures already counted here have no local category of their own
         let mut failures = match report.wallets_failed {
             0 => RestoreFailureCategory::None,
@@ -547,11 +550,12 @@ impl RestoreOperation {
             downloaded_wallets.iter().enumerate()
         {
             self.ensure_current().await?;
+            let key = &namespace_wallets[*namespace_index].0.key;
             match restore_session.restore(wallet) {
                 // activation marks every local wallet dirty, so an upgraded wallet uploads too
                 Ok(WalletRestoreOutcome::Restored { labels_warning, .. })
                 | Ok(WalletRestoreOutcome::SecretAdded { labels_warning, .. }) => {
-                    resolution = resolution.restored(*namespace_index);
+                    resolution.restored(*namespace_index, key);
                     report.wallets_restored += 1;
                     if let Some(warning) = labels_warning {
                         report.labels_failed_wallet_names.push(warning.wallet_name);
@@ -561,7 +565,7 @@ impl RestoreOperation {
                     }
                 }
                 Ok(WalletRestoreOutcome::AlreadyOnDevice { .. }) => {
-                    resolution = resolution.skipped_duplicate(*namespace_index);
+                    resolution.skipped_duplicate(*namespace_index, key);
                 }
                 Err(CloudBackupError::Cancelled) => return Err(CloudBackupError::Cancelled),
                 Err(error) => {
@@ -584,44 +588,37 @@ impl RestoreOperation {
     }
 
     /// Pick the cloud backup status to end on and activate the namespace it came from
+    ///
+    /// Wallets that came only from folders with another backup's key stay on this device, and
+    /// Cloud Backup stays as it was, so a new phone ends with it off
     async fn resolve_restored_status(
         &self,
         resolution: RestoreResolution,
         namespace_wallets: &[(RestorableNamespace, Vec<String>)],
     ) -> Result<CloudBackupStatus, CloudBackupError> {
-        let namespace_at =
-            |index: usize| namespace_wallets.get(index).map(|(namespace, _)| namespace);
-        match resolution {
-            RestoreResolution::Restored { namespace_index } => {
-                if let Some(active) = namespace_at(namespace_index) {
-                    self.activate_restored_namespace(active).await?;
-                }
-
-                Ok(CloudBackupStatus::Enabled)
-            }
-
-            RestoreResolution::OnlyDuplicates { namespace_index } => {
-                let state = RustCloudBackupManager::load_persisted_state();
-                if matches!(state, PersistedCloudBackupState::Disabled)
-                    && let Some(active) = namespace_at(namespace_index)
-                {
-                    self.activate_restored_namespace(active).await?;
-
-                    return Ok(CloudBackupStatus::Enabled);
-                }
-
-                // an unnormalized record admits no restore, so the fallback is never reached
-                Ok(RustCloudBackupManager::runtime_status_for(&state).unwrap_or_else(|| {
-                    CloudBackupStatus::Error(CLOUD_BACKUP_LOAD_FAILED_MESSAGE.into())
-                }))
-            }
-
-            RestoreResolution::Nothing => {
-                self.record_restore_without_backup().await?;
-
-                Ok(CloudBackupStatus::Disabled)
-            }
+        if !resolution.found_wallets {
+            self.record_restore_without_backup().await?;
+            return Ok(CloudBackupStatus::Disabled);
         }
+
+        let state = RustCloudBackupManager::load_persisted_state();
+        let duplicate_from = matches!(state, PersistedCloudBackupState::Disabled)
+            .then_some(resolution.duplicate_from)
+            .flatten();
+        let active = resolution
+            .restored_from
+            .or(duplicate_from)
+            .and_then(|index| namespace_wallets.get(index))
+            .and_then(|(namespace, _)| Some((namespace.key.owned()?, namespace.passkey.as_ref())));
+
+        if let Some((key, passkey)) = active {
+            self.activate_restored_namespace(key, passkey).await?;
+            return Ok(CloudBackupStatus::Enabled);
+        }
+
+        // an unnormalized record admits no restore, so the fallback is never reached
+        Ok(RustCloudBackupManager::runtime_status_for(&state)
+            .unwrap_or_else(|| CloudBackupStatus::Error(CLOUD_BACKUP_LOAD_FAILED_MESSAGE.into())))
     }
 
     async fn send_restore_progress(
@@ -633,25 +630,25 @@ impl RestoreOperation {
 
     async fn activate_restored_namespace(
         &self,
-        active: &RestorableNamespace,
+        key: &NamespaceKey,
+        passkey: Option<&RestorableNamespacePasskey>,
     ) -> Result<(), CloudBackupError> {
         self.ensure_current().await?;
 
         // the namespace must hold its key before activation queues the wallet uploads, so a
         // failed write-back fails the restore before anything is activated; the wallets it
         // restored stay, and a second restore activates the namespace once the write lands
-        let wrapper_completion = match &active.passkey {
+        let wrapper_completion = match passkey {
             Some(passkey) => Some(
                 self.writes
-                    .write_back_opened_wrapper(&active.namespace_id, &passkey.opened_wrapper)
+                    .write_back_opened_wrapper(key.namespace_id(), &passkey.opened_wrapper)
                     .await
                     .map_err(|error| blocking_cloud_error(BlockingCloudStep::Restore, error))?,
             ),
             None => None,
         };
 
-        let master_key = MasterKey::from_bytes(*active.master_key.as_bytes());
-        let passkey = active.passkey.as_ref().map(RestoredPasskeyMaterial::from);
+        let passkey = passkey.map(RestoredPasskeyMaterial::from);
         let wallets = CloudBackupStore::global().all_wallets()?;
         let wallet_count = wallets.len() as u32;
         let enabled_state = PersistedCloudBackupState::configured_after_restore(
@@ -660,9 +657,8 @@ impl RestoreOperation {
         );
 
         self.commit_restored_namespace(
-            master_key,
+            key.clone(),
             passkey,
-            active.namespace_id.clone(),
             enabled_state,
             wallets.into_iter().map(|wallet| wallet.id).collect(),
         )
@@ -884,17 +880,9 @@ impl RestoreOperation {
     }
 }
 
-pub(crate) struct RestoredPasskeyMaterial {
-    pub(crate) credential_id: Vec<u8>,
-    pub(crate) prf_salt: [u8; 32],
-    /// Where the passkey was created, from the wrapper it opened, saved with the credential
-    pub(crate) provider_hint: Option<PasskeyProviderHint>,
-}
-
 pub(crate) struct RestoredNamespaceCommit {
-    pub(crate) master_key: MasterKey,
+    pub(crate) key: NamespaceKey,
     pub(crate) passkey: Option<RestoredPasskeyMaterial>,
-    pub(crate) namespace_id: String,
     pub(crate) state: PersistedCloudBackupState,
     pub(crate) wallet_ids: Vec<WalletId>,
 }
@@ -909,50 +897,19 @@ impl From<&RestorableNamespacePasskey> for RestoredPasskeyMaterial {
     }
 }
 
-impl std::fmt::Debug for RestoredPasskeyMaterial {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestoredPasskeyMaterial")
-            .field("credential_id", &format_args!("<redacted len={}>", self.credential_id.len()))
-            .field("prf_salt", &"<redacted>")
-            .field("provider_hint", &self.provider_hint)
-            .finish()
-    }
-}
-
 /// Saves restored keychain entries, rolling back to `snapshot` if any save fails
 ///
 /// The caller captures `snapshot` before this call so it can also roll back
 /// later steps of the same restore commit
 pub(crate) fn save_restore_keychain_entries(
     snapshot: &RestoreActivationKeychainSnapshot,
-    master_key: MasterKey,
+    key: NamespaceKey,
     passkey: Option<RestoredPasskeyMaterial>,
-    namespace_id: String,
 ) -> Result<(), CloudBackupError> {
-    let keychain = Keychain::global();
-    let cloud_keychain = CloudBackupKeychain::new(keychain.clone());
-    let cspp = cove_cspp::Cspp::new(keychain.clone());
-
-    // the master key is saved only after the metadata save succeeds
-    let saved = match passkey {
-        Some(passkey) => cloud_keychain
-            .save_passkey_namespace_and_hint(
-                &passkey.credential_id,
-                passkey.prf_salt,
-                &namespace_id,
-                passkey.provider_hint.as_ref(),
-            )
-            .map_err(|error| CloudBackupError::internal_context("save cspp credentials", error)),
-        None => cloud_keychain
-            .save_namespace_id(&namespace_id)
-            .map_err(|error| CloudBackupError::internal_context("save namespace_id", error)),
-    }
-    .and_then(|()| {
-        cspp.save_master_key(&master_key)
-            .map_err(|error| CloudBackupError::internal_context("save master key", error))
-    });
-
-    saved.map_err(|error| rollback_restore_activation_keychain(snapshot, error))
+    CloudBackupKeychain::global()
+        .activate_namespace(&key, passkey.as_ref())
+        .map_err(|error| CloudBackupError::internal_context("save restored cloud backup", error))
+        .map_err(|error| rollback_restore_activation_keychain(snapshot, error))
 }
 
 pub(crate) fn rollback_restore_activation_keychain(
@@ -985,6 +942,7 @@ mod tests {
         xpub_only_wallet_metadata,
     };
     use crate::test_support::loaded_host_wait;
+    use cove_cspp::master_key::MasterKey;
     use cove_tokio::FutureTimeoutExt as _;
 
     #[tokio::test(flavor = "current_thread")]
@@ -1094,13 +1052,12 @@ mod tests {
 
         let result = save_restore_keychain_entries(
             &CloudBackupKeychain::global().capture_restore_activation_snapshot().unwrap(),
-            cove_cspp::master_key::MasterKey::generate(),
+            MasterKey::generate().into(),
             Some(RestoredPasskeyMaterial {
                 credential_id: vec![1, 2, 3],
                 prf_salt: [4; 32],
                 provider_hint: None,
             }),
-            "namespace-id".into(),
         );
 
         assert!(result.is_err());
@@ -1124,13 +1081,12 @@ mod tests {
 
         let result = save_restore_keychain_entries(
             &CloudBackupKeychain::global().capture_restore_activation_snapshot().unwrap(),
-            cove_cspp::master_key::MasterKey::generate(),
+            MasterKey::generate().into(),
             Some(RestoredPasskeyMaterial {
                 credential_id: vec![1, 2, 3],
                 prf_salt: [4; 32],
                 provider_hint: None,
             }),
-            "namespace-id".into(),
         );
 
         assert!(result.is_err());
@@ -1161,9 +1117,8 @@ mod tests {
 
         let result = save_restore_keychain_entries(
             &CloudBackupKeychain::global().capture_restore_activation_snapshot().unwrap(),
-            cove_cspp::master_key::MasterKey::generate(),
+            MasterKey::generate().into(),
             None,
-            "namespace-id".into(),
         );
 
         assert!(result.is_err());
@@ -1195,15 +1150,12 @@ mod tests {
 
         let master_key = MasterKey::generate();
         let namespace_id = master_key.namespace_id();
-        let active = RestorableNamespace {
-            namespace_id: namespace_id.clone(),
-            master_key,
-            passkey: Some(RestorableNamespacePasskey {
-                credential_id: vec![1, 2, 3],
-                prf_salt: [4; 32],
-                provider_hint: None,
-                opened_wrapper: DownloadedWrapper::new(b"{}".to_vec()),
-            }),
+        let key = NamespaceKey::from(master_key);
+        let passkey = RestorableNamespacePasskey {
+            credential_id: vec![1, 2, 3],
+            prf_salt: [4; 32],
+            provider_hint: None,
+            opened_wrapper: DownloadedWrapper::new(b"{}".to_vec()),
         };
 
         let operation = new_restore_operation_for_test(&manager).await;
@@ -1214,7 +1166,7 @@ mod tests {
             }
         });
 
-        operation.activate_restored_namespace(&active).await.unwrap();
+        operation.activate_restored_namespace(&key, Some(&passkey)).await.unwrap();
 
         assert_eq!(
             globals.keychain.get_entry(CSPP_NAMESPACE_ID_KEY).as_deref(),
@@ -1368,18 +1320,15 @@ mod tests {
         manager: &RustCloudBackupManager,
     ) -> Result<(), CloudBackupError> {
         let master_key = MasterKey::generate();
-        let active = RestorableNamespace {
-            namespace_id: master_key.namespace_id(),
-            master_key,
-            passkey: Some(RestorableNamespacePasskey {
-                credential_id: vec![1, 2, 3],
-                prf_salt: [4; 32],
-                provider_hint: None,
-                opened_wrapper: DownloadedWrapper::new(b"{}".to_vec()),
-            }),
+        let key = NamespaceKey::from(master_key);
+        let passkey = RestorableNamespacePasskey {
+            credential_id: vec![1, 2, 3],
+            prf_salt: [4; 32],
+            provider_hint: None,
+            opened_wrapper: DownloadedWrapper::new(b"{}".to_vec()),
         };
         let operation = new_restore_operation_for_test(manager).await;
-        operation.activate_restored_namespace(&active).await
+        operation.activate_restored_namespace(&key, Some(&passkey)).await
     }
 
     fn dirty_restore_wallet_ids() -> Vec<WalletId> {
@@ -1406,8 +1355,7 @@ mod tests {
     #[test]
     fn namespace_match_merge_preserves_first_seen_order_and_replaces_revisions_in_place() {
         let namespace_match = |namespace_id: &str, prf_salt: [u8; 32]| NamespaceMatch {
-            namespace_id: namespace_id.into(),
-            master_key: MasterKey::generate(),
+            key: MasterKey::generate().for_namespace(namespace_id),
             prf_salt,
             credential_id: vec![1, 2, 3],
             provider_hint: None,
@@ -1422,10 +1370,7 @@ mod tests {
         );
 
         assert_eq!(
-            accumulated
-                .iter()
-                .map(|namespace_match| namespace_match.namespace_id.as_str())
-                .collect::<Vec<_>>(),
+            accumulated.iter().map(NamespaceMatch::namespace_id).collect::<Vec<_>>(),
             vec!["first", "second", "third"]
         );
         assert_eq!(accumulated[1].prf_salt, [9; 32]);

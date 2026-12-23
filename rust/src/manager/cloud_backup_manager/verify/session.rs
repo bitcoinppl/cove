@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use cove_cspp::backup_data::{EncryptedMasterKeyBackup, MasterKeyBackupVersion, WalletEntry};
-use cove_cspp::master_key::MasterKey;
+use cove_cspp::master_key::{FolderKey, NamespaceKey};
 
 use crate::database::Database;
 use crate::database::cloud_backup::{CloudBackupRecordKey, PersistedCloudBlobState};
@@ -68,12 +68,12 @@ enum MasterKeyAuthorizationSource {
 }
 
 struct AuthenticatedMasterKey {
-    master_key: MasterKey,
+    master_key: NamespaceKey,
     source: MasterKeyAuthorizationSource,
 }
 
 impl AuthenticatedMasterKey {
-    fn new(master_key: MasterKey, source: MasterKeyAuthorizationSource) -> Self {
+    fn new(master_key: NamespaceKey, source: MasterKeyAuthorizationSource) -> Self {
         Self { master_key, source }
     }
 }
@@ -85,7 +85,13 @@ enum MasterKeyResolution {
 
 enum ContinuableMasterKeyResolution {
     Authenticated(AuthenticatedMasterKey),
-    NeedsWrapperRepair(WrapperRepairCause),
+    NeedsWrapperRepair(WrapperRepair),
+}
+
+/// A rebuild of the cloud wrapper, which only the namespace's own local key can start
+struct WrapperRepair {
+    local_key: NamespaceKey,
+    cause: WrapperRepairCause,
 }
 
 /// Why verification rebuilds the cloud wrapper from the local master key
@@ -133,13 +139,13 @@ pub(crate) enum CloudBackupDeepVerificationStep {
 pub(crate) struct CloudBackupPreparedDeepVerificationWrapperRepair {
     session: VerificationSession,
     preparation: CloudBackupPreparedPasskeyWrapperRepair,
-    authenticated_master_key: MasterKey,
+    authenticated_master_key: NamespaceKey,
 }
 
 /// Resume token after wrapper repair upload proves the master key again
 pub(crate) struct CloudBackupPendingDeepVerificationResume {
     session: VerificationSession,
-    authenticated_master_key: MasterKey,
+    authenticated_master_key: NamespaceKey,
 }
 
 /// Prepared auto-sync upload for missing or stale wallet blobs
@@ -155,9 +161,8 @@ pub(crate) struct CloudBackupPendingDeepVerificationAutoSyncResume {
 
 /// Wallet upload payload produced by deep verification auto-sync
 pub(crate) struct CloudBackupDeepVerificationAutoSyncUpload {
-    namespace_id: String,
     wallets: Vec<WalletMetadata>,
-    master_key: MasterKey,
+    master_key: NamespaceKey,
 }
 
 /// Uploaded wallet set returned after deep verification auto-sync
@@ -221,8 +226,8 @@ impl CloudBackupPendingDeepVerificationAutoSyncResume {
 }
 
 impl CloudBackupDeepVerificationAutoSyncUpload {
-    pub(crate) fn into_parts(self) -> (String, Vec<WalletMetadata>, MasterKey) {
-        (self.namespace_id, self.wallets, self.master_key)
+    pub(crate) fn into_parts(self) -> (Vec<WalletMetadata>, NamespaceKey) {
+        (self.wallets, self.master_key)
     }
 }
 
@@ -278,7 +283,8 @@ pub(crate) struct VerificationSession {
     pub(crate) authority: PasskeyRequestAuthority,
     pub(crate) namespace: String,
     pub(crate) report: DeepVerificationReport,
-    pub(crate) local_master_key: Option<MasterKey>,
+    /// This device's key, sorted by whether it derives `namespace`
+    pub(crate) local_master_key: Option<FolderKey>,
     pub(crate) wallet_record_ids: Option<Vec<String>>,
     pub(crate) wallets_missing: bool,
     pub(crate) force_discoverable: bool,
@@ -402,10 +408,11 @@ impl VerificationSession {
     ) -> Result<Self, CloudBackupError> {
         let keychain = Keychain::global().clone();
         let cloud_keychain = CloudBackupKeychain::new(keychain.clone());
-        let local_master_key =
-            cove_cspp::Cspp::new(keychain).load_master_key_from_store().map_err(|source| {
-                CloudBackupError::internal_context("load local master key", source)
-            })?;
+        let namespace = manager.current_namespace_id()?;
+        let local_master_key = cove_cspp::Cspp::new(keychain)
+            .load_master_key_from_store()
+            .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
+            .map(|master_key| master_key.for_namespace(&namespace));
 
         Ok(Self {
             manager: manager.clone(),
@@ -415,7 +422,7 @@ impl VerificationSession {
             cloud: CloudStorage::global_explicit_client(),
             passkey: PasskeyAccess::global().clone(),
             authority,
-            namespace: manager.current_namespace_id()?,
+            namespace,
             report: DeepVerificationReport {
                 master_key_wrapper_repaired: false,
                 local_master_key_repaired: false,
@@ -441,9 +448,40 @@ impl VerificationSession {
         ));
     }
 
-    /// Saves a keychain write this pass proved, under its operation and namespace
-    async fn save_owned(&self, write: OwnedKeychainWrite) -> Result<(), CloudBackupError> {
-        self.writes.save_keychain(self.namespace.clone(), vec![write]).await
+    /// Saves a keychain write this pass proved with `key`, under its operation
+    async fn save_owned(
+        &self,
+        key: &NamespaceKey,
+        write: OwnedKeychainWrite,
+    ) -> Result<(), CloudBackupError> {
+        self.writes.save_keychain(key.clone(), vec![write]).await
+    }
+
+    /// This device's key, when it derives the namespace being verified
+    fn owned_local_key(&self) -> Option<&NamespaceKey> {
+        self.local_master_key.as_ref().and_then(FolderKey::owned)
+    }
+
+    /// Rebuilds the cloud wrapper from this device's key, or ends the pass when no key here
+    /// belongs to the backup
+    ///
+    /// Checked before the wallets are listed, since a missing list would otherwise offer to
+    /// recreate it with a key that can't write there
+    fn wrapper_repair_or_reinitialize(
+        &self,
+        cause: WrapperRepairCause,
+        context: &str,
+    ) -> MasterKeyResolution {
+        let Some(local_key) = self.owned_local_key().cloned() else {
+            return MasterKeyResolution::Finished(self.reinitialize_result(&format!(
+                "{context} and no local master key belongs to this backup"
+            )));
+        };
+
+        info!("Verify: {context}, repairing wrapper from local key");
+        MasterKeyResolution::Continue(ContinuableMasterKeyResolution::NeedsWrapperRepair(
+            WrapperRepair { local_key, cause },
+        ))
     }
 
     pub(crate) async fn run(mut self) -> Result<CloudBackupDeepVerificationStep, CloudBackupError> {
@@ -501,8 +539,8 @@ impl VerificationSession {
                 authenticated_master
             }
 
-            ContinuableMasterKeyResolution::NeedsWrapperRepair(cause) => {
-                match self.repair_wrapper_from_local_key(cause).await? {
+            ContinuableMasterKeyResolution::NeedsWrapperRepair(repair) => {
+                match self.repair_wrapper_from_local_key(repair).await? {
                     RepairedMasterKeyResolution::PreparedWrapperRepair(prepared) => {
                         return Ok(CloudBackupDeepVerificationStep::PreparedWrapperRepair(
                             prepared,
@@ -587,16 +625,7 @@ impl VerificationSession {
                 Ok(EncryptedMasterKeyStep::Loaded { encrypted, revision_hash })
             }
 
-            Err(CloudStorageError::NotFound(_)) => {
-                if self.local_master_key.is_some() {
-                    info!("Verify: master key backup missing from cloud, repairing from local key");
-                    return Ok(EncryptedMasterKeyStep::Missing);
-                }
-
-                Ok(EncryptedMasterKeyStep::Finished(
-                    self.reinitialize_result("master key backup missing and no local master key"),
-                ))
-            }
+            Err(CloudStorageError::NotFound(_)) => Ok(EncryptedMasterKeyStep::Missing),
 
             Err(error) => Ok(EncryptedMasterKeyStep::Finished(
                 self.cloud_storage_retry_result("failed to download master key backup", error),
@@ -609,10 +638,9 @@ impl VerificationSession {
         encrypted_master: Option<&EncryptedMasterKeyBackup>,
     ) -> Result<MasterKeyResolution, CloudBackupError> {
         let Some(encrypted_master) = encrypted_master else {
-            return Ok(MasterKeyResolution::Continue(
-                ContinuableMasterKeyResolution::NeedsWrapperRepair(
-                    WrapperRepairCause::WrapperMissing,
-                ),
+            return Ok(self.wrapper_repair_or_reinitialize(
+                WrapperRepairCause::WrapperMissing,
+                "master key backup missing",
             ));
         };
 
@@ -623,32 +651,28 @@ impl VerificationSession {
                 return Ok(MasterKeyResolution::Finished(self.resolve_cancellation_outcome()));
             }
             PasskeyAuthOutcome::NoCredentialFound => {
-                if self.local_master_key.is_some() {
-                    info!("Verify: no passkey found for the master key, repairing from local key");
-                    return Ok(MasterKeyResolution::Continue(
-                        ContinuableMasterKeyResolution::NeedsWrapperRepair(
-                            WrapperRepairCause::PasskeyNotFound,
-                        ),
-                    ));
-                }
-
-                return Ok(MasterKeyResolution::Finished(
-                    self.reinitialize_result("no passkey found and no local master key"),
+                return Ok(self.wrapper_repair_or_reinitialize(
+                    WrapperRepairCause::PasskeyNotFound,
+                    "no passkey found",
                 ));
             }
         };
 
         self.report.credential_recovered = authenticated.credential_recovered;
 
-        match master_key_crypto::decrypt_master_key(encrypted_master, &authenticated.prf_key) {
-            // cloud wrapper decrypted, so this is the trusted master key for later wallet checks
-            Ok(master_key) => {
+        match master_key_crypto::open_namespace_master_key(
+            encrypted_master,
+            &authenticated.prf_key,
+            &self.namespace,
+        ) {
+            // the wrapper holds the namespace's own key, which later wallet checks can trust
+            Ok(FolderKey::Owned(master_key)) => {
                 let write = OwnedKeychainWrite::Passkey {
                     credential_id: authenticated.credential_id.clone(),
                     prf_salt,
                     provider_hint: encrypted_master.passkey_provider_hint.clone(),
                 };
-                if let Err(error) = self.save_owned(write).await {
+                if let Err(error) = self.save_owned(&master_key, write).await {
                     let error =
                         CloudBackupError::internal_context("save cloud backup passkey", error);
                     return Ok(MasterKeyResolution::Finished(
@@ -663,24 +687,16 @@ impl VerificationSession {
                     ),
                 )))
             }
-            // the passkey worked but the wrapper is stale; use the local key to replace it
-            Err(error) if self.local_master_key.is_some() => {
-                info!(
-                    "Verify: passkey did not decrypt the master key ({error}), repairing wrapper"
-                );
-                Ok(MasterKeyResolution::Continue(
-                    ContinuableMasterKeyResolution::NeedsWrapperRepair(
-                        WrapperRepairCause::StaleWrapper {
-                            credential_id: authenticated.credential_id,
-                        },
-                    ),
-                ))
+            // nothing here may be saved, the passkey that opened it included
+            Ok(FolderKey::ReadOnly(_)) => {
+                Ok(MasterKeyResolution::Finished(self.foreign_cloud_key_result()))
             }
 
-            // without a local key there is no trusted source left to rebuild the cloud wrapper
-            Err(error) => Ok(MasterKeyResolution::Finished(self.reinitialize_result(&format!(
-                "passkey did not decrypt the master key ({error}) and no local master key"
-            )))),
+            // the passkey worked but the wrapper is stale; use the local key to replace it
+            Err(error) => Ok(self.wrapper_repair_or_reinitialize(
+                WrapperRepairCause::StaleWrapper { credential_id: authenticated.credential_id },
+                &format!("passkey did not decrypt the master key ({error})"),
+            )),
         }
     }
 
@@ -722,29 +738,26 @@ impl VerificationSession {
 
     async fn apply_verified_cloud_master_key(
         &mut self,
-        master_key: &MasterKey,
+        master_key: &NamespaceKey,
     ) -> Result<(), CloudBackupError> {
-        let repaired = match &self.local_master_key {
-            // restore the missing local key from the verified cloud backup
-            None => {
+        let repaired = match self.owned_local_key() {
+            // keep the local key when it already matches the verified cloud key
+            Some(local_key)
+                if local_key.master_key().as_bytes() == master_key.master_key().as_bytes() =>
+            {
+                false
+            }
+
+            // replace a missing or stale local key with the one this backup belongs to
+            _ => {
                 self.save_verified_master_key(master_key).await?;
                 info!("Repaired local master key from cloud");
                 true
             }
-
-            // replace a stale local key after cloud decryption proves the cloud key is valid
-            Some(local_key) if local_key.as_bytes() != master_key.as_bytes() => {
-                self.save_verified_master_key(master_key).await?;
-                info!("Repaired local master key to match cloud");
-                true
-            }
-
-            // keep the local key when it already matches the verified cloud key
-            Some(_) => false,
         };
 
         if repaired {
-            self.local_master_key = Some(MasterKey::from_bytes(*master_key.as_bytes()));
+            self.local_master_key = Some(FolderKey::Owned(master_key.clone()));
             self.report.local_master_key_repaired = true;
         }
 
@@ -753,10 +766,10 @@ impl VerificationSession {
 
     async fn save_verified_master_key(
         &self,
-        master_key: &MasterKey,
+        master_key: &NamespaceKey,
     ) -> Result<(), CloudBackupError> {
-        let write = OwnedKeychainWrite::MasterKey(MasterKey::from_bytes(*master_key.as_bytes()));
-        self.save_owned(write).await.map_err(|error| match error {
+        let write = OwnedKeychainWrite::MasterKey;
+        self.save_owned(master_key, write).await.map_err(|error| match error {
             CloudBackupError::Cancelled => CloudBackupError::Cancelled,
             error => CloudBackupError::internal_context("repair local master key", error),
         })
@@ -764,31 +777,20 @@ impl VerificationSession {
 
     async fn repair_wrapper_from_local_key(
         self,
-        cause: WrapperRepairCause,
+        repair: WrapperRepair,
     ) -> Result<RepairedMasterKeyResolution, CloudBackupError> {
-        let Some(local_master_key) = self.local_master_key.as_ref() else {
-            return Ok(RepairedMasterKeyResolution::Finished(
-                self.reinitialize_result("wrapper repair needs a local master key"),
-            ));
-        };
-        let local_master_key = MasterKey::from_bytes(*local_master_key.as_bytes());
-
-        let repair = WrapperRepairOperation::new(
-            &self.cloud,
-            &self.passkey,
-            &self.authority,
-            &self.namespace,
-        );
+        let WrapperRepair { local_key, cause } = repair;
+        let repair = WrapperRepairOperation::new(&self.cloud, &self.passkey, &self.authority);
         let proves_passkey_missing = cause.proves_passkey_missing();
         let strategy = cause.strategy();
 
         let wallet_record_ids = self.wallet_record_ids.as_deref().unwrap_or(&[]);
-        match repair.prepare(&local_master_key, wallet_record_ids, strategy).await {
+        match repair.prepare(&local_key, wallet_record_ids, strategy).await {
             Ok(preparation) => Ok(RepairedMasterKeyResolution::PreparedWrapperRepair(Box::new(
                 CloudBackupPreparedDeepVerificationWrapperRepair {
                     session: self,
                     preparation,
-                    authenticated_master_key: local_master_key,
+                    authenticated_master_key: local_key,
                 },
             ))),
 
@@ -820,7 +822,7 @@ impl VerificationSession {
 
     async fn resume_after_wrapper_repair(
         mut self,
-        authenticated_master_key: MasterKey,
+        authenticated_master_key: NamespaceKey,
     ) -> Result<CloudBackupDeepVerificationStep, CloudBackupError> {
         self.report.master_key_wrapper_repaired = true;
         info!("Repaired cloud master key wrapper");
@@ -900,16 +902,13 @@ impl VerificationSession {
 
         let count = unsynced.len() as u32;
         info!("Deep verify: {count} local wallet(s) not in cloud, auto-syncing");
-        let namespace_id = self.namespace.clone();
-        let upload_master_key = authenticated_master.master_key;
 
         CloudBackupDeepVerificationStep::PreparedAutoSync(Box::new(
             CloudBackupPreparedDeepVerificationAutoSync {
                 session: self,
                 upload: CloudBackupDeepVerificationAutoSyncUpload {
-                    namespace_id,
                     wallets: unsynced,
-                    master_key: upload_master_key,
+                    master_key: authenticated_master.master_key,
                 },
             },
         ))
@@ -1091,6 +1090,21 @@ impl VerificationSession {
 
     fn detail(&self) -> Option<CloudBackupDetail> {
         self.report.detail.clone()
+    }
+
+    /// The cloud copy of the master key belongs to another backup, so nothing was saved from it
+    ///
+    /// With the backup's own key still on this device the wallets there stay protected by it, so
+    /// this offers another try and never a replacement of the backup
+    fn foreign_cloud_key_result(&self) -> DeepVerificationResult {
+        if self.owned_local_key().is_none() {
+            return self.reinitialize_result(
+                "neither the cloud nor the local master key belongs to this backup",
+            );
+        }
+
+        warn!("Verify: the cloud master key belongs to another backup, keeping the local one");
+        self.retry_result(CloudBackupFailureReason::CannotUnlock)
     }
 
     /// Builds a retryable verification failure while preserving the latest backup detail for UI recovery prompts

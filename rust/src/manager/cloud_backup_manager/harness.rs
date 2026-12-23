@@ -25,6 +25,7 @@ mod passkey_tests;
 mod process;
 mod prompt_progress;
 mod recovered_enable_tests;
+mod recovery_key_tests;
 mod reset_tests;
 mod row_delete_tests;
 mod runtime;

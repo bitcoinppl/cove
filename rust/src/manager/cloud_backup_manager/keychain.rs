@@ -1,4 +1,5 @@
 use cove_cspp::backup_data::PasskeyProviderHint;
+use cove_cspp::master_key::NamespaceKey;
 use cove_cspp::{ActiveMasterKeySnapshot, Cspp, CsppStore as _};
 use cove_device::keychain::{Keychain, KeychainError};
 use cove_util::json::JsonDecodeError;
@@ -76,6 +77,9 @@ pub(crate) enum CloudBackupKeychainError {
     #[error("{0}")]
     MasterKey(#[from] cove_cspp::CsppError),
 
+    #[error("the master key does not belong to the active cloud backup")]
+    MasterKeyOfAnotherNamespace,
+
     #[error(
         "failed to roll back cloud backup keychain save after original error: {original}; rollback error: {rollback}"
     )]
@@ -110,6 +114,24 @@ fn describe_restore_activation_failure(
     parts.into_iter().flatten().collect::<Vec<_>>().join(" and ")
 }
 
+/// The passkey that opened a restored namespace, saved with it when it activates
+pub(crate) struct RestoredPasskeyMaterial {
+    pub(crate) credential_id: Vec<u8>,
+    pub(crate) prf_salt: [u8; 32],
+    /// Where the passkey was created, from the wrapper it opened, saved with the credential
+    pub(crate) provider_hint: Option<PasskeyProviderHint>,
+}
+
+impl std::fmt::Debug for RestoredPasskeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RestoredPasskeyMaterial")
+            .field("credential_id", &format_args!("<redacted len={}>", self.credential_id.len()))
+            .field("prf_salt", &"<redacted>")
+            .field("provider_hint", &self.provider_hint)
+            .finish()
+    }
+}
+
 /// Who may clear Cloud Backup's local keychain state, including its namespace
 ///
 /// Only one of them can exist at a time: the recovery-cleanup permit is granted only while no
@@ -141,12 +163,47 @@ impl CloudBackupKeychain {
         self.0.get(CSPP_NAMESPACE_ID_KEY.into())
     }
 
-    pub(crate) fn save_namespace_id(
+    /// Replaces a missing or stale local master key with the active namespace's own
+    ///
+    /// This and [`Self::activate_namespace`] are the only saves of an active master key outside
+    /// an Enable's promotion, which checks its staged key against its journal's namespace. Both
+    /// take a [`NamespaceKey`], so the saved key always derives the saved namespace
+    ///
+    /// # Errors
+    ///
+    /// Returns an error without saving when the keychain holds another namespace
+    pub(crate) fn save_master_key(
         &self,
-        namespace_id: &str,
+        key: &NamespaceKey,
     ) -> Result<(), CloudBackupKeychainError> {
-        self.0.save(CSPP_NAMESPACE_ID_KEY.into(), namespace_id.to_owned())?;
+        if self.namespace_id()?.as_deref() != Some(key.namespace_id()) {
+            return Err(CloudBackupKeychainError::MasterKeyOfAnotherNamespace);
+        }
+
+        Cspp::new(self.0.clone()).save_master_key(key.master_key())?;
         Ok(())
+    }
+
+    /// Makes the namespace `key` derives the active one, with the passkey that opened it
+    ///
+    /// A failure can leave some entries saved, so the caller restores its snapshot
+    pub(crate) fn activate_namespace(
+        &self,
+        key: &NamespaceKey,
+        passkey: Option<&RestoredPasskeyMaterial>,
+    ) -> Result<(), CloudBackupKeychainError> {
+        match passkey {
+            Some(passkey) => self.save_passkey_namespace_and_hint(
+                &passkey.credential_id,
+                passkey.prf_salt,
+                key.namespace_id(),
+                passkey.provider_hint.as_ref(),
+            )?,
+            None => self.0.save(CSPP_NAMESPACE_ID_KEY.into(), key.namespace_id().to_owned())?,
+        }
+
+        // the master key is saved only after the metadata save succeeds
+        self.save_master_key(key)
     }
 
     pub(crate) fn has_prf_salt(&self) -> Result<bool, KeychainError> {
@@ -506,9 +563,20 @@ impl CloudBackupKeychain {
 
 #[cfg(test)]
 mod test_support {
-    use super::{CloudBackupKeychain, CloudBackupKeychainError};
+    use cove_cspp::CsppStore as _;
+
+    use super::{CSPP_NAMESPACE_ID_KEY, CloudBackupKeychain, CloudBackupKeychainError};
 
     impl CloudBackupKeychain {
+        /// Saves a namespace without a key, as a device that lost its key has it
+        pub(crate) fn save_namespace_id(
+            &self,
+            namespace_id: &str,
+        ) -> Result<(), CloudBackupKeychainError> {
+            self.0.save(CSPP_NAMESPACE_ID_KEY.into(), namespace_id.to_owned())?;
+            Ok(())
+        }
+
         /// Saves a passkey and its namespace without a provider hint, as a device set up before
         /// hints were stored has them
         pub(crate) fn save_passkey_and_namespace(

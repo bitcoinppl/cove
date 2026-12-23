@@ -1,3 +1,4 @@
+use cove_cspp::master_key::{FolderKey, NamespaceKey};
 use cove_device::cloud_storage::CloudStorageClient;
 use tracing::info;
 
@@ -20,7 +21,7 @@ pub(crate) use disable::{
 pub(crate) use enable::{
     CloudBackupEnablePasskeyPreparation, CloudBackupEnablePasskeyRegistration,
     CloudBackupEnablePreparation, CloudBackupEnableRecoveryCompletion,
-    CloudBackupEnableRecoveryPreparation, CloudBackupNoDiscoveryEnablePreparation,
+    CloudBackupEnableRecoveryStep, CloudBackupNoDiscoveryEnablePreparation,
     CloudBackupReadyEnableUpload, CloudBackupRegisteredEnablePasskey,
     CloudBackupSavedPasskeyConfirmation, CloudBackupUploadedEnableBackup,
     EnablePasskeyRegistrationFlow,
@@ -38,7 +39,7 @@ const RECREATE_MANIFEST_RECOVERY_MESSAGE: &str =
 pub(crate) async fn try_restore_from_local_master_key<S>(
     cloud: &CloudStorageClient,
     cspp: &cove_cspp::Cspp<S>,
-) -> Result<Option<(cove_cspp::master_key::MasterKey, String)>, CloudBackupError>
+) -> Result<Option<NamespaceKey>, CloudBackupError>
 where
     S: cove_cspp::CsppStore,
     S::Error: std::fmt::Display,
@@ -49,16 +50,18 @@ where
     else {
         return Ok(None);
     };
-    let namespace_id = master_key.namespace_id();
+    let key = NamespaceKey::from(master_key);
+    let namespace_id = key.namespace_id();
 
-    let has_wallets =
-        cloud.list_wallet_backups(namespace_id.clone()).await.map(|ids| !ids.is_empty()).map_err(
-            |error| CloudBackupError::cloud_storage_context("list wallet backups", error),
-        )?;
+    let has_wallets = cloud
+        .list_wallet_backups(namespace_id.to_owned())
+        .await
+        .map(|ids| !ids.is_empty())
+        .map_err(|error| CloudBackupError::cloud_storage_context("list wallet backups", error))?;
 
     if has_wallets {
         info!("Restore: found local master key with wallets, namespace_id={namespace_id}");
-        Ok(Some((master_key, namespace_id)))
+        Ok(Some(key))
     } else {
         info!(
             "Restore: local master key found but no wallets in cloud, falling through to passkey matching"
@@ -71,22 +74,22 @@ pub(crate) async fn load_master_key_for_cloud_action<S, F, Fut>(
     cspp: &cove_cspp::Cspp<S>,
     namespace: &str,
     recover_missing_or_stale: F,
-) -> Result<cove_cspp::master_key::MasterKey, CloudBackupError>
+) -> Result<NamespaceKey, CloudBackupError>
 where
     S: cove_cspp::CsppStore,
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<cove_cspp::master_key::MasterKey, CloudBackupError>>,
+    Fut: std::future::Future<Output = Result<NamespaceKey, CloudBackupError>>,
 {
     let local_master_key = cspp
         .load_master_key_from_store()
-        .map_err(|source| CloudBackupError::internal_context("load local master key", source))?;
+        .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
+        .map(|master_key| master_key.for_namespace(namespace));
 
     match local_master_key {
-        Some(master_key) if master_key.namespace_id() == namespace => return Ok(master_key),
-        Some(master_key) => {
-            let local_namespace = master_key.namespace_id();
+        Some(FolderKey::Owned(key)) => return Ok(key),
+        Some(FolderKey::ReadOnly(_)) => {
             info!(
-                "Local master key namespace_id={local_namespace} does not match active namespace_id={namespace}, recovering from cloud"
+                "Local master key does not belong to active namespace_id={namespace}, recovering from cloud"
             );
         }
         None => {}

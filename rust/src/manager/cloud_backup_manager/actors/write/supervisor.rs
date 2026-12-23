@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 
 use act_zero::{Actor, ActorResult, Addr, Produces, WeakAddr, call, send};
+use cove_cspp::master_key::NamespaceKey;
 use cove_device::cloud_storage::CloudStorageClient;
 use cove_tokio::task::spawn_actor;
 use tokio::sync::oneshot;
@@ -770,16 +771,16 @@ impl CloudBackupWriteSupervisor {
         Produces::ok(receiver)
     }
 
-    /// Saves keys a producer proved for `namespace_id`, as the producer's class allows
+    /// Saves writes a producer proved with `key`, as the producer's class allows
     pub(crate) async fn save_keychain(
         &mut self,
         class: CommandClass,
-        namespace_id: String,
+        key: NamespaceKey,
         writes: Vec<OwnedKeychainWrite>,
     ) -> ActorResult<CloudBackupWriteResultReceiver<LaneOutput>> {
         let receiver = self.submit(
             class,
-            CloudBackupRemoteWriteCommand::SaveKeychain { namespace_id, writes },
+            CloudBackupRemoteWriteCommand::SaveKeychain { key, writes },
             CloudBackupWriteLocalCompletion::KeychainSave,
         );
         Produces::ok(receiver)

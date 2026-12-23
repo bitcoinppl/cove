@@ -376,17 +376,20 @@ fn a_turned_off_configurations_late_keychain_save_is_refused() {
         assert_ne!(first, second);
         assert_ne!(first_key, second_key);
 
-        // A's worker answers late with A's keys, for B's namespace so only its authority differs
+        // A's worker answers late with a passkey it opened A with, beside B's key so only its
+        // authority differs
         let late = vec![
             OwnedKeychainWrite::Passkey {
                 credential_id: vec![0xa1; 16],
                 prf_salt: [0xa2; 32],
                 provider_hint: None,
             },
-            OwnedKeychainWrite::MasterKey(master_key(&first_key)),
+            OwnedKeychainWrite::MasterKey,
         ];
-        let refused =
-            app.block_on("A's late save", first_writes.save_keychain(second.clone(), late));
+        let refused = app.block_on(
+            "A's late save",
+            first_writes.save_keychain(namespace_key(&second_key), late),
+        );
 
         assert!(
             matches!(
@@ -395,20 +398,22 @@ fn a_turned_off_configurations_late_keychain_save_is_refused() {
             ),
             "{refused:?}"
         );
-        assert_eq!(keychain_namespace(), Some(second.clone()));
+        assert_eq!(keychain_namespace(), Some(second));
         assert_eq!(master_key_bytes(), Some(second_key.clone()));
         assert_eq!(credential_id(), second_credential);
 
         // B's own background work still saves its keys
         let second_writes = app.block_on("B's writes", current_background_writes(&manager));
-        let own = vec![OwnedKeychainWrite::MasterKey(master_key(&second_key))];
-        let saved = app.block_on("B's save", second_writes.save_keychain(second, own));
+        let own = vec![OwnedKeychainWrite::MasterKey];
+        let saved =
+            app.block_on("B's save", second_writes.save_keychain(namespace_key(&second_key), own));
         assert!(saved.is_ok(), "{saved:?}");
     });
 }
 
-fn master_key(bytes: &[u8]) -> cove_cspp::master_key::MasterKey {
-    cove_cspp::master_key::MasterKey::from_bytes(bytes.try_into().expect("a 32 byte master key"))
+fn namespace_key(bytes: &[u8]) -> cove_cspp::master_key::NamespaceKey {
+    let bytes = bytes.try_into().expect("a 32 byte master key");
+    cove_cspp::master_key::MasterKey::from_bytes(bytes).into()
 }
 
 /// Seeds backup A without a local master key, lets `start` begin a recovery of it whose passkey

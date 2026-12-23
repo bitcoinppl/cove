@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use cove_cspp::master_key::FolderKey;
 use cove_device::cloud_storage::{CloudStorage, CloudStorageClient, CloudStorageError};
 use cove_device::keychain::Keychain;
 use futures::stream::{self, StreamExt as _};
@@ -9,7 +10,6 @@ use zeroize::Zeroizing;
 
 use super::{
     CLOUD_BACKUP_IO_CONCURRENCY, CLOUD_ONLY_RESTORE_RECOVERY_MESSAGE, blocking_cloud_error,
-    load_master_key_for_cloud_action,
 };
 use crate::backup::import::CloudRestorePlacement;
 use crate::database::Database;
@@ -23,6 +23,7 @@ use crate::manager::cloud_backup_manager::owner::delete_authorization::{
 };
 use crate::manager::cloud_backup_manager::owner::inventory::RecordRead;
 use crate::manager::cloud_backup_manager::screen::CloudBackupUnreadableKind;
+use crate::manager::cloud_backup_manager::verify::PasskeyAuthPolicy;
 use crate::manager::cloud_backup_manager::wallets::{
     DownloadedWalletBackup, PasskeyRequestAuthority, WalletBackupLookup, WalletBackupReadError,
     WalletBackupReader, WalletRestoreOutcome, WalletRestoreSession,
@@ -34,8 +35,15 @@ use crate::manager::cloud_backup_manager::{
 };
 use crate::wallet_identity::{LocalWalletIdentities, NamedWalletCoverage};
 
-pub(crate) struct CloudBackupPreparedWalletRestore {
-    reader: WalletBackupReader,
+/// The keys a wallet restore from the active namespace may read with
+pub(crate) enum CloudBackupPreparedWalletRestore {
+    /// The namespace's own key, so a record it reads is this backup's copy of the wallet
+    Owned(WalletBackupReader),
+    /// Keys of other backups found with the namespace, tried in order
+    ///
+    /// They can bring a wallet back, but a record one of them reads is never counted as this
+    /// backup's copy, since no upload can write another one like it
+    ReadOnly { first: WalletBackupReader, second: Option<WalletBackupReader> },
 }
 
 impl CloudBackupPreparedWalletRestore {
@@ -52,11 +60,25 @@ impl CloudBackupPreparedWalletRestore {
         Ok(outcome)
     }
 
+    async fn download(&self, record_id: &str) -> Result<DownloadedWalletBackup, CloudBackupError> {
+        match self {
+            Self::Owned(reader) | Self::ReadOnly { first: reader, second: None } => {
+                reader.download(record_id).await
+            }
+            Self::ReadOnly { first, second: Some(second) } => {
+                match first.download(record_id).await {
+                    Err(CloudBackupError::Crypto(_)) => second.download(record_id).await,
+                    downloaded => downloaded,
+                }
+            }
+        }
+    }
+
     async fn restore_downloaded_record(
         &self,
         record_id: &str,
     ) -> Result<WalletRestoreOutcome, CloudBackupError> {
-        let wallet = self.reader.download(record_id).await?;
+        let wallet = self.download(record_id).await?;
 
         // read after the download, so a local wallet deleted while it waited is not counted and
         // a wallet this run restored earlier is
@@ -65,37 +87,34 @@ impl CloudBackupPreparedWalletRestore {
         let outcome = wallet.restore_cloud_only(&local_wallets)?;
 
         // the record is the restored wallet's own backup only under the backup's wallet id
-        if let WalletRestoreOutcome::Restored { wallet: restored, .. } = &outcome
+        if let Self::Owned(reader) = self
+            && let WalletRestoreOutcome::Restored { wallet: restored, .. } = &outcome
             && restored.placement() == CloudRestorePlacement::BackupWalletId
         {
-            self.record_restored_backup(&wallet);
+            record_restored_backup(reader.namespace(), &wallet);
         }
 
         Ok(outcome)
     }
+}
 
-    /// Records the backup this restore just read and decrypted as confirmed
-    ///
-    /// A restored wallet is already in the cloud, so it uploads nothing and would otherwise have
-    /// no row, which leaves it counted as unbacked, for example by the Wipe Data PIN check. A
-    /// row another writer holds is left alone
-    fn record_restored_backup(&self, wallet: &DownloadedWalletBackup) {
-        let wallet_id = wallet.metadata.id.clone();
-        let record_id = cove_cspp::backup_data::wallet_record_id(wallet_id.as_ref());
-        let confirmed = PersistedCloudBlobState::Confirmed(CloudBlobConfirmedState {
-            revision_hash: wallet.entry.content_revision_hash.clone(),
-            confirmed_at: cove_util::time::unix_timestamp_secs_or_zero(),
-        });
-        let row = PersistedCloudBlobSyncState::wallet(
-            self.reader.namespace().to_string(),
-            wallet_id,
-            record_id,
-            confirmed,
-        );
+/// Records the backup this restore just read and decrypted as confirmed
+///
+/// A restored wallet is already in the cloud, so it uploads nothing and would otherwise have
+/// no row, which leaves it counted as unbacked, for example by the Wipe Data PIN check. A
+/// row another writer holds is left alone
+fn record_restored_backup(namespace: &str, wallet: &DownloadedWalletBackup) {
+    let wallet_id = wallet.metadata.id.clone();
+    let record_id = cove_cspp::backup_data::wallet_record_id(wallet_id.as_ref());
+    let confirmed = PersistedCloudBlobState::Confirmed(CloudBlobConfirmedState {
+        revision_hash: wallet.entry.content_revision_hash.clone(),
+        confirmed_at: cove_util::time::unix_timestamp_secs_or_zero(),
+    });
+    let row =
+        PersistedCloudBlobSyncState::wallet(namespace.to_owned(), wallet_id, record_id, confirmed);
 
-        if let Err(error) = Database::global().cloud_blob_sync_states.set_if_absent(&row) {
-            warn!("Failed to record the restored wallet's backup as confirmed: {error}");
-        }
+    if let Err(error) = Database::global().cloud_blob_sync_states.set_if_absent(&row) {
+        warn!("Failed to record the restored wallet's backup as confirmed: {error}");
     }
 }
 
@@ -190,14 +209,12 @@ impl RustCloudBackupManager {
         let local_master_key = cspp
             .load_master_key_from_store()
             .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
-            .filter(|master_key| master_key.namespace_id() == namespace);
+            .map(|master_key| master_key.for_namespace(&namespace));
 
-        // loading never asks for the passkey, so without this namespace's key on the device the
-        // records stay unchecked until a verification the user starts recovers it
+        // loading never asks for the passkey, so without a key on the device the records stay
+        // unchecked until a verification the user starts recovers it
         let Some(master_key) = local_master_key else {
-            info!(
-                "No local master key for the active namespace, listing cloud-only records unchecked"
-            );
+            info!("No local master key, listing cloud-only records unchecked");
             let rows = orphan_ids.into_iter().map(CloudOnlyRow::unchecked).collect();
 
             return Ok(CloudOnlyFetch { rows, listing_generation, namespace_id: namespace });
@@ -249,6 +266,15 @@ impl RustCloudBackupManager {
                             BlockingCloudStep::FetchCloudOnly,
                             error.into(),
                         ));
+                    }
+
+                    // another backup's key failing to open a record says nothing about the
+                    // record, so it must not be offered for deletion as unreadable
+                    if master_key.owned().is_none()
+                        && matches!(error, WalletBackupReadError::Decrypt(_))
+                    {
+                        rows.push(CloudOnlyRow::unchecked(record_id));
+                        continue;
                     }
 
                     let kind = CloudBackupUnreadableKind::from(&error);
@@ -348,7 +374,10 @@ impl RustCloudBackupManager {
         Ok(CloudBackupPreparedRestoreAll { authoritative_fetch, ordered_queue, wallet_restore })
     }
 
-    /// Uses `authority` only when the local master key is missing and must be recovered
+    /// Uses `authority` only when the local master key is missing or stale and must be recovered
+    ///
+    /// Without a key that belongs to the namespace, wallets can still be restored with the keys
+    /// found there and on this device, and none of those keys is saved
     pub(crate) async fn prepare_active_namespace_wallet_restore(
         &self,
         writes: &CloudBackupWriteClient,
@@ -359,24 +388,56 @@ impl RustCloudBackupManager {
         let namespace = self.current_namespace_id()?;
         let cloud = CloudStorage::global_explicit_client();
         let cspp = cove_cspp::Cspp::new(Keychain::global().clone());
-        let master_key = load_master_key_for_cloud_action(&cspp, &namespace, || {
-            self.recover_local_master_key_from_cloud(
-                writes,
+        let local_key = cspp
+            .load_master_key_from_store()
+            .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
+            .map(|master_key| master_key.for_namespace(&namespace));
+        let reader = |key: &FolderKey| {
+            WalletBackupReader::new(
+                cloud.clone(),
+                namespace.clone(),
+                Zeroizing::new(key.critical_data_key()),
+            )
+        };
+
+        if let Some(key @ FolderKey::Owned(_)) = &local_key {
+            return Ok(CloudBackupPreparedWalletRestore::Owned(reader(key)));
+        }
+
+        let opened = self
+            .open_cloud_master_key(
                 &namespace,
                 CLOUD_ONLY_RESTORE_RECOVERY_MESSAGE,
+                PasskeyAuthPolicy::StoredThenDiscover,
+                cloud.clone(),
                 authority,
             )
-        })
-        .await
-        .map_err(|error| blocking_cloud_error(BlockingCloudStep::RestoreCloudWallet, error))?;
+            .await;
+        let opened = match (opened, &local_key) {
+            (Ok(opened), _) => opened,
+            (Err(CloudBackupError::RecoveryRequired(_)), Some(key)) => {
+                info!("Restoring cloud wallets with a local key of another backup");
+                let first = reader(key);
+                return Ok(CloudBackupPreparedWalletRestore::ReadOnly { first, second: None });
+            }
+            (Err(error), _) => {
+                return Err(blocking_cloud_error(BlockingCloudStep::RestoreCloudWallet, error));
+            }
+        };
 
-        let reader = WalletBackupReader::new(
-            cloud.clone(),
-            namespace.clone(),
-            Zeroizing::new(master_key.critical_data_key()),
-        );
+        let first = reader(opened.key());
+        if opened.key().owned().is_none() {
+            info!("Restoring cloud wallets with a cloud key of another backup");
+            let second = local_key.as_ref().map(reader);
+            return Ok(CloudBackupPreparedWalletRestore::ReadOnly { first, second });
+        }
 
-        Ok(CloudBackupPreparedWalletRestore { reader })
+        opened
+            .save(writes, CLOUD_ONLY_RESTORE_RECOVERY_MESSAGE)
+            .await
+            .map_err(|error| blocking_cloud_error(BlockingCloudStep::RestoreCloudWallet, error))?;
+
+        Ok(CloudBackupPreparedWalletRestore::Owned(first))
     }
 
     /// Deletes one listed record the user confirmed, through the write lane
@@ -446,7 +507,7 @@ fn verified_reader(
     let master_key = cove_cspp::Cspp::new(Keychain::global().clone())
         .load_master_key_from_store()
         .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
-        .filter(|master_key| master_key.namespace_id() == namespace)
+        .and_then(|master_key| master_key.for_namespace(namespace).into_owned())
         .ok_or_else(|| CloudBackupError::RecoveryRequired(UNREADABLE_ROW_KEY_MESSAGE.into()))?;
 
     Ok(WalletBackupReader::new(

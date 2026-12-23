@@ -2582,3 +2582,46 @@ pub(crate) fn save_hot_wallet(name: &str, mnemonic: Mnemonic) -> WalletMetadata 
 pub(crate) fn random_mnemonic() -> Mnemonic {
     Mnemonic::from_entropy(&rand::random::<[u8; 16]>()).unwrap()
 }
+
+/// The passkey answer and salt that open every wrapper [`leave_folder_with_another_key`] writes
+pub(crate) const FOREIGN_WRAPPER_PRF_KEY: [u8; 32] = [7; 32];
+pub(crate) const FOREIGN_WRAPPER_PRF_SALT: [u8; 32] = [9; 32];
+
+/// Leaves the configured backup the way v1.3.0 could: its folder id kept, with the wrapper, the
+/// wallet backups in it and the local key all under a key that derives another folder
+///
+/// That release got here with the local key already missing: a reinitialize saved its new key and
+/// then failed to upload, which kept the old folder id, and the next Verify wrote the new key's
+/// wrapper and wallets into the old folder. Current code refuses the second half of that, so this
+/// makes the same keychain and cloud writes itself, in the same order. Keep it as long as a
+/// device or a folder from v1.3.0 can exist
+pub(crate) fn leave_folder_with_another_key(
+    cloud: &MockCloudStorage,
+    wallets: &[cove_cspp::backup_data::WalletEntry],
+) -> cove_cspp::master_key::MasterKey {
+    let keychain = CloudBackupKeychain::global();
+    let namespace = keychain.namespace_id().unwrap().expect("a configured backup");
+    let other = cove_cspp::master_key::MasterKey::generate();
+
+    keychain.delete_master_key().unwrap();
+    cove_cspp::Cspp::new(Keychain::global().clone()).save_master_key(&other).unwrap();
+
+    let wrapper = cove_cspp::master_key_crypto::encrypt_master_key(
+        &other,
+        &FOREIGN_WRAPPER_PRF_KEY,
+        &FOREIGN_WRAPPER_PRF_SALT,
+    )
+    .unwrap();
+    cloud.set_master_key_backup(namespace.clone(), serde_json::to_vec(&wrapper).unwrap());
+
+    let mut files = Vec::with_capacity(wallets.len());
+    for entry in wallets {
+        let record_id = cove_cspp::backup_data::wallet_record_id(&entry.wallet_id);
+        let backup = encrypted_wallet_backup_bytes_for_entry(entry, &other, 1);
+        cloud.set_wallet_backup(namespace.clone(), record_id.clone(), backup);
+        files.push(cove_cspp::backup_data::wallet_filename_from_record_id(&record_id));
+    }
+    cloud.set_wallet_files(namespace, files);
+
+    other
+}

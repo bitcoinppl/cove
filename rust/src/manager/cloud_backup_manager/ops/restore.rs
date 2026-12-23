@@ -104,7 +104,7 @@ impl RustCloudBackupManager {
 
         for namespace in namespaces {
             let source_record_ids = cloud
-                .list_wallet_backups(namespace.namespace_id.clone())
+                .list_wallet_backups(namespace.namespace_id().to_owned())
                 .await
                 .map_err(|error| {
                     blocking_cloud_error(
@@ -115,8 +115,8 @@ impl RustCloudBackupManager {
 
             let reader = WalletBackupReader::new(
                 cloud.clone(),
-                namespace.namespace_id.clone(),
-                Zeroizing::new(namespace.master_key.critical_data_key()),
+                namespace.namespace_id().to_owned(),
+                Zeroizing::new(namespace.key.critical_data_key()),
             );
 
             // the current backup's records that hold source records, and the source records
@@ -189,7 +189,7 @@ impl RustCloudBackupManager {
             }
 
             let pending = PersistedPendingSourceDelete {
-                source_namespace_id: namespace.namespace_id.clone(),
+                source_namespace_id: namespace.namespace_id().to_owned(),
                 active_namespace_id: current.id.clone(),
                 replacements,
             };
@@ -198,7 +198,7 @@ impl RustCloudBackupManager {
             })?;
             info!(
                 "Recovered cloud backup namespace {} is deleted once its uploads confirm",
-                namespace.namespace_id
+                namespace.namespace_id()
             );
             moved_namespace_count += 1;
         }
@@ -364,7 +364,7 @@ fn current_namespace_reader(
     let master_key = cove_cspp::Cspp::new(Keychain::global().clone())
         .load_master_key_from_store()
         .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
-        .filter(|master_key| master_key.namespace_id() == namespace);
+        .and_then(|master_key| master_key.for_namespace(namespace).into_owned());
 
     Ok(master_key.map(|master_key| {
         WalletBackupReader::new(

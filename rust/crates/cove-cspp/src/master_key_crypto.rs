@@ -8,7 +8,7 @@ use crate::backup_data::{
     remote_payload::RemotePayloadMetadata,
 };
 use crate::error::CsppError;
-use crate::master_key::MasterKey;
+use crate::master_key::{FolderKey, MasterKey};
 
 /// Encrypt a master key with a PRF-derived wrapping key
 ///
@@ -84,6 +84,19 @@ pub fn decrypt_master_key(
         .map_err(|_| CsppError::Decrypt("decrypted master key is not 32 bytes".to_string()))?;
 
     Ok(MasterKey::from_bytes(bytes))
+}
+
+/// Decrypt the master key backup stored in `namespace_id`, sorted by whether the key it holds
+/// derives that namespace
+///
+/// The payload's own namespace label is optional and isn't authenticated, so only the decrypted
+/// key shows which namespace it belongs to
+pub fn open_namespace_master_key(
+    backup: &EncryptedMasterKeyBackup,
+    prf_key: &[u8; 32],
+    namespace_id: &str,
+) -> Result<FolderKey, CsppError> {
+    Ok(decrypt_master_key(backup, prf_key)?.for_namespace(namespace_id))
 }
 
 #[cfg(test)]

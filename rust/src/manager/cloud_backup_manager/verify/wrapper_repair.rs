@@ -1,5 +1,5 @@
 use cove_cspp::backup_data::remote_payload::RemotePayloadMetadata;
-use cove_cspp::master_key::MasterKey;
+use cove_cspp::master_key::NamespaceKey;
 use cove_cspp::master_key_crypto;
 use cove_device::cloud_storage::CloudStorageClient;
 use cove_device::passkey::PasskeyAccess;
@@ -158,18 +158,21 @@ impl CloudBackupPreparedPasskeyWrapperRepair {
 
 struct LocalKeyVerifier {
     cloud: CloudStorageClient,
-    namespace: String,
 }
 
 impl LocalKeyVerifier {
-    fn new(cloud: &CloudStorageClient, namespace: &str) -> Self {
-        Self { cloud: cloud.clone(), namespace: namespace.to_owned() }
+    fn new(cloud: &CloudStorageClient) -> Self {
+        Self { cloud: cloud.clone() }
     }
 
-    async fn prove(&self, wallet_record_ids: &[String], master_key: &MasterKey) -> LocalKeyProof {
+    async fn prove(
+        &self,
+        wallet_record_ids: &[String],
+        master_key: &NamespaceKey,
+    ) -> LocalKeyProof {
         let reader = WalletBackupReader::new(
             self.cloud.clone(),
-            self.namespace.clone(),
+            master_key.namespace_id().to_owned(),
             Zeroizing::new(master_key.critical_data_key()),
         );
         let mut skipped = SkippedProofRecords::default();
@@ -240,7 +243,6 @@ pub(crate) struct WrapperRepairOperation {
     cloud: CloudStorageClient,
     passkey: PasskeyAccess,
     authority: PasskeyRequestAuthority,
-    namespace: String,
 }
 
 impl WrapperRepairOperation {
@@ -248,20 +250,15 @@ impl WrapperRepairOperation {
         cloud: &CloudStorageClient,
         passkey: &PasskeyAccess,
         authority: &PasskeyRequestAuthority,
-        namespace: &str,
     ) -> Self {
-        Self {
-            cloud: cloud.clone(),
-            passkey: passkey.clone(),
-            authority: authority.clone(),
-            namespace: namespace.to_owned(),
-        }
+        Self { cloud: cloud.clone(), passkey: passkey.clone(), authority: authority.clone() }
     }
 
-    /// Prepares a repaired wrapper after proving the local master key is valid
+    /// Prepares a repaired wrapper for the namespace `local_master_key` derives, after proving
+    /// the key opens a wallet stored there
     pub(crate) async fn prepare(
         &self,
-        local_master_key: &MasterKey,
+        local_master_key: &NamespaceKey,
         wallet_record_ids: &[String],
         strategy: WrapperRepairStrategy,
     ) -> Result<CloudBackupPreparedPasskeyWrapperRepair, WrapperRepairError> {
@@ -271,11 +268,11 @@ impl WrapperRepairOperation {
 
         let uploaded_at = cove_util::time::unix_timestamp_secs_or_zero();
         let encrypted_backup = master_key_crypto::encrypt_master_key_with_remote_metadata(
-            local_master_key,
+            local_master_key.master_key(),
             &credentials.prf_key,
             &credentials.prf_salt,
             credentials.provider_hint.clone(),
-            RemotePayloadMetadata::master_key(&self.namespace, uploaded_at),
+            RemotePayloadMetadata::master_key(local_master_key.namespace_id(), uploaded_at),
         )
         .map_err(CloudBackupError::crypto)?;
 
@@ -284,7 +281,7 @@ impl WrapperRepairOperation {
         let master_key_wrapper_revision = master_key_wrapper_revision_hash(&backup_json);
 
         Ok(CloudBackupPreparedPasskeyWrapperRepair {
-            namespace_id: self.namespace.clone(),
+            namespace_id: local_master_key.namespace_id().to_owned(),
             credential_id: credentials.credential_id,
             prf_salt: credentials.prf_salt,
             provider_hint: credentials.provider_hint,
@@ -297,13 +294,13 @@ impl WrapperRepairOperation {
     async fn verify_local_key(
         &self,
         wallet_record_ids: &[String],
-        local_master_key: &MasterKey,
+        local_master_key: &NamespaceKey,
     ) -> Result<(), WrapperRepairError> {
         if wallet_record_ids.is_empty() {
             return Ok(());
         }
 
-        let verifier = LocalKeyVerifier::new(&self.cloud, &self.namespace);
+        let verifier = LocalKeyVerifier::new(&self.cloud);
         match verifier.prove(wallet_record_ids, local_master_key).await {
             LocalKeyProof::Verified => Ok(()),
             LocalKeyProof::WrongKey => Err(WrapperRepairError::WrongKey),

@@ -4,6 +4,7 @@
 //! and returns raw results to the write supervisor. It does not mutate manager state directly
 
 use act_zero::{Actor, ActorResult, Addr, Produces, WeakAddr, send};
+use cove_cspp::master_key::NamespaceKey;
 use cove_device::cloud_storage::{CloudStorageClient, CloudStorageError};
 use tracing::warn;
 
@@ -79,10 +80,10 @@ pub(crate) enum CloudBackupRemoteWriteCommand {
         cloud: CloudStorageClient,
         namespace: String,
     },
-    /// Keys a producer proved for `namespace_id`; a local effect that runs in the lane so Turn
-    /// Off's drain and a reset's idle wait cover it
+    /// Writes a producer proved with `key`; a local effect that runs in the lane so Turn Off's
+    /// drain and a reset's idle wait cover it
     SaveKeychain {
-        namespace_id: String,
+        key: NamespaceKey,
         writes: Vec<OwnedKeychainWrite>,
     },
     None,
@@ -173,10 +174,10 @@ impl CloudBackupRemoteWriteCommand {
                 cloud.delete_namespace(namespace).await?;
                 Ok(CloudBackupRemoteWriteResult::None)
             }
-            Self::SaveKeychain { namespace_id, writes } => {
+            Self::SaveKeychain { key, writes } => {
                 // a platform keychain call blocks its thread, so it runs off the runtime
                 let saved = cove_tokio::unblock::run_blocking(move || {
-                    save_owned_keychain_writes(&namespace_id, writes)
+                    save_owned_keychain_writes(&key, writes)
                 })
                 .await?;
 

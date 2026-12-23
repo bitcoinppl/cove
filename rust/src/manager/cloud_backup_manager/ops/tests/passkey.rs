@@ -340,7 +340,8 @@ async fn passkey_matches_keep_registration_order_after_concurrent_loads() {
         panic!("expected all candidates to match");
     };
 
-    let actual = matches.into_iter().map(|matched| matched.namespace_id).collect::<Vec<_>>();
+    let actual =
+        matches.into_iter().map(|matched| matched.namespace_id().to_owned()).collect::<Vec<_>>();
     let mut expected = candidates.clone();
     expected.sort_by_key(|(registered_at, _)| std::cmp::Reverse(*registered_at));
     let expected = expected.into_iter().map(|(_, namespace)| namespace).collect::<Vec<_>>();
@@ -829,7 +830,7 @@ async fn passkey_match_allows_one_credential_to_match_multiple_namespaces() {
         panic!("expected multiple namespace matches");
     };
     let mut matched_namespaces =
-        matches.into_iter().map(|matched| matched.namespace_id).collect::<Vec<_>>();
+        matches.into_iter().map(|matched| matched.namespace_id().to_owned()).collect::<Vec<_>>();
     let mut expected_namespaces = vec![first_namespace, second_namespace];
     matched_namespaces.sort();
     expected_namespaces.sort();
@@ -897,7 +898,7 @@ async fn assert_targeted_stop_keeps_earlier_match(globals: &TestGlobals, error: 
         panic!("expected the earlier namespace match");
     };
     assert_eq!(matches.len(), 1);
-    assert_eq!(&matches[0].namespace_id, matched_namespace);
+    assert_eq!(matches[0].namespace_id(), matched_namespace);
     assert_eq!(globals.passkey.discover_count(), 1);
     assert_eq!(globals.passkey.authenticate_count(), 1);
 }
@@ -953,7 +954,7 @@ async fn passkey_match_session_authenticates_new_namespace_after_discovery_refre
     };
 
     assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].namespace_id, new_namespace);
+    assert_eq!(matches[0].namespace_id(), new_namespace);
     assert_eq!(globals.passkey.discover_count(), 1);
     assert_eq!(globals.passkey.authenticate_count(), 1);
 }
@@ -997,7 +998,7 @@ async fn passkey_match_session_refreshes_changed_wrapper_and_preserves_auth_para
     };
 
     assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].namespace_id, namespace);
+    assert_eq!(matches[0].namespace_id(), namespace);
     assert_eq!(globals.passkey.authenticate_count(), 1);
     assert_eq!(
         globals.passkey.authenticated_requests(),
@@ -1070,7 +1071,7 @@ async fn passkey_match_session_retries_targeted_auth_failure_before_presentation
     };
 
     assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].namespace_id, current_namespace);
+    assert_eq!(matches[0].namespace_id(), current_namespace);
     assert_eq!(globals.passkey.authenticate_count(), 2);
 }
 
@@ -1213,7 +1214,7 @@ async fn passkey_match_keeps_earlier_matches_after_terminal_targeted_auth_failur
     };
 
     assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].namespace_id, candidates[0]);
+    assert_eq!(matches[0].namespace_id(), candidates[0]);
     assert_eq!(globals.passkey.authenticate_count(), 1);
 }
 

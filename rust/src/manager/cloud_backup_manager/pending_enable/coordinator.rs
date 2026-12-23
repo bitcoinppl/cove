@@ -1,4 +1,7 @@
-use cove_cspp::{MasterKeyPromotionActiveState, MasterKeyPromotionStatus, master_key::MasterKey};
+use cove_cspp::{
+    MasterKeyPromotionActiveState, MasterKeyPromotionStatus,
+    master_key::{MasterKey, NamespaceKey},
+};
 use cove_device::keychain::Keychain;
 use tracing::warn;
 
@@ -46,8 +49,7 @@ impl PendingEnableCoordinator {
     pub(crate) fn save_enable_recovery_master_key(
         &self,
         context: CloudBackupEnableContext,
-        namespace_id: &str,
-        master_key: &MasterKey,
+        key: &NamespaceKey,
         recovered_passkey: PendingEnablePasskeyMetadata,
     ) -> Result<(), CloudBackupError> {
         let cloud_keychain = self.cloud_keychain();
@@ -62,9 +64,11 @@ impl PendingEnableCoordinator {
             })?;
             let is_matching_recovery = journal.namespace_ownership()
                 == PendingEnableNamespaceOwnership::RecoveredExisting
-                && journal.namespace_id() == namespace_id
+                && journal.namespace_id() == key.namespace_id()
                 && journal.context() == context
-                && staged.as_ref().is_some_and(|staged| staged.as_bytes() == master_key.as_bytes());
+                && staged
+                    .as_ref()
+                    .is_some_and(|staged| staged.as_bytes() == key.master_key().as_bytes());
             if !is_matching_recovery
                 || !self.has_promotion_status(&[MasterKeyPromotionStatus::Staged])?
                 || matches!(journal.phase(), PendingEnableJournalPhase::LocalPromotionStarted(_))
@@ -111,14 +115,14 @@ impl PendingEnableCoordinator {
 
         let mut journal = PendingEnableJournal::staging(
             context,
-            namespace_id.to_owned(),
+            key.namespace_id().to_owned(),
             PendingEnableNamespaceOwnership::RecoveredExisting,
             metadata,
         );
         cloud_keychain.save_pending_enable_journal(&journal).map_err(|source| {
             CloudBackupError::internal_context("claim recovered pending enable ownership", source)
         })?;
-        if let Err(source) = cspp.save_staged_master_key(master_key) {
+        if let Err(source) = cspp.save_staged_master_key(key.master_key()) {
             let original = CloudBackupError::internal_context("stage recovered master key", source);
 
             return Err(self.rollback_owned_stage(original));

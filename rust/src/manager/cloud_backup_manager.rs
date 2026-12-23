@@ -119,7 +119,7 @@ pub(crate) use self::ops::test_support::rebase_owners_after_test_write;
 pub(crate) use self::ops::{
     CloudBackupEnablePasskeyPreparation, CloudBackupEnablePasskeyRegistration,
     CloudBackupEnablePreparation, CloudBackupEnableRecoveryCompletion,
-    CloudBackupEnableRecoveryPreparation, CloudBackupNoDiscoveryEnablePreparation,
+    CloudBackupEnableRecoveryStep, CloudBackupNoDiscoveryEnablePreparation,
     CloudBackupPreparedRestoreAll, CloudBackupPreparedUndecryptableWalletDeletion,
     CloudBackupReadyEnableUpload, CloudBackupRegisteredEnablePasskey, CloudBackupReuploadedWallets,
     CloudBackupSavedPasskeyConfirmation, CloudBackupUploadedEnableBackup,

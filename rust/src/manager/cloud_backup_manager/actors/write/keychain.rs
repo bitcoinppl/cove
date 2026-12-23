@@ -7,12 +7,16 @@
 //! runs. The save then runs on a blocking thread as the lane's in-flight command, so Turn Off's
 //! drain and a reset's wait for an idle lane both wait for it instead of clearing beside it
 
+use cove_cspp::master_key::NamespaceKey;
 use cove_device::keychain::Keychain;
 
 use crate::manager::cloud_backup_manager::CloudBackupError;
 use crate::manager::cloud_backup_manager::keychain::CloudBackupKeychain;
 
-/// A keychain write a producer prepared for the lane to save
+/// A keychain write a producer prepared for the lane to save, for the [`NamespaceKey`] it proved
+///
+/// Every write is saved with that key, so neither the key nor the passkey details that opened it
+/// can be saved for a namespace the key doesn't derive
 pub(crate) enum OwnedKeychainWrite {
     /// The passkey that just decrypted the cloud master key, with the hint of where it was
     /// created that the wrapper it decrypted carries
@@ -21,15 +25,15 @@ pub(crate) enum OwnedKeychainWrite {
         prf_salt: [u8; 32],
         provider_hint: Option<cove_cspp::backup_data::PasskeyProviderHint>,
     },
-    /// The cloud master key that passkey proved, replacing a missing or stale local key
-    MasterKey(cove_cspp::master_key::MasterKey),
+    /// The proved key itself, replacing a missing or stale local key
+    MasterKey,
 }
 
 impl std::fmt::Debug for OwnedKeychainWrite {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Passkey { .. } => f.write_str("Passkey(<redacted>)"),
-            Self::MasterKey(_) => f.write_str("MasterKey(<redacted>)"),
+            Self::MasterKey => f.write_str("MasterKey"),
         }
     }
 }
@@ -42,22 +46,21 @@ pub(crate) enum KeychainSave {
     NamespaceChanged,
 }
 
-/// Saves `writes` if the keychain still holds `namespace_id`
+/// Saves `writes` if the keychain still holds the namespace `key` derives
 ///
 /// A reinitialize replaces the namespace inside one configuration generation, so the generation
 /// alone doesn't prove the keys still belong here. Blocks on platform keychain calls, so the lane
 /// runs it on a blocking thread
 pub(crate) fn save_owned_keychain_writes(
-    namespace_id: &str,
+    key: &NamespaceKey,
     writes: Vec<OwnedKeychainWrite>,
 ) -> Result<KeychainSave, CloudBackupError> {
-    let keychain = Keychain::global();
-    let cloud_keychain = CloudBackupKeychain::new(keychain.clone());
+    let cloud_keychain = CloudBackupKeychain::new(Keychain::global().clone());
     let current = cloud_keychain.namespace_id().map_err(|source| {
         CloudBackupError::internal_context("read cloud backup namespace", source)
     })?;
 
-    if current.as_deref() != Some(namespace_id) {
+    if current.as_deref() != Some(key.namespace_id()) {
         return Ok(KeychainSave::NamespaceChanged);
     }
 
@@ -71,10 +74,10 @@ pub(crate) fn save_owned_keychain_writes(
                     })?;
             }
 
-            OwnedKeychainWrite::MasterKey(master_key) => {
-                cove_cspp::Cspp::new(keychain.clone()).save_master_key(&master_key).map_err(
-                    |source| CloudBackupError::internal_context("save local master key", source),
-                )?;
+            OwnedKeychainWrite::MasterKey => {
+                cloud_keychain.save_master_key(key).map_err(|source| {
+                    CloudBackupError::internal_context("save local master key", source)
+                })?;
             }
         }
     }

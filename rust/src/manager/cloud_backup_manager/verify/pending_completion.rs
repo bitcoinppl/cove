@@ -323,8 +323,12 @@ impl RustCloudBackupManager {
             }
         };
 
+        // a key of another backup can't show that this one holds what was uploaded to it
+        let master_key = master_key.and_then(|master_key| {
+            master_key.for_namespace(completion.namespace_id()).into_owned()
+        });
         let Some(master_key) = master_key else {
-            warn!("Pending upload verification failed: no local master key available");
+            warn!("Pending upload verification failed: no local master key of this backup");
             return Err(Box::new(self.pending_verification_failure(
                 &completion,
                 CloudBackupFailureReason::MissingLocalKey,

@@ -24,11 +24,13 @@ use crate::manager::cloud_backup_manager::{
     PendingEnableSession, PendingVerificationUpload, master_key_wrapper_revision_hash,
 };
 
+#[cfg(test)]
+pub(crate) use types::CloudBackupEnableRecoveryPreparation;
 use types::EnablePasskeyAcquisition;
 pub(crate) use types::{
     CloudBackupEnablePasskeyPreparation, CloudBackupEnablePasskeyRegistration,
     CloudBackupEnablePreparation, CloudBackupEnableRecoveryCompletion,
-    CloudBackupEnableRecoveryPreparation, CloudBackupNoDiscoveryEnablePreparation,
+    CloudBackupEnableRecoveryStep, CloudBackupNoDiscoveryEnablePreparation,
     CloudBackupReadyEnableUpload, CloudBackupRegisteredEnablePasskey,
     CloudBackupSavedPasskeyConfirmation, CloudBackupUploadedEnableBackup,
     EnablePasskeyRegistrationFlow,
