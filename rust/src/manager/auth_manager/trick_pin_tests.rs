@@ -3,7 +3,14 @@
 //! Every launch is its own process and starts storage with the production
 //! [`bootstrap`](crate::bootstrap::bootstrap). Every PIN is synthetic
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock},
+};
+
+use cove_common::consts::ROOT_DATA_DIR;
+use cove_device::keychain::Keychain;
+use redb::TableHandle as _;
 
 use super::{
     AuthManagerError, DuplicateTrickPin, NewPinError, RustAuthManager, TrickPinError, UnlockPin,
@@ -18,12 +25,18 @@ use crate::{
     },
     database::{
         Database, database_location, encrypted_backend,
+        encrypted_backend::test_support::decrypted_file,
         global_config::{
             GlobalConfigKey, TABLE,
             test_support::{hash_plain_pins, live_values, write_raw},
         },
+        trick_pins::{
+            leftovers::FILLER_TABLE,
+            test_support::{EarlyTable, early_file, early_file_rows, table_names, typed_pins},
+        },
     },
-    manager::cloud_backup_manager::harness::{PhaseEnd, child_root, run_case},
+    manager::cloud_backup_manager::harness::{HarnessKeychain, PhaseEnd, child_root, run_case},
+    test_support::shared_mock_keychain,
 };
 
 const APP: &str = "111111";
@@ -35,8 +48,29 @@ const OTHER: &str = "444444";
 fn launch() -> Arc<RustAuthManager> {
     assert!(child_root().is_some(), "launches run in a child process");
     crate::database::test_support::init_test_database();
-    crate::test_support::init_test_device();
     crate::test_support::init_test_keychain();
+
+    start()
+}
+
+/// Starts the app's storage as [`launch`] does, with the encryption update of the main database
+///
+/// The test build starts every process with a fixed key and storage marked as set up, which skips
+/// the update. This takes both back and keeps the key in a keychain that outlives the process
+fn launch_with_encryption_update() -> Arc<RustAuthManager> {
+    encrypted_backend::tests::forget_encryption_key();
+    crate::bootstrap::reset_bootstrap_for_restore();
+    crate::database::test_support::init_test_database();
+
+    let file = child_root().expect("launches run in a child process").join("keychain.json");
+    let keychain = HarnessKeychain::load(shared_mock_keychain().clone(), file);
+    let _ = Keychain::new(Box::new(keychain));
+
+    start()
+}
+
+fn start() -> Arc<RustAuthManager> {
+    crate::test_support::init_test_device();
     crate::test_support::ensure_tokio_runtime();
 
     let warning =
@@ -163,6 +197,166 @@ fn a_kill_at_any_step_loses_no_trick_pin() {
         assert_unreadable(&[DECOY, WIPE]);
         assert_answers(&manager, DECOY, WIPE);
         save_as_older_build();
+    });
+}
+
+/// Asserts that no file of the app holds a typed trick PIN, not even in space it no longer uses
+fn assert_no_typed_copies() {
+    let mut folders = vec![ROOT_DATA_DIR.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(typed_pins(&bytes), [0; 3], "{}", path.display());
+        }
+    }
+
+    assert_eq!(typed_pins(&decrypted_file(&database_location())), [0; 3], "the main database");
+}
+
+/// The rows of a kept file, read from a copy so that opening it doesn't repair the file itself
+fn kept_rows(path: &Path) -> Vec<EarlyTable> {
+    let copy = tempfile::NamedTempFile::new().unwrap();
+    std::fs::copy(path, copy.path()).unwrap();
+
+    early_file_rows(copy.path())
+}
+
+/// The first launch after an unencrypted build encrypts the database, keeps the old file for a
+/// table it can't move, and leaves a typed PIN in neither
+#[test]
+fn the_encryption_update_leaves_no_typed_pin_in_any_file() {
+    const TEST: &str =
+        concat!(module_path!(), "::the_encryption_update_leaves_no_typed_pin_in_any_file");
+
+    run_case(TEST, &[PhaseEnd::Exit; 2], |phase| {
+        let old = ROOT_DATA_DIR.join("cove.db");
+        let kept = ROOT_DATA_DIR.join("cove.db.preserved");
+        let finished = ROOT_DATA_DIR.join("finished");
+
+        if phase == 0 {
+            early_file(&old, 9);
+            assert_ne!(typed_pins(&std::fs::read(&old).unwrap()), [0; 3]);
+            let before = kept_rows(&old);
+
+            let manager = launch_with_encryption_update();
+            assert_no_typed_copies();
+            assert!(!old.exists());
+            assert_eq!(kept_rows(&kept), before);
+            assert_eq!(manager.resolve_unlock_pin(DECOY.into()), UnlockPin::Decoy);
+            assert_eq!(manager.resolve_unlock_pin(WIPE.into()), UnlockPin::WipeData);
+
+            std::fs::copy(&kept, finished).unwrap();
+            return;
+        }
+
+        let manager = launch_with_encryption_update();
+        assert!(std::fs::read(&kept).unwrap() == std::fs::read(finished).unwrap());
+        assert_eq!(manager.resolve_unlock_pin(DECOY.into()), UnlockPin::Decoy);
+    });
+}
+
+/// The launch that clears the main database is killed after each of its two commits. The next one
+/// must finish with every answer unchanged
+#[test]
+fn a_kill_while_the_main_database_is_cleared_changes_nothing_else() {
+    const TEST: &str =
+        concat!(module_path!(), "::a_kill_while_the_main_database_is_cleared_changes_nothing_else");
+    const STEPS: [&str; 2] = ["unused space overwritten", "unused space given back"];
+
+    let kills = STEPS.map(|step| [PhaseEnd::KillAt(step), PhaseEnd::Exit]);
+    let phases = [&[PhaseEnd::Exit], kills.as_flattened()].concat();
+
+    run_case(TEST, &phases, |phase| {
+        if phase > 0 && phase % 2 == 0 {
+            assert_eq!(hashed_on_disk(), [true; 2]);
+        }
+
+        let manager = launch();
+        assert!(phase % 2 == 0, "the launch is killed while it clears the database");
+        if phase == 0 {
+            manager.set_pin(APP.into()).unwrap();
+        } else {
+            assert_answers(&manager, DECOY, WIPE);
+            assert_no_typed_copies();
+        }
+
+        save_as_older_build();
+    });
+}
+
+/// The launch that clears a kept file is killed at each step. The file keeps all other data, and
+/// the next launch finishes
+#[test]
+fn a_kill_while_a_kept_file_is_cleared_changes_nothing_else() {
+    const TEST: &str =
+        concat!(module_path!(), "::a_kill_while_a_kept_file_is_cleared_changes_nothing_else");
+    const STEPS: [&str; 5] = [
+        "kept file started",
+        "PINs saved",
+        "unused space overwritten",
+        "unused space given back",
+        "kept file finished",
+    ];
+
+    let kills = STEPS.map(|step| [PhaseEnd::KillAt(step), PhaseEnd::Exit]);
+    let phases = [&[PhaseEnd::Exit], kills.as_flattened()].concat();
+
+    run_case(TEST, &phases, |phase| {
+        // the first launch clears the main database, so every kill hits the kept file
+        if phase == 0 {
+            launch();
+            return;
+        }
+
+        let step = (phase - 1) / 2;
+        let kept = ROOT_DATA_DIR.join(format!("cove.db.preserved.{step}"));
+        if phase % 2 == 1 {
+            early_file(&kept, step);
+            launch();
+            unreachable!("the launch is killed while it clears the kept file");
+        }
+
+        let original = tempfile::NamedTempFile::new().unwrap();
+        std::fs::remove_file(original.path()).unwrap();
+        early_file(original.path(), step);
+        let before = early_file_rows(original.path());
+        assert_eq!(kept_rows(&kept), before, "killed at {}", STEPS[step]);
+
+        launch();
+        assert_eq!(kept_rows(&kept), before, "after {}", STEPS[step]);
+        assert_no_typed_copies();
+
+        let tables = table_names(&redb::Database::open(&kept).unwrap());
+        assert!(!tables.contains(&FILLER_TABLE.name().to_string()), "after {}", STEPS[step]);
+    });
+}
+
+/// redb ends the released app on a few kinds of damage, so a file whose launches keep stopping is
+/// left as it is instead of ending every launch
+#[test]
+fn a_kept_file_that_ends_launches_is_left_alone() {
+    const TEST: &str = concat!(module_path!(), "::a_kept_file_that_ends_launches_is_left_alone");
+
+    let killed = PhaseEnd::KillAt("kept file started");
+    run_case(TEST, &[killed, killed, killed, PhaseEnd::Exit], |phase| {
+        let kept = ROOT_DATA_DIR.join("cove.db.preserved");
+        if phase == 0 {
+            early_file(&kept, 1);
+        }
+
+        let before = std::fs::read(&kept).unwrap();
+        let manager = launch();
+        assert_eq!(phase, 3, "the launch is killed when it starts on the kept file");
+        assert!(std::fs::read(&kept).unwrap() == before);
+
+        manager.set_pin(APP.into()).unwrap();
+        assert_eq!(manager.resolve_unlock_pin(APP.into()), UnlockPin::App);
     });
 }
 
