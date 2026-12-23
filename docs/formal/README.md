@@ -7,6 +7,8 @@ these boundaries and check coin selection and encodings on concrete data.
 
 [Cloud backup recovery](CloudRecovery.md) has its own model and script.
 
+[Recovery key ownership](RecoveryKey.md) has its own model and script.
+
 [Coin Control and Send Max](CoinMax.md) has its own model, proofs and tests.
 
 The TLA+ checks use finite state spaces. Verus checks the Rust models
