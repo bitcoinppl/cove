@@ -1,6 +1,7 @@
 use super::*;
 use crate::manager::cloud_backup_manager::model::CloudBackupSyncState;
 use crate::manager::cloud_backup_manager::owner::operation::test_support::operation_id;
+use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::manager::cloud_backup_manager::{CloudBackupDetail, CloudBackupWalletItem};
 
 #[test]
@@ -50,14 +51,21 @@ async fn backup_wallets_uploads_when_cloud_backup_is_enabled() {
     let metadata = xpub_only_wallet_metadata();
     let xpub = sample_xpub(&metadata);
     Keychain::global().save_wallet_xpub(&metadata.id, xpub.parse().unwrap()).unwrap();
+    let prepared = prepare_wallet_backup(&metadata, metadata.wallet_mode).await.unwrap();
 
     backup_wallets_for_test(&manager, &[metadata]).await.unwrap();
 
     assert_eq!(globals.cloud.uploaded_wallet_backup_count(), 1);
     assert_eq!(Database::global().cloud_backup_state.get().unwrap().wallet_count(), Some(4));
-    assert!(Database::global().cloud_blob_sync_states.list().unwrap().into_iter().any(
-        |state| matches!(state.state, PersistedCloudBlobState::UploadedPendingConfirmation(_))
-    ));
+
+    // the verifier may confirm the upload before the row is read here
+    let row = Database::global().cloud_blob_sync_states.get(&prepared.record_id).unwrap().unwrap();
+    let uploaded_revision = match row.state {
+        PersistedCloudBlobState::UploadedPendingConfirmation(state) => state.revision_hash,
+        PersistedCloudBlobState::Confirmed(state) => state.revision_hash,
+        state => panic!("the wallet's upload is not recorded: {state:?}"),
+    };
+    assert_eq!(uploaded_revision, prepared.revision_hash);
 }
 
 #[tokio::test(flavor = "current_thread")]

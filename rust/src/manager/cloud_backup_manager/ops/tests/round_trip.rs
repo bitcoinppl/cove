@@ -535,6 +535,8 @@ async fn a_deleted_backup_stops_covering_a_wallet_whose_confirmed_hash_it_no_lon
         })
     });
 
+    // the refresh uploads the backup again, and confirming that copy would cover the wallet
+    let upload = globals.cloud.gate_next_wallet_upload();
     globals.cloud.remove_wallet_backup(&namespace, &record_id);
     refresh_detail_from_provider(&manager).await;
 
@@ -544,6 +546,15 @@ async fn a_deleted_backup_stops_covering_a_wallet_whose_confirmed_hash_it_no_lon
         "the provider no longer holds the backup, whatever hash the restore recorded"
     );
     assert!(CloudBackupRecoveryCoverage::load().needs_backup(&wallet));
+
+    let uploading = tokio::time::timeout(Duration::from_secs(2), upload.wait_until_blocked()).await;
+    assert!(uploading.is_ok(), "the refresh should upload the deleted backup again");
+
+    upload.release();
+    wait_for_test_condition(Duration::from_secs(2), "the backup should be uploaded again", || {
+        globals.cloud.wallet_backup_bytes(&namespace, &record_id).is_some()
+    })
+    .await;
     clear_wallet_upload_runtime_for_test_async(&manager).await;
 }
 
