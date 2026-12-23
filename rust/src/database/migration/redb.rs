@@ -14,9 +14,9 @@ use crate::database::encrypted_backend::EncryptedBackend;
 use cove_common::consts::{ROOT_DATA_DIR, WALLET_DATA_DIR};
 use cove_types::{WalletId, redb::Json};
 
+pub(crate) use self::copy::{RawKey, RawValue};
 use self::copy::{
-    RawKey, RawValue, TableCopyPolicy, copy_table, verify_current_source_tables_copied,
-    verify_encrypted_redb_db,
+    TableCopyPolicy, copy_table, verify_current_source_tables_copied, verify_encrypted_redb_db,
 };
 use self::recovery::{
     recover_interrupted_main_migration as recover_interrupted_main_migration_impl,
@@ -383,6 +383,28 @@ fn preserved_plaintext_path(source: &Path) -> Result<PathBuf> {
     }
 
     Err(eyre::eyre!("failed to find a path for preserving plaintext source {}", source.display()))
+}
+
+/// The unencrypted main databases the encryption update kept, see [`preserved_plaintext_path`]
+pub(crate) fn kept_main_databases(root_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut kept = Vec::new();
+    for entry in std::fs::read_dir(root_dir)? {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(is_kept_main_database) {
+            kept.push(entry.path());
+        }
+    }
+
+    kept.sort_unstable();
+    Ok(kept)
+}
+
+fn is_kept_main_database(name: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+
+    name.strip_prefix(LEGACY_MAIN_DB)
+        .and_then(|rest| rest.strip_prefix(".preserved"))
+        .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('.').is_some_and(is_number))
 }
 
 fn main_table_policy(source_path: &Path) -> TableCopyPolicy {

@@ -78,3 +78,30 @@ An older build that opens the new values compares them as text. It shows both
 PINs as on, but neither matches until it is set again. The next launch of a
 current build hashes a PIN an older build saved. See
 [decoy and wipe data PINs](formal/TrickPins.md).
+
+### Copies in unused space
+
+redb keeps the bytes of a value it replaced or removed until it needs the page
+again, so a typed PIN can outlive its replacement. `overwrite_unused_space` fills
+every unused page of a file in one commit and gives the pages back in the next.
+Neither commit touches a page in use, so a stop or failure changes no data.
+
+The new `trick_pin_leftovers.progress` table has no previous definition. Its key is
+`&str`, a file name, and its value is `u8`: 255 once the file is cleared, else the
+number of launches in a row that stopped while working on it. It always lives in the
+main database. The main database records itself as cleared in the commit that gives
+its pages back, and replacing a typed PIN resets that record in the same commit.
+
+`trick_pin_leftovers.filler` (`u64` key, `&[u8]` value) exists only between the two
+commits. While it is there, the unused space has been overwritten, so a run that finds it
+only gives the pages back. Filling the file again would double its size each time. The commit
+that replaces a typed PIN removes the filler, since it is older than that PIN's page. An
+older build ignores both tables.
+
+The encryption update keeps the unencrypted main database as `cove.db.preserved` or
+`cove.db.preserved.N` when it holds a table it can't move. Those files may be the only
+copy of that data. Each one has its typed PINs replaced and its unused pages cleared in
+place, once, and no other row changes. It stays unencrypted. The file is first checked
+in memory, so a damaged one is logged and never written to. After three launches in a
+row stop on the same file, it is left alone, because redb panics on some damage and the
+released app aborts on a panic.

@@ -80,18 +80,35 @@ pub fn encryption_key() -> Option<[u8; 32]> {
     ENCRYPTION_KEY.load_full().map(|arc| *arc)
 }
 
+/// The length redb last gave an open database
+///
+/// An encrypted file takes up a new length only as redb writes to the added blocks, so its size on
+/// disk tells too late that redb asked for more room
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RecordedLen(Arc<AtomicU64>);
+
+impl RecordedLen {
+    pub(crate) fn get(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set(&self, len: u64) {
+        self.0.store(len, Ordering::Release);
+    }
+}
+
 pub struct EncryptedBackend {
     file: File,
     cipher: XChaCha20Poly1305,
     key: [u8; 32],
-    logical_len: AtomicU64,
+    logical_len: RecordedLen,
     lock_supported: bool,
 }
 
 impl Debug for EncryptedBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EncryptedBackend")
-            .field("logical_len", &self.logical_len.load(Ordering::Relaxed))
+            .field("logical_len", &self.logical_len.get())
             .field("lock_supported", &self.lock_supported)
             .finish_non_exhaustive()
     }
@@ -228,7 +245,7 @@ impl EncryptedBackend {
         file.write_all_at(&header, 0)?;
         file.sync_all()?;
 
-        Ok(Self { file, cipher, key: *key, logical_len: AtomicU64::new(0), lock_supported })
+        Ok(Self { file, cipher, key: *key, logical_len: RecordedLen::default(), lock_supported })
     }
 
     /// Open an existing encrypted database file at `path`
@@ -269,13 +286,10 @@ impl EncryptedBackend {
                 .expect("already validated header length"),
         );
 
-        Ok(Self {
-            file,
-            cipher,
-            key: *key,
-            logical_len: AtomicU64::new(logical_len),
-            lock_supported,
-        })
+        let recorded_len = RecordedLen::default();
+        recorded_len.set(logical_len);
+
+        Ok(Self { file, cipher, key: *key, logical_len: recorded_len, lock_supported })
     }
 
     /// Check if a file at `path` is an encrypted database (has the COVE magic header)
@@ -353,7 +367,10 @@ fn creation_lock(path: &Path) -> Arc<Mutex<()>> {
 /// process killed during them would leave a file every later open rejects. The steps run beside
 /// `path` and the finished file is renamed into place; an unfinished one is replaced by the next
 /// attempt
-fn create_database(path: &Path, key: &[u8; 32]) -> Result<redb::Database, DatabaseError> {
+fn create_database(
+    path: &Path,
+    key: &[u8; 32],
+) -> Result<(redb::Database, RecordedLen), DatabaseError> {
     let path_str = path.display().to_string();
     let open_error = |error: io::Error| DatabaseError::BackendOpen {
         path: path_str.clone(),
@@ -382,11 +399,17 @@ fn create_database(path: &Path, key: &[u8; 32]) -> Result<redb::Database, Databa
     Ok(database)
 }
 
-fn open_redb(path: &str, backend: EncryptedBackend) -> Result<redb::Database, DatabaseError> {
-    redb::Database::builder()
+fn open_redb(
+    path: &str,
+    backend: EncryptedBackend,
+) -> Result<(redb::Database, RecordedLen), DatabaseError> {
+    let recorded_len = backend.logical_len.clone();
+    let database = redb::Database::builder()
         .create_with_file_format_v3(true)
         .create_with_backend(backend)
-        .map_err_str(|error| DatabaseError::BackendOpen { path: path.to_owned(), error })
+        .map_err_str(|error| DatabaseError::BackendOpen { path: path.to_owned(), error })?;
+
+    Ok((database, recorded_len))
 }
 
 /// Open or create a redb database at the given path, handling 3 cases:
@@ -394,6 +417,13 @@ fn open_redb(path: &str, backend: EncryptedBackend) -> Result<redb::Database, Da
 /// - File exists + encrypted → open with EncryptedBackend
 /// - File exists + NOT encrypted → error
 pub fn open_or_create_database(path: &Path) -> Result<redb::Database, DatabaseError> {
+    open_or_create_measured_database(path).map(|(database, _)| database)
+}
+
+/// [`open_or_create_database`] with the length redb records while it owns the file
+pub(crate) fn open_or_create_measured_database(
+    path: &Path,
+) -> Result<(redb::Database, RecordedLen), DatabaseError> {
     let path_str = path.display().to_string();
     let key = encryption_key().ok_or(DatabaseError::EncryptionKeyNotSet)?;
 
@@ -510,7 +540,7 @@ impl EncryptedBackend {
 
     /// Rewrite the full 64-byte header atomically with recomputed HMAC
     fn write_header_logical_len(&self) -> io::Result<()> {
-        let len = self.logical_len.load(Ordering::Acquire);
+        let len = self.logical_len.get();
 
         let mut header = [0u8; HEADER_SIZE];
         header[MAGIC_OFFSET..MAGIC_OFFSET + 4].copy_from_slice(MAGIC);
@@ -543,7 +573,7 @@ fn validate_header_magic(header: &[u8; HEADER_SIZE]) -> io::Result<()> {
 
 impl redb::StorageBackend for EncryptedBackend {
     fn len(&self) -> Result<u64, io::Error> {
-        Ok(self.logical_len.load(Ordering::Acquire))
+        Ok(self.logical_len.get())
     }
 
     fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, io::Error> {
@@ -551,7 +581,7 @@ impl redb::StorageBackend for EncryptedBackend {
             return Ok(Vec::new());
         }
 
-        let logical_end = self.logical_len.load(Ordering::Acquire);
+        let logical_end = self.logical_len.get();
 
         // entirely past logical end: return zeros
         if offset >= logical_end {
@@ -584,7 +614,7 @@ impl redb::StorageBackend for EncryptedBackend {
     }
 
     fn set_len(&self, len: u64) -> Result<(), io::Error> {
-        let old_len = self.logical_len.load(Ordering::Acquire);
+        let old_len = self.logical_len.get();
 
         if len < old_len {
             // zero-fill the tail of the last retained block so a subsequent
@@ -600,7 +630,7 @@ impl redb::StorageBackend for EncryptedBackend {
 
             // shrink: persist smaller logical_len first so a crash can't leave
             // a stale larger length pointing past truncated data
-            self.logical_len.store(len, Ordering::Release);
+            self.logical_len.set(len);
             self.write_header_logical_len()?;
             self.file.sync_data()?;
 
@@ -608,7 +638,7 @@ impl redb::StorageBackend for EncryptedBackend {
             let physical_len = HEADER_SIZE as u64 + last_block * DISK_BLOCK_SIZE as u64;
             self.file.set_len(physical_len)?;
         } else {
-            self.logical_len.store(len, Ordering::Release);
+            self.logical_len.set(len);
             self.write_header_logical_len()?;
         }
 
@@ -679,9 +709,9 @@ impl redb::StorageBackend for EncryptedBackend {
         }
 
         let new_end = offset + data.len() as u64;
-        let current_len = self.logical_len.load(Ordering::Acquire);
+        let current_len = self.logical_len.get();
         if new_end > current_len {
-            self.logical_len.store(new_end, Ordering::Release);
+            self.logical_len.set(new_end);
             self.write_header_logical_len()?;
         }
 
@@ -694,6 +724,8 @@ impl redb::StorageBackend for EncryptedBackend {
 pub(crate) mod test_support {
     use std::cell::Cell;
     use std::sync::OnceLock;
+
+    use super::*;
 
     type CommitHook = Box<dyn Fn() + Send + Sync>;
 
@@ -725,6 +757,20 @@ pub(crate) mod test_support {
 
     pub(crate) fn commit_synced() {
         COMMITTING.set(false);
+    }
+
+    /// Everything the database file at `path` holds, in use or not, while redb may have it open
+    pub(crate) fn decrypted_file(path: &Path) -> Vec<u8> {
+        let key = encryption_key().expect("test key should be set");
+        let cipher = XChaCha20Poly1305::new((&key).into());
+        let file = std::fs::read(path).unwrap();
+
+        file[HEADER_SIZE..]
+            .chunks(DISK_BLOCK_SIZE)
+            .enumerate()
+            .filter(|(_, block)| block.iter().any(|byte| *byte != 0))
+            .flat_map(|(index, block)| decrypt_disk_block(&cipher, index as u64, block).unwrap())
+            .collect()
     }
 }
 

@@ -251,6 +251,7 @@ paths = [
     "rust/src/auth/**",
     "rust/src/database/global_config.rs",
     "rust/src/database/trick_pins.rs",
+    "rust/src/database/trick_pins/**",
     "android/app/src/main/java/org/bitcoinppl/cove/AuthManager.kt",
     "android/app/src/main/java/org/bitcoinppl/cove/Security.kt",
 ]

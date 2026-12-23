@@ -724,6 +724,7 @@ fn main_table_classification() -> TableClassification {
         crate::database::unsigned_transactions::BY_WALLET_TABLE.name(),
         crate::database::historical_price::TABLE.name(),
         crate::database::diagnostics_reports::TABLE.name(),
+        crate::database::trick_pins::leftovers::PROGRESS.name(),
     ]
     .into_iter()
     .map(str::to_string)

@@ -105,6 +105,11 @@ never happens. It must exit 12, which shows that the case can happen.
 | A damaged value never acts and never passes for unset | `a_damaged_trick_pin_never_acts_and_never_passes_for_unset` |
 | A replaced wipe data PIN still wipes | `a_replaced_wipe_data_pin_still_wipes` |
 | The text of a verifier is not a PIN | `a_verifier_is_never_a_pin` |
+| No typed PIN stays in unused space, one turned off earlier included | `no_typed_pin_is_left_in_the_unused_space` |
+| The encryption update leaves no typed PIN in any file | `the_encryption_update_leaves_no_typed_pin_in_any_file` |
+| A process killed while a file is cleared changes no other data, and the next launch finishes | `a_kill_while_the_main_database_is_cleared_changes_nothing_else`, `a_kill_while_a_kept_file_is_cleared_changes_nothing_else` |
+| A storage failure or a full disk while clearing changes no data | `a_storage_failure_at_any_point_changes_no_data`, `a_storage_failure_at_any_point_changes_no_other_data`, `a_full_disk_only_puts_clearing_off` |
+| A kept file loses only its typed PINs, and a damaged one is left as it is | `every_kept_file_is_cleared_and_keeps_all_other_data`, `a_damaged_kept_file_is_left_exactly_as_it_is` |
 
 They are in [`trick_pin_tests`](../../rust/src/manager/auth_manager/trick_pin_tests.rs)
 and [`trick_pins`](../../rust/src/database/trick_pins.rs). Run
@@ -113,8 +118,14 @@ them with `cargo nextest run -p cove --lib -E 'test(trick_pin)'` from
 
 ## Limits
 
-* The rules cover live values. redb can keep the bytes of a replaced value
-  in a free page of the encrypted file until it reuses the page.
+* The rules cover live values. The app also clears the copies redb leaves in
+  unused pages, which the model does not cover. See
+  [copies in unused space](../redb.md#copies-in-unused-space).
+* Clearing overwrites what redb can address. Flash storage can keep the old
+  contents of a block, and a device backup made earlier keeps its own copy.
+* If someone goes back to an older build, changes or turns off a trick PIN
+  there, and updates again with no typed PIN saved, a copy can stay in unused
+  space until redb reuses the page.
 * The database also records the wallet mode, so an opened database still
   shows that decoy mode was used.
 * A PIN has six digits, so a verifier slows a search for the PIN and does not

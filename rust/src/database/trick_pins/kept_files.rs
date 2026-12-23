@@ -1,0 +1,371 @@
+//! Typed trick PINs in the unencrypted main databases the encryption update kept
+//!
+//! The update keeps the old file when it holds a table it can't move, so the file may be the only
+//! copy of that data. Only its PINs and unused space are written to, in place, and nothing here
+//! deletes or replaces it
+
+use std::{io, path::Path};
+
+use cove_util::result_ext::ResultExt as _;
+use redb::{StorageBackend as _, backends::InMemoryBackend};
+use tracing::{error, warn};
+
+use super::{
+    Result,
+    leftovers::{Progress, overwrite_unused_space, remove_filler},
+    replace_plain_pins,
+};
+use crate::database::{Error, migration::kept_main_databases};
+#[cfg(test)]
+use crate::manager::cloud_backup_manager::harness::checkpoint;
+
+/// The launches that may stop while they work on one file before it is left alone
+///
+/// redb panics on a few kinds of damage it can't read, and the released app aborts on a panic.
+/// Without a limit one damaged file could then end every launch
+const MAX_STOPPED: u8 = 3;
+
+/// Clear each kept file once
+///
+/// A file that can't be cleared is logged and skipped. Fails only when `main` does
+pub(crate) fn clear(main: &redb::Database, root_dir: &Path) -> Result<()> {
+    let files = match kept_main_databases(root_dir) {
+        Ok(files) => files,
+        Err(error) => {
+            error!("unable to look for kept databases: {error}");
+            return Ok(());
+        }
+    };
+
+    for path in files {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+        let stopped = match Progress::read(main, name)? {
+            Progress::Cleared => continue,
+            Progress::Unfinished { stopped } => stopped,
+        };
+
+        if stopped >= MAX_STOPPED {
+            warn!("leaving {name} as it is, {stopped} launches stopped while clearing its PINs");
+            continue;
+        }
+
+        Progress::Unfinished { stopped: stopped + 1 }.save(main, name)?;
+
+        #[cfg(test)]
+        checkpoint("kept file started");
+
+        let progress = match clear_file(&path) {
+            Ok(()) => Progress::Cleared,
+            Err(error) => {
+                error!("unable to clear the PINs in {name}, trying again next launch: {error}");
+                Progress::Unfinished { stopped: 0 }
+            }
+        };
+
+        #[cfg(test)]
+        checkpoint("kept file finished");
+
+        progress.save(main, name)?;
+    }
+
+    Ok(())
+}
+
+fn clear_file(path: &Path) -> Result<()> {
+    check_copy(&std::fs::read(path).map_err_str(Error::DatabaseAccess)?)?;
+
+    let db = redb::Database::open(path).map_err_str(Error::DatabaseAccess)?;
+    clear_open_file(&db, || Ok(std::fs::metadata(path)?.len()))
+}
+
+fn clear_open_file(db: &redb::Database, recorded_len: impl Fn() -> io::Result<u64>) -> Result<()> {
+    replace_plain_pins(db, remove_filler)?;
+    overwrite_unused_space(db, recorded_len, |_| Ok(()))
+}
+
+/// Refuse a damaged file before redb opens it, since redb may write to it to repair it
+fn check_copy(file: &[u8]) -> Result<()> {
+    let damaged = |reason: &str| Error::DatabaseAccess(format!("the file is damaged: {reason}"));
+
+    // redb panics on a file that was cut short
+    let header = Header::parse(file).ok_or_else(|| damaged("no database header"))?;
+    if !header.matches_len(file.len() as u64) {
+        return Err(damaged("its length is wrong"));
+    }
+
+    let copy = InMemoryBackend::new();
+    copy.set_len(file.len() as u64).map_err_str(Error::DatabaseAccess)?;
+    copy.write(0, file).map_err_str(Error::DatabaseAccess)?;
+
+    let intact = redb::Database::builder()
+        .create_with_backend(copy)
+        .map_err_str(Error::DatabaseAccess)?
+        .check_integrity()
+        .map_err_str(Error::DatabaseAccess)?;
+
+    if intact { Ok(()) } else { Err(damaged("its pages don't add up")) }
+}
+
+/// The part of redb's file header that gives the length of the file
+struct Header {
+    /// The file was open when the app stopped, so redb may have grown it since
+    left_open: bool,
+    page_size: u32,
+    region_header_pages: u32,
+    region_pages: u32,
+    full_regions: u32,
+    last_region_pages: u32,
+}
+
+impl Header {
+    const MAGIC: &[u8] = b"redb\x1A\x0A\xA9\x0D\x0A";
+    const LEFT_OPEN: u8 = 2;
+
+    fn parse(file: &[u8]) -> Option<Self> {
+        let rest = file.strip_prefix(Self::MAGIC)?;
+        let (flags, rest) = rest.split_first()?;
+        let (fields, _) = rest.get(2..)?.as_chunks::<4>();
+        let &[page_size, region_header_pages, region_pages, full_regions, last_region_pages, ..] =
+            fields
+        else {
+            return None;
+        };
+
+        Some(Self {
+            left_open: flags & Self::LEFT_OPEN != 0,
+            page_size: u32::from_le_bytes(page_size),
+            region_header_pages: u32::from_le_bytes(region_header_pages),
+            region_pages: u32::from_le_bytes(region_pages),
+            full_regions: u32::from_le_bytes(full_regions),
+            last_region_pages: u32::from_le_bytes(last_region_pages),
+        })
+    }
+
+    fn matches_len(&self, len: u64) -> bool {
+        let region = |pages: u32| u128::from(self.region_header_pages) + u128::from(pages);
+        let last_region =
+            if self.last_region_pages == 0 { 0 } else { region(self.last_region_pages) };
+
+        // one page for the header, then the regions
+        let pages = 1 + u128::from(self.full_regions) * region(self.region_pages) + last_region;
+        let described = pages * u128::from(self.page_size);
+        let len = u128::from(len);
+
+        len == described || (self.left_open && len > described)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::{
+        auth::trick_pin::SavedPin,
+        database::encrypted_backend::RecordedLen,
+        database::trick_pins::{
+            leftovers::FILLER_TABLE,
+            test_support::{
+                DECOY, FaultyStorage, WIPE, early_file, early_file_rows, early_rows, table_names,
+                typed_pins, use_older_build,
+            },
+        },
+    };
+    use redb::TableHandle as _;
+
+    const KEPT: &str = "cove.db.preserved";
+
+    fn main_database() -> redb::Database {
+        redb::Database::builder().create_with_backend(InMemoryBackend::new()).unwrap()
+    }
+
+    fn progress(main: &redb::Database, file: &str) -> Progress {
+        Progress::read(main, file).unwrap()
+    }
+
+    /// Asserts that the file holds both PINs as verifiers and no typed PIN anywhere
+    fn assert_cleared(path: &Path) {
+        assert_eq!(typed_pins(&std::fs::read(path).unwrap()), [0; 3], "{}", path.display());
+        assert_hashed(&redb::Database::open(path).unwrap());
+    }
+
+    fn assert_hashed(db: &redb::Database) {
+        assert!(!table_names(db).contains(&FILLER_TABLE.name().to_string()));
+
+        let table =
+            db.begin_read().unwrap().open_table(crate::database::global_config::TABLE).unwrap();
+        for (key, pin) in [("decoy_pin", DECOY), ("wipe_data_pin", WIPE)] {
+            let saved = SavedPin::parse(&table.get(key).unwrap().unwrap().value()).unwrap();
+            assert!(matches!(saved, SavedPin::Hashed(_)));
+            assert_eq!(saved.matches(pin), Ok(true));
+        }
+    }
+
+    /// Every kept main database loses its typed PINs and keeps every other row of every table,
+    /// whether or not the app still knows the table. No other file is touched
+    #[test]
+    fn every_kept_file_is_cleared_and_keeps_all_other_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = main_database();
+        let kept = ["cove.db.preserved", "cove.db.preserved.1", "cove.db.preserved.12"];
+        let others = [
+            "cove.encrypted.db.corrupt",
+            "cove.db.corrupt",
+            "cove.db.preserved.bak",
+            "cove.db.preserved.",
+            "wallet_data.json.preserved",
+        ];
+        for (uses, name) in kept.into_iter().chain(others).enumerate() {
+            early_file(&dir.path().join(name), uses);
+        }
+        let read = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+        let other_bytes = others.map(read);
+        let rows = kept.map(|name| early_file_rows(&dir.path().join(name)));
+        for name in kept {
+            assert!(typed_pins(&read(name)).iter().any(|copies| *copies > 0));
+        }
+
+        clear(&main, dir.path()).unwrap();
+
+        for (name, rows) in kept.into_iter().zip(rows) {
+            assert_cleared(&dir.path().join(name));
+            assert_eq!(early_file_rows(&dir.path().join(name)), rows, "{name}");
+            assert_eq!(progress(&main, name), Progress::Cleared);
+        }
+        assert!(others.map(read) == other_bytes, "a file that isn't a kept database changed");
+
+        // a cleared file is not opened again
+        let cleared = kept.map(read);
+        clear(&main, dir.path()).unwrap();
+        assert!(kept.map(read) == cleared);
+    }
+
+    /// Storage dies at each operation in turn, and the next launch finishes with every row intact
+    #[test]
+    fn a_storage_failure_at_any_point_changes_no_other_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEPT);
+        early_file(&path, 1);
+
+        // a small file, since every operation gets a launch of its own
+        {
+            let mut db = redb::Database::open(&path).unwrap();
+            while db.compact().unwrap() {}
+            use_older_build(&db, 1);
+        }
+        assert_ne!(typed_pins(&std::fs::read(&path).unwrap()), [0; 3]);
+        let before = early_file_rows(&path);
+        let clear = |db: &redb::Database, recorded_len: &RecordedLen| {
+            clear_open_file(db, || Ok(recorded_len.get()))
+        };
+
+        let failed = FaultyStorage::holding(std::fs::read(&path).unwrap()).fail_each_operation(
+            clear,
+            |storage, db| {
+                assert!(early_rows(&db) == before);
+                drop(db);
+
+                // the next launch must not take the file this one left for a damaged one
+                check_copy(&storage.bytes()).unwrap();
+                let (db, recorded_len) = storage.open().unwrap();
+                clear(&db, &recorded_len).unwrap();
+                assert_eq!(storage.typed_pins(), [0; 3]);
+                assert_hashed(&db);
+                assert!(early_rows(&db) == before);
+            },
+        );
+
+        assert!(failed.len() > 50, "only {} operations could fail", failed.len());
+    }
+
+    /// A file that is damaged, or can't be read at all, stays exactly as it is, and neither keeps
+    /// the main database shut nor the next file from being cleared
+    #[test]
+    fn a_damaged_kept_file_is_left_exactly_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEPT);
+        early_file(&path, 1);
+        let intact = std::fs::read(&path).unwrap();
+        // a value of a table only early builds had, and its page
+        let value = memchr::memmem::find(&intact, b"an early row").unwrap();
+        let page = value / 4096 * 4096;
+        let changed = |change: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = intact.clone();
+            change(&mut bytes);
+            bytes
+        };
+
+        let damaged = [
+            Vec::new(),
+            b"not a database".to_vec(),
+            vec![0; intact.len()],
+            intact[..200].to_vec(),
+            intact[..4096].to_vec(),
+            intact[..intact.len() / 2].to_vec(),
+            intact[..intact.len() - 4096].to_vec(),
+            intact[..intact.len() - 1].to_vec(),
+            changed(&|bytes| bytes.extend([0; 4096])),
+            changed(&|bytes| bytes[page..page + 4096].fill(0)),
+            changed(&|bytes| bytes[value] ^= 1),
+        ];
+        for (index, bytes) in damaged.into_iter().enumerate() {
+            let main = main_database();
+            std::fs::write(&path, &bytes).unwrap();
+            let next = dir.path().join("cove.db.preserved.1");
+            std::fs::write(&next, &intact).unwrap();
+
+            for _ in 0..=MAX_STOPPED {
+                clear(&main, dir.path()).expect("the main database still works");
+                assert_eq!(
+                    progress(&main, KEPT),
+                    Progress::Unfinished { stopped: 0 },
+                    "damaged file {index}"
+                );
+            }
+
+            assert!(std::fs::read(&path).unwrap() == bytes, "damaged file {index} changed");
+            assert_cleared(&next);
+        }
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        clear(&main_database(), dir.path()).unwrap();
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn a_missing_folder_or_file_is_not_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = main_database();
+
+        clear(&main, dir.path()).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        let missing: PathBuf = dir.path().join("missing");
+        clear(&main, &missing).unwrap();
+        assert!(!missing.exists());
+    }
+
+    /// The header is read here before redb opens the file, so a redb whose files start differently
+    /// must fail this
+    #[test]
+    fn the_header_gives_the_length_of_a_file_redb_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEPT);
+        for uses in [0, 5, 40] {
+            early_file(&path, uses);
+            let bytes = std::fs::read(&path).unwrap();
+            let header = Header::parse(&bytes).unwrap();
+
+            assert!(!header.left_open);
+            assert!(header.matches_len(bytes.len() as u64));
+            assert!(!header.matches_len(bytes.len() as u64 + 4096));
+            assert!(!header.matches_len(bytes.len() as u64 - 4096));
+
+            let db = redb::Database::open(&path).unwrap();
+            assert!(Header::parse(&std::fs::read(&path).unwrap()).unwrap().left_open);
+            drop(db);
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+}
