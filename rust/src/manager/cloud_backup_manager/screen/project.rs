@@ -634,7 +634,9 @@ fn listed_row(
         CloudBackupListedRecord::Unreadable { kind: NotDownloadable | Provider, .. } => {
             vec![check_again]
         }
-        CloudBackupListedRecord::Unchecked => vec![verify],
+        // Verify saves only the namespace's own key, so a wallet under another key is reached by
+        // its own Restore, which reads with the key the wrapper holds
+        CloudBackupListedRecord::Unchecked => vec![verify, restore],
     };
 
     let actions = controls

@@ -21,7 +21,7 @@ use super::{
 use crate::database::Database;
 use crate::database::cloud_backup::PersistedCloudBackupStatus;
 use crate::manager::cloud_backup_manager::keychain::{
-    CSPP_CREDENTIAL_ID_KEY, CSPP_NAMESPACE_ID_KEY, CSPP_PRF_SALT_KEY,
+    CSPP_CREDENTIAL_ID_KEY, CSPP_NAMESPACE_ID_KEY, CSPP_PRF_SALT_KEY, CloudBackupKeychain,
 };
 use crate::manager::cloud_backup_manager::ops::test_support::{
     FOREIGN_WRAPPER_PRF_KEY, leave_folder_with_another_key, wallet_entry_with_labels,
@@ -30,11 +30,14 @@ use crate::manager::cloud_backup_manager::ops::test_support::{
 use crate::manager::cloud_backup_manager::recovery_coverage::{
     CloudBackupRecovery, CloudBackupWalletRecovery,
 };
-use crate::manager::cloud_backup_manager::screen::CloudBackupSavedPasskeyControl as Control;
+use crate::manager::cloud_backup_manager::screen::{
+    CloudBackupActionAvailability, CloudBackupListedRecord, CloudBackupRowControl,
+    CloudBackupRowTarget, CloudBackupSavedPasskeyControl as Control,
+};
 use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::manager::cloud_backup_manager::{
     CloudBackupEnableContext, CloudBackupManagerAction, CloudBackupStore,
-    CloudBackupVerificationSource, CloudBackupWalletStatus, VerificationState,
+    CloudBackupVerificationSource, CloudBackupWalletStatus, RecordId, VerificationState,
 };
 use crate::wallet::metadata::WalletId;
 
@@ -449,6 +452,79 @@ fn an_enable_after_a_restore(test: &str, stop: Stop) {
         assert_reinitialized_key_only(&app, &old);
         assert_eq!(folder(&app, &old), before, "{}", app.describe());
         assert_kept(&app, &old);
+    });
+}
+
+/// The key this device holds beside a folder whose wrapper holds another backup's key
+#[derive(Debug, Clone, Copy)]
+enum LocalKey {
+    Missing,
+    OpensNothing,
+}
+
+/// A wallet no key here opens is listed as Unchecked. Verify saves nothing from the folder's
+/// wrapper, so the row itself has to offer Restore, and a restore changes no key and no file
+fn an_unchecked_wallet_restores_from_its_row(app: &mut TestApp, local_key: LocalKey) {
+    let old = seed_mismatched_folder(app);
+    match local_key {
+        LocalKey::Missing => {
+            CloudBackupKeychain::global().delete_master_key().expect("delete the local key")
+        }
+        LocalKey::OpensNothing => Cspp::new(Keychain::global().clone())
+            .save_master_key(&MasterKey::generate())
+            .expect("save another local key"),
+    }
+    app.keychain.persist();
+    app.relaunch().then_cannot(&[N::Enable]);
+    load_detail(app);
+    answer_passkeys(app, Passkey::OpensTheFolder);
+    verify(app);
+    load_detail(app);
+
+    let before = (saved(app), folder(app, &old));
+    let wallets = wallet_ids();
+    let rows = app.manager().inventory.read().cloud_only().loaded_rows().map(<[_]>::to_vec);
+    let [row] = rows.as_deref().expect("the rows loaded") else {
+        panic!("expected one wallet that is only in the cloud: {rows:?}")
+    };
+    assert_eq!(row.listed_record(), CloudBackupListedRecord::Unchecked);
+
+    let restore = CloudBackupRowTarget {
+        record_id: RecordId::from(row.record_id.clone()),
+        control: CloudBackupRowControl::Restore,
+    };
+    let offered = app.manager().published_screen().find_row_action(&restore).cloned();
+    assert_eq!(
+        offered.map(|action| action.availability),
+        Some(CloudBackupActionAvailability::Available),
+        "{}",
+        app.describe()
+    );
+
+    answer_passkeys(app, Passkey::OpensTheFolder);
+    app.dispatch(CloudBackupManagerAction::RestoreCloudWallet(restore.record_id))
+        .then_cannot(&[N::Enable]);
+    app.advance_clock(Duration::from_secs(60)).then_cannot(&[N::Enable]);
+
+    assert_eq!(wallet_ids().len(), wallets.len() + 1, "{}", app.describe());
+    assert_eq!((saved(app), folder(app, &old)), before);
+    assert!(!is_verified(app), "{}", app.describe());
+}
+
+#[test]
+fn a_wallet_restores_from_its_row_without_a_local_key() {
+    let test = concat!(module_path!(), "::a_wallet_restores_from_its_row_without_a_local_key");
+    run_case(test, &[PhaseEnd::Exit], |_| {
+        an_unchecked_wallet_restores_from_its_row(&mut TestApp::launch(), LocalKey::Missing);
+    });
+}
+
+#[test]
+fn a_wallet_restores_from_its_row_beside_a_key_that_opens_nothing() {
+    let test =
+        concat!(module_path!(), "::a_wallet_restores_from_its_row_beside_a_key_that_opens_nothing");
+    run_case(test, &[PhaseEnd::Exit], |_| {
+        an_unchecked_wallet_restores_from_its_row(&mut TestApp::launch(), LocalKey::OpensNothing);
     });
 }
 

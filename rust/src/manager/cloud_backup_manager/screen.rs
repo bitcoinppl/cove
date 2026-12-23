@@ -50,7 +50,7 @@ pub(crate) use self::types::{
     CloudBackupDriveAccountSwitchStage, CloudBackupInventoryControl, CloudBackupLastOutcome,
     CloudBackupLastOutcomeUpdate, CloudBackupListedRow, CloudBackupOutcomeTarget,
     CloudBackupProgressSection, CloudBackupRowActionKind, CloudBackupRowControl,
-    CloudBackupSavedPasskeyControl, CloudBackupSavedPasskeyLifecycle,
+    CloudBackupRowTarget, CloudBackupSavedPasskeyControl, CloudBackupSavedPasskeyLifecycle,
     CloudBackupSavedPasskeyScreen, CloudBackupSection, CloudBackupVerificationControl,
     CloudBackupWalletsControl,
 };

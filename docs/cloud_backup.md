@@ -505,7 +505,9 @@ The inventory loads silently. Entering the detail screen requests a refresh and
 starts the silent cloud-only and other-backups reads; it never asks for the
 passkey. The cloud-only fetch reads records with the master key already on this
 device. With no local key it lists every record as Unchecked, and each Unchecked
-row offers Verify. A local key that isn't the namespace's own (see
+row offers Verify and Restore. Restore asks for the passkey and reads the record
+with the key in the wrapper, so it also works when that key isn't the namespace's
+own and Verify can't save it. A local key that isn't the namespace's own (see
 [Keys belong to their namespace](#keys-belong-to-their-namespace)) still reads
 the records it opens, and a record it can't open stays Unchecked. Loading never asks for the
 passkey; Verify does, and so does a restore when the local key is gone.
