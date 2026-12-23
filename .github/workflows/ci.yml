@@ -448,25 +448,36 @@ jobs:
       - name: Check quarantined iOS tests
         run: cd rust && cargo run --locked -q -p xtask -- ios-quarantine check
 
-  # one job per runner, not a matrix: a matrix job its if skips reports a single check without the
-  # runner in its name, while branch protection waits on these two names
-  test-ubuntu:
-    name: test (ubuntu-24.04)
+  # the Linux tests, split into parts that each build the workspace and run every third test; the
+  # first runs the doctests too. test-ubuntu below reports them as one check
+  test-ubuntu-part:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test != 'false') }}
     runs-on: ubuntu-24.04
-    # the job took at most 15 minutes over 37 runs, a cold build included; nextest's ci profile
-    # bounds each test, so this catches a hung build or step
+    strategy:
+      fail-fast: false
+      matrix:
+        # 1 to the number of parts, which strategy.job-total below counts
+        part: [1, 2, 3]
+    # as one job over 60 runs up to 2026-12-23 the build took at most 3 minutes, the tests 17 and
+    # the doctests 1.5, so the first part should take about 11 on a slow runner, or 15 with a cold
+    # build. nextest's ci profile bounds each test, so this catches a hung build or step
     timeout-minutes: 20
+    # test-macos sets neither TEST_PARTITION nor RUN_DOCTESTS, so the steps they share run everything
+    # there. rust-cache hashes variables that start with RUST or CARGO into its key, so a name that
+    # does would give each part a cache of its own
     env:
       RUSTFLAGS: -D warnings
+      TEST_PARTITION: slice:${{ matrix.part }}/${{ strategy.job-total }}
+      RUN_DOCTESTS: ${{ matrix.part == 1 }}
     steps: &rust-test-steps
       - uses: actions/checkout@v6
 
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      # the key the matrix job used, so both jobs keep the caches it saved for each runner OS
+      # one key per runner OS, which the Linux parts share. An entry can't be replaced once saved,
+      # so only the part that also builds the doctests saves it
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
@@ -474,7 +485,7 @@ jobs:
           cache-bin: false
           prefix-key: v1-rust
           shared-key: test
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          save-if: ${{ github.ref == 'refs/heads/master' && env.RUN_DOCTESTS != 'false' }}
 
       # xtask's pre-push test runs `just pre-push`
       - name: Set up just
@@ -489,13 +500,34 @@ jobs:
 
       # the ci profile in rust/.config/nextest.toml kills a hung test after a few minutes
       - name: Run tests
-        run: cd rust && cargo nextest run --locked --workspace --profile ci
+        run: cd rust && cargo nextest run --locked --workspace --profile ci ${TEST_PARTITION:+--partition "$TEST_PARTITION"}
 
       # nextest can't run doctests, so libtest runs them under a step limit instead
       - name: Run doctests
+        if: ${{ env.RUN_DOCTESTS != 'false' }}
         timeout-minutes: 10
         run: cd rust && cargo test --locked --workspace --doc
 
+  # the check branch protection waits on for the Linux tests: it passes only when every part passed.
+  # It skips, which counts as passed, only when the job filter skipped the parts. Otherwise always()
+  # runs it even in a cancelled run, where a skip would count as passed too
+  # .github/scripts/test_ci_linux_tests.py runs it against each result the parts can have
+  test-ubuntu:
+    name: test (ubuntu-24.04)
+    needs: [changes, test-ubuntu-part]
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.test != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every part to pass
+        env:
+          PARTS: ${{ needs.test-ubuntu-part.result }}
+        run: |
+          echo "the Linux test parts: $PARTS"
+          [ "$PARTS" = success ]
+
+  # one job, not a matrix: a matrix job its if skips reports a single check without the runner in
+  # its name, while branch protection waits on this name
   test-macos:
     name: test (macos-latest)
     needs: changes
