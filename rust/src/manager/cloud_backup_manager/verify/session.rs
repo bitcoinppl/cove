@@ -1029,7 +1029,7 @@ impl VerificationSession {
         wallet_record_ids: &[String],
         critical_key: &[u8; 32],
     ) -> Result<WalletBackupReadPass, WalletBackupReadError> {
-        let reader = WalletBackupReader::new(
+        let reader = WalletBackupReader::with_critical_key(
             self.cloud.clone(),
             self.namespace.clone(),
             Zeroizing::new(*critical_key),

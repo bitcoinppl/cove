@@ -1754,7 +1754,9 @@ takes its namespace ID from the key, so the two can't disagree. Saving a master
 key, activating a namespace and rebuilding a wrapper all take a `NamespaceKey`,
 and a wallet upload gets its encryption key from one. A `ReadOnly` key can only
 read: it gives out no bytes, and `FolderReader`, the one reader that takes it, is
-a different type from the `WalletBackupReader` that uploads and deletes use.
+a different type from the `WalletBackupReader` that uploads and deletes use. A
+`WalletBackupReader` is built from a `NamespaceKey`, except where a caller was
+handed only that key's encryption key.
 
 Cove v1.3.0 could leave a namespace whose wrapper, wallet backups and local key
 were all under a key that derives another namespace. That key may be the only way
@@ -1768,7 +1770,8 @@ match:
 - The details show the wallets as Unknown or not up to date, since a copy read
   with that key says nothing about what a new device can open.
 - A new or changed wallet isn't uploaded. Its upload row becomes `Failed`, the
-  wallet still counts as needing a backup, and sync health reports a problem.
+  wallet still counts as needing a backup, and sync health reports a problem. An
+  upload v1.3.0 left unconfirmed ends the same way.
 - The launch check reports the local key as missing and withdraws an earlier
   verification, and a pending confirmation ends as a failure.
 - Not on This Device wallets can still be restored, with the local key or the one
@@ -1777,7 +1780,8 @@ match:
   tried alone, and a wallet it can't open reports what stopped the wrapper.
 - Reinitialize creates a new namespace and switches to it only once its wrapper
   and wallets are uploaded. The old namespace stays and shows under Other
-  Backups.
+  Backups. Recover there deletes it by its usual rule, only once the active
+  namespace holds each of its wallets.
 
 If only the wrapper holds another key, the local key still opens the backups, so
 Verify keeps the local key and asks to try again. It doesn't offer Reinitialize

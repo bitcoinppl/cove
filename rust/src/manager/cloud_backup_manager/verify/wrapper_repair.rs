@@ -170,11 +170,7 @@ impl LocalKeyVerifier {
         wallet_record_ids: &[String],
         master_key: &NamespaceKey,
     ) -> LocalKeyProof {
-        let reader = WalletBackupReader::new(
-            self.cloud.clone(),
-            master_key.namespace_id().to_owned(),
-            Zeroizing::new(master_key.critical_data_key()),
-        );
+        let reader = WalletBackupReader::new(self.cloud.clone(), master_key);
         let mut skipped = SkippedProofRecords::default();
 
         for record_id in wallet_record_ids {

@@ -5,7 +5,6 @@ use cove_device::cloud_storage::CloudStorage;
 use cove_device::keychain::Keychain;
 use futures::stream::{self, StreamExt as _};
 use tracing::info;
-use zeroize::Zeroizing;
 
 use super::cloud_only::read_record;
 use super::load_master_key_for_cloud_action;
@@ -187,11 +186,7 @@ impl RustCloudBackupManager {
         })?;
 
         let local_record_ids = CloudBackupStore::global().local_wallet_record_ids()?;
-        let reader = WalletBackupReader::new(
-            cloud.clone(),
-            namespace.clone(),
-            Zeroizing::new(master_key.critical_data_key()),
-        );
+        let reader = WalletBackupReader::new(cloud.clone(), &master_key);
         // read after the listing generation in `reads`, so a wallet change since moves it and
         // the owner drops these reads
         let local_wallets =

@@ -450,6 +450,57 @@ async fn a_wallet_under_another_backups_key_does_not_look_backed_up() {
     );
 }
 
+/// An upload v1.3.0 made under another backup's key and left unconfirmed is never confirmed, so
+/// the wallet still counts as needing a backup
+#[tokio::test(flavor = "current_thread")]
+async fn an_upload_under_another_backups_key_is_not_confirmed() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+
+    for matching in [true, false] {
+        let namespace = configured_backup(&manager, globals);
+        CONNECTIVITY_MANAGER.set_connection_state(true);
+        let wallet = save_hot_wallet("Edited", random_mnemonic());
+        let entry = prepare_wallet_backup(&wallet, wallet.wallet_mode).await.unwrap().entry;
+        let revision_hash = entry.content_revision_hash.clone();
+        let record_id = wallet_record_id(wallet.id.as_ref());
+
+        if matching {
+            let backup = encrypted_wallet_backup_bytes_for_entry(&entry, &local_key().unwrap(), 1);
+            globals.cloud.set_wallet_backup(namespace.clone(), record_id.clone(), backup);
+        } else {
+            leave_folder_with_another_key(&globals.cloud, &[entry]);
+        }
+        let uploaded = PersistedCloudBlobState::UploadedPendingConfirmation(
+            CloudBlobUploadedPendingConfirmationState {
+                revision_hash,
+                uploaded_at: cove_util::time::unix_timestamp_secs_or_zero(),
+                attempt_count: 0,
+                last_checked_at: None,
+            },
+        );
+        Database::global()
+            .cloud_blob_sync_states
+            .set(&PersistedCloudBlobSyncState::wallet(
+                namespace,
+                wallet.id.clone(),
+                record_id.clone(),
+                uploaded,
+            ))
+            .unwrap();
+
+        verify_pending_uploads_once_for_test_async(&manager).await;
+
+        let state =
+            Database::global().cloud_blob_sync_states.get(&record_id).unwrap().unwrap().state;
+        assert_eq!(matches!(state, PersistedCloudBlobState::Confirmed(_)), matching, "{state:?}");
+        assert_eq!(matches!(state, PersistedCloudBlobState::Failed(_)), !matching, "{state:?}");
+        assert_eq!(CloudBackupRecoveryCoverage::load().needs_backup(&wallet), !matching);
+        forget_wallet(&wallet.id);
+    }
+}
+
 /// A backup v1.3.0 left verified under another key stops reading as verified at the next launch
 #[tokio::test(flavor = "current_thread")]
 async fn the_launch_check_withdraws_a_verification_made_with_another_backups_key() {

@@ -6,7 +6,6 @@ use cove_device::cloud_storage::{CloudStorage, CloudStorageClient, CloudStorageE
 use cove_device::keychain::Keychain;
 use futures::stream::{self, StreamExt as _};
 use tracing::{info, warn};
-use zeroize::Zeroizing;
 
 use super::{
     CLOUD_BACKUP_IO_CONCURRENCY, CLOUD_ONLY_RESTORE_RECOVERY_MESSAGE, blocking_cloud_error,
@@ -550,11 +549,7 @@ fn verified_reader(
         .and_then(|master_key| master_key.for_namespace(namespace).into_owned())
         .ok_or_else(|| CloudBackupError::RecoveryRequired(UNREADABLE_ROW_KEY_MESSAGE.into()))?;
 
-    Ok(WalletBackupReader::new(
-        cloud,
-        namespace.to_owned(),
-        Zeroizing::new(master_key.critical_data_key()),
-    ))
+    Ok(WalletBackupReader::new(cloud, &master_key))
 }
 
 const UNREADABLE_ROW_KEY_MESSAGE: &str =

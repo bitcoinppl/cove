@@ -138,7 +138,7 @@ async fn run_cleanup_job(
     writes: &CloudBackupWriteClient,
 ) -> Result<(), CloudBackupError> {
     let cloud = job.cloud.clone();
-    let active_reader = WalletBackupReader::new(
+    let active_reader = WalletBackupReader::with_critical_key(
         cloud.clone(),
         job.active_namespace_id.clone(),
         Zeroizing::new(job.active_critical_key),

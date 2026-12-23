@@ -1,7 +1,7 @@
 use std::str::FromStr as _;
 
 use cove_cspp::backup_data::{EncryptedWalletBackup, WalletBackupVersion, WalletEntry};
-use cove_cspp::master_key::FolderKey;
+use cove_cspp::master_key::{FolderKey, NamespaceKey};
 use cove_cspp::wallet_crypto::WalletReadKey;
 use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorageClient, CloudStorageError};
 use cove_device::keychain::{
@@ -87,7 +87,17 @@ impl std::fmt::Debug for WalletBackupReader {
 }
 
 impl WalletBackupReader {
-    pub(crate) fn new(
+    /// Reads the namespace `key` belongs to, so what the reader opens says something about it
+    pub(crate) fn new(cloud: CloudStorageClient, key: &NamespaceKey) -> Self {
+        let critical_key = Zeroizing::new(key.critical_data_key());
+        Self::with_critical_key(cloud, key.namespace_id().to_owned(), critical_key)
+    }
+
+    /// [`Self::new`] for a caller handed the encryption key of a [`NamespaceKey`] on its own
+    ///
+    /// Nothing here can check that the two belong together, so a caller that loads a master key
+    /// uses [`Self::new`]
+    pub(crate) fn with_critical_key(
         cloud: CloudStorageClient,
         namespace: String,
         critical_key: Zeroizing<[u8; 32]>,
@@ -291,7 +301,8 @@ impl WalletBackupReader {
 /// Reads a folder's wallets with a key found with it, which may be another folder's
 ///
 /// The write lane and the unreadable deletes take a [`WalletBackupReader`], and this never hands
-/// out the one it wraps, so what such a key can or can't open never decides an upload or a delete
+/// out the one it wraps, so a record such a key can't open is never deleted for it. Recover Other
+/// Backups deletes a folder read with one only once the active backup holds each of its wallets
 #[derive(Clone, Debug)]
 pub(crate) struct FolderReader(WalletBackupReader);
 

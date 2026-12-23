@@ -382,7 +382,7 @@ async fn restore_keeps_malformed_decrypted_values_out_of_logs() {
     let report = operation.restore_from_cloud_backup(&manager).await.unwrap();
     let logs = capture.text();
 
-    let reader = WalletBackupReader::new(
+    let reader = WalletBackupReader::with_critical_key(
         CloudStorage::global_explicit_client(),
         namespace,
         zeroize::Zeroizing::new(master_key.critical_data_key()),

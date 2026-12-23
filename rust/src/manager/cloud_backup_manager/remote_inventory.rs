@@ -3,7 +3,6 @@ use cove_device::cloud_storage::CloudStorageClient;
 use cove_device::keychain::Keychain;
 use futures::stream::{self, StreamExt as _};
 use tracing::warn;
-use zeroize::Zeroizing;
 
 use super::cloud_inventory::RemoteWalletTruth;
 use super::wallets::{WalletBackupLookup, WalletBackupReader};
@@ -39,18 +38,15 @@ impl RustCloudBackupManager {
             });
         };
 
-        let critical_key = master_key.critical_data_key();
+        let reader = WalletBackupReader::new(cloud, &master_key);
         let mut remote_wallet_truth = RemoteWalletTruth::default();
 
         let mut summaries = stream::iter(local_wallets)
             .map(|wallet| {
-                let cloud = cloud.clone();
-                let namespace = namespace.to_owned();
+                let reader = reader.clone();
 
                 async move {
                     let record_id = wallet_record_id(wallet.id.as_ref());
-                    let reader =
-                        WalletBackupReader::new(cloud, namespace, Zeroizing::new(critical_key));
                     let result = reader.summary(&record_id).await;
                     (record_id, result)
                 }

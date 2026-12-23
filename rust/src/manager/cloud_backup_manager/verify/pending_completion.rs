@@ -424,7 +424,7 @@ impl RustCloudBackupManager {
     ) -> Result<PendingWalletVerificationOutcome, Box<DeepVerificationFailure>> {
         let record_id = upload.record_id();
         let expected_revision = upload.target_revision(sync_state);
-        let reader = WalletBackupReader::new(
+        let reader = WalletBackupReader::with_critical_key(
             CloudStorage::global_silent_client(),
             completion.namespace_id().to_string(),
             Zeroizing::new(*critical_key),

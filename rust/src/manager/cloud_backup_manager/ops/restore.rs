@@ -4,7 +4,6 @@ use cove_cspp::backup_data::{WalletEntry, wallet_record_id};
 use cove_device::cloud_storage::CloudStorageClient;
 use cove_device::keychain::Keychain;
 use tracing::{info, warn};
-use zeroize::Zeroizing;
 
 use super::blocking_cloud_error;
 use crate::backup::import::LabelRestoreWarning;
@@ -363,11 +362,5 @@ fn current_namespace_reader(
         .map_err(|source| CloudBackupError::internal_context("load local master key", source))?
         .and_then(|master_key| master_key.for_namespace(namespace).into_owned());
 
-    Ok(master_key.map(|master_key| {
-        WalletBackupReader::new(
-            cloud.clone(),
-            namespace.to_owned(),
-            Zeroizing::new(master_key.critical_data_key()),
-        )
-    }))
+    Ok(master_key.map(|master_key| WalletBackupReader::new(cloud.clone(), &master_key)))
 }
