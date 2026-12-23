@@ -8,6 +8,7 @@ use cove_cspp::master_key_crypto::{decrypt_master_key, encrypt_master_key};
 
 use crate::database::cloud_backup::CloudBlobConfirmedState;
 use crate::manager::cloud_backup_manager::actors::OwnedKeychainWrite;
+use crate::manager::cloud_backup_manager::ops::test_support::MockMissingRecordLookup;
 use crate::manager::cloud_backup_manager::owner::inventory::{CloudOnlyRecord, CloudOnlyRow};
 use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::manager::cloud_backup_manager::{
@@ -724,18 +725,26 @@ async fn cloud_only_wallets_of_a_mismatched_folder_restore_without_saving_a_key(
 
     enum Reads {
         BothKeys,
-        LocalKey,
+        LocalKey(MockMissingRecordLookup),
         CloudKey,
     }
-    for reads in [Reads::BothKeys, Reads::LocalKey, Reads::CloudKey] {
+    for reads in [
+        Reads::BothKeys,
+        Reads::LocalKey(MockMissingRecordLookup::NotFound),
+        Reads::LocalKey(MockMissingRecordLookup::SyncPending),
+        Reads::CloudKey,
+    ] {
         let namespace = configured_backup(&manager, globals);
         CONNECTIVITY_MANAGER.set_connection_state(true);
         let entries = entries_of_wallets_left_behind().await;
         leave_folder_with_another_key(&globals.cloud, &entries);
         match reads {
             Reads::BothKeys => {}
-            // the wrapper was replaced, or is gone
-            Reads::LocalKey => globals.cloud.remove_master_key_backup(&namespace),
+            // the wrapper is gone, which each platform reports its own way
+            Reads::LocalKey(lookup) => {
+                globals.cloud.remove_master_key_backup(&namespace);
+                globals.cloud.set_explicit_missing_record_lookup(lookup);
+            }
             Reads::CloudKey => save_local_key(&MasterKey::generate()),
         }
         let before = saved_key_entries();
@@ -745,7 +754,7 @@ async fn cloud_only_wallets_of_a_mismatched_folder_restore_without_saving_a_key(
             // a key of another backup that can't open a record must not offer its deletion
             match reads {
                 Reads::CloudKey => assert_eq!(record, &CloudOnlyRecord::Unchecked, "{record_id}"),
-                Reads::BothKeys | Reads::LocalKey => {
+                Reads::BothKeys | Reads::LocalKey(_) => {
                     assert!(matches!(record, CloudOnlyRecord::NotOnDevice(_)), "{record:?}")
                 }
             }
@@ -779,4 +788,33 @@ async fn cloud_only_wallets_of_a_mismatched_folder_restore_without_saving_a_key(
             forget_wallet(&WalletId::from(entry.wallet_id.clone()));
         }
     }
+}
+
+/// When neither the wrapper nor the key here can open a wallet, the user is told what stopped the
+/// wrapper, since a later try may still open it
+#[tokio::test(flavor = "current_thread")]
+async fn a_wallet_no_key_opens_reports_why_the_wrapper_was_not_read() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+    let namespace = configured_backup(&manager, globals);
+    CONNECTIVITY_MANAGER.set_connection_state(true);
+    let entries = entries_of_wallets_left_behind().await;
+    leave_folder_with_another_key(&globals.cloud, &entries);
+    save_local_key(&MasterKey::generate());
+    globals.cloud.remove_master_key_backup(&namespace);
+    globals.cloud.set_explicit_missing_record_lookup(MockMissingRecordLookup::SyncPending);
+    let before = saved_key_entries();
+
+    let restored = manager
+        .do_restore_cloud_wallet(
+            &current_background_writes(&manager).await,
+            &wallet_record_id(&entries[0].wallet_id),
+            permit(PermitIntent::RestoreCloudWallet),
+        )
+        .await;
+
+    let Err(error) = restored else { panic!("no key here opens the wallet") };
+    assert_eq!(CloudStorageIssue::from(&error), CloudStorageIssue::SyncPending, "{error:?}");
+    assert_eq!(saved_key_entries(), before);
 }

@@ -100,7 +100,7 @@ key there doesn't compile.
 | A saved repair isn't a verified backup | `a_saved_repair_is_not_a_verified_backup` |
 | The write lane refuses another folder's key | `the_write_lane_saves_nothing_with_another_folders_key` |
 | In the v1.3.0 state no status claims a backup | `a_new_wallet_does_not_look_backed_up_beside_another_backups_key`, `a_wallet_under_another_backups_key_does_not_look_backed_up`, `the_launch_check_withdraws_a_verification_made_with_another_backups_key`, `a_pending_confirmation_is_not_verified_with_another_backups_key` |
-| Restore brings back the wallets of a mismatched folder and never activates it | `a_new_phone_restores_a_mismatched_folder_and_leaves_backup_off`, `a_restore_activates_only_a_folder_with_its_own_key`, `cloud_only_wallets_of_a_mismatched_folder_restore_without_saving_a_key` |
+| Restore brings back the wallets of a mismatched folder and never activates it | `a_new_phone_restores_a_mismatched_folder_and_leaves_backup_off`, `a_restore_activates_only_a_folder_with_its_own_key`, `cloud_only_wallets_of_a_mismatched_folder_restore_without_saving_a_key`, `a_wallet_no_key_opens_reports_why_the_wrapper_was_not_read` |
 | The restore report says when the wallets have no Cloud Backup, also when some couldn't be read | `a_new_phone_restores_a_mismatched_folder_and_leaves_backup_off`, `a_partial_restore_of_a_mismatched_folder_still_reports_backup_off` |
 | Enable merges the wallets of a mismatched folder and never deletes it | `a_restore_activates_only_a_folder_with_its_own_key` |
 | Restore, then Enable killed at each stage and finished, then a restore on another phone, all end with a matching folder | [`recovery_key_tests`](../../rust/src/manager/cloud_backup_manager/harness/recovery_key_tests.rs) |

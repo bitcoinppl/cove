@@ -44,6 +44,46 @@ pub(crate) enum CloudBackupPreparedWalletRestore {
     /// They can bring a wallet back, but a record one of them reads is never counted as this
     /// backup's copy, since no upload can write another one like it
     ReadOnly { first: FolderReader, second: Option<FolderReader> },
+    /// Another backup's key on this device, read as in [`Self::ReadOnly`] while the namespace's
+    /// wrapper can't be, so a record it doesn't open still reports what stopped the wrapper
+    LocalOnly { reader: FolderReader, wrapper: UnreadWrapper },
+}
+
+/// Why the namespace's wrapper gave no key while the local one may still open its wallets
+pub(crate) enum UnreadWrapper {
+    /// It is gone, or no passkey for it is
+    NeedsRecovery,
+    /// The provider hasn't served it, which is also how iOS reports a wrapper that is gone
+    StillSyncing(String),
+}
+
+impl TryFrom<CloudBackupError> for UnreadWrapper {
+    type Error = CloudBackupError;
+
+    fn try_from(error: CloudBackupError) -> Result<Self, Self::Error> {
+        match error {
+            CloudBackupError::RecoveryRequired(_) => Ok(Self::NeedsRecovery),
+            CloudBackupError::CloudStorageContext {
+                source: CloudStorageError::SyncPending(message),
+                ..
+            } => Ok(Self::StillSyncing(message)),
+            error => Err(error),
+        }
+    }
+}
+
+impl From<&UnreadWrapper> for CloudBackupError {
+    fn from(wrapper: &UnreadWrapper) -> Self {
+        match wrapper {
+            UnreadWrapper::NeedsRecovery => {
+                Self::RecoveryRequired(CLOUD_ONLY_RESTORE_RECOVERY_MESSAGE.into())
+            }
+            UnreadWrapper::StillSyncing(message) => Self::cloud_storage_context(
+                "download master key backup",
+                CloudStorageError::SyncPending(message.clone()),
+            ),
+        }
+    }
 }
 
 impl CloudBackupPreparedWalletRestore {
@@ -71,6 +111,10 @@ impl CloudBackupPreparedWalletRestore {
                     downloaded => downloaded,
                 }
             }
+            Self::LocalOnly { reader, wrapper } => match reader.download(record_id).await {
+                Err(CloudBackupError::Crypto(_)) => Err(wrapper.into()),
+                downloaded => downloaded,
+            },
         }
     }
 
@@ -405,13 +449,19 @@ impl RustCloudBackupManager {
             .await;
         let opened = match (opened, &local_key) {
             (Ok(opened), _) => opened,
-            (Err(CloudBackupError::RecoveryRequired(_)), Some(key)) => {
-                info!("Restoring cloud wallets with a local key of another backup");
-                let first = reader(key);
-                return Ok(CloudBackupPreparedWalletRestore::ReadOnly { first, second: None });
-            }
-            (Err(error), _) => {
+            (Err(error), None) => {
                 return Err(blocking_cloud_error(BlockingCloudStep::RestoreCloudWallet, error));
+            }
+            (Err(error), Some(key)) => {
+                let wrapper = UnreadWrapper::try_from(error).map_err(|error| {
+                    blocking_cloud_error(BlockingCloudStep::RestoreCloudWallet, error)
+                })?;
+
+                info!("Restoring cloud wallets with a local key of another backup");
+                return Ok(CloudBackupPreparedWalletRestore::LocalOnly {
+                    reader: reader(key),
+                    wrapper,
+                });
             }
         };
 

@@ -1772,7 +1772,9 @@ match:
 - The launch check reports the local key as missing and withdraws an earlier
   verification, and a pending confirmation ends as a failure.
 - Not on This Device wallets can still be restored, with the local key or the one
-  in the wrapper. Neither key is saved, and no wallet is marked backed up.
+  in the wrapper. Neither key is saved, and no wallet is marked backed up. When
+  the wrapper is missing, which iOS reports as still syncing, the local key is
+  tried alone, and a wallet it can't open reports what stopped the wrapper.
 - Reinitialize creates a new namespace and switches to it only once its wrapper
   and wallets are uploaded. The old namespace stays and shows under Other
   Backups.
