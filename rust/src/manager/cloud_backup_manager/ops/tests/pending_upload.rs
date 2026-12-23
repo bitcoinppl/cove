@@ -1110,11 +1110,19 @@ impl InterruptedUpload {
         )
     }
 
-    fn dirty_row(&self) -> PersistedCloudBlobSyncState {
+    fn dirty_row(&self, changed_at: u64) -> PersistedCloudBlobSyncState {
         self.row_in(
             &self.namespace_id,
-            PersistedCloudBlobState::Dirty(CloudBlobDirtyState { changed_at: 7 }),
+            PersistedCloudBlobState::Dirty(CloudBlobDirtyState { changed_at }),
         )
+    }
+
+    /// Records a change to the wallet at second 7, as editing it does
+    fn change_wallet(&self) {
+        Database::global()
+            .cloud_blob_sync_states
+            .record_wallet_change(self.namespace_id.clone(), self.wallet.id.clone(), 7)
+            .unwrap();
     }
 
     /// Runs `landing` while the wallet is being read to record its upload
@@ -1164,11 +1172,10 @@ async fn an_interrupted_upload_is_recorded_from_its_completion() {
 async fn recording_an_interrupted_upload_keeps_a_change_made_meanwhile() {
     let _guard = async_test_lock().lock().await;
     let upload = InterruptedUpload::new(test_globals()).await;
-    let changed = upload.dirty_row();
 
-    upload.record_while(|| Database::global().cloud_blob_sync_states.set(&changed).unwrap()).await;
+    upload.record_while(|| upload.change_wallet()).await;
 
-    assert_eq!(upload.row(), Some(changed));
+    assert_eq!(upload.row(), Some(upload.dirty_row(7)));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1234,7 +1241,6 @@ async fn marking_a_wallet_uploaded_keeps_a_change_made_meanwhile() {
     let _guard = async_test_lock().lock().await;
     let upload = InterruptedUpload::new(test_globals()).await;
     let table = &Database::global().cloud_blob_sync_states;
-    let changed = upload.dirty_row();
     let confirmed = upload.row_in(
         &upload.namespace_id,
         PersistedCloudBlobState::Confirmed(CloudBlobConfirmedState {
@@ -1243,7 +1249,9 @@ async fn marking_a_wallet_uploaded_keeps_a_change_made_meanwhile() {
         }),
     );
 
-    for before in [None, Some(confirmed)] {
+    // a second change in the same second still writes a row of its own
+    let changed_before = upload.dirty_row(7);
+    for (before, changed_at) in [(None, 7), (Some(confirmed), 7), (Some(changed_before), 8)] {
         table.delete(&upload.record_id).unwrap();
         if let Some(before) = &before {
             table.set(before).unwrap();
@@ -1256,8 +1264,9 @@ async fn marking_a_wallet_uploaded_keeps_a_change_made_meanwhile() {
             upload.revision.clone(),
             1,
         );
-        upload.while_reading_wallet(marking, || table.set(&changed).unwrap()).await.unwrap();
+        upload.while_reading_wallet(marking, || upload.change_wallet()).await.unwrap();
 
-        assert_eq!(upload.row(), Some(changed.clone()), "the row before was {before:?}");
+        let changed = upload.dirty_row(changed_at);
+        assert_eq!(upload.row(), Some(changed), "the row before was {before:?}");
     }
 }

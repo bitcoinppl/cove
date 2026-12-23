@@ -48,10 +48,9 @@ impl RustCloudBackupManager {
         };
 
         let changed_at = cove_util::time::unix_timestamp_secs_or_zero();
-        let sync_state =
-            PersistedCloudBlobSyncState::dirty_wallet(namespace_id, wallet_id.clone(), changed_at);
-
-        if let Err(error) = Database::global().cloud_blob_sync_states.set(&sync_state) {
+        let table = &Database::global().cloud_blob_sync_states;
+        if let Err(error) = table.record_wallet_change(namespace_id, wallet_id.clone(), changed_at)
+        {
             error!("Failed to persist dirty cloud backup state: {error}");
             return;
         }

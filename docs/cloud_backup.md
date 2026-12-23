@@ -1675,7 +1675,9 @@ promotion still owns the completion. The verifier runs beside the write lane, so
 each row is written only if, in the same transaction, the completion is still
 the stored one, no Turn Off is in progress, and the record's row has not changed
 since before the wallet was read. A wallet edit, a newer backup or a Turn Off
-that lands meanwhile wins.
+that lands meanwhile wins. Changes are timed in whole seconds, so an edit in the
+same second as the one already waiting is recorded one second later
+(`record_wallet_change`); its row then differs, and the write sees it.
 
 A detail refresh or a verification pass that reads a wallet's revision can also
 confirm an upload waiting for it. The read is tagged with the namespace it read

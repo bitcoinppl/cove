@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use ::redb::{Database as RedbDatabase, ReadableTable as _, WriteTransaction};
 
+use cove_cspp::backup_data::wallet_record_id;
 use cove_util::result_ext::ResultExt as _;
 
 use super::Error;
 use crate::manager::cloud_backup_manager::LifecycleCapability;
+use crate::wallet::metadata::WalletId;
 
 mod compat;
 mod compatibility;
@@ -149,6 +151,43 @@ impl CloudBlobSyncStateTable {
             table.insert(value.record_id(), value).map_err_str(Error::TableAccess)?;
         }
 
+        write_txn.commit().map_err_str(Error::DatabaseAccess)?;
+
+        Ok(())
+    }
+
+    /// Records a wallet change at `changed_at` as a row waiting to upload
+    ///
+    /// A change made in the same second as the one already waiting gets a later time, so its row
+    /// differs and a writer that read the earlier row can't replace it
+    pub(crate) fn record_wallet_change(
+        &self,
+        namespace_id: String,
+        wallet_id: WalletId,
+        changed_at: u64,
+    ) -> Result<(), Error> {
+        let write_txn = self.db.begin_write().map_err_str(Error::DatabaseAccess)?;
+
+        {
+            let mut table = write_txn
+                .open_table(CLOUD_BLOB_SYNC_STATE_TABLE)
+                .map_err_str(Error::TableAccess)?;
+
+            let record_id = wallet_record_id(wallet_id.as_ref());
+            let waiting =
+                table.get(record_id.as_str()).map_err_str(Error::TableAccess)?.and_then(|stored| {
+                    match stored.value().state {
+                        PersistedCloudBlobState::Dirty(dirty) => Some(dirty.changed_at),
+                        _ => None,
+                    }
+                });
+            let changed_at =
+                waiting.map_or(changed_at, |waiting| changed_at.max(waiting.saturating_add(1)));
+
+            let change =
+                PersistedCloudBlobSyncState::dirty_wallet(namespace_id, wallet_id, changed_at);
+            table.insert(change.record_id(), &change).map_err_str(Error::TableAccess)?;
+        }
         write_txn.commit().map_err_str(Error::DatabaseAccess)?;
 
         Ok(())
