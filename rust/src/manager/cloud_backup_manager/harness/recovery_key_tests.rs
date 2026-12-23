@@ -32,12 +32,14 @@ use crate::manager::cloud_backup_manager::recovery_coverage::{
 };
 use crate::manager::cloud_backup_manager::screen::{
     CloudBackupActionAvailability, CloudBackupListedRecord, CloudBackupRowControl,
-    CloudBackupRowTarget, CloudBackupSavedPasskeyControl as Control,
+    CloudBackupRowTarget, CloudBackupSavedPasskeyControl as Control, CloudBackupScreenBody,
+    CloudBackupSection,
 };
 use crate::manager::cloud_backup_manager::wallets::prepare_wallet_backup;
 use crate::manager::cloud_backup_manager::{
     CloudBackupEnableContext, CloudBackupManagerAction, CloudBackupStore,
-    CloudBackupVerificationSource, CloudBackupWalletStatus, RecordId, VerificationState,
+    CloudBackupVerificationSource, CloudBackupWalletStatus, CloudOnlyOperation, RecordId,
+    VerificationState,
 };
 use crate::wallet::metadata::WalletId;
 
@@ -462,10 +464,13 @@ enum LocalKey {
     OpensNothing,
 }
 
-/// A wallet no key here opens is listed as Unchecked. Verify saves nothing from the folder's
-/// wrapper, so the row itself has to offer Restore, and a restore changes no key and no file
-fn an_unchecked_wallet_restores_from_its_row(app: &mut TestApp, local_key: LocalKey) {
-    let old = seed_mismatched_folder(app);
+/// Seeds a mismatched folder with one wallet that no key here opens and that Verify has already
+/// failed to reach, and returns the folder and that wallet's Restore, which its row offers
+fn offer_restore_of_an_unchecked_wallet(
+    app: &mut TestApp,
+    local_key: LocalKey,
+) -> (String, CloudBackupRowTarget) {
+    let folder = seed_mismatched_folder(app);
     match local_key {
         LocalKey::Missing => {
             CloudBackupKeychain::global().delete_master_key().expect("delete the local key")
@@ -481,8 +486,6 @@ fn an_unchecked_wallet_restores_from_its_row(app: &mut TestApp, local_key: Local
     verify(app);
     load_detail(app);
 
-    let before = (saved(app), folder(app, &old));
-    let wallets = wallet_ids();
     let rows = app.manager().inventory.read().cloud_only().loaded_rows().map(<[_]>::to_vec);
     let [row] = rows.as_deref().expect("the rows loaded") else {
         panic!("expected one wallet that is only in the cloud: {rows:?}")
@@ -493,22 +496,92 @@ fn an_unchecked_wallet_restores_from_its_row(app: &mut TestApp, local_key: Local
         record_id: RecordId::from(row.record_id.clone()),
         control: CloudBackupRowControl::Restore,
     };
-    let offered = app.manager().published_screen().find_row_action(&restore).cloned();
+    assert_restore_offered(app, &restore);
+
+    (folder, restore)
+}
+
+fn assert_restore_offered(app: &TestApp, restore: &CloudBackupRowTarget) {
+    let offered = app.manager().published_screen().find_row_action(restore).cloned();
     assert_eq!(
         offered.map(|action| action.availability),
         Some(CloudBackupActionAvailability::Available),
         "{}",
         app.describe()
     );
+}
 
+fn restore_row(app: &mut TestApp, restore: &CloudBackupRowTarget) {
     answer_passkeys(app, Passkey::OpensTheFolder);
-    app.dispatch(CloudBackupManagerAction::RestoreCloudWallet(restore.record_id))
+    app.dispatch(CloudBackupManagerAction::RestoreCloudWallet(restore.record_id.clone()))
         .then_cannot(&[N::Enable]);
     app.advance_clock(Duration::from_secs(60)).then_cannot(&[N::Enable]);
+}
+
+/// The failure the published screen shows for the wallets that aren't on this device
+fn shown_row_failure(app: &TestApp) -> Option<String> {
+    let CloudBackupScreenBody::Configured(configured) = app.manager().published_screen().body
+    else {
+        panic!("expected a configured backup: {}", app.describe())
+    };
+
+    configured.sections.into_iter().find_map(|section| match section {
+        CloudBackupSection::NotOnDevice(section) => match section.operation {
+            CloudOnlyOperation::Failed { error } => Some(error),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// A wallet no key here opens is listed as Unchecked. Verify saves nothing from the folder's
+/// wrapper, so the row itself has to offer Restore, and a restore changes no key and no file
+fn an_unchecked_wallet_restores_from_its_row(app: &mut TestApp, local_key: LocalKey) {
+    let (old, restore) = offer_restore_of_an_unchecked_wallet(app, local_key);
+    let before = (saved(app), folder(app, &old));
+    let wallets = wallet_ids();
+
+    restore_row(app, &restore);
 
     assert_eq!(wallet_ids().len(), wallets.len() + 1, "{}", app.describe());
     assert_eq!((saved(app), folder(app, &old)), before);
     assert!(!is_verified(app), "{}", app.describe());
+}
+
+/// An Unchecked row can't keep a restore's failure the way a named wallet's row does, so the
+/// section says why the restore stopped, until the next try
+#[test]
+fn a_failed_restore_of_an_unchecked_wallet_says_why_until_a_retry() {
+    let test =
+        concat!(module_path!(), "::a_failed_restore_of_an_unchecked_wallet_says_why_until_a_retry");
+    run_case(test, &[PhaseEnd::Exit], |_| {
+        let mut app = TestApp::launch();
+        let (_, restore) = offer_restore_of_an_unchecked_wallet(&mut app, LocalKey::Missing);
+        let wallets = wallet_ids();
+        assert_eq!(shown_row_failure(&app), None, "{}", app.describe());
+
+        app.cloud.script_next(
+            CloudCall::DownloadMasterKey,
+            CloudFault::Fail(CloudStorageError::SyncPending("scripted".into())),
+        );
+        restore_row(&mut app, &restore);
+
+        assert_eq!(wallet_ids(), wallets, "{}", app.describe());
+        assert_eq!(
+            shown_row_failure(&app).as_deref(),
+            Some(
+                "Your cloud provider is still loading Cove backup files. Keep Cove open, then \
+                 try again."
+            ),
+            "{}",
+            app.describe()
+        );
+        assert_restore_offered(&app, &restore);
+
+        restore_row(&mut app, &restore);
+        assert_eq!(wallet_ids().len(), wallets.len() + 1, "{}", app.describe());
+        assert_eq!(shown_row_failure(&app), None, "{}", app.describe());
+    });
 }
 
 #[test]
