@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use bdk_wallet::bitcoin;
 use bdk_wallet::chain::bitcoin::params::Params;
 use bitcoin::NetworkKind;
@@ -66,11 +68,10 @@ impl TryFrom<u8> for Network {
     }
 }
 
-#[allow(clippy::use_self)] // Self in TryFrom cannot be used with explicit type annotation
-impl TryFrom<&str> for Network {
-    type Error = String;
+impl FromStr for Network {
+    type Err = String;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "bitcoin" | "Bitcoin" => Ok(Self::Bitcoin),
             "testnet" | "Testnet" | "testnet3" | "Testnet3" => Ok(Self::Testnet),

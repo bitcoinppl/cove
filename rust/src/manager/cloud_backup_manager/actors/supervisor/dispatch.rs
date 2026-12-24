@@ -121,16 +121,6 @@ impl PermitTicket {
     }
 }
 
-/// Tickets for tests that start work without going through dispatch
-#[cfg(test)]
-pub(crate) mod test_support {
-    use super::{PermitIntent, PermitTicket};
-
-    pub(crate) fn ticket(intent: PermitIntent) -> PermitTicket {
-        PermitTicket(intent)
-    }
-}
-
 /// What admission decided, with the permit ticket an accepted tap carries
 #[must_use]
 #[derive(Debug)]
@@ -725,5 +715,15 @@ fn enable_of(
         CloudBackupAcceptedEnablePrompt::NoDiscovery(context) => {
             (EnableIntent::NoDiscovery, context)
         }
+    }
+}
+
+/// Tickets for tests that start work without going through dispatch
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{PermitIntent, PermitTicket};
+
+    pub(crate) fn ticket(intent: PermitIntent) -> PermitTicket {
+        PermitTicket(intent)
     }
 }
