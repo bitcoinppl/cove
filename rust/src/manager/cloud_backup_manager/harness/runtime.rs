@@ -96,11 +96,20 @@ pub(crate) struct PoolMark(u64);
 /// A job's answer reaches the runtime as a wake its pool thread sends before it exits, so once
 /// the pool is quiet every answer is on the runtime's queue, where the next mailbox barrier
 /// runs it
+///
+/// One event can dispatch a job per wallet, each creating a database, so the limit restarts as
+/// jobs start and end. A stuck job stops the epoch, and the wait expires
 pub(crate) fn wait_until_pool_is_quiet(what: &str) -> PoolMark {
-    let _deadline = Deadline::arm(what);
+    let deadline = Deadline::arm(what);
     let mut activity = ACTIVITY.lock();
+    let mut epoch = activity.pool_epoch;
     while !activity.pool_is_quiet() {
         ACTIVITY_CHANGED.wait(&mut activity);
+
+        if activity.pool_epoch != epoch {
+            epoch = activity.pool_epoch;
+            deadline.restart();
+        }
     }
 
     PoolMark(activity.pool_epoch)

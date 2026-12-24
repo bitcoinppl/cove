@@ -4,7 +4,8 @@
 //! and a lost wakeup would otherwise park a phase forever. Every wait that depends on another
 //! task, thread or process arms a [`Deadline`] naming what it waits on. A watchdog thread ends
 //! the child process if a deadline is still armed after [`WAIT_LIMIT`], after reporting the name
-//! on stdout so the parent fails the test with it
+//! on stdout so the parent fails the test with it. A wait on many jobs restarts its deadline as
+//! each one starts or ends, so the limit measures a job that is stuck, not how many there are
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -15,7 +16,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::process::{DEADLINE_PREFIX, WAIT_LIMIT_MS_ENV, child_root};
 
-/// The longest any single harness wait may take
+/// The longest any single harness wait may go without progress
 ///
 /// Sequence steps take milliseconds, so this only has to clear a loaded CI machine
 pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(10);
@@ -108,6 +109,17 @@ impl Deadline {
         watchdog.changed.notify_one();
 
         Self(id)
+    }
+
+    /// Give the wait its whole limit again, because part of what it waits on just moved
+    ///
+    /// Work that goes on forever keeps restarting it, and then the parent's limit on the whole
+    /// phase ends the child
+    pub(crate) fn restart(&self) {
+        let mut armed = Watchdog::global().armed.lock();
+        if let Some((due, _)) = armed.by_id.get_mut(&self.0) {
+            *due = Instant::now() + wait_limit();
+        }
     }
 }
 

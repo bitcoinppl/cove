@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use act_zero::call;
 use cove_cspp::backup_data::{PasskeyProviderHint, PasskeyRegistrationPlatform};
@@ -15,11 +15,12 @@ use cove_cspp::master_key_crypto::encrypt_master_key;
 use cove_device::cloud_storage::{CloudAccessPolicy, CloudStorageError};
 use cove_device::passkey::{PasskeyError, PasskeyFailureReason, PasskeyOperation};
 
+use super::deadline::{Deadline, WAIT_LIMIT};
 use super::process::child_root;
 use super::{
     CallId, CloudCall, CloudFault, FakeAccount, HarnessCloud, Hold, NextAction as N, PasskeyMode,
     PhaseEnd, TestApp, keychain_namespace, load_detail, open_durable_state, persisted, run_case,
-    save_device_passkey, seed_corrupted_record, seed_legacy_stuck_disabling,
+    runtime, save_device_passkey, seed_corrupted_record, seed_legacy_stuck_disabling,
     seed_verifiable_master_key,
 };
 use crate::database::Database;
@@ -1473,6 +1474,32 @@ fn a_hold_that_never_starts_fails_at_its_deadline() {
     });
 }
 
+/// Jobs that keep ending may take longer than [`WAIT_LIMIT`] together, and one that is stuck still
+/// ends the phase
+#[test]
+fn a_wait_on_blocking_jobs_expires_only_without_progress() {
+    let test = concat!(module_path!(), "::a_wait_on_blocking_jobs_expires_only_without_progress");
+    let stuck = "the stuck blocking job";
+    run_case(test, &[PhaseEnd::Exit, PhaseEnd::TimesOutOn(stuck)], |phase| {
+        let handle = runtime::install();
+        if phase == 1 {
+            let (_release, released) = std::sync::mpsc::channel::<()>();
+            handle.spawn_blocking(move || released.recv());
+            runtime::wait_until_pool_is_quiet(stuck);
+            unreachable!("the job never ends, so the deadline ends this phase");
+        }
+
+        // one job ends every 1.5 seconds, far inside the limit even on a loaded machine
+        let started = Instant::now();
+        for nth in 1..=7 {
+            handle.spawn_blocking(move || std::thread::sleep(Duration::from_millis(1500) * nth));
+        }
+
+        runtime::wait_until_pool_is_quiet("the steady blocking jobs");
+        assert!(started.elapsed() > WAIT_LIMIT, "the jobs must outlast one wait limit");
+    });
+}
+
 /// Turn Off is admitted from the lifecycle alone: the detail inventory is not one of its inputs,
 /// so a tap before the inventory loads reviews the backup, and consent turns it off, instead of
 /// being dropped
@@ -1598,7 +1625,7 @@ fn a_phase_stops_its_sqlcipher_work_before_openssl_cleanup() {
             }
         });
 
-        let _deadline = super::deadline::Deadline::arm("the SQLCipher churn task to start");
+        let _deadline = Deadline::arm("the SQLCipher churn task to start");
         on_started.recv().expect("the churn task started");
     });
 }
