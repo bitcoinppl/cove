@@ -14,8 +14,6 @@ use bdk_electrum::electrum_client::{
 };
 use bitcoin::{Script, Txid, consensus::deserialize, hex::FromHex as _};
 use cove_http::NetworkRoute;
-use cove_util::ResultExt as _;
-use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rustls::{
     CertificateError, ClientConnection, StreamOwned,
     pki_types::{CertificateDer, ServerName},
@@ -25,22 +23,48 @@ use url::{Host, Url};
 
 use super::ClientPurpose;
 use crate::node::tls::{self, TlsTrust};
+use turns::{Failure, Turns};
+
+mod turns;
 
 const DEFAULT_SSL_PORT: u16 = 50002;
 
 /// How long a direct socket may wait on a read or write
 ///
 /// Bounds a server that accepts the connection and then stalls, which would otherwise hold a
-/// blocking thread for the rest of the session, while leaving room for a slow batch reply
+/// blocking thread and every request in line for the rest of the session, while leaving room for
+/// a slow batch reply
 const DIRECT_IO_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a socket on `route` may wait on a read or write, pinned or not
+pub(crate) const fn io_timeout(route: &NetworkRoute) -> Duration {
+    match route {
+        NetworkRoute::Direct => DIRECT_IO_TIMEOUT,
+        NetworkRoute::Tor(_) => route.timeouts().request,
+    }
+}
+
+/// An Electrum connection whose requests take turns
+///
+/// Each request holds the connection until it has its answer or gives up, including a retry and
+/// a reconnect, so requests that are waiting when a connection drops all use its replacement
+pub struct Transport {
+    turns: Turns<Backend>,
+}
 
 /// Which Electrum client backs a connection
 ///
 /// [`Client`] stays the default. A pinned certificate needs a TLS session built from Cove's own
 /// rustls config, and [`RawClient`] is the only electrum-client type that takes one
-pub enum Transport {
+enum Backend {
     Default(Box<Client>),
     Pinned(Box<Pinned>),
+}
+
+impl From<Client> for Transport {
+    fn from(client: Client) -> Self {
+        Self { turns: Turns::new(Backend::Default(Box::new(client))) }
+    }
 }
 
 impl Transport {
@@ -51,11 +75,14 @@ impl Transport {
         route: NetworkRoute,
         purpose: ClientPurpose,
     ) -> Result<Self, ConnectError> {
-        let target = Target::parse(url)?;
-        let connection = connect(&target, trust, &route)?;
-        let pinned = Pinned { purpose, target, trust, route, connection: RwLock::new(connection) };
+        let io_timeout = io_timeout(&route);
+        Pinned::connect(Target::parse(url)?, trust, route, purpose, io_timeout).map(Self::from)
+    }
+}
 
-        Ok(Self::Pinned(Box::new(pinned)))
+impl From<Pinned> for Transport {
+    fn from(pinned: Pinned) -> Self {
+        Self { turns: Turns::new(Backend::Pinned(Box::new(pinned))) }
     }
 }
 
@@ -65,12 +92,13 @@ impl Transport {
 /// for as long as it's open, so without this one dropped socket would break the node until the
 /// app restarts. A reconnect takes the route the client was built on, like [`Client`]'s own; the
 /// node client drops a client whose route is no longer current
-pub struct Pinned {
+struct Pinned {
     purpose: ClientPurpose,
     target: Target,
     trust: TlsTrust,
     route: NetworkRoute,
-    connection: RwLock<Connection>,
+    io_timeout: Duration,
+    connection: Connection,
 }
 
 struct Connection {
@@ -78,63 +106,73 @@ struct Connection {
     /// The version `server.version` settled on for this socket, negotiated again on every
     /// reconnect, since a different server may answer next time
     protocol_version: String,
-    /// Bumped on every reconnect, so a caller that failed on an older connection can tell it has
-    /// already been replaced
-    generation: u64,
 }
 
 impl Pinned {
+    fn connect(
+        target: Target,
+        trust: TlsTrust,
+        route: NetworkRoute,
+        purpose: ClientPurpose,
+        io_timeout: Duration,
+    ) -> Result<Self, ConnectError> {
+        let connection = connect(&target, trust, &route, io_timeout)?;
+        Ok(Self { purpose, target, trust, route, io_timeout, connection })
+    }
+
     /// Runs `call`, reconnecting once when the connection turned out to be dead
     ///
     /// Follows electrum-client's retry rule: a protocol error came from the server and would
     /// repeat, while anything else may be a broken socket
-    fn call<T>(&self, call: impl Fn(&Connection) -> Result<T, Error>) -> Result<T, Error> {
-        let (error, generation) = {
-            let connection = self.read();
-
-            match call(&connection) {
-                Ok(value) => return Ok(value),
-                Err(error @ (Error::Protocol(_) | Error::AlreadySubscribed(_))) => {
-                    return Err(error);
-                }
-                Err(error) => (error, connection.generation),
+    fn call<T>(&mut self, call: impl Fn(&Connection) -> Result<T, Error>) -> Result<T, Failure> {
+        let error = match call(&self.connection) {
+            Ok(value) => return Ok(value),
+            Err(error @ (Error::Protocol(_) | Error::AlreadySubscribed(_))) => {
+                return Err(Failure::Request(error));
             }
+            Err(error) => error,
         };
 
         debug!("pinned electrum call failed ({error}), reconnecting");
 
-        {
-            let mut connection = self.write();
+        self.connection = match connect(&self.target, self.trust, &self.route, self.io_timeout) {
+            Ok(connection) => connection,
 
-            // another caller may already have replaced the dead connection
-            if connection.generation == generation {
-                let replacement = match connect(&self.target, self.trust, &self.route) {
-                    // preserve the TLS cause just as the default Electrum client does
-                    Err(ConnectError::CertificateRejected(reason)) => {
-                        let cause = rustls::Error::InvalidCertificate(reason);
-                        return Err(Error::IOError(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            cause,
-                        )));
-                    }
-
-                    result => result.map_err_str(Error::Message)?,
-                };
-
-                *connection = Connection { generation: generation + 1, ..replacement };
+            // preserve the TLS cause just as the default Electrum client does. The server is
+            // there, so everyone in line gets this error first hand rather than an outage
+            Err(ConnectError::CertificateRejected(reason)) => {
+                let cause = rustls::Error::InvalidCertificate(reason);
+                return Err(Failure::Request(Error::IOError(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    cause,
+                ))));
             }
+
+            Err(error) => return Err(Failure::Outage(Error::Message(error.to_string()))),
+        };
+
+        call(&self.connection).map_err(|error| {
+            if is_io_error(&error) { Failure::Outage(error) } else { Failure::Request(error) }
+        })
+    }
+}
+
+/// Tells an outage from a failed request after [`Client`] has done its own reconnect
+///
+/// [`Client`] doesn't say whether it was the reconnect or the retry on the new connection that
+/// failed, only what went wrong before that. Without a retry it lists no errors, so a Payjoin
+/// broadcast's failure is always its own
+fn default_failure(error: Error) -> Failure {
+    match &error {
+        Error::AllAttemptsErrored(errors) if errors.last().is_some_and(is_io_error) => {
+            Failure::Outage(error)
         }
-
-        call(&self.read())
+        _ => Failure::Request(error),
     }
+}
 
-    fn read(&self) -> RwLockReadGuard<'_, Connection> {
-        self.connection.read()
-    }
-
-    fn write(&self) -> RwLockWriteGuard<'_, Connection> {
-        self.connection.write()
-    }
+const fn is_io_error(error: &Error) -> bool {
+    matches!(error, Error::IOError(_) | Error::SharedIOError(_))
 }
 
 /// Why a pinned connection, or a certificate read, couldn't be opened
@@ -224,12 +262,13 @@ fn connect(
     target: &Target,
     trust: TlsTrust,
     route: &NetworkRoute,
+    io_timeout: Duration,
 ) -> Result<Connection, ConnectError> {
-    let stream = handshake(target, tls::client_config(trust), route)?;
+    let stream = handshake(target, tls::client_config(trust), route, io_timeout)?;
     let client = RawClient::from(stream);
     let protocol_version = negotiate(&client).map_err(ConnectError::Negotiate)?;
 
-    Ok(Connection { client, protocol_version, generation: 0 })
+    Ok(Connection { client, protocol_version })
 }
 
 /// Sends `server.version`, which protocol 1.6 requires before any other request
@@ -306,7 +345,7 @@ pub(crate) fn peer_certificate(
 ) -> Result<CertificateDer<'static>, ConnectError> {
     let target = Target::parse(url)?;
     let capture = Arc::new(tls::CapturedCertificate::new());
-    handshake(&target, tls::capture_config(capture.clone()), route)?;
+    handshake(&target, tls::capture_config(capture.clone()), route, io_timeout(route))?;
 
     capture.take().ok_or(ConnectError::NoCertificate)
 }
@@ -317,11 +356,12 @@ fn handshake(
     target: &Target,
     config: rustls::ClientConfig,
     route: &NetworkRoute,
+    io_timeout: Duration,
 ) -> Result<ElectrumSslStream, ConnectError> {
     let mut session = ClientConnection::new(Arc::new(config), target.server_name()?)
         .map_err(ConnectError::Session)?;
 
-    let mut tcp = open_socket(target, route).map_err(ConnectError::Connect)?;
+    let mut tcp = open_socket(target, route, io_timeout).map_err(ConnectError::Connect)?;
     session.complete_io(&mut tcp).map_err(handshake_error)?;
 
     Ok(StreamOwned::new(session, tcp))
@@ -332,7 +372,11 @@ fn handshake(
 /// On Tor the proxy gets the host name and resolves it, so `.onion` nodes work and the system
 /// resolver never sees the name, the same as electrum-client's own proxied connections
 #[allow(clippy::disallowed_methods, reason = "the one place that opens pinned Electrum sockets")]
-fn open_socket(target: &Target, route: &NetworkRoute) -> std::io::Result<TcpStream> {
+fn open_socket(
+    target: &Target,
+    route: &NetworkRoute,
+    io_timeout: Duration,
+) -> std::io::Result<TcpStream> {
     use std::net::ToSocketAddrs as _;
 
     let timeouts = route.timeouts();
@@ -376,11 +420,6 @@ fn open_socket(target: &Target, route: &NetworkRoute) -> std::io::Result<TcpStre
         }
     };
 
-    let io_timeout = match route {
-        NetworkRoute::Direct => DIRECT_IO_TIMEOUT,
-        NetworkRoute::Tor(_) => timeouts.request,
-    };
-
     tcp.set_read_timeout(Some(io_timeout))?;
     tcp.set_write_timeout(Some(io_timeout))?;
 
@@ -402,24 +441,26 @@ fn handshake_error(error: std::io::Error) -> ConnectError {
 /// backends are dispatched by hand
 macro_rules! dispatch {
     ($self:expr, $method:ident $(, $arg:expr)*) => {
-        match $self {
-            Transport::Default(inner) => inner.$method($($arg),*),
-            Transport::Pinned(pinned) => {
+        $self.turns.join().run(|backend| match backend {
+            Backend::Default(client) => client.$method($($arg),*).map_err(default_failure),
+            Backend::Pinned(pinned) => {
                 pinned.call(|connection| connection.client.$method($($arg),*))
             }
-        }
+        })
     };
 }
 
 /// [`dispatch`] for an argument the pinned call clones, since it may run twice
 macro_rules! dispatch_cloned {
     ($self:expr, $method:ident $(, $arg:expr)*; $cloned:ident) => {
-        match $self {
-            Transport::Default(inner) => inner.$method($($arg,)* $cloned),
-            Transport::Pinned(pinned) => {
+        $self.turns.join().run(|backend| match backend {
+            Backend::Default(client) => {
+                client.$method($($arg,)* $cloned).map_err(default_failure)
+            }
+            Backend::Pinned(pinned) => {
                 pinned.call(|connection| connection.client.$method($($arg,)* $cloned.clone()))
             }
-        }
+        })
     };
 }
 
@@ -451,12 +492,14 @@ impl ElectrumApi for Transport {
     }
 
     fn block_headers(&self, start_height: usize, count: usize) -> Result<GetHeadersRes, Error> {
-        match self {
-            Self::Default(inner) => inner.block_headers(start_height, count),
-            Self::Pinned(pinned) => {
+        self.turns.join().run(|backend| match backend {
+            Backend::Default(client) => {
+                client.block_headers(start_height, count).map_err(default_failure)
+            }
+            Backend::Pinned(pinned) => {
                 pinned.call(|connection| block_headers(connection, start_height, count))
             }
-        }
+        })
     }
 
     fn estimate_fee(&self, number: usize, mode: Option<EstimationMode>) -> Result<f64, Error> {
@@ -496,13 +539,21 @@ impl ElectrumApi for Transport {
     }
 
     fn transaction_broadcast_raw(&self, raw_tx: &[u8]) -> Result<Txid, Error> {
-        if let Self::Pinned(pinned) = self
-            && pinned.purpose == ClientPurpose::PayjoinBroadcast
-        {
-            return pinned.read().client.transaction_broadcast_raw(raw_tx);
-        }
+        self.turns.join().run(|backend| match backend {
+            Backend::Default(client) => {
+                client.transaction_broadcast_raw(raw_tx).map_err(default_failure)
+            }
 
-        dispatch!(self, transaction_broadcast_raw, raw_tx)
+            // sent once on the connection as it is, whatever happens to it
+            Backend::Pinned(pinned) if pinned.purpose == ClientPurpose::PayjoinBroadcast => {
+                let client = &pinned.connection.client;
+                client.transaction_broadcast_raw(raw_tx).map_err(Failure::Request)
+            }
+
+            Backend::Pinned(pinned) => {
+                pinned.call(|connection| connection.client.transaction_broadcast_raw(raw_tx))
+            }
+        })
     }
 
     fn transaction_get_merkle(&self, txid: &Txid, height: usize) -> Result<GetMerkleRes, Error> {

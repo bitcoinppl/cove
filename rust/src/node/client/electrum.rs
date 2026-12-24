@@ -26,7 +26,7 @@ use cove_http::NetworkRoute;
 
 use super::{ClientPurpose, ELECTRUM_BATCH_SIZE, Error, NodeClientOptions};
 use crate::node::Node;
-use transport::Transport;
+use transport::{Transport, io_timeout};
 
 pub mod transport;
 
@@ -38,8 +38,9 @@ type ElectrumClientInner = BdkElectrumClient<Transport>;
 /// proxy to resolve, so `.onion` nodes work and the system resolver never sees the name. TLS
 /// runs over the proxied stream, so the proxy only sees encrypted bytes
 fn electrum_config(route: &NetworkRoute, purpose: ClientPurpose) -> Config {
+    // without a timeout a server that goes silent would hold the connection forever
     let builder = match purpose {
-        ClientPurpose::Standard => ConfigBuilder::new(),
+        ClientPurpose::Standard => ConfigBuilder::new().timeout(Some(io_timeout(route))),
         ClientPurpose::PayjoinBroadcast => {
             ConfigBuilder::new().timeout(Some(route.timeouts().request)).retry(0)
         }
@@ -58,8 +59,7 @@ fn electrum_config(route: &NetworkRoute, purpose: ClientPurpose) -> Config {
                 ),
             };
 
-            // without a timeout a stalled circuit would hold the connection forever
-            builder.socks5(Some(socks)).timeout(Some(route.timeouts().request)).build()
+            builder.socks5(Some(socks)).build()
         }
     }
 }
@@ -136,7 +136,7 @@ impl ElectrumClient {
         // use spawn_blocking for the synchronous TCP connection to avoid blocking the async runtime
         let inner_client = cove_tokio::unblock::run_blocking(move || match trust {
             None => connect(&url, electrum_config(&route, purpose))
-                .map(|client| Transport::Default(Box::new(client)))
+                .map(Transport::from)
                 .map_err(Error::CreateElectrumClient),
 
             Some(trust) => Transport::connect_pinned(&url, trust, route, purpose)
@@ -406,7 +406,8 @@ impl std::fmt::Debug for ElectrumClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
+    use cove_http::{ProxyAddress, SocksProxy};
+    use std::{str::FromStr, time::Duration};
 
     #[test]
     fn payjoin_direct_electrum_bounds_socket_io_without_retrying() {
@@ -414,7 +415,22 @@ mod tests {
         let config = electrum_config(&route, ClientPurpose::PayjoinBroadcast);
         assert_eq!(config.timeout(), Some(route.timeouts().request));
         assert_eq!(config.retry(), 0);
-        assert_eq!(electrum_config(&route, ClientPurpose::Standard).timeout(), None);
+    }
+
+    // every connection has to end a silent read, since the requests behind it wait for that
+    #[test]
+    fn default_electrum_connections_time_out_like_pinned_ones() {
+        let tor = NetworkRoute::Tor(SocksProxy {
+            address: ProxyAddress::parse("127.0.0.1:9050").unwrap(),
+            credentials: None,
+        });
+
+        for (route, seconds) in [(NetworkRoute::Direct, 60), (tor, 90)] {
+            let config = electrum_config(&route, ClientPurpose::Standard);
+            assert_eq!(config.timeout(), Some(Duration::from_secs(seconds)), "{route:?}");
+            assert_eq!(config.timeout(), Some(io_timeout(&route)), "{route:?}");
+            assert_eq!(config.retry(), 1);
+        }
     }
 
     // the server's reply reaches the transaction watcher's log through this error

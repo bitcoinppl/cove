@@ -1,16 +1,19 @@
 use cove_http::NetworkRoute;
 use cove_types::network::Network;
-use parking_lot::RwLockReadGuard;
 
-use super::*;
+use super::{turns::NotSent, *};
 use crate::{
     node::{
         Node,
-        client::{Error as ClientError, electrum::ElectrumClient},
+        client::{
+            Error as ClientError,
+            electrum::{ElectrumClient, connect, electrum_config},
+        },
         tls::CertificateFingerprint,
     },
     test_support::{
         ensure_tokio_runtime,
+        scripted_electrum_server::{Script, ScriptedElectrumServer, Security},
         socks_proxy::{PROXY_ONLY_HOST, ProxiedTarget, RecordingSocksProxy},
         tls_electrum_server::{PROTOCOL_VERSION, TEST_HEIGHT, TlsElectrumServer, self_signed},
     },
@@ -51,9 +54,44 @@ fn pinned_transport(server: &TlsElectrumServer) -> Transport {
     .unwrap()
 }
 
-fn connection(transport: &Transport) -> RwLockReadGuard<'_, Connection> {
-    let Transport::Pinned(pinned) = transport else { panic!("not a pinned transport") };
-    pinned.read()
+/// Connects to `server` the way the app does, over plain TCP through electrum-client's own client
+/// or over TLS with the certificate pinned
+fn transport(
+    server: &ScriptedElectrumServer,
+    security: Security,
+    purpose: ClientPurpose,
+) -> Transport {
+    let (port, route) = (server.port, NetworkRoute::Direct);
+    match security {
+        Security::Plain => {
+            let config = electrum_config(&route, purpose);
+            connect(&format!("tcp://127.0.0.1:{port}"), config).unwrap().into()
+        }
+
+        Security::Tls => {
+            let trust = pinned(server.fingerprint());
+            Transport::connect_pinned(&format!("ssl://localhost:{port}"), trust, route, purpose)
+                .unwrap()
+        }
+    }
+}
+
+fn is_not_sent(error: &Error) -> bool {
+    let Error::IOError(error) = error else { return false };
+    error.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<NotSent>)
+}
+
+/// Reads the pinned client on a turn of its own
+fn with_pinned<T>(transport: &Transport, read: impl FnOnce(&mut Pinned) -> T) -> T {
+    let read = |backend: &mut Backend| match backend {
+        Backend::Pinned(pinned) => Ok(read(pinned)),
+        Backend::Default(_) => panic!("not a pinned transport"),
+    };
+    transport.turns.join().run(read).unwrap()
+}
+
+fn protocol_version(transport: &Transport) -> String {
+    with_pinned(transport, |pinned| pinned.connection.protocol_version.clone())
 }
 
 #[test]
@@ -167,24 +205,23 @@ async fn a_pinned_connection_negotiates_the_protocol_version() {
     let server = TlsElectrumServer::start("localhost");
     let transport = pinned_transport(&server);
 
-    assert_eq!(connection(&transport).protocol_version, PROTOCOL_VERSION);
+    assert_eq!(protocol_version(&transport), PROTOCOL_VERSION);
     assert_eq!(transport.block_headers(TEST_HEIGHT, 1).unwrap().headers.len(), 1);
 }
 
 #[test]
 fn a_reconnect_preserves_certificate_rejection() {
     let server = TlsElectrumServer::start("localhost");
-    let mut transport = pinned_transport(&server);
+    let transport = pinned_transport(&server);
     let replacement = TlsElectrumServer::start("localhost");
 
     // route only the reconnect to a second server without changing the trusted leaf
-    let Transport::Pinned(client) = &mut transport else { panic!("not a pinned transport") };
-    client.target.port = replacement.port;
+    with_pinned(&transport, |pinned| pinned.target.port = replacement.port);
     drop(server);
 
     let error = transport.block_headers(TEST_HEIGHT, 1).unwrap_err();
     assert!(ClientError::ElectrumConnect(error).is_certificate_rejected());
-    assert_eq!(connection(&transport).generation, 0);
+    assert_eq!(replacement.connections(), 1, "didn't try to reconnect");
 }
 
 // a reconnect opens a new session, so it negotiates again instead of keeping the old version
@@ -198,9 +235,8 @@ async fn a_reconnect_negotiates_again() {
     assert_eq!(transport.block_headers(TEST_HEIGHT, 1).unwrap().headers.len(), 1);
     assert_eq!(transport.block_headers(TEST_HEIGHT, 1).unwrap().headers.len(), 1);
 
-    let connection = connection(&transport);
-    assert_eq!(connection.generation, 1, "did not reconnect");
-    assert_eq!(connection.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(server.connections(), 2, "did not reconnect");
+    assert_eq!(protocol_version(&transport), PROTOCOL_VERSION);
 }
 
 // a wallet keeps its node client while it's open, so the client outlives a dropped socket
@@ -217,8 +253,7 @@ async fn a_pinned_client_recovers_when_the_server_hangs_up() {
     assert_eq!(client.get_height().await.unwrap(), TEST_HEIGHT, "did not reconnect");
 }
 
-// the reconnect takes a read lock and then a write lock, so callers that all find the
-// connection dead at once must not deadlock or each open their own
+// calls that are waiting when the connection drops all use the one that replaces it
 #[tokio::test]
 async fn concurrent_calls_share_one_reconnect() {
     let server = TlsElectrumServer::start("localhost");
@@ -236,6 +271,31 @@ async fn concurrent_calls_share_one_reconnect() {
     for call in calls {
         assert_eq!(call.await.unwrap().unwrap(), TEST_HEIGHT);
     }
+
+    assert_eq!(server.connections(), 2, "didn't share one reconnect");
+}
+
+// the broadcast may have reached the node before the connection failed, so only the caller may
+// decide to send it again
+fn payjoin_broadcast_is_sent_once(security: Security) {
+    let server = ScriptedElectrumServer::start(security, Script::Close, 0);
+    let transport = transport(&server, security, ClientPurpose::PayjoinBroadcast);
+
+    let error = transport.transaction_broadcast_raw(&[0; 10]).unwrap_err();
+
+    assert!(!is_not_sent(&error), "{error}");
+    assert_eq!(server.received("blockchain.transaction.broadcast"), 1);
+    assert_eq!(server.connections(), 1, "reconnected");
+}
+
+#[test]
+fn a_payjoin_broadcast_is_sent_once_when_a_default_connection_drops() {
+    payjoin_broadcast_is_sent_once(Security::Plain);
+}
+
+#[test]
+fn a_payjoin_broadcast_is_sent_once_when_a_pinned_connection_drops() {
+    payjoin_broadcast_is_sent_once(Security::Tls);
 }
 
 #[test]
@@ -322,3 +382,6 @@ fn protocol_versions_compare_by_number() {
         assert_eq!(is_at_least_1_6(version), expected, "{version}");
     }
 }
+
+mod overlapping_requests;
+mod turn_order;
