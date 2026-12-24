@@ -27,10 +27,11 @@ use crate::node::tls::CertificateFingerprint;
 /// How long the first request waits for others to join it on the connection
 ///
 /// A client that shares the connection sends them well within this, and one that takes turns never
-/// does
+/// does. On a machine too busy for that, a freeze can go unnoticed, but nothing else fails
 const OVERLAP: Duration = Duration::from_secs(1);
 
-/// How long requests that joined get to start waiting for their replies
+/// How long requests that joined get to start waiting for their replies. Too short can only miss a
+/// freeze as well
 const SETTLE: Duration = Duration::from_millis(100);
 
 /// What the server does to its first connection once requests overlap on it
@@ -101,8 +102,11 @@ impl ScriptedElectrumServer {
 
         thread::spawn(move || {
             for tcp in listener.incoming() {
-                let tcp = tcp.unwrap();
-                tcp.set_nodelay(true).unwrap();
+                // a client can leave before a busy machine gets here, and on macOS a socket whose
+                // client left takes no options. Neither may stop the server
+                let Ok(tcp) = tcp else { continue };
+                let _ = tcp.set_nodelay(true);
+
                 let is_first = accepted.fetch_add(1, Ordering::SeqCst) == 0;
                 let config = config.clone();
                 let received = log.clone();
