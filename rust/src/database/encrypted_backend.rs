@@ -645,7 +645,23 @@ impl redb::StorageBackend for EncryptedBackend {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
+    // tests stop the process, never the power, so they can't tell a flush of the drive's own cache
+    // from one that ends at the drive. Every test process shares one disk, and full flushes took
+    // over a fifth of the suite's time and pushed its slowest tests past their limits
+    #[cfg(all(test, target_os = "macos"))]
+    fn sync_data(&self, _eventual: bool) -> Result<(), io::Error> {
+        use std::os::unix::io::AsRawFd as _;
+        let code = unsafe { libc::fsync(self.file.as_raw_fd()) };
+        if code == -1 {
+            return Err(io::Error::last_os_error());
+        }
+
+        test_support::commit_synced();
+
+        Ok(())
+    }
+
+    #[cfg(all(not(test), target_os = "macos"))]
     fn sync_data(&self, eventual: bool) -> Result<(), io::Error> {
         if eventual {
             use std::os::unix::io::AsRawFd as _;
@@ -656,9 +672,6 @@ impl redb::StorageBackend for EncryptedBackend {
         } else {
             self.file.sync_data()?;
         }
-
-        #[cfg(test)]
-        test_support::commit_synced();
 
         Ok(())
     }
