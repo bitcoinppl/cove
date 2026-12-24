@@ -1,21 +1,34 @@
 package org.bitcoinppl.cove.flows.keyteleport
 
+import android.view.ViewTreeObserver
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.core.view.allViews
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.bitcoinppl.cove.AppManager
 import org.bitcoinppl.cove.test.TestWalletWords
 import org.bitcoinppl.cove.test.awaitOnMain
@@ -134,7 +147,12 @@ class KeyTeleportMnemonicReviewTest {
 
         // selecting a wallet sets a loading route that the app's route host completes, and this test
         // hosts the screen without one, so finish that load the way the host does
-        val selected = awaitOnMain("Done to select the imported wallet") { app.router.default.takeIf { selects(it, imported) } }
+        val selected =
+            try {
+                awaitOnMain("Done to select the imported wallet") { app.router.default.takeIf { selects(it, imported) } }
+            } catch (timeout: AssertionError) {
+                throw AssertionError("${timeout.message}: ${describeDone(receiver)}", timeout)
+            }
         if (selected is Route.LoadAndReset) runBlocking(Dispatchers.Main) { app.completeLoadAndReset(selected) }
 
         // the reset reaches the router through an async reconcile, and a failed load redirects instead
@@ -186,6 +204,46 @@ class KeyTeleportMnemonicReviewTest {
     ): Boolean =
         route == Route.SelectedWallet(id) ||
             (route as? Route.LoadAndReset)?.resetTo?.map { it.route() } == listOf(Route.SelectedWallet(id))
+
+    // awaited from outside the main thread and then cancelled, so a stuck one can't hold up the failure
+    private fun describeDone(receiver: KeyTeleportManager): String {
+        val scope = MainScope()
+        return try {
+            runBlocking { withTimeout(10_000) { scope.async { readDone(receiver) }.await() } }
+        } catch (error: Exception) {
+            "could not read the screen: $error"
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // read from the views, because Compose's finders wait for an idle app and one that stopped drawing
+    // may never be; the state and routes can carry secrets, so only their kinds are named
+    private suspend fun readDone(receiver: KeyTeleportManager): String {
+        val screens = WindowInspector.getGlobalWindowViews().flatMap { it.allViews }.filterIsInstance<ViewRootForTest>()
+        val done =
+            screens
+                .flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
+                .filter { hasText("Done").matches(it) }
+                .map { "${it.boundsInRoot} enabled=${isEnabled().matches(it)}" }
+        val routes = AppManager.getInstance().router.run { listOf(default) + routes }.map { it::class.simpleName }
+        val state = receiver.state::class.simpleName
+
+        // a still screen draws nothing, so ask for a redraw to tell it from a stuck one
+        var redraws = false
+        val onDraw = ViewTreeObserver.OnDrawListener { redraws = true }
+        try {
+            screens.forEach {
+                it.view.viewTreeObserver.addOnDrawListener(onDraw)
+                it.view.invalidate()
+            }
+            withTimeoutOrNull(5_000) { while (!redraws) delay(50) }
+        } finally {
+            screens.forEach { it.view.viewTreeObserver.removeOnDrawListener(onDraw) }
+        }
+
+        return "Done on screen: $done, KeyTeleport state: $state, routes: $routes, redraws: $redraws"
+    }
 
     private fun currentReceiver(): KeyTeleportManager = onMainValue { AppManager.getInstance().getKeyTeleportManager() }
 
