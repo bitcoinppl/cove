@@ -20,6 +20,7 @@
 - The decoy and wipe data PINs are now saved as one-way hashes, like the app PIN. PINs you already set are converted the first time you open the updated app and keep working
 - Copies of decoy and wipe data PINs that older versions left behind in the app's database files are now cleared when you open the updated app, or on a later launch if the phone is low on storage
 - Fixed a wallet that could stop refreshing until you reopened the app after its Electrum server dropped the connection or stopped answering
+- Updated the certificate authorities Cove trusts, which drops about 40 older ones for Electrum servers. If your own Electrum server stops connecting because of this, save it again in Settings → Node and Cove will show its certificate for you to trust
 
 ## [1.3.0] - 2026-07-16
 
