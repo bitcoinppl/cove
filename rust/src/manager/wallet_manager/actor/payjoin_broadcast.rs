@@ -34,16 +34,23 @@ pub(crate) fn start(wallet: WalletId, network: Network, tx: Transaction) -> Requ
     }
 
     let node = Database::global().global_config.selected_node_for_network(network);
-    let request = broadcast(node, tx).boxed().shared();
+    let request_key = key.clone();
+    let request = async move {
+        let result = broadcast(node, tx).await;
+
+        // leave before anyone can see the result, so a retry after a refusal sends again instead
+        // of joining this finished request
+        ACTIVE.lock().remove(&request_key);
+        result
+    }
+    .boxed()
+    .shared();
     active.insert(key.clone(), request.clone());
 
     // a destructive close can terminate the actor before the node accepts its transaction
     let pending = request.clone();
     cove_tokio::task::spawn(async move {
-        let result = pending.await;
-        ACTIVE.lock().remove(&key);
-
-        if let Err(error) = result {
+        if let Err(error) = pending.await {
             warn!("failed to broadcast committed Payjoin transaction {}: {error}", key.1);
         }
     });
@@ -101,9 +108,65 @@ mod tests {
     use crate::{
         database::Database,
         manager::wallet_manager::{Error, fake_node_tests::Fixture},
-        test_support::fake_node::FakeNode,
+        test_support::fake_node::{FakeNode, wait_until},
     };
-    use bitcoin::{Transaction, absolute::LockTime, transaction::Version};
+    use bitcoin::{
+        Amount, OutPoint, ScriptBuf, Transaction, TxIn, TxOut, Txid, absolute::LockTime,
+        hashes::Hash as _, transaction::Version,
+    };
+    use cove_types::WalletId;
+
+    /// A payment every node refuses, because it spends a coin that never existed
+    fn spend_of_an_unknown_coin() -> Transaction {
+        let coin = OutPoint { txid: Txid::from_byte_array([7; 32]), vout: 0 };
+
+        Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn { previous_output: coin, ..TxIn::default() }],
+            output: vec![TxOut { value: Amount::from_sat(1_000), script_pubkey: ScriptBuf::new() }],
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn retry_right_after_a_refusal_sends_the_same_payment_again() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fx = Fixture::signet();
+        let (wallet, network, tx) = (WalletId::new(), fx.network, spend_of_an_unknown_coin());
+        let payment = tx.clone();
+
+        // the app's runtime has one thread, so nothing else on it can run between seeing the
+        // refusal and retrying
+        let (refused, retried) = cove_tokio::task::spawn(async move {
+            let refused = super::start(wallet.clone(), network, payment.clone()).await;
+            let retried = super::start(wallet, network, payment).await;
+            (refused, retried)
+        })
+        .await
+        .unwrap();
+
+        assert!(matches!(refused, Err(Error::BroadcastError(_))), "{refused:?}");
+        assert_eq!(retried, refused);
+        assert_eq!(fx.node.esplora_broadcast_attempts(), [tx.clone(), tx]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn calls_during_a_running_request_send_the_payment_once() {
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        let fx = Fixture::signet();
+        let (wallet, tx) = (WalletId::new(), spend_of_an_unknown_coin());
+        let (gate, _rule) = fx.node.on("/tx").hold();
+
+        let first = super::start(wallet.clone(), fx.network, tx.clone());
+        wait_until("the node to hold the payment", || gate.waiting() == 1).await;
+        let second = super::start(wallet, fx.network, tx.clone());
+        gate.open();
+
+        let (first, second) = tokio::join!(first, second);
+        assert!(matches!(first, Err(Error::BroadcastError(_))), "{first:?}");
+        assert_eq!(second, first);
+        assert_eq!(fx.node.esplora_broadcast_attempts(), [tx]);
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn payjoin_node_replaced_before_dispatch_blocks_both_nodes() {
