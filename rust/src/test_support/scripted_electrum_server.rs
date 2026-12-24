@@ -18,7 +18,10 @@ use std::{
 use rustls::{ServerConnection, StreamOwned};
 use serde_json::Value;
 
-use super::tls_electrum_server::{response, self_signed, server_config};
+use super::{
+    loaded_host_wait,
+    tls_electrum_server::{response, self_signed, server_config},
+};
 use crate::node::tls::CertificateFingerprint;
 
 /// How long the first request waits for others to join it on the connection
@@ -135,7 +138,9 @@ impl ScriptedElectrumServer {
 
     /// Blocks until the scripted connection's first request arrives
     pub(crate) fn wait_for_first_request(&self) {
-        self.first_request.recv_timeout(Duration::from_secs(10)).expect("a first request");
+        self.first_request
+            .recv_timeout(loaded_host_wait(Duration::from_secs(1)))
+            .expect("a first request");
     }
 
     /// How many connections clients have opened

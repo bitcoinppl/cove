@@ -11,13 +11,16 @@ use std::{
 use bdk_electrum::electrum_client::{Batch, ConfigBuilder};
 
 use super::*;
+use crate::test_support::loaded_host_wait;
 
 const FIRST: &str = "the first request";
 const JOINING: &str = "the joining batch";
 
 /// How long the requests get to finish, which includes the 2 seconds electrum-client waits before
 /// it reconnects. A frozen request never finishes
-const FINISH: Duration = Duration::from_secs(20);
+fn finish_limit() -> Duration {
+    loaded_host_wait(Duration::from_secs(5))
+}
 
 /// How many requests join the first one where the reader hands over to them
 ///
@@ -54,7 +57,7 @@ fn overlapping_requests_finish(security: Security, script: Script, joining: usiz
 
     let mut outcomes =
         BTreeMap::from([(FIRST, "froze".to_string()), (JOINING, "froze".to_string())]);
-    let deadline = Instant::now() + FINISH;
+    let deadline = Instant::now() + finish_limit();
     while let Ok((name, result)) =
         finished.recv_timeout(deadline.saturating_duration_since(Instant::now()))
     {
@@ -97,7 +100,7 @@ fn silent_server_ends_every_request(security: Security) {
 
     // one wait on the first connection and one on its replacement, and the pause between them
     assert!(elapsed >= SILENCE * 2, "gave up after {elapsed:?}: {error}");
-    assert!(elapsed < FINISH, "took {elapsed:?}");
+    assert!(elapsed < finish_limit(), "took {elapsed:?}");
     assert!(!is_not_sent(&error), "{error}");
     assert_eq!(server.connections(), 2);
 
