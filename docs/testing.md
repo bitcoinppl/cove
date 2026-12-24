@@ -190,7 +190,7 @@ Every Rust test run has a hard limit, so a test that hangs fails within minutes 
 | The full-scan tests in `ops::tests::restored_history` | 5 minutes, in periods of 60 seconds |
 | Doctests | 10 minutes, as a step limit in CI and with GNU `timeout` in `just test-gh` |
 | `just ctest` | 20 minutes for the whole run, with GNU `timeout`, since libtest has no per-test limit |
-| CI's `test` jobs | 20 minutes for each `test-ubuntu-part`, about twice what the longest needs on a slow runner, 30 for `test (macos-latest)`, whose hosted runners vary about 4x in speed, and 12 for `tapsigner-emulator`, a cold build included |
+| CI's `test` jobs | 20 minutes for each `test-ubuntu-part`, about twice what the longest needs on a slow runner, 45 for `test (macos-latest)`, which needs about 33 on a slow runner, and 12 for `tapsigner-emulator`, a cold build included |
 | The nightly model test in `model-nightly.yml` | 90 minutes for the job. It runs one long `cargo test` of `model_sequences` on purpose, so it stays on libtest |
 
 The per-test limits live in [`rust/.config/nextest.toml`](../rust/.config/nextest.toml), with the measurements behind them. On 2026-12-23, the slowest test outside `restored_history` took 58 and 70 seconds in two full runs on a 14-core Mac and 78 on a 32-core Linux machine at load 90. The `ci` profile keeps the default profile's limits and doesn't stop at the first failure. When a test needs longer, give it an override with its measured time, as `restored_history` has, rather than raising the default. nextest prints each test's time, so `cargo nextest run --workspace 2>&1 | grep -E 'PASS|SLOW' | sort -t'[' -k2 -r | head` lists the slowest.
