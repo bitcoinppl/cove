@@ -129,19 +129,6 @@ impl WalletUpload {
     }
 }
 
-#[cfg(test)]
-mod test_support {
-    use super::{UploadSecret, WalletUpload};
-
-    impl WalletUpload {
-        /// Raw bytes for lane tests that check ordering, not what the record holds; it claims
-        /// key material, so the lane never reads the record it replaces
-        pub(crate) fn opaque_for_test(record_id: impl Into<String>, data: Vec<u8>) -> Self {
-            Self { record_id: record_id.into(), data, secret: UploadSecret::Held }
-        }
-    }
-}
-
 struct PreparedDirtyWalletUpload {
     prepared: PreparedWalletBackup,
     upload: WalletUpload,
@@ -866,4 +853,17 @@ async fn prepare_cloud_wallet_upload(
     let upload = WalletUpload::encrypt(&prepared, namespace, critical_key)?;
 
     Ok(PreparedCloudWalletUpload { prepared, upload })
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::{UploadSecret, WalletUpload};
+
+    impl WalletUpload {
+        /// Raw bytes for lane tests that check ordering, not what the record holds; it claims
+        /// key material, so the lane never reads the record it replaces
+        pub(crate) fn opaque_for_test(record_id: impl Into<String>, data: Vec<u8>) -> Self {
+            Self { record_id: record_id.into(), data, secret: UploadSecret::Held }
+        }
+    }
 }

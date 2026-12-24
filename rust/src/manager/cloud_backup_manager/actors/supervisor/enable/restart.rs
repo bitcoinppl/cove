@@ -24,56 +24,6 @@ pub(crate) enum JournalRecovery {
     SwitchReinitialized(DriveAccountSwitchId),
 }
 
-#[cfg(test)]
-mod recovery_code_tests {
-    use super::*;
-    use crate::manager::cloud_backup_manager::PendingEnablePasskeyMetadata;
-
-    #[test]
-    fn recovery_support_codes_are_stable_and_privacy_safe() {
-        let cases = [
-            (PendingEnableRecoveryReason::OwnershipJournalMissing, "CB-PE-001"),
-            (PendingEnableRecoveryReason::JournalMaterialMismatch, "CB-PE-002"),
-            (PendingEnableRecoveryReason::PromotionMismatch, "CB-PE-003"),
-            (PendingEnableRecoveryReason::DurableCompletionMismatch, "CB-PE-004"),
-            (PendingEnableRecoveryReason::UnreadableEvidence, "CB-PE-005"),
-            (PendingEnableRecoveryReason::CleanupFailed, "CB-PE-006"),
-        ];
-
-        for (reason, expected) in cases {
-            let state =
-                PendingEnableRecoveryAssessment { reason, cleanup_plan: None }.public_state();
-
-            assert_eq!(state.support_code, expected);
-            assert!(!state.support_code.contains("namespace"));
-            assert_eq!(state.cleanup, CloudBackupPendingEnableCleanupState::SupportOnly);
-        }
-    }
-
-    #[test]
-    fn cleanup_compatibility_rejects_incomplete_or_active_promotion_before_phase() {
-        let registered =
-            PendingEnableJournalPhase::PasskeyRegistered(PendingEnablePasskeyMetadata {
-                credential_id: vec![1],
-                prf_salt: [2; 32],
-                provider_hint: None,
-            });
-
-        assert!(CloudBackupSupervisor::promotion_status_is_cleanup_compatible(
-            &registered,
-            MasterKeyPromotionStatus::Staged,
-        ));
-        assert!(!CloudBackupSupervisor::promotion_status_is_cleanup_compatible(
-            &registered,
-            MasterKeyPromotionStatus::Pending(MasterKeyPromotionActiveState::Staged),
-        ));
-        assert!(!CloudBackupSupervisor::promotion_status_is_cleanup_compatible(
-            &registered,
-            MasterKeyPromotionStatus::Pending(MasterKeyPromotionActiveState::Incomplete),
-        ));
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingEnableRecoveryReason {
     OwnershipJournalMissing,
@@ -869,5 +819,55 @@ impl CloudBackupSupervisor {
             Some(_) => persisted.is_configured(),
             None => matches!(persisted, PersistedCloudBackupState::Disabled),
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_code_tests {
+    use super::*;
+    use crate::manager::cloud_backup_manager::PendingEnablePasskeyMetadata;
+
+    #[test]
+    fn recovery_support_codes_are_stable_and_privacy_safe() {
+        let cases = [
+            (PendingEnableRecoveryReason::OwnershipJournalMissing, "CB-PE-001"),
+            (PendingEnableRecoveryReason::JournalMaterialMismatch, "CB-PE-002"),
+            (PendingEnableRecoveryReason::PromotionMismatch, "CB-PE-003"),
+            (PendingEnableRecoveryReason::DurableCompletionMismatch, "CB-PE-004"),
+            (PendingEnableRecoveryReason::UnreadableEvidence, "CB-PE-005"),
+            (PendingEnableRecoveryReason::CleanupFailed, "CB-PE-006"),
+        ];
+
+        for (reason, expected) in cases {
+            let state =
+                PendingEnableRecoveryAssessment { reason, cleanup_plan: None }.public_state();
+
+            assert_eq!(state.support_code, expected);
+            assert!(!state.support_code.contains("namespace"));
+            assert_eq!(state.cleanup, CloudBackupPendingEnableCleanupState::SupportOnly);
+        }
+    }
+
+    #[test]
+    fn cleanup_compatibility_rejects_incomplete_or_active_promotion_before_phase() {
+        let registered =
+            PendingEnableJournalPhase::PasskeyRegistered(PendingEnablePasskeyMetadata {
+                credential_id: vec![1],
+                prf_salt: [2; 32],
+                provider_hint: None,
+            });
+
+        assert!(CloudBackupSupervisor::promotion_status_is_cleanup_compatible(
+            &registered,
+            MasterKeyPromotionStatus::Staged,
+        ));
+        assert!(!CloudBackupSupervisor::promotion_status_is_cleanup_compatible(
+            &registered,
+            MasterKeyPromotionStatus::Pending(MasterKeyPromotionActiveState::Staged),
+        ));
+        assert!(!CloudBackupSupervisor::promotion_status_is_cleanup_compatible(
+            &registered,
+            MasterKeyPromotionStatus::Pending(MasterKeyPromotionActiveState::Incomplete),
+        ));
     }
 }

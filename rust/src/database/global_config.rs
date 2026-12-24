@@ -544,7 +544,7 @@ impl GlobalConfigTable {
                 .flatten()
                 .unwrap_or_else(|| "bitcoin".to_string());
 
-        if let Ok(network) = Network::try_from(network.as_str()) {
+        if let Ok(network) = network.parse::<Network>() {
             network
         } else {
             warn!("stored selected network is not a known network, resetting it to bitcoin");
@@ -1629,9 +1629,7 @@ impl GlobalConfigTable {
         let mode = parse_mode(get(GlobalConfigKey::InDecoyMode)?.as_deref())?;
         let network = match get(GlobalConfigKey::SelectedNetwork)? {
             None => Network::Bitcoin,
-            Some(value) => {
-                Network::try_from(value.as_str()).map_err_str(GlobalConfigTableError::Read)?
-            }
+            Some(value) => value.parse::<Network>().map_err_str(GlobalConfigTableError::Read)?,
         };
 
         Ok(SelectedWalletTarget { network, mode })
