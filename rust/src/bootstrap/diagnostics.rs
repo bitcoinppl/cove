@@ -724,8 +724,6 @@ fn main_table_classification() -> TableClassification {
         crate::database::unsigned_transactions::BY_WALLET_TABLE.name(),
         crate::database::historical_price::TABLE.name(),
         crate::database::diagnostics_reports::TABLE.name(),
-        crate::database::trick_pins::leftovers::PROGRESS.name(),
-        crate::database::trick_pins::leftovers::FILLER_TABLE.name(),
     ]
     .into_iter()
     .map(str::to_string)
@@ -1007,13 +1005,7 @@ mod tests {
         std::fs::create_dir_all(&wallet_dir)?;
         create_redb_with_tables(
             &dir.path().join("cove.db"),
-            &[
-                "global_flag",
-                "global_bool_config",
-                "diagnostics_reports",
-                "trick_pin_leftovers.progress",
-                "trick_pin_leftovers.filler",
-            ],
+            &["global_flag", "global_bool_config", "diagnostics_reports"],
         )?;
 
         reset_test_state();
@@ -1026,10 +1018,6 @@ mod tests {
         assert!(report.contains("historical skipped tables: global_bool_config"));
         assert!(!report.contains("unknown tables: global_bool_config"));
         assert!(!report.contains("unknown tables: diagnostics_reports"));
-
-        // a stop while typed PINs are cleared leaves the filler for the next launch
-        assert!(report.contains("trick_pin_leftovers.progress (current)"));
-        assert!(report.contains("trick_pin_leftovers.filler (current)"));
 
         Ok(())
     }

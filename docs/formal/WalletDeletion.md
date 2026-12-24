@@ -53,7 +53,7 @@ can leave older copies next to it.
 | `cove.db` | The update could not remove or rename the unencrypted original | Makes it the main database |
 | `cove.db.bak`, `cove.db.enc.tmp` | An early version of the update was interrupted | Makes it the main database |
 | `cove.encrypted.db.tmp` | The update was interrupted | Makes it the main database |
-| `cove.db.preserved`, `.preserved.N` | The unencrypted original held a table the app does not know | Nothing. It stays for good, with any typed decoy or wipe data PIN in it [cleared](../redb.md#copies-in-unused-space) |
+| `cove.db.preserved`, `.preserved.N` | The unencrypted original held a table the app does not know | Nothing. It stays for good |
 | `cove.db.corrupt`, `cove.encrypted.db.corrupt`, `.corrupt.N` | Recovery set a damaged file aside | Nothing. It stays for good |
 
 The full wipe used to delete only the live file. Every copy stayed on the

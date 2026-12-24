@@ -18,7 +18,6 @@
 - QR code sheets for hardware wallets now always show in light mode and turn the screen to full brightness, so wallets with basic cameras, like SeedSigner, can scan them when the phone is in dark mode. The Receive sheet follows dark mode and still turns the screen to full brightness, with a wider white border around its QR code so cameras can find it (thanks to [Dean Torcasio](https://x.com/dean_torcasio) for reporting it)
 - Added a note in the send flow and the scanned-address alert when an address belongs to one of your wallets, naming the wallet, and a Go to Wallet button on the alert that opens that wallet when it is not the one already open
 - The decoy and wipe data PINs are now saved as one-way hashes, like the app PIN. PINs you already set are converted the first time you open the updated app and keep working
-- Copies of decoy and wipe data PINs that older versions left behind in the app's database files are now cleared when you open the updated app, or on a later launch if the phone is low on storage
 - Fixed a wallet that could stop refreshing until you reopened the app after its Electrum server dropped the connection or stopped answering
 - Updated the certificate authorities Cove trusts, which drops about 40 older ones for Electrum servers. If your own Electrum server stops connecting because of this, save it again in Settings → Node and Cove will show its certificate for you to trust
 

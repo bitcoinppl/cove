@@ -1790,7 +1790,6 @@ dependencies = [
  "reqwest 0.13.3",
  "rusqlite",
  "rust-cktap",
- "rustix",
  "rustls",
  "ruzstd",
  "serde",

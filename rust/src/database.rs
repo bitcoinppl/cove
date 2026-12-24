@@ -228,8 +228,8 @@ impl Database {
 }
 
 fn get_or_create_main_database() -> Result<redb::Database, error::DatabaseError> {
-    trick_pins::open_with_hashed_pins(&ROOT_DATA_DIR, || {
-        encrypted_backend::open_or_create_measured_database(&database_location())
+    trick_pins::open_with_hashed_pins(|| {
+        encrypted_backend::open_or_create_database(&database_location())
     })
 }
 
