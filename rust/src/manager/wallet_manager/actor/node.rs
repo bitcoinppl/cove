@@ -536,12 +536,12 @@ impl From<NodeCheckFailure> for String {
 async fn check_node_connection_once(node: &Node) -> Result<(), NodeCheckFailure> {
     // create a fresh client with its own TCP connection for connection probes
     // because the actor may continue processing messages with its cached client
-    // while a background check is running. the underlying rust-electrum-client
-    // is not designed for concurrent access, so a fresh connection ensures no
-    // shared state or concurrent access
+    // while a background check is running. requests on one Electrum connection take
+    // turns, so on the cached client the probe could time out waiting behind a scan
     //
     // todo: consider reusing the cached client when using esplora, since esplora
-    // uses HTTP and does not have electrum's persistent TCP concurrency limits
+    // uses HTTP and its requests don't take turns
+    //
     // the user-facing message stays generic, so the log keeps the failure kind. the cause's
     // text can quote the node URL and any credentials in it
     let node_client = NodeClient::new(node).await.map_err(|error| {

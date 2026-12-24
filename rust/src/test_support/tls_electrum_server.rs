@@ -8,7 +8,7 @@ use std::{
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     thread::{self, JoinHandle},
@@ -34,6 +34,7 @@ pub(crate) struct TlsElectrumServer {
     pub(crate) port: u16,
     fingerprint: CertificateFingerprint,
     hang_up: Arc<AtomicBool>,
+    connections: Arc<AtomicUsize>,
     stop: mpsc::Sender<()>,
     worker: Option<JoinHandle<()>>,
 }
@@ -46,6 +47,22 @@ pub(crate) fn self_signed(name: &str) -> (CertificateDer<'static>, PrivateKeyDer
         CertificateDer::from(generated.cert.der().to_vec()),
         PrivateKeyDer::try_from(generated.signing_key.serialize_der()).unwrap(),
     )
+}
+
+/// A TLS config presenting only `certificate`
+pub(crate) fn server_config(
+    certificate: CertificateDer<'static>,
+    key: PrivateKeyDer<'static>,
+) -> Arc<ServerConfig> {
+    let config =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], key)
+            .unwrap();
+
+    Arc::new(config)
 }
 
 impl TlsElectrumServer {
@@ -70,23 +87,23 @@ impl TlsElectrumServer {
         self.hang_up.store(true, Ordering::SeqCst);
     }
 
+    /// How many connections clients have opened
+    pub(crate) fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
+    }
+
     fn start_on(bind: &str, name: &str) -> Option<Self> {
         let (certificate, key) = self_signed(name);
         let fingerprint = CertificateFingerprint::of(&certificate);
 
-        let config =
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(vec![certificate], key)
-                .unwrap();
+        let config = server_config(certificate, key);
 
         let listener = TcpListener::bind(bind).ok()?;
         let port = listener.local_addr().unwrap().port();
-        let config = Arc::new(config);
         let hang_up = Arc::new(AtomicBool::new(false));
         let server_hang_up = hang_up.clone();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let accepted = connections.clone();
 
         listener.set_nonblocking(true).unwrap();
         let (stop, shutdown) = mpsc::channel();
@@ -97,6 +114,8 @@ impl TlsElectrumServer {
                 while shutdown.try_recv().is_err() {
                     match listener.accept() {
                         Ok((tcp, _)) => {
+                            accepted.fetch_add(1, Ordering::SeqCst);
+
                             // some platforms inherit the listener's nonblocking mode
                             tcp.set_nonblocking(false).unwrap();
 
@@ -127,7 +146,7 @@ impl TlsElectrumServer {
             });
         });
 
-        Some(Self { port, fingerprint, hang_up, stop, worker: Some(worker) })
+        Some(Self { port, fingerprint, hang_up, connections, stop, worker: Some(worker) })
     }
 }
 
@@ -159,7 +178,8 @@ fn serve(config: Arc<ServerConfig>, tcp: &TcpStream, hang_up: &AtomicBool) {
     }
 }
 
-fn response(request: &str) -> String {
+/// The reply line for a request line
+pub(crate) fn response(request: &str) -> String {
     let request: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
     let id = request.get("id").cloned().unwrap_or(serde_json::Value::Null);
     let method = request.get("method").and_then(serde_json::Value::as_str).unwrap_or_default();
