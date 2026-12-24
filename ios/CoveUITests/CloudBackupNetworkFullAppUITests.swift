@@ -36,7 +36,9 @@ final class CloudBackupNetworkFullAppUITests: XCTestCase {
 
         robot.goBack()
         try control.setNetworkConnected(false)
-        robot.openCloudBackupDetail()
+        // Offline flips the Settings row title to "Cloud Backup Error"; open by accessibility id
+        // so the tap does not race the title change (#1295)
+        robot.openCloudBackupDetailFromSettingsRow()
         waitForOfflineInventory(control)
         control.assertNextActions("offline, Restore All should wait for the inventory", unavailable: ["startRestoreAll"])
 
@@ -65,7 +67,7 @@ final class CloudBackupNetworkFullAppUITests: XCTestCase {
 
         robot.goBack()
         try control.setNetworkConnected(false)
-        robot.openCloudBackupDetail()
+        robot.openCloudBackupDetailFromSettingsRow()
         waitForOfflineInventory(control)
         XCTAssertTrue(element(CloudBackupUIIdentifier.inventoryIncomplete).waitForExistence(timeout: 10))
 
@@ -114,7 +116,7 @@ final class CloudBackupNetworkFullAppUITests: XCTestCase {
 
         robot.goBack()
         try control.setNetworkConnected(false)
-        robot.openCloudBackupDetail()
+        robot.openCloudBackupDetailFromSettingsRow()
         waitForOfflineInventory(control)
 
         // the refresh reads its snapshot first, and the sync-health check and any verification
