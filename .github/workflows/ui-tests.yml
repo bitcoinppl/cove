@@ -160,11 +160,13 @@ jobs:
     # Dev keeps its old check name; a UiTest shard adds its slice, as in `(UiTest 2/3)`
     name: android-instrumented (${{ matrix.flavour }}${{ matrix.shard != '1/1' && format(' {0}', matrix.shard) || '' }})
     runs-on: ubuntu-24.04
-    # each job's tests took 15 to 25 minutes after about 8 minutes of setup, and a slow hosted
-    # emulator once ran the unsharded UiTest flavour 20 minutes past its usual time
-    timeout-minutes: 60
+    # over 18 runs on master up to 2026-12-23, each job spent about 4 minutes on setup, 5 on
+    # booting the emulator and building the tests, and 36 to 45 on the tests. Setup and boot reached
+    # 16 minutes together, and the slowest runner took 1.4 times as long as usual over its tests, so
+    # a job of evenly dealt tests can need about 75 minutes
+    timeout-minutes: 90
     # one flavour per job: with both in one job the hosted runner shut down about 35 minutes in, twice
-    # UiTest runs about twice Dev's test time, so it splits three ways by whole class, see
+    # UiTest runs over three times Dev's test time, so it splits three ways by whole class, see
     # rust/xtask/src/android_ui_shard.rs; the matrix is fixed, not planned by an earlier job, so a
     # run cancelled before it starts still names its checks the way the run that replaces it does
     strategy:

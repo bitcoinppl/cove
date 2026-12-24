@@ -2,14 +2,15 @@
 # for an hour. nextest reports a test as SLOW after each period and, after terminate-after periods,
 # sends SIGTERM to the test's process group and SIGKILL 10 seconds later
 #
-# Measured on a 24-core Linux machine on 2026-11-11 over six full runs of 2,449 tests: p99 was 5 to
-# 7 seconds and every test but the full-scan restores below finished within 24 seconds. The slow
-# tests wait on timers and the fake node more than on the CPU, so a run at load 70 with every core
-# busy stretched them by at most a quarter, the slowest to 26 seconds. Two minutes is over 4 times
-# that, so a test only reaches it when it is stuck
+# Measured on 2026-12-23 over full runs of about 3,560 tests, leaving out the full-scan restores
+# below. On a 14-core Mac the slowest was model_escapes_from_every_reached_state, which launches the
+# app about 40 times in a row: 58 and 70 seconds, against 14 alone. On a 32-core Linux machine at
+# load 90 the payjoin crash tests took up to 78. Two minutes is 1.5 times that
 #
 # nextest runs each test in its own process and every test process gets its own data root, so no
-# test shares state with another and none needs a serial group
+# test shares state with another and none needs a serial group. They do share the disk: with a full
+# drive flush at every redb commit on macOS, the model test hit its two minutes in a full run on
+# the same Mac, so test builds use a plain fsync, see src/database/encrypted_backend.rs
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
 

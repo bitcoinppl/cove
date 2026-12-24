@@ -533,12 +533,12 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test_macos != 'false') && needs.changes.outputs.test_macos_local != 'true' }}
     runs-on: macos-latest
-    # hosted macOS runners vary about 4x in speed: over 64 runs from Nov 16 to 18, all full cache
-    # hits, the job took 4 minutes at the fastest, a median of 10 and at most 17, while one runner
-    # was cancelled at 20.5 minutes during the doctest build, its build 2.6x and its tests 1.9x the
-    # median, an estimated 24 to 25 minutes had it finished; ubuntu's slowest was 9. The same commit
-    # then passed in 9 minutes, so a slow run is the runner, not a test, and 30 minutes leaves margin
-    timeout-minutes: 30
+    # a run with no build cache must have time to finish, since only a master run that finishes saves
+    # the next cache. On 2026-12-23 two such runs passed every test and were cancelled at 30 minutes,
+    # the master one while saving. Over 19 runs up to then a build with no cache took up to 12
+    # minutes, the tests up to 17 and the doctests about 2, so with setup and the save a slow run
+    # needs about 33. nextest's ci profile bounds each test, so this catches a hung build or step
+    timeout-minutes: 45
     env:
       RUSTFLAGS: -D warnings
     steps: *rust-test-steps

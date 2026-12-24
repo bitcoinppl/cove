@@ -24,7 +24,8 @@ use crate::database::test_support::BORROWED_TEST_ROOT_ENV;
 const PHASE_ENV: &str = "COVE_HARNESS_PHASE";
 const KILL_AT_ENV: &str = "COVE_HARNESS_KILL_AT";
 pub(crate) const WAIT_LIMIT_MS_ENV: &str = "COVE_HARNESS_WAIT_LIMIT_MS";
-const TIMEOUT_PROOF_WAIT_LIMIT_MS: &str = "200";
+/// Short, but long enough for a loaded machine to start the runtime, which waits under it too
+const TIMEOUT_PROOF_WAIT_LIMIT_MS: &str = "1000";
 pub(crate) const KILL_BEFORE_WRITE_ENV: &str = "COVE_HARNESS_KILL_BEFORE_WRITE";
 const CHECKPOINT_PREFIX: &str = "COVE_HARNESS_CHECKPOINT ";
 /// A swept child prints this before each durable write, with what the write is
