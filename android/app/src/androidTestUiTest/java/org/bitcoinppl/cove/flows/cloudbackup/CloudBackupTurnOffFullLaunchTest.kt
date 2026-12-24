@@ -79,6 +79,7 @@ class CloudBackupTurnOffFullLaunchTest {
         // a failed assertion must not leave the provider held, the network off or a PIN set
         ScriptedCloudStorageAccess.releaseHeldWalletDelete()
         ScriptedCloudStorageAccess.releaseHeldNamespaceDelete()
+        ScriptedCloudStorageAccess.releaseBlockedWalletListSnapshot()
         ScriptedCloudStorageAccess.releaseVisibility()
         ScriptedConnectivityAccess.reset()
         restoreNoAppLock()
@@ -166,6 +167,11 @@ class CloudBackupTurnOffFullLaunchTest {
             available = setOf(TURN_OFF),
             unavailable = setOf(CloudBackupScreenAction.START_RESTORE_ALL),
         )
+
+        // verifying queues an inventory refresh that can start up to five seconds later. One that ran
+        // between the new wallets appearing and the recheck would read their names, so the review
+        // would name them instead of counting them as unchecked. Hold it until cleanUp
+        ScriptedCloudStorageAccess.blockNextWalletListSnapshot()
 
         robot.tapTurnOff()
         robot.waitForFinalDialog()
