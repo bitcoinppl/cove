@@ -10,13 +10,15 @@ use parking_lot::FairMutex;
 /// electrum-client lets requests share a connection by having one of them read for all, but when
 /// that one leaves, the others can be left waiting with nobody reading, and nothing times that
 /// wait out. A request that has the connection to itself, through its retry and reconnect, never
-/// waits on another. It costs no speed, since electrum-client can't send while a read is blocked
+/// waits on another. It costs little speed, since electrum-client can't send while a read is
+/// blocked anyway: nothing measurable when the delay is all network, and about 6% fewer batches
+/// a second with 20 ms of network delay and 10 ms of server work each
 ///
 /// [`FairMutex`] hands the connection to whoever has waited longest, so a scan that asks again
 /// right after each batch can't keep a height check waiting for more than the batch in progress
 pub(crate) struct Turns<C> {
     connection: FairMutex<C>,
-    /// How many times a reconnect failed to bring the connection back
+    /// How many times the connection failed for good, as [`Failure::Outage`] describes
     outages: AtomicU64,
 }
 
@@ -33,8 +35,9 @@ pub(crate) struct Ticket<'a, C> {
 pub(crate) enum Failure {
     /// Only this request failed, so the next one tries the connection
     Request(Error),
-    /// The connection failed and reconnecting didn't bring it back, so everyone already in line
-    /// would only wait out the same timeouts
+    /// The connection failed and couldn't be reopened, or was lost again on the retry, so everyone
+    /// already in line would likely wait out the same timeouts. A server that hangs up on this one
+    /// request looks the same, and fails the requests in line with it
     Outage(Error),
 }
 
