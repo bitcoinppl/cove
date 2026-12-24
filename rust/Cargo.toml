@@ -160,6 +160,9 @@ bdk_file_store = { version = "0.22.0" }
 
 bdk_esplora = { version = "0.22.2", features = ["async-https-rustls", "tokio"], default-features = false }
 bdk_electrum = { version = "0.24.0", features = ["use-rustls-ring"], default-features = false }
+# keeps the electrum-client that bdk_electrum brings in at 0.25.2 or later, since bdk_electrum alone
+# accepts 0.25.0 and its older certificate roots. The code reaches it through bdk_electrum
+electrum-client = { version = "0.25.2", default-features = false }
 
 # import / export hardware wallet public keys
 pubport = { workspace = true }
