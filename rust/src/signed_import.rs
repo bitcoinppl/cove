@@ -76,6 +76,16 @@ pub fn psbt_has_signatures(psbt: &Psbt) -> bool {
     })
 }
 
+/// Decode a PSBT from a binary import that requires a hardware wallet signature
+pub(crate) fn decode_signed_psbt(data: &[u8]) -> Result<Arc<Psbt>> {
+    let psbt = Psbt::decode(data)?;
+    if !psbt_has_signatures(&psbt) {
+        return Err(Error::NotSigned);
+    }
+
+    Ok(Arc::new(psbt))
+}
+
 impl SignedTransactionOrPsbt {
     /// Try to parse from a string input (base64 or hex encoded)
     pub fn try_parse(input: &str) -> Result<Self> {
@@ -102,11 +112,7 @@ impl SignedTransactionOrPsbt {
     pub fn try_from_bytes(data: &[u8]) -> Result<Self> {
         // check for PSBT magic bytes first
         if data.len() >= PSBT_MAGIC.len() && &data[..PSBT_MAGIC.len()] == PSBT_MAGIC {
-            let psbt = Psbt::decode(data)?;
-            if !psbt_has_signatures(&psbt) {
-                return Err(Error::NotSigned);
-            }
-            return Ok(Self::SignedPsbt(Arc::new(psbt)));
+            return decode_signed_psbt(data).map(Self::SignedPsbt);
         }
 
         // try parsing as raw transaction
@@ -141,12 +147,7 @@ impl SignedTransactionOrPsbt {
         if input.starts_with(PSBT_BASE64_PREFIX) {
             let bytes = BASE64_STANDARD.decode(input).map_err(|_| Error::Base64DecodeError)?;
 
-            let psbt = Psbt::decode(&bytes)?;
-            if !psbt_has_signatures(&psbt) {
-                return Err(Error::NotSigned);
-            }
-
-            return Ok(Self::SignedPsbt(Arc::new(psbt)));
+            return decode_signed_psbt(&bytes).map(Self::SignedPsbt);
         }
 
         // hex-encoded PSBT detection (case-insensitive)
@@ -154,12 +155,7 @@ impl SignedTransactionOrPsbt {
         if input_lower.starts_with(PSBT_HEX_PREFIX) {
             let bytes = hex::decode(input).map_err(|_| Error::HexDecodeError)?;
 
-            let psbt = Psbt::decode(&bytes)?;
-            if !psbt_has_signatures(&psbt) {
-                return Err(Error::NotSigned);
-            }
-
-            return Ok(Self::SignedPsbt(Arc::new(psbt)));
+            return decode_signed_psbt(&bytes).map(Self::SignedPsbt);
         }
 
         Err(Error::UnrecognizedFormat)

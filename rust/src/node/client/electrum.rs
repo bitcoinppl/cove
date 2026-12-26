@@ -77,6 +77,11 @@ struct ElectrumTransactionResponse {
     confirmations: Option<i64>,
 }
 
+fn history_is_confirmed(height: i32, tip_height: usize) -> bool {
+    // history can advance after the tip was sampled; wait for the next poll in that case
+    height > 0 && height as usize <= tip_height
+}
+
 /// Reads a verbose `blockchain.transaction.get` reply, `None` while it is unconfirmed
 fn confirmed_transaction_from_response(
     response: Value,
@@ -256,7 +261,7 @@ impl ElectrumClient {
                 .tap_err(|error| error!("electrum failed to get transaction: {error:?}"))
                 .map_err(Error::ElectrumGetTransaction)?;
 
-        let tip_height = self.get_height().await? as u32;
+        let tip_height = self.get_height().await?;
 
         // Check every output script for its history
         for output in &tx.output {
@@ -269,13 +274,11 @@ impl ElectrumClient {
                     .map_err(Error::ElectrumGetTransaction)?;
 
             // Find our transaction in the history
-            if let Some(hist_entry) = history.iter().find(|h| h.tx_hash == txid && h.height > 0) {
-                let block_height = hist_entry.height as u32;
-                let confirmations = tip_height - block_height + 1;
-
-                if confirmations >= 1 {
-                    return Ok(Some(tx));
-                }
+            if history
+                .iter()
+                .any(|h| h.tx_hash == txid && history_is_confirmed(h.height, tip_height))
+            {
+                return Ok(Some(tx));
             }
         }
 
@@ -408,6 +411,15 @@ mod tests {
     use super::*;
     use cove_http::{ProxyAddress, SocksProxy};
     use std::{str::FromStr, time::Duration};
+
+    #[test]
+    fn history_above_the_tip_is_not_confirmed() {
+        assert!(!history_is_confirmed(102, 100));
+        assert!(!history_is_confirmed(0, 100));
+        assert!(!history_is_confirmed(-1, 100));
+        assert!(history_is_confirmed(100, 100));
+        assert!(history_is_confirmed(99, 100));
+    }
 
     #[test]
     fn payjoin_direct_electrum_bounds_socket_io_without_retrying() {
