@@ -154,7 +154,6 @@ struct MainSettingsScreen: View {
             alertState: $alertState,
             applyDecoyModeLocalUpdate: applyDecoyModeLocalUpdate,
             isBetaImportExportEnabled: $isBetaImportExportEnabled,
-            canUseBiometrics: canUseBiometrics,
             setPin: setPin,
             setWipeDataPin: setWipeDataPin,
             setDecoyPin: setDecoyPin

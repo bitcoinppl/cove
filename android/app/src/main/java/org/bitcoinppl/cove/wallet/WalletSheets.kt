@@ -70,7 +70,6 @@ internal fun WalletSheetsHost(
     // export labels confirmation dialog and QR sheet state
     var showExportLabelsDialog by remember { mutableStateOf(false) }
     var showLabelsQrExport by remember { mutableStateOf(false) }
-    var exportLabelManager by remember { mutableStateOf<LabelManager?>(null) }
 
     // export xpub confirmation dialog and QR sheet state
     var showExportXpubDialog by remember { mutableStateOf(false) }
@@ -92,8 +91,6 @@ internal fun WalletSheetsHost(
             },
             onExportLabels = {
                 onDismissMoreOptions()
-                // show confirmation dialog instead of direct export
-                exportLabelManager = manager.labelManager()
                 showExportLabelsDialog = true
             },
             onExportTransactions = {
@@ -121,8 +118,6 @@ internal fun WalletSheetsHost(
         AlertDialog(
             onDismissRequest = {
                 showExportLabelsDialog = false
-                exportLabelManager?.close()
-                exportLabelManager = null
             },
             title = { Text(stringResource(R.string.wallet_send_export_labels)) },
             text = {
@@ -141,8 +136,6 @@ internal fun WalletSheetsHost(
                     TextButton(
                         onClick = {
                             showExportLabelsDialog = false
-                            exportLabelManager?.close()
-                            exportLabelManager = null
                             scope.launch {
                                 try {
                                     shareLabelsFile(context, manager)
@@ -164,8 +157,6 @@ internal fun WalletSheetsHost(
             confirmButton = {
                 TextButton(onClick = {
                     showExportLabelsDialog = false
-                    exportLabelManager?.close()
-                    exportLabelManager = null
                 }) {
                     Text(stringResource(R.string.wallet_send_cancel))
                 }
@@ -175,23 +166,19 @@ internal fun WalletSheetsHost(
 
     // export labels QR sheet
     if (showLabelsQrExport) {
-        exportLabelManager?.let { labelManager ->
-            QrModalBottomSheet(
-                onDismissRequest = {
-                    showLabelsQrExport = false
-                    exportLabelManager?.close()
-                    exportLabelManager = null
-                },
-            ) {
-                QrExportView(
-                    title = stringResource(R.string.wallet_send_export_labels),
-                    subtitle = stringResource(R.string.wallet_send_scan_import_labels_subtitle),
-                    generateBbqr = { density -> manager.exportLabelsForQr(density) },
-                    generateUr = null,
-                    onCopy = { manager.exportLabelsForShare().content },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
-                )
-            }
+        QrModalBottomSheet(
+            onDismissRequest = {
+                showLabelsQrExport = false
+            },
+        ) {
+            QrExportView(
+                title = stringResource(R.string.wallet_send_export_labels),
+                subtitle = stringResource(R.string.wallet_send_scan_import_labels_subtitle),
+                generateBbqr = { density -> manager.exportLabelsForQr(density) },
+                generateUr = null,
+                onCopy = { manager.exportLabelsForShare().content },
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+            )
         }
     }
 

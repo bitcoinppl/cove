@@ -31,7 +31,6 @@ paths = [
     "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
     "ios/Cove/Flows/Onboarding/**",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SendFlow/HardwareScreen/**",
-    "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/QrCodeImportScreen.kt",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/OnboardingFlow/**",
 ]
 coverage = [
@@ -52,7 +51,6 @@ paths = [
     "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
     "ios/Cove/NFCReader.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SendFlow/HardwareScreen/**",
-    "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/QrCodeImportScreen.kt",
     "android/app/src/main/java/org/bitcoinppl/cove/nfc/NfcReader.kt",
     "ios/Cove/Views/QrExportView.swift",
     "ios/Cove/Views/QrExportContentViews.swift",

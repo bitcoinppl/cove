@@ -25,8 +25,6 @@ private enum MainSettingsSheetFactory {
         context: MainSettingsPresentationContext
     ) -> AnyView {
         switch sheet {
-        case .enableAuth:
-            enableAuth(context: context)
         case .newPin:
             newPin(context: context)
         case .removePin:
@@ -72,10 +70,6 @@ private enum MainSettingsSheetFactory {
         default:
             preconditionFailure("Primary settings sheet routed to the secondary factory")
         }
-    }
-
-    private static func enableAuth(context: MainSettingsPresentationContext) -> AnyView {
-        AnyView(MainSettingsEnableAuthSheet(context: context))
     }
 
     private static func newPin(context: MainSettingsPresentationContext) -> AnyView {
@@ -295,36 +289,6 @@ private enum MainSettingsSheetFactory {
         context: MainSettingsPresentationContext
     ) -> AnyView {
         AnyView(MainSettingsCloudBackupOnboardingSheet(context: context))
-    }
-}
-
-private struct MainSettingsEnableAuthSheet: View {
-    let context: MainSettingsPresentationContext
-
-    var body: some View {
-        if context.canUseBiometrics() {
-            LockView(
-                lockType: .biometric,
-                isPinCorrect: { _ in true },
-                onUnlock: unlock,
-                backAction: context.dismissSheet,
-                content: EmptyView.init
-            )
-        } else {
-            NewPinView(
-                onComplete: context.setPin,
-                backAction: context.dismissSheet
-            )
-        }
-    }
-
-    private func unlock(with pin: String) {
-        guard !context.auth.isInDecoyMode() else { return }
-
-        context.auth.dispatch(action: .enableBiometric)
-        guard !pin.isEmpty else { return context.dismissSheet() }
-
-        context.setPin(pin)
     }
 }
 

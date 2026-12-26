@@ -106,7 +106,6 @@ paths = [
     "rust/src/wallet/builder.rs",
     "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
     "ios/Cove/ImportWalletManager.swift",
-    "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/QrCodeImportScreen.kt",
     "android/app/src/main/java/org/bitcoinppl/cove/ImportWalletManager.kt",
 ]
 coverage = [
@@ -296,7 +295,6 @@ paths = [
     "rust/src/manager/auth_manager/**",
     "rust/src/app/full_wipe.rs",
     "ios/Cove/Flows/SettingsFlow/SettingsScreen/WipeDataPinView.swift",
-    "ios/Cove/Flows/SettingsFlow/SettingsScreen/WipePin.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/flows/SettingsFlow/WipeDataPinView.kt",
 ]
 coverage = [

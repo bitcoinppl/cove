@@ -7,7 +7,6 @@ struct MainSettingsPresentationContext {
     let alertState: Binding<TaggedItem<MainSettingsAlertState>?>
     let applyDecoyModeLocalUpdate: (SecuritySettingsAction) -> Void
     let isBetaImportExportEnabled: Binding<Bool>
-    let canUseBiometrics: () -> Bool
     let setPin: (String) -> Void
     let setWipeDataPin: (String) -> Void
     let setDecoyPin: (String) -> Void

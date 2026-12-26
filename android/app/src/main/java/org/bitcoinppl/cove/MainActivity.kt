@@ -5,12 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,36 +16,16 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
@@ -59,27 +36,12 @@ import org.bitcoinppl.cove.cloudbackup.clearCloudBackupDriveAccountBinding
 import org.bitcoinppl.cove.nfc.TapCardNfcManager
 import org.bitcoinppl.cove.views.lockaware.AlertDialog
 import org.bitcoinppl.cove.views.lockaware.AppLockScope
-import org.bitcoinppl.cove.views.lockaware.Dialog
-import org.bitcoinppl.cove_core.AfterPinAction
-import org.bitcoinppl.cove_core.AlertDisplayType
 import org.bitcoinppl.cove_core.AppAction
-import org.bitcoinppl.cove_core.AppAlertState
 import org.bitcoinppl.cove_core.AppInitException
 import org.bitcoinppl.cove_core.BootstrapStep
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreInconclusiveReason
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreProvider
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreResult
-import org.bitcoinppl.cove_core.ColdWalletRoute
-import org.bitcoinppl.cove_core.HotWalletRoute
-import org.bitcoinppl.cove_core.ImportType
-import org.bitcoinppl.cove_core.NewWalletRoute
-import org.bitcoinppl.cove_core.NumberOfBip39Words
-import org.bitcoinppl.cove_core.Route
-import org.bitcoinppl.cove_core.RouteFactory
-import org.bitcoinppl.cove_core.SettingsRoute
-import org.bitcoinppl.cove_core.TapSignerRoute
-import org.bitcoinppl.cove_core.Wallet
-import org.bitcoinppl.cove_core.WalletType
 import org.bitcoinppl.cove_core.bootstrapProgress
 import org.bitcoinppl.cove_core.checkCatastrophicCloudRestoreBackup
 import org.bitcoinppl.cove_core.resetBootstrapForRestore
@@ -183,9 +145,7 @@ class MainActivity : FragmentActivity() {
                     darkScrim = android.graphics.Color.TRANSPARENT,
                 ),
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
+        window.isNavigationBarContrastEnforced = false
 
         authorizationLauncher =
             registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -253,14 +213,6 @@ class MainActivity : FragmentActivity() {
                 val report = startupDiagnosticsReport(this, message)
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("Cove diagnostics", report))
-                // Android 13+ shows its own clipboard confirmation chip
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.common_remaining_diagnostics_copied),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
             }
 
             fun shareStartupDiagnostics(message: String) {

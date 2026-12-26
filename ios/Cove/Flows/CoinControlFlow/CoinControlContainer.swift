@@ -102,13 +102,6 @@ private struct CoinControlLoadedView: View {
                 message: String(localized: "This wallet is no longer available.")
             ))
             app.trySelectLatestOrNewWallet()
-        case let walletError as WalletManagerError:
-            Log.error("Unable to open wallet for coin control: \(walletError)")
-            app.alertState = .init(.general(
-                title: String(localized: "Unable to Open Wallet"),
-                message: String(localized: "The wallet could not be opened for coin control. Please try again from the wallet screen.")
-            ))
-            app.popRoute()
         default:
             Log.error("Unable to open wallet for coin control: \(error)")
             app.alertState = .init(.general(

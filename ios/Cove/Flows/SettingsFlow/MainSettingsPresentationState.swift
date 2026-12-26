@@ -9,7 +9,6 @@ enum MainSettingsSheetState: Equatable {
     /// action to the toggles it shows
     case confirmDecoyPin(SecuritySettingsAction)
     case disableBiometric
-    case enableAuth
     case enableBiometric
     case enableWipeDataPin
     case enableDecoyPin
