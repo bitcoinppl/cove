@@ -157,7 +157,7 @@ impl WalletMetadataPatch {
                 metadata.discovery_state = patch.discovery_state.clone();
                 metadata.origin = patch.origin.clone();
                 metadata.master_fingerprint = patch.master_fingerprint.clone();
-                metadata.internal.reset_scan_state_for_address_type_switch();
+                metadata.internal.reset_local_scan_state();
             }
             Self::Origin(origin) => metadata.origin = Some(origin.clone()),
             Self::Internal(patch) => {

@@ -646,15 +646,15 @@ fn validate_created_at(value: &str) -> Result<()> {
 
 fn validate_head_match(manifest: &ArtifactManifest, allow_mismatch: bool) -> Result<()> {
     let head = current_head_sha()?;
-    let comparison = head_mismatch(&head, &manifest.git_sha);
+    if head == manifest.git_sha {
+        return Ok(());
+    }
 
-    if comparison == HeadComparison::Matches || allow_mismatch {
-        if comparison == HeadComparison::Mismatches {
-            print_warning(&format!(
-                "Using artifact for git_sha {} while workspace HEAD is {}",
-                manifest.git_sha, head
-            ));
-        }
+    if allow_mismatch {
+        print_warning(&format!(
+            "Using artifact for git_sha {} while workspace HEAD is {head}",
+            manifest.git_sha
+        ));
 
         return Ok(());
     }
@@ -663,20 +663,6 @@ fn validate_head_match(manifest: &ArtifactManifest, allow_mismatch: bool) -> Res
         "Workspace HEAD {head} differs from artifact git_sha {}; pass --allow-mismatch to use it deliberately",
         manifest.git_sha
     );
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeadComparison {
-    Matches,
-    Mismatches,
-}
-
-fn head_mismatch(head: &str, manifest_sha: &str) -> HeadComparison {
-    if head == manifest_sha {
-        HeadComparison::Matches
-    } else {
-        HeadComparison::Mismatches
-    }
 }
 
 fn validate_expected_paths(artifact_dir: &Path, platform: ArtifactPlatform) -> Result<()> {
@@ -717,11 +703,6 @@ fn validate_and_extract_zip(zip_path: &Path, dest: &Path) -> Result<()> {
     }
 
     recreate_dir(dest)?;
-
-    let zip_file =
-        File::open(zip_path).wrap_err_with(|| format!("Failed to open {}", zip_path.display()))?;
-    let mut archive = ZipArchive::new(zip_file)
-        .wrap_err_with(|| format!("Failed to read artifact ZIP {}", zip_path.display()))?;
 
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).wrap_err("Failed to extract artifact ZIP entry")?;
@@ -1473,18 +1454,6 @@ mod tests {
             "123",
         )
         .unwrap();
-    }
-
-    #[test]
-    fn classifies_head_mismatch() {
-        assert_eq!(
-            head_mismatch(
-                "0123456789abcdef0123456789abcdef01234567",
-                "0123456789abcdef0123456789abcdef01234567",
-            ),
-            HeadComparison::Matches
-        );
-        assert_eq!(head_mismatch("a", "b"), HeadComparison::Mismatches);
     }
 
     #[test]

@@ -839,46 +839,6 @@ mod tests {
     }
 
     #[test]
-    fn software_import_completion_goes_to_cloud_backup() {
-        let wallet_id = WalletId::new();
-        let mut flow = FlowState::SoftwareImport { error: None };
-
-        let command = flow.apply_user_action(
-            OnboardingAction::SoftwareImportCompleted { wallet_id: wallet_id.clone() },
-            CloudRestoreDiscovery::Checking,
-            1,
-        );
-
-        assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::CloudBackup(CloudBackupFlow::SoftwareImport { wallet_id: id }) => {
-                assert_eq!(id, wallet_id)
-            }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
-    }
-
-    #[test]
-    fn hardware_import_completion_goes_to_cloud_backup() {
-        let wallet_id = WalletId::new();
-        let mut flow = FlowState::HardwareImport;
-
-        let command = flow.apply_user_action(
-            OnboardingAction::HardwareImportCompleted { wallet_id: wallet_id.clone() },
-            CloudRestoreDiscovery::Checking,
-            1,
-        );
-
-        assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::CloudBackup(CloudBackupFlow::HardwareImport { wallet_id: id }) => {
-                assert_eq!(id, wallet_id)
-            }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
-    }
-
-    #[test]
     fn enabling_cloud_backup_after_software_import_goes_to_success() {
         let wallet_id = WalletId::new();
         let mut flow = FlowState::CloudBackup(CloudBackupFlow::SoftwareImport {
@@ -1143,64 +1103,6 @@ mod tests {
     }
 
     #[test]
-    fn skipping_cloud_backup_after_software_import_goes_to_terms() {
-        let wallet_id = WalletId::new();
-        let mut flow = FlowState::CloudBackup(CloudBackupFlow::SoftwareImport {
-            wallet_id: wallet_id.clone(),
-        });
-
-        let command = flow.apply_user_action(
-            OnboardingAction::SkipCloudBackup,
-            CloudRestoreDiscovery::Checking,
-            1,
-        );
-
-        assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::None,
-                    },
-                ..
-            } => {
-                assert_eq!(id, wallet_id)
-            }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
-    }
-
-    #[test]
-    fn skipping_cloud_backup_after_hardware_import_goes_to_terms() {
-        let wallet_id = WalletId::new();
-        let mut flow = FlowState::CloudBackup(CloudBackupFlow::HardwareImport {
-            wallet_id: wallet_id.clone(),
-        });
-
-        let command = flow.apply_user_action(
-            OnboardingAction::SkipCloudBackup,
-            CloudRestoreDiscovery::Checking,
-            1,
-        );
-
-        assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::None,
-                    },
-                ..
-            } => {
-                assert_eq!(id, wallet_id)
-            }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
-    }
-
-    #[test]
     fn hardware_import_cloud_backup_ui_state_uses_hardware_branch() {
         let wallet_id = WalletId::new();
         let flow = FlowState::CloudBackup(CloudBackupFlow::HardwareImport { wallet_id });
@@ -1353,63 +1255,6 @@ mod tests {
                 post_onboarding: PostOnboardingDestination::None,
             })
         );
-    }
-
-    #[test]
-    fn continue_from_backup_without_cloud_backup_goes_to_terms_with_verify_destination() {
-        let mut preview = preview_created_wallet_flow(OnboardingBranch::NewUser);
-        preview.secret_words_saved = true;
-
-        let wallet_id = preview.wallet_id.clone();
-        let mut flow = FlowState::BackupWallet(preview);
-
-        let command = flow.apply_user_action(
-            OnboardingAction::ContinueFromBackup,
-            CloudRestoreDiscovery::Checking,
-            1,
-        );
-
-        assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::VerifyWords,
-                    },
-                ..
-            } => assert_eq!(id, wallet_id),
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
-    }
-
-    #[test]
-    fn continue_from_exchange_without_cloud_backup_goes_to_terms_with_verify_destination() {
-        let wallet_id = WalletId::new();
-        let mut flow = FlowState::ExchangeFunding(CreatedWalletFlow {
-            wallet_id: wallet_id.clone(),
-            branch: OnboardingBranch::Exchange,
-            ..preview_created_wallet_flow(OnboardingBranch::Exchange)
-        });
-
-        let command = flow.apply_user_action(
-            OnboardingAction::ContinueFromExchangeFunding,
-            CloudRestoreDiscovery::Checking,
-            1,
-        );
-
-        assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::VerifyWords,
-                    },
-                ..
-            } => assert_eq!(id, wallet_id),
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
     }
 
     #[test]

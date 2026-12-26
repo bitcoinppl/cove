@@ -19,10 +19,6 @@
 //!
 //! - [`fingerprint`]: Encode `[u8; 4]` as big-endian u32 (per BCR spec)
 //! - [`keypath_components`]: Decode both BCR path formats, encode as integers
-//! - [`embedded_cbor`]: Write pre-encoded CBOR bytes directly (no re-wrapping)
-//! - [`optional_bytes`]: Encode `Vec<u8>` as CBOR byte string, not integer array
 
-pub mod embedded_cbor;
 pub mod fingerprint;
 pub mod keypath_components;
-pub mod optional_bytes;

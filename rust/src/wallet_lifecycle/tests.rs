@@ -12,14 +12,17 @@ use cove_tokio::FutureTimeoutExt as _;
 use futures::FutureExt as _;
 use tokio::sync::{Notify, oneshot};
 
-use crate::test_support::loaded_host_wait;
+use crate::{
+    app::reconcile::{AppStateReconcileMessage, test_support::AppUpdateTap},
+    test_support::{global_state_test_lock, loaded_host_wait},
+};
 
 use super::{
     CoordinatorPhase, DestructiveClaim, DestructiveIntent, ORDINARY_CLOSE_RETRY_BACKOFF,
     OrdinaryCloseOutcome, RegistrationState, ResumedRegistrationState, ShutdownDeadlineTier,
     WalletActorKind, WalletLifecycleCoordinator, WalletLifecycleFailure,
-    WalletManagerLifecycleToken, cache_clear_after_ordinary_close,
-    shutdown::TerminalShutdownFailure, terminal_shutdown, test_support::enter_wallet_deletion,
+    WalletManagerLifecycleToken, shutdown::TerminalShutdownFailure, terminal_shutdown,
+    test_support::enter_wallet_deletion,
 };
 
 #[derive(Debug)]
@@ -586,30 +589,41 @@ async fn lease_drop_after_failed_restore_marks_lifecycle_closing() {
     drop(manager);
 }
 
-#[test]
-fn successful_ordinary_close_does_not_clear_a_same_wallet_replacement() {
-    let wallet_id = crate::wallet::metadata::WalletId::preview_new_random();
+#[tokio::test]
+async fn successful_ordinary_close_does_not_clear_a_same_wallet_replacement() {
+    let _guard = global_state_test_lock().lock().await;
+    crate::database::test_support::init_test_database();
 
-    assert_eq!(
-        cache_clear_after_ordinary_close(OrdinaryCloseOutcome::Closed, &wallet_id),
-        None,
-        "ordinary close was requested by the cache owner and must not send a stale clear"
-    );
-    assert_eq!(
-        cache_clear_after_ordinary_close(OrdinaryCloseOutcome::RecoveryRequired, &wallet_id,),
-        Some(wallet_id),
-        "recovery-required state still invalidates the unsafe cached manager"
-    );
+    let coordinator = Box::leak(Box::new(WalletLifecycleCoordinator::default()));
+    let (wallet_id, registration_id, _manager, _registration) =
+        register_preview_wallet(coordinator);
+    mark_ordinary_closing(coordinator, registration_id);
+    let tap = AppUpdateTap::open();
+
+    coordinator.finish_ordinary_close(registration_id, OrdinaryCloseOutcome::Closed);
+
+    assert!(!coordinator.data.lock().actors.contains_key(&registration_id));
+    assert!(!tap.drain().iter().any(|update| matches!(
+        update, AppStateReconcileMessage::ClearCachedWalletManager(id) if id == &wallet_id
+    )));
 }
 
-#[test]
-fn unrecoverable_ordinary_close_requires_process_restart() {
+#[tokio::test]
+async fn unrecoverable_ordinary_close_requires_process_restart() {
+    let _guard = global_state_test_lock().lock().await;
+    crate::database::test_support::init_test_database();
+
     let coordinator: &'static WalletLifecycleCoordinator =
         Box::leak(Box::new(WalletLifecycleCoordinator::default()));
     let (wallet_id, registration_id, manager, registration) = register_preview_wallet(coordinator);
     mark_ordinary_closing(coordinator, registration_id);
+    let tap = AppUpdateTap::open();
 
     coordinator.finish_ordinary_close(registration_id, OrdinaryCloseOutcome::RecoveryRequired);
+
+    assert!(tap.drain().iter().any(|update| matches!(
+        update, AppStateReconcileMessage::ClearCachedWalletManager(id) if id == &wallet_id
+    )));
 
     assert_eq!(
         coordinator.begin_construction(wallet_id.clone()).err(),

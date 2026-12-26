@@ -188,10 +188,7 @@ fn target_for_abi(abi: &str) -> Option<&'static str> {
 }
 
 fn connected_device_target(sh: &Shell) -> Result<&'static str> {
-    if !command_exists("adb") {
-        print_error("adb not found. Please install Android SDK platform-tools");
-        color_eyre::eyre::bail!("adb command not found");
-    }
+    ensure_adb_available()?;
 
     let abi = cmd!(sh, "adb shell getprop ro.product.cpu.abi")
         .read()
@@ -409,11 +406,7 @@ impl AndroidRunOptions {
 pub fn run_android(profile: BuildProfile, options: AndroidRunOptions, verbose: bool) -> Result<()> {
     let sh = Shell::new()?;
 
-    // check for adb
-    if !command_exists("adb") {
-        print_error("adb not found. Please install Android SDK platform-tools");
-        color_eyre::eyre::bail!("adb command not found");
-    }
+    ensure_adb_available()?;
 
     let devices = AndroidDevice::select_many(&options.devices)?;
 
@@ -936,10 +929,7 @@ pub fn run_with_stay_awake(command: &[String]) -> Result<()> {
         bail!("Command is required after --");
     }
 
-    if !command_exists("adb") {
-        print_error("adb not found. Please install Android SDK platform-tools");
-        bail!("adb command not found");
-    }
+    ensure_adb_available()?;
 
     let mut guard = enable_android_stay_awake()?;
 
@@ -1181,10 +1171,7 @@ fn enable_interruption_ui_test(only: Option<EnableInterruption>) -> Result<()> {
 }
 
 fn run_staged_process_ui_test(scenario: &str, test_class: &str, methods: &[&str]) -> Result<()> {
-    if !command_exists("adb") {
-        print_error("adb not found. Please install Android SDK platform-tools");
-        bail!("adb command not found");
-    }
+    ensure_adb_available()?;
 
     let _cleanup = AndroidUiPackageCleanupGuard;
     let mut stay_awake = enable_android_stay_awake()?;
