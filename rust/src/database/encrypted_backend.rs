@@ -31,6 +31,10 @@ struct UnsupportedDatabaseVersion(u8);
 #[display("header integrity check failed: HMAC mismatch (wrong key or corrupted header)")]
 struct HmacMismatch;
 
+#[derive(Debug, thiserror::Error)]
+#[error("v1 database key verification failed: {0}")]
+struct V1KeyMismatch(io::Error);
+
 const BLOCK_SIZE: usize = 4096;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
@@ -162,49 +166,53 @@ fn decrypt_disk_block(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("decryption failed: {e}")))
 }
 
-fn verify_v1_database_key(file: &File, path: &str, key: &[u8; 32]) -> Result<(), DatabaseError> {
-    let file_len = file
-        .metadata()
-        .map_err(|e| DatabaseError::BackendOpen { path: path.to_string(), error: e.to_string() })?
-        .len();
-
-    if file_len <= HEADER_SIZE as u64 {
-        return Ok(());
-    }
-
-    let payload_len = file_len - HEADER_SIZE as u64;
+fn verify_v1_database_key(
+    file: &File,
+    cipher: &XChaCha20Poly1305,
+    logical_len: u64,
+) -> io::Result<()> {
+    let payload_len = file.metadata()?.len().saturating_sub(HEADER_SIZE as u64);
     let trailing_bytes = payload_len % DISK_BLOCK_SIZE as u64;
     if trailing_bytes != 0 {
-        return Err(DatabaseError::CorruptBlock {
-            path: path.to_string(),
-            error: format!("encrypted database payload has partial block bytes: {trailing_bytes}"),
-        });
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("encrypted database payload has partial block bytes: {trailing_bytes}"),
+        ));
     }
 
-    let cipher = XChaCha20Poly1305::new(key.into());
-
+    // sparse blocks carry no authentication tag, so look for the first written block
+    let mut disk_block = vec![0u8; DISK_BLOCK_SIZE];
     for block_index in 0..(payload_len / DISK_BLOCK_SIZE as u64) {
         let physical_offset = HEADER_SIZE as u64 + block_index * DISK_BLOCK_SIZE as u64;
-        let mut disk_block = vec![0u8; DISK_BLOCK_SIZE];
-        file.read_exact_at(&mut disk_block, physical_offset).map_err(|e| {
-            DatabaseError::BackendOpen { path: path.to_string(), error: e.to_string() }
-        })?;
+        file.read_exact_at(&mut disk_block, physical_offset)?;
 
         if disk_block.iter().all(|&b| b == 0) {
             continue;
         }
 
-        decrypt_disk_block(&cipher, block_index, &disk_block).map_err(|e| {
-            DatabaseError::HeaderIntegrity {
-                path: path.to_string(),
-                error: format!("v1 database key verification failed: {e}"),
-            }
-        })?;
+        decrypt_disk_block(cipher, block_index, &disk_block)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, V1KeyMismatch(e)))?;
 
         return Ok(());
     }
 
+    // an empty, newly created database has no key-bound data yet
+    if logical_len != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing encrypted database blocks",
+        ));
+    }
+
     Ok(())
+}
+
+fn header_logical_len(header: &[u8; HEADER_SIZE]) -> u64 {
+    u64::from_le_bytes(
+        header[LOGICAL_LEN_OFFSET..HEADER_TAG_OFFSET]
+            .try_into()
+            .expect("fixed-width logical length"),
+    )
 }
 
 impl EncryptedBackend {
@@ -239,6 +247,7 @@ impl EncryptedBackend {
 
         let header = read_header(&file)?;
         validate_header_magic(&header)?;
+        let logical_len = header_logical_len(&header);
 
         let version = header[VERSION_OFFSET];
         match version {
@@ -246,6 +255,9 @@ impl EncryptedBackend {
                 verify_header_tag(key, &header)?;
             }
             VERSION_V1 => {
+                // direct opens during migration and diagnostics can bypass the startup check
+                verify_v1_database_key(&file, &cipher, logical_len)?;
+
                 // upgrade V1 header in-place: add HMAC tag and bump version
                 let mut upgraded = header;
                 upgraded[VERSION_OFFSET] = VERSION_V2;
@@ -262,12 +274,6 @@ impl EncryptedBackend {
                 ));
             }
         }
-
-        let logical_len = u64::from_le_bytes(
-            header[LOGICAL_LEN_OFFSET..LOGICAL_LEN_OFFSET + 8]
-                .try_into()
-                .expect("already validated header length"),
-        );
 
         Ok(Self {
             file,
@@ -320,7 +326,11 @@ pub fn verify_database_key(path: &Path) -> Result<(), DatabaseError> {
                 error: e.to_string(),
             })?;
         }
-        VERSION_V1 => verify_v1_database_key(&file, &path_str, &key)?,
+        VERSION_V1 => {
+            let cipher = XChaCha20Poly1305::new((&key).into());
+            verify_v1_database_key(&file, &cipher, header_logical_len(&header))
+                .map_err(|e| io_err_to_db_error(&path_str, e))?;
+        }
         version => {
             return Err(DatabaseError::UnsupportedVersion(UnsupportedDbVersion {
                 path: path_str,
@@ -436,7 +446,7 @@ fn io_err_to_db_error(path: &str, e: io::Error) -> DatabaseError {
             version: v.0,
         });
     }
-    if e.get_ref().is_some_and(<dyn std::error::Error + Send + Sync>::is::<HmacMismatch>) {
+    if e.get_ref().is_some_and(|inner| inner.is::<HmacMismatch>() || inner.is::<V1KeyMismatch>()) {
         return DatabaseError::HeaderIntegrity { path: path.to_string(), error: e.to_string() };
     }
 
@@ -1210,6 +1220,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn nonempty_v1_without_an_authenticated_block_is_not_upgraded() {
+        let dir = TempDir::new().unwrap();
+        let path = test_path(&dir, "v1_sparse.enc");
+        let mut header = [0u8; HEADER_SIZE];
+        header[..4].copy_from_slice(MAGIC);
+        header[VERSION_OFFSET] = VERSION_V1;
+        header[LOGICAL_LEN_OFFSET..HEADER_TAG_OFFSET]
+            .copy_from_slice(&(BLOCK_SIZE as u64).to_le_bytes());
+
+        let file = File::create(&path).unwrap();
+        file.write_all_at(&header, 0).unwrap();
+        file.set_len((HEADER_SIZE + DISK_BLOCK_SIZE) as u64).unwrap();
+
+        let error = EncryptedBackend::open(&path, &test_key()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(read_header(&File::open(&path).unwrap()).unwrap(), header);
+    }
+
+    #[test]
     fn v1_header_auto_upgraded_to_v2() {
         let dir = TempDir::new().unwrap();
         let path = test_path(&dir, "v1_upgrade.enc");
@@ -1520,6 +1549,10 @@ pub(crate) mod tests {
 
         assert_eq!(header_after_verify, original_v1_header, "verify must not rewrite V1 headers");
         assert_eq!(header_after_verify[VERSION_OFFSET], VERSION_V1);
+
+        let error = EncryptedBackend::open(&path, &test_key()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(read_header(&File::open(&path).unwrap()).unwrap(), original_v1_header);
 
         let result = EncryptedBackend::open(&path, &original_key);
         assert!(result.is_ok(), "the original key should still open the V1 database");

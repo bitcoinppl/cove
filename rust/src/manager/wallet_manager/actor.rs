@@ -2091,14 +2091,6 @@ fn reject_locked_selected_outpoints(
     Ok(())
 }
 
-#[cfg(test)]
-fn exclude_locked_outpoints<Cs>(
-    tx_builder: &mut TxBuilder<'_, Cs>,
-    locked_outpoints: Vec<OutPoint>,
-) {
-    tx_builder.unspendable(locked_outpoints);
-}
-
 #[derive(Debug, Clone, Eq, PartialEq)]
 struct SpendPolicy {
     unspendable: HashSet<OutPoint>,
@@ -2260,7 +2252,7 @@ mod tests {
         wallet::{
             Address, Wallet, WalletAddressType,
             approved_payment::{ApprovedPayment, SignedPayment},
-            metadata::{WalletId, WalletType},
+            metadata::WalletType,
         },
     };
 
@@ -3175,30 +3167,6 @@ mod tests {
     }
 
     #[test]
-    fn automatic_builder_excludes_locked_outpoints_from_psbt_inputs() {
-        let (mut wallet, initial_txid) = get_funded_wallet_wpkh();
-        let locked = OutPoint { txid: initial_txid, vout: 0 };
-        let unlocked = receive_output_in_latest_block(&mut wallet, Amount::from_sat(80_000));
-        let address = regtest_address();
-
-        let mut tx_builder = wallet.build_tx();
-        super::exclude_locked_outpoints(&mut tx_builder, vec![locked]);
-        tx_builder.add_recipient(address.script_pubkey(), Amount::from_sat(40_000));
-        tx_builder.fee_absolute(Amount::from_sat(500));
-
-        let psbt = tx_builder.finish().expect("unlocked output can fund transaction");
-        let spent_outpoints = psbt
-            .unsigned_tx
-            .input
-            .iter()
-            .map(|input| input.previous_output)
-            .collect::<HashSet<_>>();
-
-        assert!(!spent_outpoints.contains(&locked));
-        assert!(spent_outpoints.contains(&unlocked));
-    }
-
-    #[test]
     fn automatic_spend_policy_excludes_unconfirmed_external_outputs_but_keeps_internal_outputs() {
         let (mut wallet, initial_txid) = get_funded_wallet_wpkh();
         let external = receive_output(&mut wallet, Amount::from_sat(80_000), ReceiveTo::Mempool(1));
@@ -3276,75 +3244,11 @@ mod tests {
     }
 
     #[test]
-    fn drain_builder_excludes_locked_outpoints_from_psbt_inputs() {
-        let (mut wallet, initial_txid) = get_funded_wallet_wpkh();
-        let locked = OutPoint { txid: initial_txid, vout: 0 };
-        let unlocked = receive_output_in_latest_block(&mut wallet, Amount::from_sat(80_000));
-        let address = regtest_address();
-
-        let mut tx_builder = wallet.build_tx();
-        super::exclude_locked_outpoints(&mut tx_builder, vec![locked]);
-        tx_builder.drain_wallet().drain_to(address.script_pubkey());
-        tx_builder.fee_absolute(Amount::from_sat(500));
-
-        let psbt = tx_builder.finish().expect("unlocked output can fund drain transaction");
-        let spent_outpoints = psbt
-            .unsigned_tx
-            .input
-            .iter()
-            .map(|input| input.previous_output)
-            .collect::<HashSet<_>>();
-
-        assert!(!spent_outpoints.contains(&locked));
-        assert!(spent_outpoints.contains(&unlocked));
-    }
-
-    #[test]
     fn manual_builder_rejects_locked_outpoints_before_bdk_can_override_unspendable() {
         let selected = [outpoint(0)];
         let locked = HashSet::from(selected);
         let error = super::reject_locked_selected_outpoints(&selected, &locked)
             .expect_err("locked manual selection must be rejected");
-
-        assert!(matches!(error, super::Error::LockedOutputsSelected));
-    }
-
-    #[test]
-    fn db_locked_outputs_feed_builder_guards() {
-        let (mut wallet, initial_txid) = get_funded_wallet_wpkh();
-        let locked = OutPoint { txid: initial_txid, vout: 0 };
-        let unlocked = receive_output_in_latest_block(&mut wallet, Amount::from_sat(80_000));
-        let (wallet_db, _tmp) = new_test_wallet_data_db(WalletId::preview_new_random());
-
-        wallet_db
-            .labels
-            .set_output_spendability_for_outpoints([locked], false)
-            .expect("output is locked");
-
-        let locked_outpoints =
-            wallet_db.labels.locked_output_outpoints().expect("locked outpoints load");
-        let address = regtest_address();
-        let mut tx_builder = wallet.build_tx();
-        super::exclude_locked_outpoints(
-            &mut tx_builder,
-            locked_outpoints.iter().copied().collect(),
-        );
-        tx_builder.add_recipient(address.script_pubkey(), Amount::from_sat(40_000));
-        tx_builder.fee_absolute(Amount::from_sat(500));
-
-        let psbt = tx_builder.finish().expect("unlocked output can fund transaction");
-        let spent_outpoints = psbt
-            .unsigned_tx
-            .input
-            .iter()
-            .map(|input| input.previous_output)
-            .collect::<HashSet<_>>();
-
-        assert!(!spent_outpoints.contains(&locked));
-        assert!(spent_outpoints.contains(&unlocked));
-
-        let error = super::reject_locked_selected_outpoints(&[locked], &locked_outpoints)
-            .expect_err("manual locked output selection is rejected");
 
         assert!(matches!(error, super::Error::LockedOutputsSelected));
     }

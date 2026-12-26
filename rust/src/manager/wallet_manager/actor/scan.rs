@@ -581,6 +581,7 @@ impl Drop for WalletScanActor {
 }
 
 struct ProgressiveScanRunner {
+    started_at: tokio::time::Instant,
     wallet_addr: WeakAddr<WalletActor>,
     scan: RunningScan,
     wallet_generation: WalletScanGeneration,
@@ -591,6 +592,10 @@ struct ProgressiveScanRunner {
 }
 
 impl ProgressiveScanRunner {
+    fn elapsed_seconds(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
+    }
+
     fn new(
         wallet_addr: WeakAddr<WalletActor>,
         scan: RunningScan,
@@ -599,6 +604,7 @@ impl ProgressiveScanRunner {
         progress_is_visible: bool,
     ) -> Self {
         Self {
+            started_at: tokio::time::Instant::now(),
             wallet_addr,
             scan,
             wallet_generation,
@@ -839,7 +845,7 @@ async fn run_progressive_scan_job(
         progress_reveal_at,
         progress_is_visible,
     } = job;
-    let start = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+
     let mut runner = ProgressiveScanRunner::new(
         wallet_addr,
         scan,
@@ -847,10 +853,10 @@ async fn run_progressive_scan_job(
         cancel_token,
         progress_is_visible,
     );
+
     let result = runner.run_progressive_full_scan(prepared, progress_reveal_at).await;
 
-    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
-    debug!("done progressive scan in {}s", now - start);
+    debug!("done progressive scan in {}s", runner.elapsed_seconds());
 
     ProgressiveFullScanResult { scan, scan_generation, wallet_generation, result }
 }
@@ -994,6 +1000,13 @@ mod tests {
             CancellationToken::new(),
             true,
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scan_duration_tracks_monotonic_time() {
+        let runner = scan_runner(RunningScan::Incremental);
+        tokio::time::advance(Duration::from_secs(17)).await;
+        assert_eq!(runner.elapsed_seconds(), 17);
     }
 
     #[test]

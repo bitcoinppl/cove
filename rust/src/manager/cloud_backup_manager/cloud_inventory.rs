@@ -68,7 +68,6 @@ pub(crate) struct CloudWalletInventory {
     cloud_wallet_record_ids: HashSet<String>,
     sync_states_by_record_id: HashMap<String, PersistedCloudBlobSyncState>,
     remote_wallet_truth: RemoteWalletTruth,
-    strict_cloud_presence: bool,
     /// Whether this device gave up on the master key in the cloud, or read another backup's
     /// there, so a new phone can't open even a copy that matches
     master_key_failed: bool,
@@ -99,7 +98,6 @@ impl CloudWalletInventory {
             cloud_wallet_record_ids: wallet_record_ids.iter().cloned().collect(),
             sync_states_by_record_id,
             remote_wallet_truth,
-            strict_cloud_presence: false,
             master_key_failed,
         })
     }
@@ -109,15 +107,6 @@ impl CloudWalletInventory {
     }
 
     pub(crate) fn upload_candidate_wallets(&self) -> Vec<WalletMetadata> {
-        if self.strict_cloud_presence {
-            return self
-                .local_wallets
-                .iter()
-                .filter(|wallet| !self.cloud_wallet_record_ids.contains(&wallet.record_id))
-                .map(|wallet| wallet.metadata.clone())
-                .collect();
-        }
-
         self.local_wallets
             .iter()
             .filter(|wallet| self.is_upload_candidate_wallet(wallet))
@@ -505,7 +494,6 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::new(),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -544,7 +532,6 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::new(),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -586,7 +573,6 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::new(),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -615,7 +601,6 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::from([wallet.record_id.clone()]),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -649,7 +634,6 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::from([wallet.record_id.clone()]),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -686,44 +670,11 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::from([wallet.record_id.clone()]),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
         assert_eq!(inventory.sync_status_for_wallet(&wallet), CloudBackupWalletStatus::Failed);
         assert_eq!(inventory.upload_candidate_wallets(), vec![wallet.metadata]);
-    }
-
-    #[test]
-    fn strict_inventory_only_treats_listed_wallets_as_synced() {
-        let wallet_a = LocalWalletSnapshot {
-            metadata: WalletMetadata::preview_new(),
-            record_id: "record-a".into(),
-            revision_hash: "rev-a".into(),
-            local_label_count: 0,
-            local_secret: BackupSecret::Held,
-        };
-        let wallet_b = LocalWalletSnapshot {
-            metadata: WalletMetadata::preview_new(),
-            record_id: "record-b".into(),
-            revision_hash: "rev-b".into(),
-            local_label_count: 0,
-            local_secret: BackupSecret::Held,
-        };
-        let inventory = CloudWalletInventory {
-            last_sync: None,
-            local_wallets: vec![wallet_a.clone(), wallet_b.clone()],
-            cloud_wallet_record_ids: HashSet::from([wallet_a.record_id]),
-            sync_states_by_record_id: HashMap::new(),
-            remote_wallet_truth: RemoteWalletTruth::default(),
-            strict_cloud_presence: true,
-            master_key_failed: false,
-        };
-
-        let unsynced = inventory.upload_candidate_wallets();
-
-        assert_eq!(unsynced.len(), 1);
-        assert_eq!(unsynced[0].id, wallet_b.metadata.id);
     }
 
     #[test]
@@ -800,7 +751,6 @@ mod tests {
                 unsupported_record_ids: HashSet::new(),
                 unknown_record_ids: HashSet::new(),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -840,7 +790,6 @@ mod tests {
                 unsupported_record_ids: HashSet::from([wallet.record_id.clone()]),
                 unknown_record_ids: HashSet::new(),
             },
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 
@@ -912,7 +861,6 @@ mod tests {
             cloud_wallet_record_ids,
             sync_states_by_record_id: HashMap::new(),
             remote_wallet_truth,
-            strict_cloud_presence: false,
             master_key_failed: false,
         };
 

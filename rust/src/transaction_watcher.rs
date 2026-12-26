@@ -93,12 +93,16 @@ impl TransactionWatcher {
         }
     }
 
+    fn poll_node(&self) -> crate::node::Node {
+        Database::global().global_config.selected_node_for_network(self.network)
+    }
+
     pub async fn poll(&mut self) -> ActorResult<()> {
         if !self.keep_watching {
             return Produces::ok(());
         }
 
-        let selected_node = Database::global().global_config.selected_node();
+        let selected_node = self.poll_node();
         let connection_identity = selected_node.connection_identity();
         let client = self
             .client
@@ -275,6 +279,28 @@ async fn poll_transaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn poll_node_follows_the_watched_network() {
+        use bitcoin::hashes::Hash as _;
+
+        let _guard = crate::test_support::global_state_test_lock().lock().await;
+        crate::database::test_support::init_test_database();
+        let config = &Database::global().global_config;
+        let network = match config.selected_network() {
+            Network::Signet => Network::Bitcoin,
+            _ => Network::Signet,
+        };
+
+        let watcher = TransactionWatcher::new(
+            WeakAddr::default(),
+            Txid::all_zeros(),
+            NodeClientOptions { batch_size: 10 },
+            network,
+        );
+
+        assert_eq!(watcher.poll_node(), config.selected_node_for_network(network));
+    }
 
     #[test]
     fn failed_poll_discards_connection_and_retries() {

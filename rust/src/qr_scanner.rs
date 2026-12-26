@@ -324,13 +324,9 @@ fn parse_bbqr_data(
             MultiFormat::try_from_data(&data).map_err_str(MultiQrError::ParseError)
         }
 
-        FileType::Psbt => {
-            // parse raw PSBT bytes and return as SignedPsbt
-            let psbt =
-                cove_types::psbt::Psbt::try_new(data).map_err_str(MultiQrError::ParseError)?;
-
-            Ok(MultiFormat::SignedPsbt(Arc::new(psbt)))
-        }
+        FileType::Psbt => crate::signed_import::decode_signed_psbt(&data)
+            .map(MultiFormat::SignedPsbt)
+            .map_err_str(MultiQrError::ParseError),
 
         FileType::Cbor => Err(MultiQrError::BbqrCborNotSupported),
 
@@ -939,6 +935,23 @@ mod tests {
     /// Test PSBT hex constant used in tests
     const TEST_PSBT_HEX: &str = "70736274ff01009a020000000258e87a21b56daf0c23be8e7070456c336f7cbaa5c8757924f545887bb2abdd750000000000ffffffff838d0427d0ec650a68aa46bb0b098aea4422c071b2ca78352a077959d07cea1d0100000000ffffffff0270aaf00800000000160014d85c2b71d0060b09c9886aeb815e50991dda124d00e1f5050000000016001400aea9a2e5f0f876a588df5546e8742d1d87008f000000000000000000";
 
+    fn signed_psbt_bytes() -> Vec<u8> {
+        let mut psbt = bitcoin::Psbt::deserialize(&hex::decode(TEST_PSBT_HEX).unwrap()).unwrap();
+        psbt.inputs[0].final_script_witness = Some(bitcoin::Witness::from_slice(&[[1u8]]));
+        psbt.serialize()
+    }
+
+    #[test]
+    fn unsigned_bbqr_psbt_is_not_a_signed_import() {
+        let bytes = hex::decode(TEST_PSBT_HEX).unwrap();
+        let result = parse_bbqr_data(bytes, bbqr::file_type::FileType::Psbt);
+        assert!(matches!(
+            result,
+            Err(MultiQrError::ParseError(message))
+                if message == crate::signed_import::SignedImportError::NotSigned.to_string()
+        ));
+    }
+
     /// Test QrScanner parses BBQr with FileType::Psbt correctly
     /// This would have caught the "Invalid UTF-8" bug
     #[test]
@@ -950,7 +963,7 @@ mod tests {
             split::{Split, SplitOptions},
         };
 
-        let psbt_bytes = hex::decode(TEST_PSBT_HEX).unwrap();
+        let psbt_bytes = signed_psbt_bytes();
 
         // create BBQr with FileType::Psbt (binary, not text!)
         let split = Split::try_from_data(
@@ -1048,7 +1061,7 @@ mod tests {
             split::{Split, SplitOptions},
         };
 
-        let psbt_bytes = hex::decode(TEST_PSBT_HEX).unwrap();
+        let psbt_bytes = signed_psbt_bytes();
 
         // force multi-part by using small QR version
         let split = Split::try_from_data(

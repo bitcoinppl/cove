@@ -265,16 +265,6 @@ enum RegistrationCloseAction {
     Spawn(OrdinaryCloseTarget),
 }
 
-fn cache_clear_after_ordinary_close(
-    outcome: OrdinaryCloseOutcome,
-    wallet_id: &WalletId,
-) -> Option<WalletId> {
-    match outcome {
-        OrdinaryCloseOutcome::RecoveryRequired => Some(wallet_id.clone()),
-        OrdinaryCloseOutcome::Closed | OrdinaryCloseOutcome::Retryable => None,
-    }
-}
-
 #[derive(Debug)]
 struct DestructiveCloseTarget {
     registration_id: RegistrationId,
@@ -1398,9 +1388,8 @@ impl WalletLifecycleCoordinator {
             match outcome {
                 OrdinaryCloseOutcome::Closed => {
                     actors.lifecycle.mark_closed();
-                    let clear_wallet = cache_clear_after_ordinary_close(outcome, &actors.wallet_id);
                     data.actors.remove(&registration_id);
-                    (clear_wallet, false)
+                    (None, false)
                 }
                 OrdinaryCloseOutcome::Retryable => {
                     actors.state = RegistrationState::OrdinaryClosePending;
@@ -1408,7 +1397,7 @@ impl WalletLifecycleCoordinator {
                 }
                 OrdinaryCloseOutcome::RecoveryRequired => {
                     actors.state = RegistrationState::RecoveryRequired;
-                    (cache_clear_after_ordinary_close(outcome, &actors.wallet_id), false)
+                    (Some(actors.wallet_id.clone()), false)
                 }
             }
         };

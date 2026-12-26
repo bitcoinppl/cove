@@ -7,12 +7,6 @@ pub const CRYPTO_SEED: u64 = 300;
 /// crypto-hdkey tag (BCR-2020-007)
 pub const CRYPTO_HDKEY: u64 = 303;
 
-/// crypto-keypath tag (BCR-2020-007)
-pub const CRYPTO_KEYPATH: u64 = 304;
-
-/// crypto-coin-info tag (BCR-2020-007)
-pub const CRYPTO_COIN_INFO: u64 = 305;
-
 /// crypto-output tag (BCR-2020-010)
 pub const CRYPTO_OUTPUT: u64 = 308;
 
@@ -25,9 +19,6 @@ pub const CRYPTO_ACCOUNT: u64 = 311;
 // Script expression tags (BCR-2020-010)
 /// script-hash (sh) - P2SH wrapper
 pub const SCRIPT_HASH: u64 = 400;
-
-/// witness-script-hash (wsh) - P2WSH
-pub const WITNESS_SCRIPT_HASH: u64 = 401;
 
 /// pay-to-pubkey-hash (pkh) - P2PKH (BIP44)
 pub const PAY_TO_PUBKEY_HASH: u64 = 403;
@@ -56,27 +47,6 @@ pub mod hdkey_keys {
     pub const SOURCE: u32 = 10;
 }
 
-/// CBOR map keys for crypto-seed (BCR-2020-006)
-pub mod seed_keys {
-    pub const PAYLOAD: u32 = 1;
-    pub const CREATION_DATE: u32 = 2;
-    pub const NAME: u32 = 3;
-    pub const NOTE: u32 = 4;
-}
-
-/// CBOR map keys for crypto-keypath (BCR-2020-007)
-pub mod keypath_keys {
-    pub const COMPONENTS: u32 = 1;
-    pub const SOURCE_FINGERPRINT: u32 = 2;
-    pub const DEPTH: u32 = 3;
-}
-
-/// CBOR map keys for crypto-coin-info (BCR-2020-007)
-pub mod coin_info_keys {
-    pub const COIN_TYPE: u32 = 1;
-    pub const NETWORK: u32 = 2;
-}
-
 /// CBOR map keys for crypto-account (BCR-2020-015)
 pub mod account_keys {
     pub const MASTER_FINGERPRINT: u32 = 1;
@@ -95,8 +65,6 @@ pub mod lengths {
     pub const PRIVATE_KEY: usize = 32;
     /// Chain code (32 bytes)
     pub const CHAIN_CODE: usize = 32;
-    /// Fingerprint (4 bytes)
-    pub const FINGERPRINT: usize = 4;
 }
 
 /// Valid BIP39 entropy lengths in bytes

@@ -766,7 +766,7 @@ fn live_replacement_requires_matching_descriptor_and_inventory() {
     assert!(project_open(manager.session, &wallet, &inventory).is_none());
 
     wallet.metadata.address_type = new_type;
-    wallet.metadata.internal.reset_scan_state_for_address_type_switch();
+    wallet.metadata.internal.reset_local_scan_state();
     let projection = project_open(manager.session, &wallet, &inventory);
     let view = PortfolioView::build(&[(inventory, projection)], 5001);
     assert_eq!(view.wallets[0].freshness, PortfolioFreshness::Unavailable);

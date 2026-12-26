@@ -434,11 +434,7 @@ pub fn build_ios(build_type: IosBuildType, device: bool, _sign: bool, verbose: b
     sh.set_var("IPHONEOS_DEPLOYMENT_TARGET", IPHONEOS_DEPLOYMENT_TARGET);
     let target_dir = cargo_target_dir(&sh)?;
 
-    // check for xcodebuild
-    if !command_exists("xcodebuild") {
-        print_error("xcodebuild not found. Please install Xcode");
-        color_eyre::eyre::bail!("xcodebuild command not found");
-    }
+    ensure_xcodebuild_available()?;
 
     // determine targets based on build type and device flag
     let targets = match build_type {
@@ -597,11 +593,17 @@ pub fn build_run_ios(options: IosRunOptions, verbose: bool) -> Result<()> {
     run_ios_targets(&sh, run_targets, verbose)
 }
 
-fn ensure_ios_run_commands() -> Result<()> {
+fn ensure_xcodebuild_available() -> Result<()> {
     if !command_exists("xcodebuild") {
         print_error("xcodebuild not found. Please install Xcode");
         color_eyre::eyre::bail!("xcodebuild command not found");
     }
+
+    Ok(())
+}
+
+fn ensure_ios_run_commands() -> Result<()> {
+    ensure_xcodebuild_available()?;
 
     if !command_exists("xcrun") {
         print_error("xcrun not found. Please install Xcode command line tools");
@@ -641,15 +643,7 @@ pub fn run_ios_ui_tests(options: IosUiOptions, verbose: bool) -> Result<()> {
         return Ok(());
     }
 
-    if !command_exists("xcodebuild") {
-        print_error("xcodebuild not found. Please install Xcode");
-        color_eyre::eyre::bail!("xcodebuild command not found");
-    }
-
-    if !command_exists("xcrun") {
-        print_error("xcrun not found. Please install Xcode command line tools");
-        color_eyre::eyre::bail!("xcrun command not found");
-    }
+    ensure_ios_run_commands()?;
 
     if let Some(dir) = &results_dir {
         fs::create_dir_all(dir).wrap_err_with(|| format!("Failed to create {}", dir.display()))?;
@@ -814,10 +808,7 @@ fn archive_testflight(
 ) -> Result<TestflightArchive> {
     let sh = Shell::new()?;
 
-    if !command_exists("xcodebuild") {
-        print_error("xcodebuild not found. Please install Xcode");
-        color_eyre::eyre::bail!("xcodebuild command not found");
-    }
+    ensure_xcodebuild_available()?;
 
     sh.change_dir("../ios");
 
