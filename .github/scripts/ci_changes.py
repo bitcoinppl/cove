@@ -105,7 +105,7 @@ class Job(StrEnum):
 ALL_JOBS: Final = frozenset(Job)
 
 # a merge-tier job that reads the same paths as the job it was split from: the macOS Rust tests
-# from the Linux ones, and compile-ios's unit test step from its build, which it reuses
+# from the Linux ones, and compile-ios's unit tests, which also build the app
 SPLITS: Final[Mapping[Job, Job]] = {
     Job.TEST: Job.TEST_MACOS,
     Job.COMPILE_IOS: Job.IOS_UNIT_TESTS,
@@ -144,7 +144,7 @@ class Rule:
 # the first rule that matches a path decides its jobs
 RULES: Final[tuple[Rule, ...]] = (
     Rule((".github/*",), ALL_JOBS),
-    # xtask, which the app builds and swift-lint run through, embeds the release seam markers, and
+    # xtask, which the app builds run through, embeds the release seam markers, and
     # the app release builds run the seam check script
     Rule(("rust/*", "tools/release-seams/*"), RUST | MOBILE),
     # its recipes build both apps' Rust libraries and run the TAPSIGNER emulator and UI tests

@@ -35,7 +35,7 @@ from typing import Final, Protocol, Self, assert_never
 # run with -I, which leaves the script's own directory off the path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_changes import (  # noqa: E402
+from ci_changes import (
     Bottom,
     NoStack,
     Position,
@@ -65,7 +65,7 @@ TRIGGER_RUN_NAME_PREFIX: Final = "Stack gate trigger for #"
 MARKER_JOB: Final = "changes"
 MARKER_STEP: Final = "Plan the merge tier"
 
-# CI's merge-tier jobs; compile-ios holds the iOS unit tests as a step after its build
+# CI's merge-tier jobs; compile-ios builds the app as part of the iOS unit tests
 CI_MERGE_JOBS: Final = ("test (macos-latest)", "compile-ios")
 # every UI tests flavour and shard, named as in `android-instrumented (UiTest 2/3)`
 UI_TESTS_MERGE_JOB_PREFIX: Final = "android-instrumented ("

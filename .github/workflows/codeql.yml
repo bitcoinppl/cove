@@ -57,6 +57,11 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 90
+    # rust-cache includes CARGO and RUST variables in compile-ios's key
+    env:
+      CARGO_HTTP_MULTIPLEXING: "false"
+      CARGO_NET_RETRY: "10"
+      RUSTFLAGS: -D warnings
     permissions:
       contents: read
       security-events: write
@@ -74,6 +79,7 @@ jobs:
           cache-bin: false
           cache-targets: false
           prefix-key: v2-rust-ios
+          shared-key: compile-ios
           save-if: false
 
       - name: Set up just
@@ -86,8 +92,6 @@ jobs:
       # compile-ios's, which the key includes
       - name: Build or restore Rust FFI bindings
         uses: ./.github/actions/ios-ffi
-        env:
-          RUSTFLAGS: -D warnings
 
       - uses: github/codeql-action/init@v4
         with:

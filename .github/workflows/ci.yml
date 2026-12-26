@@ -136,31 +136,32 @@ jobs:
     container: swift:6.2.4-noble
     steps:
       - uses: actions/checkout@v6
-      # the Swift image has no curl, which installs rustup, or gcc, which links Rust
-      - name: Install Rust build dependencies
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust -> target
-          cache-bin: false
-          prefix-key: v1-rust-xtask
-          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Install pinned Swift lint tools
         run: |
-          cd rust
-          cargo --locked xtask swift-tools run swiftformat --version
-          cargo --locked xtask swift-tools run swiftlint version
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl jq unzip zstd
+          bash .github/scripts/install-swift-lint.sh
       - name: SwiftFormat
-        run: cd rust && cargo --locked -q xtask swift-tools run swiftformat --lint ios --reporter github-actions-log --swiftversion 6
+        run: swiftformat --lint ios --reporter github-actions-log --swiftversion 6
       - name: SwiftLint
-        run: cd rust && cargo --locked -q xtask swift-tools run swiftlint lint --config .swiftlint.yml --reporter github-actions-logging
+        run: swiftlint lint --config .swiftlint.yml --reporter github-actions-logging
+      # SwiftSyntax dominates a cold build. Only master saves, once per toolchain and package graph
+      - name: Restore Cove Swift lint build
+        id: swift-build
+        uses: actions/cache/restore@v6
+        with:
+          path: tools/cove-swift-lint/.build
+          key: swift-lint-6.2.4-noble-${{ runner.arch }}-${{ hashFiles('tools/cove-swift-lint/Package.swift', 'tools/cove-swift-lint/Package.resolved') }}
       - name: Test Cove Swift lint rules
         run: swift test --package-path tools/cove-swift-lint
       - name: Cove Swift lint rules
         run: swift run --package-path tools/cove-swift-lint cove-swift-lint ios --config .swift-ast-lint.yml
+      - name: Save Cove Swift lint build
+        if: github.ref == 'refs/heads/master' && steps.swift-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: tools/cove-swift-lint/.build
+          key: ${{ steps.swift-build.outputs.cache-primary-key }}
 
   ktlint:
     needs: changes
@@ -185,8 +186,6 @@ jobs:
       # every Compose test rule must come from CoveComposeRule.kt, see .github/scripts/ci_compose_rules.py
       - name: Check Compose test rules
         run: python3 -I .github/scripts/ci_compose_rules.py
-      - name: Run detekt
-        run: cd android && ./gradlew detekt
 
   compile-android:
     needs: changes
@@ -248,8 +247,9 @@ jobs:
             exit 1
           fi
 
-      - name: Compile Android
-        run: cd android && ./gradlew assembleDevDebug
+      # detekt also runs detektDevDebug, so share its Kotlin compile with the app build
+      - name: Compile Android and run detekt
+        run: cd android && ./gradlew assembleDevDebug detekt
 
       - name: Run Android unit tests
         run: cd android && ./gradlew testDevDebugUnitTest
@@ -359,8 +359,26 @@ jobs:
             exit 1
           fi
 
+      - name: Restore iOS Swift packages
+        id: packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: swiftpm-ios-v1-${{ hashFiles('ios/Cove.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      # CoveTests is hosted by Cove.app, so test already builds the Debug app for the arm64
+      # simulator. Only a slice that leaves the tests to its stack's top needs a separate build
       - name: Compile iOS
-        run: cd ios && xcodebuild -scheme Cove -sdk iphonesimulator -arch arm64 build
+        if: needs.changes.result == 'success' && needs.changes.outputs.ios_unit_tests == 'false'
+        run: |
+          cd ios
+          xcodebuild -scheme Cove -sdk iphonesimulator -arch arm64 \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" build
+
+      - uses: actions/setup-python@v6
+        if: needs.changes.result != 'success' || needs.changes.outputs.ios_unit_tests != 'false'
+        with:
+          python-version: "3.12"
 
       # the merge tier, which a stack's slices leave to its top. Tests in ios/test-quarantine.toml
       # are skipped, and the step's log names each with its issue; each argument is one line of
@@ -369,10 +387,25 @@ jobs:
       - name: Run iOS unit tests
         if: ${{ needs.changes.result != 'success' || needs.changes.outputs.ios_unit_tests != 'false' }}
         run: |
-          skip_args=$(cd rust && cargo run --locked -q -p xtask -- ios-quarantine skip-args --target CoveTests)
+          skip_args=$(python3 -I .github/scripts/ci_ios_quarantine.py skip-args --target CoveTests)
           cd ios
           # shellcheck disable=SC2086
-          xcodebuild -scheme Cove -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -only-testing:CoveTests $skip_args -parallel-testing-enabled NO test
+          xcodebuild -scheme Cove -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -only-testing:CoveTests $skip_args -parallel-testing-enabled NO test
+
+      # cap each lockfile's entry at 32 MiB before compression. Never cache DerivedData
+      - name: Measure iOS Swift packages
+        if: github.ref == 'refs/heads/master' && steps.packages.outputs.cache-hit != 'true'
+        id: size
+        run: du -sk "$RUNNER_TEMP/SourcePackages" | awk '{print "kib=" $1}' >> "$GITHUB_OUTPUT"
+
+      - name: Save iOS Swift packages
+        if: steps.size.outputs.kib != '' && steps.size.outputs.kib <= 32768
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: ${{ steps.packages.outputs.cache-primary-key }}
 
   qa-manifest:
     needs: changes
@@ -431,22 +464,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-
-      - name: Install stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # shares qa-manifest's cache, which builds the same xtask
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust -> target
-          cache-bin: false
-          prefix-key: v1-rust
-          save-if: false
+          sparse-checkout: |
+            .github/scripts
+            ios/Cove.xcodeproj
+            ios/CoveTests
+            ios/CoveUITests
 
       # lists each quarantined test as an annotation on the run
       - name: Check quarantined iOS tests
-        run: cd rust && cargo run --locked -q -p xtask -- ios-quarantine check
+        run: python3 -I .github/scripts/ci_ios_quarantine.py check
 
   # the Linux tests, split into parts that each build the workspace and run every third test; the
   # first runs the doctests too. test-ubuntu below reports them as one check

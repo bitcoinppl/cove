@@ -102,9 +102,18 @@ jobs:
           REPO: ${{ github.repository }}
           KEEP: ${{ needs.build.outputs.key }}
         run: |
-          gh cache list --repo "$REPO" --ref refs/heads/master --key ios-ffi- --limit 100 \
-            --sort last_accessed_at --order desc --json id,key \
-            --jq '[.[] | select(.key != env.KEEP)] | .[4:][] | .id' |
+          entries="$(
+            gh cache list --repo "$REPO" --ref refs/heads/master --key ios-ffi- --limit 100 \
+              --sort last_accessed_at --order desc --json id,key
+          )"
+
+          # actions/cache/save can report success after only warning about an upload failure
+          if ! jq -e 'any(.[]; .key == env.KEEP)' <<<"$entries" >/dev/null; then
+            echo "::warning title=iOS Rust library cache::$KEEP isn't listed, so no older entry was deleted"
+            exit 0
+          fi
+
+          jq -r '[.[] | select(.key != env.KEEP)] | .[4:][] | .id' <<<"$entries" |
             while read -r id; do
               gh cache delete "$id" --repo "$REPO"
             done

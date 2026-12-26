@@ -331,7 +331,7 @@ jobs:
     # never on a pull request or a push, see the top of this file
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' && (needs.changes.result != 'success' || (needs.changes.outputs.ios_ui != 'false' && needs.changes.outputs.ios_named != 'false')) }}
     runs-on: macos-26
-    # each shard spends 10 to 24 minutes building the Rust library, unless compile-ios cached it,
+    # each shard spends 10 to 24 minutes building the Rust library, unless ios-ffi-cache cached it,
     # the fake node and the test bundles, then about 100 minutes on its tests by the checked-in
     # timings, a CoveUITests test taking about 5 minutes on its own simulator and each simulator
     # retry as long again; shards took 93 to 148 minutes in three full runs, but in the November 17
@@ -361,15 +361,19 @@ jobs:
         if: steps.plan.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust builds
+      # rust-cache hashes RUSTFLAGS, so match compile-ios here as well as in the FFI build
+      - name: Restore Rust dependencies
         if: steps.plan.outputs.run == 'true'
         uses: Swatinem/rust-cache@v2
+        env:
+          RUSTFLAGS: -D warnings
         with:
           workspaces: rust -> target
           cache-bin: false
           cache-targets: false
           prefix-key: v2-rust-ios
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          shared-key: compile-ios
+          save-if: false
 
       - name: Set up just
         if: steps.plan.outputs.run == 'true'
