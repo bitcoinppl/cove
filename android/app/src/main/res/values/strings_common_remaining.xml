@@ -30,7 +30,6 @@
     <string name="common_remaining_diagnostics_android">Android: %1$s (SDK %2$d)</string>
     <string name="common_remaining_diagnostics_device">Device: %1$s %2$s</string>
     <string name="common_remaining_diagnostics_platform_error">Platform error</string>
-    <string name="common_remaining_diagnostics_copied">Diagnostics copied</string>
     <string name="common_remaining_startup_diagnostics_subject">Cove startup diagnostics</string>
     <string name="common_remaining_share_diagnostics">Share Diagnostics</string>
     <string name="common_remaining_copy_diagnostics">Copy Diagnostics</string>

@@ -106,6 +106,7 @@ paths = [
     "rust/src/wallet/builder.rs",
     "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
     "ios/Cove/ImportWalletManager.swift",
+    "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/ColdWalletQrScanScreen.kt",
     "android/app/src/main/java/org/bitcoinppl/cove/ImportWalletManager.kt",
 ]
 coverage = [
