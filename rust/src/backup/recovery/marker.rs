@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use crate::database::Database;
 
 use super::{
-    BackupError, LOCK_NOFOLLOW, MARKER_DIRECTORY_NAME, MARKER_EXTENSION, MAX_MARKER_BYTES,
+    BackupError, MARKER_DIRECTORY_NAME, MARKER_EXTENSION, MAX_MARKER_BYTES,
     PersistedArtifactSnapshot, PersistedRestoreMarker, QUARANTINE_DIRECTORY_NAME,
     RESTORE_MARKER_VERSION, RestoreArtifactSnapshot, RestoreFileLock, RestoreMarkerPhase,
     ValidatedRestoreWalletId, bdk_artifacts, delete_keychain_items_exact, ensure_directory,
@@ -201,7 +201,7 @@ fn read_marker(path: &Path) -> Result<PersistedRestoreMarker, String> {
 
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(LOCK_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(|error| error.to_string())?;
 

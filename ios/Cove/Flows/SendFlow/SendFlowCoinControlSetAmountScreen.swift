@@ -405,7 +405,7 @@ private struct SendFlowCoinControlSheetContent: View {
             )
         case .fee:
             if let feeSelection = sendFlowManager.feeSelection {
-                SendFlowCoinControlFeeSelectionSheet(
+                SendFlowFeeSelectionSheet(
                     manager: manager,
                     sendFlowManager: sendFlowManager,
                     feeSelection: feeSelection,
@@ -413,32 +413,6 @@ private struct SendFlowCoinControlSheetContent: View {
                 )
             }
         }
-    }
-}
-
-private struct SendFlowCoinControlFeeSelectionSheet: View {
-    let manager: WalletManager
-    let sendFlowManager: SendFlowManager
-    let feeSelection: FeeSelection
-    @Binding var selectedPresentationDetent: PresentationDetent
-
-    var body: some View {
-        SendFlowSelectFeeRateView(
-            manager: manager,
-            feeOptions: Binding(
-                get: { sendFlowManager.feeSelection?.options ?? feeSelection.options },
-                set: { sendFlowManager.dispatch(action: .changeFeeRateOptions($0)) }
-            ),
-            selectedOption: Binding(
-                get: { sendFlowManager.feeSelection?.selected ?? feeSelection.selected },
-                set: { sendFlowManager.dispatch(action: .selectFeeRate($0)) }
-            ),
-            selectedPresentationDetent: $selectedPresentationDetent
-        )
-        .presentationDetents(
-            [.height(440), .height(550), .large],
-            selection: $selectedPresentationDetent
-        )
     }
 }
 

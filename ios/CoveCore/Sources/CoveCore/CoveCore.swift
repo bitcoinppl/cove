@@ -153,7 +153,23 @@ extension TapSignerRoute: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(self)
+        hasher.combine(kind)
+    }
+
+    /// The screen name without any PIN or card data
+    public var kind: String {
+        switch self {
+        case .initSelect: "initSelect"
+        case .initAdvanced: "initAdvanced"
+        case .startingPin: "startingPin"
+        case .newPin: "newPin"
+        case .confirmPin: "confirmPin"
+        case .setupSuccess: "setupSuccess"
+        case .setupRetry: "setupRetry"
+        case .importSuccess: "importSuccess"
+        case .importRetry: "importRetry"
+        case .enterPin: "enterPin"
+        }
     }
 }
 

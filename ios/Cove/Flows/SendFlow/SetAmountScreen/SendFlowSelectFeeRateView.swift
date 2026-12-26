@@ -164,3 +164,38 @@ private struct FeeOptionView: View {
         .background(.coveBg)
     }
 }
+
+struct SendFlowFeeSelectionSheet: View {
+    let manager: WalletManager
+    let sendFlowManager: SendFlowManager
+    let feeSelection: FeeSelection
+    @Binding var selectedPresentationDetent: PresentationDetent
+
+    /// SwiftUI can read these bindings during dismissal after the manager clears its selection
+    var feeOptions: Binding<FeeRateOptionsWithTotalFee> {
+        Binding(
+            get: { sendFlowManager.feeSelection?.options ?? feeSelection.options },
+            set: { sendFlowManager.dispatch(action: .changeFeeRateOptions($0)) }
+        )
+    }
+
+    var selectedOption: Binding<FeeRateOptionWithTotalFee> {
+        Binding(
+            get: { sendFlowManager.feeSelection?.selected ?? feeSelection.selected },
+            set: { sendFlowManager.dispatch(action: .selectFeeRate($0)) }
+        )
+    }
+
+    var body: some View {
+        SendFlowSelectFeeRateView(
+            manager: manager,
+            feeOptions: feeOptions,
+            selectedOption: selectedOption,
+            selectedPresentationDetent: $selectedPresentationDetent
+        )
+        .presentationDetents(
+            [.height(440), .height(550), .large],
+            selection: $selectedPresentationDetent
+        )
+    }
+}

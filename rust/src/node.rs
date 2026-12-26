@@ -155,51 +155,17 @@ impl Node {
     }
 
     pub fn default(network: Network) -> Self {
-        match network {
+        let (name, url) = match network {
             Network::Bitcoin => {
                 let (name, url) = BITCOIN_ELECTRUM[0];
+                return Self::new_electrum(name.into(), url.into(), network);
+            }
+            Network::Testnet => TESTNET_ESPLORA[0],
+            Network::Signet => SIGNET_ESPLORA[0],
+            Network::Testnet4 => TESTNET4_ESPLORA[0],
+        };
 
-                Self {
-                    name: name.to_string(),
-                    network,
-                    api_type: ApiType::Electrum,
-                    url: url.to_string(),
-                    tls: None,
-                }
-            }
-            Network::Testnet => {
-                let (name, url) = TESTNET_ESPLORA[0];
-                Self {
-                    name: name.to_string(),
-                    network,
-                    api_type: ApiType::Electrum,
-                    url: url.to_string(),
-                    tls: None,
-                }
-            }
-
-            Network::Signet => {
-                let (name, url) = SIGNET_ESPLORA[0];
-                Self {
-                    name: name.to_string(),
-                    network,
-                    api_type: ApiType::Esplora,
-                    url: url.to_string(),
-                    tls: None,
-                }
-            }
-
-            Network::Testnet4 => {
-                let (name, url) = TESTNET4_ESPLORA[0];
-                Self {
-                    name: name.to_string(),
-                    network,
-                    api_type: ApiType::Esplora,
-                    url: url.to_string(),
-                    tls: None,
-                }
-            }
-        }
+        Self::new_esplora(name.into(), url.into(), network)
     }
 
     pub const fn new_electrum(name: String, url: String, network: Network) -> Self {
@@ -271,6 +237,14 @@ mod tests {
             "https://example.com/api".to_string(),
             Network::Bitcoin,
         )
+    }
+
+    #[test]
+    fn testnet_defaults_to_mempool_esplora() {
+        let node = Node::default(Network::Testnet);
+
+        assert_eq!(node.url, "https://mempool.space/testnet/api/");
+        assert_eq!(node.api_type, ApiType::Esplora);
     }
 
     #[test]

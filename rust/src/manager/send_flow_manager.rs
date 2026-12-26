@@ -969,6 +969,19 @@ mod tests {
     }
 
     #[test]
+    fn fiat_fallback_prices_the_fraction_of_a_bitcoin_being_sent() {
+        let manager = manager_for_validation();
+        {
+            let mut state = manager.state.lock();
+            state.amount_sats = Some(150_000);
+            state.btc_price_in_fiat = Some(60_000);
+            state.amount_fiat = None;
+        }
+
+        assert_eq!(manager.send_amount_fiat(), manager.display_fiat_amount(90.0, true));
+    }
+
+    #[test]
     fn unit_change_keeps_the_amount_and_fee_and_only_changes_their_display() {
         let manager = manager_for_validation();
         set_valid_amount_and_address(&manager, 150_000);

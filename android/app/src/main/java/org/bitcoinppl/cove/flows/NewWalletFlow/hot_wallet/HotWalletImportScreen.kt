@@ -288,6 +288,7 @@ fun HotWalletImportScreen(
         // extract word-like tokens, stripping numbers and punctuation
         val words =
             mnemonicString
+                .trim()
                 .split(Regex("\\s+"))
                 .map { it.lowercase() }
                 .filter { word -> word.all { it.isLetter() } }

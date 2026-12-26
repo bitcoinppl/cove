@@ -300,8 +300,11 @@ impl TransactionDetails {
             .tx
             .input
             .iter()
-            .filter(|input| wallet.is_mine(input.script_sig.clone()))
-            .map(|input| input.previous_output.vout)
+            .enumerate()
+            .filter_map(|(vin, input)| {
+                let spent = wallet.tx_graph().get_txout(input.previous_output)?;
+                wallet.is_mine(spent.script_pubkey.clone()).then_some(vin as u32)
+            })
             .collect();
 
         let output_indexes = tx

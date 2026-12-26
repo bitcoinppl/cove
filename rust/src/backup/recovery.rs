@@ -103,7 +103,7 @@ impl RestoreFileLock {
         ensure_lock_path(&path)?;
 
         let file = open_lock_file(&path)?;
-        if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0 {
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             // the occupied error also covers local artifacts, so log that the lock refused it
             let error = io::Error::last_os_error();
             warn!(
@@ -138,7 +138,7 @@ impl RestoreFileLock {
             return false;
         };
 
-        let locked = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         locked != 0
     }
 }
@@ -157,13 +157,13 @@ fn open_lock_file(path: &Path) -> Result<File, BackupError> {
         .truncate(false)
         .read(true)
         .write(true)
-        .custom_flags(LOCK_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err_prefix("failed to open restore lock", BackupError::Restore)
 }
 
 fn open_lock_file_for_probe(path: &Path) -> io::Result<File> {
-    OpenOptions::new().read(true).custom_flags(LOCK_NOFOLLOW).open(path)
+    OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
 }
 
 fn lock_file_is_current(file: &File, path: &Path) -> bool {
@@ -188,17 +188,6 @@ fn ensure_lock_path(path: &Path) -> Result<(), BackupError> {
             Err(BackupError::Restore(format!("failed to inspect restore lock path: {error}")))
         }
     }
-}
-
-const LOCK_EX: i32 = 2;
-const LOCK_NB: i32 = 4;
-#[cfg(target_os = "linux")]
-const LOCK_NOFOLLOW: i32 = 0x20000;
-#[cfg(not(target_os = "linux"))]
-const LOCK_NOFOLLOW: i32 = 0x100;
-
-unsafe extern "C" {
-    fn flock(fd: std::os::fd::RawFd, operation: i32) -> i32;
 }
 
 fn lock_directory() -> PathBuf {

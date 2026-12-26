@@ -10,7 +10,8 @@ use crate::transfer_destination::{TransferDestination, TransferRecipient, transf
 use crate::wallet::Address;
 
 use super::{
-    AmountEntryMode, EnterMode, Message, RustSendFlowManager, SendFlowAlertState, validation,
+    AmountEntryMode, EnterMode, Message, RustSendFlowManager, SendFlowAlertState,
+    amount_input::fiat_value, validation,
 };
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -158,16 +159,16 @@ impl RustSendFlowManager {
 
     #[uniffi::method]
     pub fn send_amount_fiat(&self) -> String {
-        let Some(btc_price_in_fiat) = self.state.lock().btc_price_in_fiat else {
-            return "---".to_string();
-        };
+        let send_amount_in_fiat = {
+            let state = self.state.lock();
+            let Some(price) = state.btc_price_in_fiat else {
+                return "---".to_string();
+            };
 
-        let send_amount = self.send_amount().unwrap_or(Amount::ZERO);
-        let send_amount_in_fiat = self
-            .state
-            .lock()
-            .amount_fiat
-            .unwrap_or_else(|| send_amount.as_btc().ceil() * (btc_price_in_fiat as f64));
+            state.amount_fiat.unwrap_or_else(|| {
+                fiat_value(Amount::from_sat(state.amount_sats.unwrap_or_default()), price)
+            })
+        };
 
         self.display_fiat_amount(send_amount_in_fiat, true)
     }
