@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Fixed the default Testnet connection and the input numbers in exported transaction labels
+- Fixed a failed wallet import clearing the selected wallet and a send showing the price of a whole bitcoin for a smaller amount
+- Fixed iPhone crashes when scanning unreadable QR codes, opening TAPSIGNER screens, or changing network fees
+- Android now accepts recovery words pasted with spaces or line breaks at either end
+
 - Added Send between wallets, which pays another of your wallets at its next receive address and names that wallet when you confirm the send
 - Added a search for Electrum servers on your local network, such as an Umbrel or a self-hosted electrs, in node settings
 - Added Tor support: route node, fee, price, Payjoin, and diagnostics traffic through built-in Tor or your own Tor proxy such as Orbot, and connect to .onion nodes, which turns on built-in Tor for you when it's off. Turn Tor on from Settings → Node; Settings lists Tor once it has been on, and while Tor is on the sidebar and Settings' Tor row show whether it's connected

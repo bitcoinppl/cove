@@ -641,6 +641,6 @@ pub(crate) fn fiat_entry_text(amount_fiat: f64, currency: FiatCurrency) -> Strin
     format!("{}{}", currency.symbol(), amount_fiat.thousands_fiat())
 }
 
-fn fiat_value(amount: Amount, btc_price_in_fiat: u64) -> f64 {
+pub(crate) fn fiat_value(amount: Amount, btc_price_in_fiat: u64) -> f64 {
     amount.as_btc() * btc_price_in_fiat as f64
 }

@@ -39,6 +39,21 @@ fn write_test_marker(
 }
 
 #[test]
+fn restore_lock_opens_never_follow_a_symlink() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    let link = directory.path().join("lock");
+    fs::write(&target, b"other file").unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    assert!(super::open_lock_file(&link).is_err());
+    assert_eq!(
+        super::open_lock_file_for_probe(&link).unwrap_err().raw_os_error(),
+        Some(libc::ELOOP)
+    );
+}
+
+#[test]
 fn restore_ids_reject_path_and_control_input() {
     for value in ["", ".", "..", "a/b", "a\\b", "a\0b", "a\n"] {
         assert!(ValidatedRestoreWalletId::validate(&id(value)).is_err(), "{value:?}");

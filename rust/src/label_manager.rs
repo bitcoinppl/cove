@@ -417,22 +417,19 @@ impl LabelManager {
         &self,
         tx_id: &TxId,
         label: &str,
-        vouts: &[u32],
+        vins: &[u32],
         direction: TransactionDirection,
     ) -> Vec<InputRecord> {
-        // no input lables on incoming transactions
-        // the inputs are outputs on someone else's wallet / txn
         if direction == TransactionDirection::Incoming {
             return vec![];
         }
 
-        // input labels only for outgoing transactions, so all inputs are marked at `input`
         let input_label = format!("{label} (input)");
 
-        vouts
-            .iter()
-            .map(|vout| InputRecord {
-                ref_: bitcoin::OutPoint { txid: tx_id.0, vout: *vout },
+        // BIP 329 uses the spending transaction's input index in the outpoint's index field
+        vins.iter()
+            .map(|&vin| InputRecord {
+                ref_: OutPoint::new(tx_id.0, vin),
                 label: Some(input_label.clone()),
             })
             .collect()
@@ -544,6 +541,59 @@ mod tests {
         label: &str,
     ) {
         manager.save_transaction_labels(details, label, None).unwrap();
+    }
+
+    #[test]
+    fn outgoing_label_uses_the_owned_input_position_not_the_spent_output_number() {
+        use crate::database::wallet_data::label::accounting::WalletFee;
+        use bdk_wallet::{
+            Wallet,
+            test_utils::{ReceiveTo, get_test_wpkh, new_tx, receive_output},
+        };
+        use bitcoin::{Amount, Network, TxIn, TxOut};
+
+        let mut wallet = Wallet::create_single(get_test_wpkh())
+            .network(Network::Testnet)
+            .create_wallet_no_persist()
+            .unwrap();
+
+        let owned = receive_output(&mut wallet, Amount::from_sat(50_000), ReceiveTo::Mempool(1));
+        assert_eq!(owned.vout, 0);
+
+        let mut payment = new_tx(0);
+        payment.input.push(TxIn {
+            previous_output: OutPoint::new(new_tx(1).compute_txid(), 2),
+            ..Default::default()
+        });
+        payment.input.push(TxIn { previous_output: owned, ..Default::default() });
+        payment
+            .output
+            .push(TxOut { value: Amount::from_sat(49_000), script_pubkey: Default::default() });
+        let txid = payment.compute_txid();
+        wallet.apply_unconfirmed_txs([(payment, 2)]);
+
+        let details = TransactionDetails::try_new(
+            &wallet,
+            wallet.get_tx(txid).unwrap(),
+            Default::default(),
+            WalletFee::UnknownShare,
+        )
+        .unwrap();
+
+        let (manager, _directory) = test_manager();
+        insert_or_update_auto_labels(&manager, &details, "Coffee");
+        let inputs: Vec<_> = manager
+            .db
+            .labels
+            .txn_input_records_iter(txid)
+            .unwrap()
+            .map(|record| record.item)
+            .collect();
+
+        assert_eq!(
+            inputs,
+            [InputRecord { ref_: OutPoint::new(txid, 1), label: Some("Coffee (input)".into()) }]
+        );
     }
 
     #[test]

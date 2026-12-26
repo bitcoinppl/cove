@@ -486,37 +486,15 @@ private struct SendFlowSetAmountSheetContent: View {
                 onSelect: sendFlowManager.selectTransferDestination
             )
         case .fee:
-            SendFlowFeeSelectionSheet(
-                manager: manager,
-                sendFlowManager: sendFlowManager,
-                selectedPresentationDetent: $selectedPresentationDetent
-            )
+            if let feeSelection = sendFlowManager.feeSelection {
+                SendFlowFeeSelectionSheet(
+                    manager: manager,
+                    sendFlowManager: sendFlowManager,
+                    feeSelection: feeSelection,
+                    selectedPresentationDetent: $selectedPresentationDetent
+                )
+            }
         }
-    }
-}
-
-private struct SendFlowFeeSelectionSheet: View {
-    let manager: WalletManager
-    let sendFlowManager: SendFlowManager
-    @Binding var selectedPresentationDetent: PresentationDetent
-
-    var body: some View {
-        SendFlowSelectFeeRateView(
-            manager: manager,
-            feeOptions: Binding(
-                get: { sendFlowManager.feeSelection!.options },
-                set: { sendFlowManager.dispatch(action: .changeFeeRateOptions($0)) }
-            ),
-            selectedOption: Binding(
-                get: { sendFlowManager.feeSelection!.selected },
-                set: { sendFlowManager.dispatch(action: .selectFeeRate($0)) }
-            ),
-            selectedPresentationDetent: $selectedPresentationDetent
-        )
-        .presentationDetents(
-            [.height(440), .height(550), .large],
-            selection: $selectedPresentationDetent
-        )
     }
 }
 

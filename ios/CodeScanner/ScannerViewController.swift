@@ -588,7 +588,9 @@
                 return
             }
 
-            guard let data = scanResultData(from: readableObject) else { return }
+            guard let data = ScanResultData(
+                text: readableObject.stringValue, descriptor: readableObject.descriptor as? CIQRCodeDescriptor
+            ) else { return }
 
             handler = { [weak self] image in
                 // a photo can finish capturing after the scanner started to disappear
@@ -607,29 +609,6 @@
                 photoOutput.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
             } else {
                 handler?(nil)
-            }
-        }
-
-        private func scanResultData(
-            from readableObject: AVMetadataMachineReadableCodeObject
-        ) -> ScanResultData? {
-            switch (readableObject.stringValue, readableObject.descriptor) {
-            case (nil, nil):
-                return nil
-            case let (.some(stringValue), _):
-                return .string(stringValue)
-            case let (_, .some(descriptor)):
-                guard let descriptor = descriptor as? CIQRCodeDescriptor else {
-                    return nil
-                }
-
-                let decoder = BinaryDecoder()
-                let data = decoder.decodeQRErrorCorrectedBytes(
-                    descriptor.errorCorrectedPayload,
-                    symbolVersion: descriptor.symbolVersion
-                )!
-
-                return .data(data)
             }
         }
 
@@ -726,26 +705,22 @@
                 return
             }
 
-            var qrCodeLink = ""
-
-            let features = detector.features(in: ciImage)
-
-            for feature in features as! [CIQRCodeFeature] {
-                qrCodeLink = feature.messageString!
-                if qrCodeLink.isEmpty {
+            for case let feature as CIQRCodeFeature in detector.features(in: ciImage) {
+                guard let data = ScanResultData(
+                    text: feature.messageString, descriptor: feature.symbolDescriptor
+                ) else {
                     didFail(reason: .badOutput)
-                } else {
-                    let corners = [
-                        feature.bottomLeft,
-                        feature.bottomRight,
-                        feature.topRight,
-                        feature.topLeft,
-                    ]
-                    let result = ScanResult(
-                        data: .string(qrCodeLink), type: .qr, image: qrcodeImg, corners: corners
-                    )
-                    found(result)
+                    continue
                 }
+
+                let corners = [
+                    feature.bottomLeft,
+                    feature.bottomRight,
+                    feature.topRight,
+                    feature.topLeft,
+                ]
+
+                found(ScanResult(data: data, type: .qr, image: qrcodeImg, corners: corners))
             }
         }
 

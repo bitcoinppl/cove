@@ -7,6 +7,54 @@ import XCTest
 /// so the address field writing back the text Rust just set must never reach Rust
 @MainActor
 final class SendFlowAddressEntryTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+
+        do {
+            _ = try await bootstrap()
+        } catch AppInitError.AlreadyCalled(_) {}
+
+        // the host app can start bootstrap before the tests but finish after they start
+        let deadline = Date().addingTimeInterval(30)
+        while bootstrapProgress() != .complete {
+            guard Date() < deadline else {
+                XCTFail("App bootstrap did not complete")
+                throw CancellationError()
+            }
+
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    func testFeeBindingsFollowChangesAndKeepTheOpeningSelectionDuringDismissal() {
+        let wallet = WalletManager(preview: .only)
+        let presenter = SendFlowPresenter(app: AppManager.shared, manager: wallet)
+        let manager = SendFlowManager(RecordingSendManager(walletId: wallet.id), presenter: presenter)
+        defer {
+            manager.close()
+            wallet.close()
+        }
+
+        let options = FeeRateOptionsWithTotalFee.previewNew()
+        let opening = FeeSelection(options: options, selected: options.medium())
+        manager.feeSelection = opening
+        let sheet = SendFlowFeeSelectionSheet(
+            manager: wallet, sendFlowManager: manager, feeSelection: opening, selectedPresentationDetent: .constant(.large)
+        )
+
+        let rates = sheet.feeOptions
+        let choice = sheet.selectedOption
+        let updated = FeeRateOptionsWithTotalFee.previewNew()
+        let live = FeeSelection(options: updated, selected: updated.fast())
+        manager.feeSelection = live
+        XCTAssertTrue(rates.wrappedValue === live.options)
+        XCTAssertTrue(choice.wrappedValue === live.selected)
+
+        manager.feeSelection = nil
+        XCTAssertTrue(rates.wrappedValue === opening.options)
+        XCTAssertTrue(choice.wrappedValue === opening.selected)
+    }
+
     func testWritingBackTheAddressRustSetKeepsAWalletPickAlive() async throws {
         let wallet = WalletManager(preview: .only)
         let rust = RecordingSendManager(walletId: wallet.id)

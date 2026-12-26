@@ -150,7 +150,7 @@ impl WalletBuilder {
             // save wallet_metadata to database
             database.wallets.save_new_wallet_metadata(me.metadata.clone())?;
 
-            // set this wallet as the selected wallet
+            // select last so no failure needs to roll back the previous selection
             database.global_config.select_wallet(me.id.clone())?;
 
             Ok(me)
@@ -170,10 +170,6 @@ impl WalletBuilder {
 
                 if let Err(error) = database.wallets.delete(&metadata.id) {
                     warn!("clean up failed, failed to delete wallet: {error}");
-                }
-
-                if let Err(error) = database.global_config.clear_selected_wallet() {
-                    warn!("clean up failed, failed to clear selected wallet: {error}");
                 }
 
                 return Err(error);
@@ -1371,6 +1367,27 @@ mod tests {
             stored.discovery_state,
             DiscoveryState::StartedJson(Arc::new(json_from_export(COLDCARD_GENERIC_EXPORT).into()))
         );
+    }
+
+    #[test]
+    fn failed_keychain_save_keeps_the_selected_wallet() {
+        let _guard = crate::test_support::global_state_test_lock().blocking_lock();
+        crate::test_support::init_test_keychain();
+        crate::database::test_support::init_test_database();
+        let _target = WalletTargetGuard::new(Network::Bitcoin, metadata::WalletMode::Main);
+        let config = &Database::global().global_config;
+        let previous = WalletId::new();
+        config.select_wallet(previous.clone()).unwrap();
+
+        let builder = WalletBuilder::new(WalletSource::PersistedAndSelected {
+            metadata: crate::test_support::hot_wallet_metadata("New wallet"),
+            mnemonic: Mnemonic::from_entropy(&[0; 16]).unwrap(),
+            passphrase: None,
+        });
+
+        crate::test_support::shared_mock_keychain().fail_save_at(1);
+        assert!(matches!(builder.build(), Err(WalletError::Keychain(_))));
+        assert_eq!(config.selected_wallet(), Some(previous));
     }
 
     #[test]

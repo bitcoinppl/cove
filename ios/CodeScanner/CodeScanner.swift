@@ -49,6 +49,21 @@
     public enum ScanResultData: Hashable {
         case string(String)
         case data(Data)
+
+        init?(text: String?, descriptor: CIQRCodeDescriptor?) {
+            if let text, !text.isEmpty {
+                self = .string(text)
+                return
+            }
+
+            guard let descriptor,
+                  let bytes = BinaryDecoder().decodeQRErrorCorrectedBytes(
+                      descriptor.errorCorrectedPayload, symbolVersion: descriptor.symbolVersion
+                  )
+            else { return nil }
+
+            self = .data(bytes)
+        }
     }
 
     /// The operating mode for CodeScannerView.
