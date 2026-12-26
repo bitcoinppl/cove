@@ -11,7 +11,6 @@ paths = [
   "ios/Cove/PSBTFile.swift",
   "android/app/src/main/java/org/bitcoinppl/cove/flows/SendFlow/HardwareScreen/*.kt",
   "ios/Cove/ShareSheet.swift",
-  "ios/Cove/ExportTypes.swift",
   "rust/src/transaction/unsigned_transaction.rs",
 ]
 coverage = ["agent"]

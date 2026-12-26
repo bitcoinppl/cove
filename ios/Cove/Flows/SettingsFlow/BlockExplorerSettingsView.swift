@@ -4,7 +4,6 @@ import SwiftUI
 struct BlockExplorerSettingsView: View {
     private let config = Database().globalConfig()
 
-    @State private var selectedNetwork: Network
     @State private var input: String
     @State private var preview: String
     @State private var selectedOption: BlockExplorerOption
@@ -14,27 +13,15 @@ struct BlockExplorerSettingsView: View {
     @FocusState private var isInputFocused: Bool
 
     init() {
-        // only Bitcoin explorer overrides are editable; other networks use built-in defaults
-        let network = Network.bitcoin
         let config = Database().globalConfig()
-        let input = config.customBlockExplorer(network: network) ?? ""
-        _selectedNetwork = State(initialValue: network)
+        let input = config.customBlockExplorer(network: .bitcoin) ?? ""
         _input = State(initialValue: input)
-        _preview = State(initialValue: config.effectiveBlockExplorerPreview(network: network))
-        _selectedOption = State(initialValue: config.selectedBlockExplorerOption(network: network))
-    }
-
-    private var editableNetworks: [Network] {
-        [.bitcoin]
+        _preview = State(initialValue: config.effectiveBlockExplorerPreview(network: .bitcoin))
+        _selectedOption = State(initialValue: config.selectedBlockExplorerOption(network: .bitcoin))
     }
 
     var body: some View {
         Form {
-            BlockExplorerNetworkSection(
-                networks: editableNetworks,
-                selectedNetwork: $selectedNetwork
-            )
-
             BlockExplorerInformationSections(preview: preview)
             BlockExplorerOptionsSection(selectedOption: selectedOption, onSelect: select)
 
@@ -43,7 +30,7 @@ struct BlockExplorerSettingsView: View {
                     input: $input,
                     isInputFocused: $isInputFocused,
                     isSaveDisabled: isSaving
-                        || input == (config.customBlockExplorer(network: selectedNetwork) ?? ""),
+                        || input == (config.customBlockExplorer(network: .bitcoin) ?? ""),
                     onInputChanged: updatePreview,
                     onSave: save,
                     onReset: reset
@@ -52,9 +39,6 @@ struct BlockExplorerSettingsView: View {
         }
         .scrollContentBackground(.hidden)
         .navigationTitle("Block Explorer")
-        .onChange(of: selectedNetwork) { _, _ in
-            reload()
-        }
         .alert("Invalid URL", isPresented: $showInvalidUrlAlert) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -85,27 +69,27 @@ struct BlockExplorerSettingsView: View {
     private func savePreset(_ option: BlockExplorerOption) {
         do {
             let normalized = try config.setBlockExplorerOption(
-                network: selectedNetwork,
+                network: .bitcoin,
                 option: option
             )
             input = normalized ?? ""
-            preview = config.effectiveBlockExplorerPreview(network: selectedNetwork)
-            selectedOption = config.selectedBlockExplorerOption(network: selectedNetwork)
+            preview = config.effectiveBlockExplorerPreview(network: .bitcoin)
+            selectedOption = config.selectedBlockExplorerOption(network: .bitcoin)
         } catch {
             showUpdateFailedAlert = true
         }
     }
 
     private func reload() {
-        input = config.customBlockExplorer(network: selectedNetwork) ?? ""
-        preview = config.effectiveBlockExplorerPreview(network: selectedNetwork)
-        selectedOption = config.selectedBlockExplorerOption(network: selectedNetwork)
+        input = config.customBlockExplorer(network: .bitcoin) ?? ""
+        preview = config.effectiveBlockExplorerPreview(network: .bitcoin)
+        selectedOption = config.selectedBlockExplorerOption(network: .bitcoin)
     }
 
     private func updatePreview(for value: String) {
         do {
             preview = try config.previewCustomBlockExplorer(
-                network: selectedNetwork,
+                network: .bitcoin,
                 input: value
             )
         } catch {
@@ -118,19 +102,18 @@ struct BlockExplorerSettingsView: View {
         guard !isSaving else { return }
 
         let inputToSave = input
-        let networkToSave = selectedNetwork
 
         isSaving = true
         isInputFocused = false
 
         do {
             let normalized = try config.setCustomBlockExplorer(
-                network: networkToSave,
+                network: .bitcoin,
                 input: inputToSave
             )
             input = normalized
-            preview = config.effectiveBlockExplorerPreview(network: networkToSave)
-            selectedOption = config.selectedBlockExplorerOption(network: networkToSave)
+            preview = config.effectiveBlockExplorerPreview(network: .bitcoin)
+            selectedOption = config.selectedBlockExplorerOption(network: .bitcoin)
 
             Task { @MainActor in
                 await dismissAllPopups()
@@ -149,7 +132,7 @@ struct BlockExplorerSettingsView: View {
 
     private func reset() {
         do {
-            try config.clearCustomBlockExplorer(network: selectedNetwork)
+            try config.clearCustomBlockExplorer(network: .bitcoin)
             reload()
         } catch {
             Log.error("Unable to reset custom block explorer: \(error.localizedDescription)")
@@ -164,24 +147,6 @@ private struct BlockExplorerInformationSections: View {
     var body: some View {
         BlockExplorerDescriptionSection()
         BlockExplorerPreviewSection(preview: preview)
-    }
-}
-
-private struct BlockExplorerNetworkSection: View {
-    let networks: [Network]
-    @Binding var selectedNetwork: Network
-
-    var body: some View {
-        if networks.count > 1 {
-            Section {
-                Picker("Network", selection: $selectedNetwork) {
-                    ForEach(networks, id: \.self) { network in
-                        Text(network.displayName()).tag(network)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-        }
     }
 }
 

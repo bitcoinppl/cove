@@ -178,5 +178,4 @@
     <string name="wallet_send_more_details_title">More Details</string>
     <string name="wallet_send_sign_transaction">Sign Transaction</string>
     <string name="wallet_send_sign_using_tapsigner">Sign using TAPSIGNER</string>
-    <string name="wallet_send_show_network_fee_bottom_sheet">Show Network Fee Bottom Sheet</string>
 </resources>

@@ -81,28 +81,6 @@ struct SelectedWalletScreen: View {
         manager.dispatch(action: action)
     }
 
-    func transactionsCard(transactions: [CoveCore.Transaction]) -> some View {
-        TransactionsCardView(
-            transactions: transactions,
-            unsignedTransactions: manager.unsignedTransactions,
-            metadata: manager.walletMetadata
-        )
-        .ignoresSafeArea()
-        .background(Color.coveBg)
-    }
-
-    @ViewBuilder
-    var Transactions: some View {
-        switch manager.loadState {
-        case .loading:
-            transactionsCard(transactions: [])
-        case let .scanning(txns):
-            transactionsCard(transactions: txns)
-        case let .loaded(txns):
-            transactionsCard(transactions: txns)
-        }
-    }
-
     private var refreshableTransactions: [CoveCore.Transaction]? {
         guard !manager.scanStatus.isActive else {
             return nil

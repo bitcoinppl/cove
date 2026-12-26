@@ -64,7 +64,6 @@
     <ID>CyclomaticComplexMethod:TransactionDetailsContainer.kt:@Composable fun TransactionDetailsContainer</ID>
     <ID>CyclomaticComplexMethod:TransactionDetailsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun TransactionDetailsScreen</ID>
     <ID>CyclomaticComplexMethod:TransactionLabelView.kt:@Composable fun TransactionLabelView</ID>
-    <ID>CyclomaticComplexMethod:TransactionsCardView.kt:@Composable fun TransactionsCardView</ID>
     <ID>CyclomaticComplexMethod:TransactionsRows.kt:@Composable internal fun ConfirmedTransactionWidget</ID>
     <ID>CyclomaticComplexMethod:TransactionsRows.kt:@Composable internal fun UnconfirmedTransactionWidget</ID>
     <ID>CyclomaticComplexMethod:VerifyWordsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun VerifyWordsScreen</ID>
@@ -84,11 +83,6 @@
     <ID>FunctionNaming:AboutSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AboutSettingsScreen</ID>
     <ID>FunctionNaming:AboutSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun AboutSettingsContent</ID>
     <ID>FunctionNaming:AboutSettingsScreen.kt:@Preview( name = &quot;About Settings&quot;, showSystemUi = true, widthDp = 393, heightDp = 852, ) @Composable private fun AboutSettingsScreenPreview</ID>
-    <ID>FunctionNaming:AdvancedDetailsBottomSheet.kt:@Composable fun AdvancedDetailsBottomSheet</ID>
-    <ID>FunctionNaming:AdvancedDetailsBottomSheet.kt:@Composable private fun SentToSelfCard</ID>
-    <ID>FunctionNaming:AdvancedDetailsBottomSheet.kt:@Composable private fun UtxoCard</ID>
-    <ID>FunctionNaming:AdvancedDetailsBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Preview(showBackground = true) @Composable private fun AdvancedDetailsBottomSheetPreview</ID>
-    <ID>FunctionNaming:AdvancedDetailsBottomSheet.kt:@Preview(showBackground = true) @Composable private fun AdvancedDetailsContentPreview</ID>
     <ID>FunctionNaming:AppearanceSettingsScreen.kt:@Composable private fun ColorSchemeRow</ID>
     <ID>FunctionNaming:AppearanceSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AppearanceSettingsScreen</ID>
     <ID>FunctionNaming:AsyncView.kt:@Composable fun &lt;T&gt; AsyncView</ID>
@@ -105,7 +99,6 @@
     <ID>FunctionNaming:BitcoinShieldIcon.kt:@Composable fun BitcoinShieldIcon</ID>
     <ID>FunctionNaming:BitcoinShieldIcon.kt:@Preview(showBackground = true, backgroundColor = 0xFF1A1A2E) @Composable private fun BitcoinShieldIconPreview</ID>
     <ID>FunctionNaming:BlockExplorerSettingsScreen.kt:@Composable private fun BlockExplorerOptionRow</ID>
-    <ID>FunctionNaming:BlockExplorerSettingsScreen.kt:@Composable private fun NetworkPickerRow</ID>
     <ID>FunctionNaming:BlockExplorerSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun BlockExplorerSettingsScreen</ID>
     <ID>FunctionNaming:ChangePinView.kt:@Composable fun ChangePinView</ID>
     <ID>FunctionNaming:ChoiceDialog.kt:@Composable internal fun ChoiceAlertDialog</ID>
@@ -147,7 +140,6 @@
     <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun CloudBackupProgressCard</ID>
     <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun CloudBackupProgressContent</ID>
     <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun CloudBackupSectionTitle</ID>
-    <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun CloudBackupSimpleActionCard</ID>
     <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun CloudBackupTitledContentSection</ID>
     <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun ErrorInlineMessage</ID>
     <ID>FunctionNaming:CloudBackupVisuals.kt:@Composable internal fun ErrorStateCard</ID>
@@ -233,11 +225,6 @@
     <ID>FunctionNaming:HotWalletSelectScreen.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun HotWalletSelectScreenPreview</ID>
     <ID>FunctionNaming:ImageButton.kt:@Composable fun ImageButton</ID>
     <ID>FunctionNaming:ImageButton.kt:@Preview @Composable private fun PreviewImageButton</ID>
-    <ID>FunctionNaming:ImportWalletScreen.kt:@Composable private fun EnterWordWidget</ID>
-    <ID>FunctionNaming:ImportWalletScreen.kt:@Composable private fun EnterWordsWidget</ID>
-    <ID>FunctionNaming:ImportWalletScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun ImportWalletScreen</ID>
-    <ID>FunctionNaming:ImportWalletScreen.kt:@Preview @Composable private fun ImportWalletPreview12</ID>
-    <ID>FunctionNaming:ImportWalletScreen.kt:@Preview @Composable private fun ImportWalletPreview24</ID>
     <ID>FunctionNaming:LockView.kt:@Composable fun LockView</ID>
     <ID>FunctionNaming:LockView.kt:@Composable internal fun BiometricView</ID>
     <ID>FunctionNaming:LockView.kt:@Composable internal fun PermissionsNeeded</ID>
@@ -257,12 +244,6 @@
     <ID>FunctionNaming:MainSettingsSecuritySection.kt:@Composable internal fun SecuritySection</ID>
     <ID>FunctionNaming:MainSettingsSecuritySection.kt:@Composable private fun SecurityAlertDialog</ID>
     <ID>FunctionNaming:MainSettingsSecuritySection.kt:@Composable private fun SecuritySheetDialog</ID>
-    <ID>FunctionNaming:NetworkFeeBottomSheet.kt:@Composable private fun FeeOptionCard</ID>
-    <ID>FunctionNaming:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun CustomNetworkFeeBottomSheet</ID>
-    <ID>FunctionNaming:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NetworkFeeBottomSheet</ID>
-    <ID>FunctionNaming:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Preview(showBackground = true) @Composable private fun NetworkFeeBottomSheetPreview</ID>
-    <ID>FunctionNaming:NetworkFeeBottomSheet.kt:@Preview(showBackground = true) @Composable private fun CustomNetworkFeeContentPreview</ID>
-    <ID>FunctionNaming:NetworkFeeBottomSheet.kt:@Preview(showBackground = true) @Composable private fun NetworkFeeContentPreview</ID>
     <ID>FunctionNaming:NetworkSettingsScreen.kt:@Composable private fun NetworkRow</ID>
     <ID>FunctionNaming:NetworkSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NetworkSettingsScreen</ID>
     <ID>FunctionNaming:NewHotWalletContainer.kt:@Composable fun NewHotWalletContainer</ID>
@@ -342,8 +323,6 @@
     <ID>FunctionNaming:OtherBackupsSection.kt:@Composable internal fun OtherBackupsSection</ID>
     <ID>FunctionNaming:PinCirclesView.kt:@Composable fun PinCirclesView</ID>
     <ID>FunctionNaming:PinCirclesView.kt:@Composable private fun PinCircle</ID>
-    <ID>FunctionNaming:QrCodeImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun QrCodeImportScreen</ID>
-    <ID>FunctionNaming:QrCodeImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun HelpSheet</ID>
     <ID>FunctionNaming:QrCodeScanView.kt:@Composable @androidx.camera.core.ExperimentalGetImage private fun QrScannerContent</ID>
     <ID>FunctionNaming:QrCodeScanView.kt:@OptIn(ExperimentalPermissionsApi::class) @Composable fun QrCodeScanView</ID>
     <ID>FunctionNaming:QrCodeScanView.kt:@OptIn(ExperimentalPermissionsApi::class) @Composable private fun PermissionDeniedContent</ID>
@@ -356,10 +335,6 @@
     <ID>FunctionNaming:ReceiveAddressSheet.kt:@Preview(showBackground = true, heightDp = 800) @Composable private fun ReceiveAddressSheetPreview</ID>
     <ID>FunctionNaming:ReceivedTransactionDetails.kt:@Composable internal fun ReceivedTransactionDetails</ID>
     <ID>FunctionNaming:RecoveryWords.kt:@Composable fun RecoveryWordChip</ID>
-    <ID>FunctionNaming:RecoveryWords.kt:@Composable fun RecoveryWords</ID>
-    <ID>FunctionNaming:RecoveryWords.kt:@Composable private fun RecoveryWordsGrid</ID>
-    <ID>FunctionNaming:RecoveryWords.kt:@OptIn(ExperimentalFoundationApi::class) @Composable private fun RecoveryWordsPager</ID>
-    <ID>FunctionNaming:RecoveryWords.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun RecoveryWordsPreview</ID>
     <ID>FunctionNaming:RoundRectImage.kt:@Composable fun RoundRectImage</ID>
     <ID>FunctionNaming:RoundRectImage.kt:@Preview @Composable fun PreviewPainter</ID>
     <ID>FunctionNaming:RouteView.kt:@Composable fun RouteView</ID>
@@ -443,7 +418,6 @@
     <ID>FunctionNaming:TransactionDetailsWidget.kt:@Composable internal fun FiatPriceSection</ID>
     <ID>FunctionNaming:TransactionDetailsWidget.kt:@Composable internal fun TransactionDetailsWidget</ID>
     <ID>FunctionNaming:TransactionLabelView.kt:@Composable fun TransactionLabelView</ID>
-    <ID>FunctionNaming:TransactionsCardView.kt:@Composable fun TransactionsCardView</ID>
     <ID>FunctionNaming:TransactionsRows.kt:@Composable internal fun ConfirmedTransactionWidget</ID>
     <ID>FunctionNaming:TransactionsRows.kt:@Composable internal fun TransactionItem</ID>
     <ID>FunctionNaming:TransactionsRows.kt:@Composable internal fun UnconfirmedTransactionWidget</ID>
@@ -523,7 +497,6 @@
     <ID>LongMethod:AboutDebugSection.kt:@Composable internal fun AboutDebugSection</ID>
     <ID>LongMethod:AboutSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AboutSettingsScreen</ID>
     <ID>LongMethod:AboutSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun AboutSettingsContent</ID>
-    <ID>LongMethod:AdvancedDetailsBottomSheet.kt:@Composable fun AdvancedDetailsBottomSheet</ID>
     <ID>LongMethod:AndroidCloudStorageAccessTest.kt:AndroidCloudStorageAccessTest$@Test fun sparseDriveAccountIdentityIsResolvedBeforeVerification</ID>
     <ID>LongMethod:AppManager.kt:AppManager$override fun reconcile</ID>
     <ID>LongMethod:AutoSizeText.kt:@Composable fun AutoSizeTextField</ID>
@@ -568,7 +541,6 @@
     <ID>LongMethod:HotWalletImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) @Composable fun HotWalletImportScreen</ID>
     <ID>LongMethod:HotWalletNfcScannerSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun NfcScannerSheet</ID>
     <ID>LongMethod:HotWalletSelectScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun HotWalletSelectScreen</ID>
-    <ID>LongMethod:ImportWalletScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun ImportWalletScreen</ID>
     <ID>LongMethod:LockView.kt:@Composable fun LockView</ID>
     <ID>LongMethod:LockView.kt:@Composable internal fun BiometricView</ID>
     <ID>LongMethod:MainActivity.kt:MainActivity$override fun onCreate</ID>
@@ -581,9 +553,6 @@
     <ID>LongMethod:MainSettingsSecuritySection.kt:@Composable private fun SecurityAlertDialog</ID>
     <ID>LongMethod:MainSettingsSecuritySection.kt:@Composable private fun SecuritySheetDialog</ID>
     <ID>LongMethod:MoreInfoPopover.kt:@Composable fun rememberWalletExportLaunchers: WalletExportLaunchers</ID>
-    <ID>LongMethod:NetworkFeeBottomSheet.kt:@Composable private fun FeeOptionCard</ID>
-    <ID>LongMethod:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun CustomNetworkFeeBottomSheet</ID>
-    <ID>LongMethod:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Preview(showBackground = true) @Composable private fun NetworkFeeBottomSheetPreview</ID>
     <ID>LongMethod:NetworkSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NetworkSettingsScreen</ID>
     <ID>LongMethod:NewWalletSelectScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NewWalletSelectScreen</ID>
     <ID>LongMethod:NfcLabelImportSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NfcLabelImportSheet</ID>
@@ -610,8 +579,6 @@
     <ID>LongMethod:OnboardingTheme.kt:@Composable internal fun OnboardingPromptScreen</ID>
     <ID>LongMethod:OtherBackupsSection.kt:@Composable internal fun OtherBackupsSection</ID>
     <ID>LongMethod:OtherBackupsSection.kt:@Composable private fun OtherBackupsLoadedSection</ID>
-    <ID>LongMethod:QrCodeImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun QrCodeImportScreen</ID>
-    <ID>LongMethod:QrCodeImportScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun HelpSheet</ID>
     <ID>LongMethod:QrCodeScanView.kt:@Composable @androidx.camera.core.ExperimentalGetImage private fun QrScannerContent</ID>
     <ID>LongMethod:QrExportView.kt:@Composable fun QrExportView</ID>
     <ID>LongMethod:ReceiveAddressSheet.kt:@Composable internal fun ReceiveAddressSheetContent</ID>
@@ -656,7 +623,6 @@
     <ID>LongMethod:TransactionDetailsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun TransactionDetailsScreen</ID>
     <ID>LongMethod:TransactionDetailsWidget.kt:@Composable internal fun TransactionDetailsWidget</ID>
     <ID>LongMethod:TransactionLabelView.kt:@Composable fun TransactionLabelView</ID>
-    <ID>LongMethod:TransactionsCardView.kt:@Composable fun TransactionsCardView</ID>
     <ID>LongMethod:TransactionsCardView.kt:@OptIn(ExperimentalFoundationApi::class) fun LazyListScope.transactionItems</ID>
     <ID>LongMethod:TransactionsRows.kt:@Composable internal fun ConfirmedTransactionWidget</ID>
     <ID>LongMethod:TransactionsRows.kt:@Composable internal fun TransactionItem</ID>
@@ -718,7 +684,6 @@
     <ID>LongParameterList:MainActivityStartupViews.kt:@Composable internal fun CatastrophicRecoveryView</ID>
     <ID>LongParameterList:MainSettingsSecuritySection.kt:@Composable private fun SecurityAlertDialog</ID>
     <ID>LongParameterList:MainSettingsSecuritySection.kt:@Composable private fun SecuritySheetDialog</ID>
-    <ID>LongParameterList:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun CustomNetworkFeeBottomSheet</ID>
     <ID>LongParameterList:NewWalletSelectScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NewWalletSelectScreen</ID>
     <ID>LongParameterList:NumberPadPinView.kt:@Composable fun NumberPadPinView</ID>
     <ID>LongParameterList:OhttpRelaySettingsScreen.kt:@Composable private fun RelayCard</ID>
@@ -754,7 +719,6 @@
     <ID>LongParameterList:TransactionDetailsWidget.kt:@Composable internal fun DetailsWidget</ID>
     <ID>LongParameterList:TransactionDetailsWidget.kt:@Composable internal fun FiatPriceSection</ID>
     <ID>LongParameterList:TransactionDetailsWidget.kt:@Composable internal fun TransactionDetailsWidget</ID>
-    <ID>LongParameterList:TransactionsCardView.kt:@Composable fun TransactionsCardView</ID>
     <ID>LongParameterList:TransactionsCardView.kt:@OptIn(ExperimentalFoundationApi::class) fun LazyListScope.transactionItems</ID>
     <ID>LongParameterList:TransactionsRows.kt:@Composable internal fun ConfirmedTransactionWidget</ID>
     <ID>LongParameterList:TransactionsRows.kt:@Composable internal fun TransactionItem</ID>
@@ -790,7 +754,6 @@
     <ID>MagicNumber:FfiColorExt.kt:0xFFAF52DE</ID>
     <ID>MagicNumber:FfiColorExt.kt:0xFFFF2D55</ID>
     <ID>MagicNumber:FfiColorExt.kt:0xFFFF9500</ID>
-    <ID>MagicNumber:HapticFeedbackExt.kt:100</ID>
     <ID>MagicNumber:HapticFeedbackExt.kt:50</ID>
     <ID>MagicNumber:HeaderIcon.kt:0.15f</ID>
     <ID>MagicNumber:HeaderIcon.kt:0.1f</ID>
@@ -808,7 +771,6 @@
     <ID>MagicNumber:HotWalletNfcScannerSheet.kt:0xFF4CAF50</ID>
     <ID>MagicNumber:HotWalletNfcScannerSheet.kt:3</ID>
     <ID>MagicNumber:HotWalletNfcScannerSheet.kt:300</ID>
-    <ID>MagicNumber:ImportWalletScreen.kt:50</ID>
     <ID>MagicNumber:LockView.kt:30_000</ID>
     <ID>MagicNumber:MainActivityStartupBootstrap.kt:66</ID>
     <ID>MagicNumber:MainActivityStartupViews.kt:0.6f</ID>
@@ -978,9 +940,6 @@
     <ID>MaxLineLength:MoreInfoPopover.kt:importLabels = { importLabelLauncher.launch(arrayOf(&quot;text/plain&quot;, &quot;application/json&quot;, &quot;application/x-jsonlines&quot;)) }</ID>
     <ID>MaxLineLength:MoreInfoPopover.kt:snackbarHostState.showSnackbar(&quot;Labels imported successfully, but transaction list may need manual refresh&quot;)</ID>
     <ID>MaxLineLength:MoreInfoPopover.kt:snackbarHostState.showSnackbar(&quot;Unable to export $errorType: ${e.localizedMessage ?: e.message}&quot;)</ID>
-    <ID>MaxLineLength:NetworkFeeBottomSheet.kt:color = if (isSelected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant</ID>
-    <ID>MaxLineLength:NetworkFeeBottomSheet.kt:color = if (isSelected) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outline</ID>
-    <ID>MaxLineLength:NetworkFeeBottomSheet.kt:containerColor = if (isSelected) MaterialTheme.coveColors.midnightBtn else MaterialTheme.colorScheme.surfaceVariant</ID>
     <ID>MaxLineLength:OnboardingCloudBackupEnableViews.kt:subtitle = &quot;Cloud Backup makes it easier to restore this wallet&#39;s configuration and labels if you lose this device.&quot;</ID>
     <ID>MaxLineLength:OnboardingCloudBackupEnableViews.kt:text = &quot;Enabling this also turns on Cloud Backup for Cove more broadly, so compatible wallets you create later, as well as wallet labels, will be backed up.&quot;</ID>
     <ID>MaxLineLength:OnboardingCloudBackupEnableViews.kt:text = &quot;This backs up the imported hardware wallet configuration and labels stored in Cove so you can restore this wallet view later.&quot;</ID>
@@ -1048,7 +1007,6 @@
     <ID>NestedBlockDepth:NfcReader.kt:NfcReader$private fun processNdefMessage</ID>
     <ID>PackageNaming:AboutDebugSection.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
     <ID>PackageNaming:AboutSettingsScreen.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
-    <ID>PackageNaming:AdvancedDetailsBottomSheet.kt:package org.bitcoinppl.cove.flows.SendFlow</ID>
     <ID>PackageNaming:AppearanceSettingsScreen.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
     <ID>PackageNaming:BackupExportScreen.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
     <ID>PackageNaming:BackupExportUtils.kt:package org.bitcoinppl.cove.flows.TapSignerFlow</ID>
@@ -1073,11 +1031,9 @@
     <ID>PackageNaming:HotWalletNfcScannerSheet.kt:package org.bitcoinppl.cove.flows.NewWalletFlow.hot_wallet</ID>
     <ID>PackageNaming:HotWalletQrScannerSheet.kt:package org.bitcoinppl.cove.flows.NewWalletFlow.hot_wallet</ID>
     <ID>PackageNaming:HotWalletSelectScreen.kt:package org.bitcoinppl.cove.flows.NewWalletFlow.hot_wallet</ID>
-    <ID>PackageNaming:ImportWalletScreen.kt:package org.bitcoinppl.cove.import_wallet</ID>
     <ID>PackageNaming:MainSettingsScreen.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
     <ID>PackageNaming:MainSettingsScreenHelpersTest.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
     <ID>PackageNaming:MainSettingsSecuritySection.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
-    <ID>PackageNaming:NetworkFeeBottomSheet.kt:package org.bitcoinppl.cove.flows.SendFlow</ID>
     <ID>PackageNaming:NetworkSettingsScreen.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
     <ID>PackageNaming:NewHotWalletContainer.kt:package org.bitcoinppl.cove.flows.NewWalletFlow.hot_wallet</ID>
     <ID>PackageNaming:NewPinView.kt:package org.bitcoinppl.cove.flows.SettingsFlow</ID>
@@ -1098,7 +1054,6 @@
     <ID>PackageNaming:OnboardingTermsViews.kt:package org.bitcoinppl.cove.flows.OnboardingFlow</ID>
     <ID>PackageNaming:OnboardingTheme.kt:package org.bitcoinppl.cove.flows.OnboardingFlow</ID>
     <ID>PackageNaming:PinCirclesView.kt:package org.bitcoinppl.cove.flows.TapSignerFlow</ID>
-    <ID>PackageNaming:QrCodeImportScreen.kt:package org.bitcoinppl.cove.flows.NewWalletFlow.cold_wallet</ID>
     <ID>PackageNaming:ReceiveAddressSheet.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow</ID>
     <ID>PackageNaming:ReceivedTransactionDetails.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow.TransactionDetails</ID>
     <ID>PackageNaming:SecretWordsScreen.kt:package org.bitcoinppl.cove.secret_words</ID>
@@ -1138,7 +1093,6 @@
     <ID>PackageNaming:TransactionDetailsScreen.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow.TransactionDetails</ID>
     <ID>PackageNaming:TransactionDetailsWidget.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow.TransactionDetails</ID>
     <ID>PackageNaming:TransactionLabelView.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow.TransactionDetails</ID>
-    <ID>PackageNaming:TransactionsCardPreviews.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow</ID>
     <ID>PackageNaming:TransactionsCardView.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow</ID>
     <ID>PackageNaming:TransactionsRows.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow</ID>
     <ID>PackageNaming:TransactionsScanState.kt:package org.bitcoinppl.cove.flows.SelectedWalletFlow</ID>
@@ -1225,7 +1179,6 @@
     <ID>TooGenericExceptionCaught:HotWalletCreateScreen.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:HotWalletImportScreen.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:HotWalletNfcScannerSheet.kt:e: Exception</ID>
-    <ID>TooGenericExceptionCaught:ImportWalletScreen.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:MainActivity.kt:MainActivity$e: Exception</ID>
     <ID>TooGenericExceptionCaught:MainActivity.kt:MainActivity$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:MainActivityGlobalAlerts.kt:e: Exception</ID>
@@ -1242,7 +1195,6 @@
     <ID>TooGenericExceptionCaught:OhttpRelaySettingsScreen.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:OnboardingExchangeFundingView.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:OnboardingImportViews.kt:error: Exception</ID>
-    <ID>TooGenericExceptionCaught:QrCodeImportScreen.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:QrCodeScanView.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:QrExportView.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:ScanManager.kt:ScanManager$e: Exception</ID>
@@ -1331,7 +1283,6 @@
     <ID>UnsafeCallOnNullableType:CustomBaseViews.kt:titleColor!!</ID>
     <ID>UnsafeCallOnNullableType:HotWalletNfcScannerSheet.kt:errorMessage!!</ID>
     <ID>UnsafeCallOnNullableType:MainActivity.kt:MainActivity$bootstrapError!!</ID>
-    <ID>UnsafeCallOnNullableType:NetworkFeeBottomSheet.kt:customFeeOption!!</ID>
     <ID>UnsafeCallOnNullableType:NewHotWalletContainer.kt:manager!!</ID>
     <ID>UnsafeCallOnNullableType:NfcScanSheet.kt:errorMessage!!</ID>
     <ID>UnsafeCallOnNullableType:NfcWriteSheet.kt:errorMessage!!</ID>
@@ -1367,8 +1318,6 @@
     <ID>UnusedParameter:TapSignerStartingPinView.kt:app: AppManager</ID>
     <ID>UnusedParameter:UtxoListScreen.kt:modifier: Modifier = Modifier</ID>
     <ID>UnusedPrivateFunction:AboutSettingsScreen.kt:@Preview( name = &quot;About Settings&quot;, showSystemUi = true, widthDp = 393, heightDp = 852, ) @Composable private fun AboutSettingsScreenPreview</ID>
-    <ID>UnusedPrivateFunction:AdvancedDetailsBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Preview(showBackground = true) @Composable private fun AdvancedDetailsBottomSheetPreview</ID>
-    <ID>UnusedPrivateFunction:AdvancedDetailsBottomSheet.kt:@Preview(showBackground = true) @Composable private fun AdvancedDetailsContentPreview</ID>
     <ID>UnusedPrivateFunction:AppManager.kt:AppManager$private fun resetRouteWithoutNavigationGeneration</ID>
     <ID>UnusedPrivateFunction:BitcoinShieldIcon.kt:@Preview(showBackground = true, backgroundColor = 0xFF1A1A2E) @Composable private fun BitcoinShieldIconPreview</ID>
     <ID>UnusedPrivateFunction:ChoiceDialog.kt:@Preview(showSystemUi = true, widthDp = 393, heightDp = 852) @Composable private fun ChoiceAlertDialogNoCancelPreview</ID>
@@ -1389,24 +1338,17 @@
     <ID>UnusedPrivateFunction:HotWalletImportScreen.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun HotWalletImportScreenPreview</ID>
     <ID>UnusedPrivateFunction:HotWalletSelectScreen.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun HotWalletSelectScreenPreview</ID>
     <ID>UnusedPrivateFunction:ImageButton.kt:@Preview @Composable private fun PreviewImageButton</ID>
-    <ID>UnusedPrivateFunction:ImportWalletScreen.kt:@Preview @Composable private fun ImportWalletPreview12</ID>
-    <ID>UnusedPrivateFunction:ImportWalletScreen.kt:@Preview @Composable private fun ImportWalletPreview24</ID>
-    <ID>UnusedPrivateFunction:NetworkFeeBottomSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Preview(showBackground = true) @Composable private fun NetworkFeeBottomSheetPreview</ID>
-    <ID>UnusedPrivateFunction:NetworkFeeBottomSheet.kt:@Preview(showBackground = true) @Composable private fun CustomNetworkFeeContentPreview</ID>
-    <ID>UnusedPrivateFunction:NetworkFeeBottomSheet.kt:@Preview(showBackground = true) @Composable private fun NetworkFeeContentPreview</ID>
     <ID>UnusedPrivateFunction:NewWalletSelectScreen.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun NewWalletSelectScreenPreview</ID>
     <ID>UnusedPrivateFunction:NfcHelpSheet.kt:@Preview(showBackground = true) @Composable private fun NfcHelpSheetPreview</ID>
     <ID>UnusedPrivateFunction:OnboardingCloudRestorePromptViews.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun OnboardingRestoreOfferWithProviderDatePreview</ID>
     <ID>UnusedPrivateFunction:OnboardingCloudRestorePromptViews.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun OnboardingRestoreOfferWithProviderHintPreview</ID>
     <ID>UnusedPrivateFunction:ReceiveAddressSheet.kt:@Preview(showBackground = true, heightDp = 800) @Composable private fun ReceiveAddressSheetPreview</ID>
-    <ID>UnusedPrivateFunction:RecoveryWords.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun RecoveryWordsPreview</ID>
     <ID>UnusedPrivateFunction:SelectedWalletScreen.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun SelectedWalletFunctionalPreview</ID>
     <ID>UnusedPrivateFunction:VerificationCompleteScreen.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun VerificationCompleteScreenPreview</ID>
     <ID>UnusedPrivateFunction:VerificationSection.kt:@Composable private fun CancelledVerificationRecoveryContent</ID>
     <ID>UnusedPrivateFunction:WalletBalanceHeaderView.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun WalletBalanceHeaderViewHiddenPreview</ID>
     <ID>UnusedPrivateFunction:WalletBalanceHeaderView.kt:@Preview(showBackground = true, backgroundColor = 0xFF0D1B2A) @Composable private fun WalletBalanceHeaderViewPreview</ID>
     <ID>UnusedPrivateProperty:TapSignerNfcHelper.kt:TapSignerNfcHelper$private val tapSigner: TapSigner</ID>
-    <ID>UnusedPrivateProperty:TransactionsCardView.kt:private const val SCROLL_THRESHOLD_INDEX = 5</ID>
     <ID>UnusedVariable:CloudBackupPresentationHost.kt:val intent = presentation.intent</ID>
     <ID>UnusedVariable:OnboardingManager.kt:OnboardingManager$val actionType = action::class.simpleName ?: &quot;Unknown&quot;</ID>
     <ID>UnusedVariable:QrCodeScanView.kt:val context = LocalContext.current</ID>
@@ -1424,9 +1366,6 @@
     <ID>UseOrEmpty:WalletSettingsScreen.kt:manager.masterFingerprint() ?: &quot;&quot;</ID>
     <ID>VarCouldBeVal:AppManager.kt:AppManager$// rust bridge - not observable private var rust: FfiApp = FfiApp() private set</ID>
     <ID>VarCouldBeVal:CoinControlCustomAmountSheet.kt:var isEditing by remember { mutableStateOf(false) }</ID>
-    <ID>WildcardImport:AdvancedDetailsBottomSheet.kt:import androidx.compose.foundation.layout.*</ID>
-    <ID>WildcardImport:AdvancedDetailsBottomSheet.kt:import androidx.compose.material3.*</ID>
-    <ID>WildcardImport:AdvancedDetailsBottomSheet.kt:import androidx.compose.runtime.*</ID>
     <ID>WildcardImport:AppManager.kt:import org.bitcoinppl.cove_core.*</ID>
     <ID>WildcardImport:AppManager.kt:import org.bitcoinppl.cove_core.tapcard.*</ID>
     <ID>WildcardImport:AppManager.kt:import org.bitcoinppl.cove_core.types.*</ID>
@@ -1454,21 +1393,11 @@
     <ID>WildcardImport:HotWalletSelectScreen.kt:import org.bitcoinppl.cove_core.types.*</ID>
     <ID>WildcardImport:ImportWalletManager.kt:import org.bitcoinppl.cove_core.*</ID>
     <ID>WildcardImport:ImportWalletManager.kt:import org.bitcoinppl.cove_core.types.*</ID>
-    <ID>WildcardImport:ImportWalletScreen.kt:import androidx.compose.foundation.layout.*</ID>
-    <ID>WildcardImport:ImportWalletScreen.kt:import androidx.compose.material3.*</ID>
-    <ID>WildcardImport:ImportWalletScreen.kt:import androidx.compose.runtime.*</ID>
-    <ID>WildcardImport:NetworkFeeBottomSheet.kt:import androidx.compose.foundation.layout.*</ID>
-    <ID>WildcardImport:NetworkFeeBottomSheet.kt:import androidx.compose.material3.*</ID>
-    <ID>WildcardImport:NetworkFeeBottomSheet.kt:import androidx.compose.runtime.*</ID>
     <ID>WildcardImport:PendingWalletManager.kt:import org.bitcoinppl.cove_core.*</ID>
     <ID>WildcardImport:PendingWalletManager.kt:import org.bitcoinppl.cove_core.types.*</ID>
-    <ID>WildcardImport:QrCodeImportScreen.kt:import androidx.compose.foundation.layout.*</ID>
-    <ID>WildcardImport:QrCodeImportScreen.kt:import androidx.compose.material3.*</ID>
-    <ID>WildcardImport:QrCodeImportScreen.kt:import androidx.compose.runtime.*</ID>
     <ID>WildcardImport:QrCodeScanView.kt:import androidx.compose.foundation.layout.*</ID>
     <ID>WildcardImport:QrCodeScanView.kt:import androidx.compose.material3.*</ID>
     <ID>WildcardImport:QrCodeScanView.kt:import androidx.compose.runtime.*</ID>
-    <ID>WildcardImport:RecoveryWords.kt:import androidx.compose.runtime.*</ID>
     <ID>WildcardImport:RouteView.kt:import org.bitcoinppl.cove_core.*</ID>
     <ID>WildcardImport:RouteView.kt:import org.bitcoinppl.cove_core.types.*</ID>
     <ID>WildcardImport:RouterManager.kt:import org.bitcoinppl.cove_core.*</ID>

@@ -130,13 +130,6 @@ private struct SendFlowLoadedView: View {
                 message: String(localized: "This wallet is no longer available.")
             ))
             app.trySelectLatestOrNewWallet()
-        case let walletError as WalletManagerError:
-            Log.error("Unable to open wallet for send flow: \(walletError)")
-            app.alertState = .init(.general(
-                title: String(localized: "Unable to Open Wallet"),
-                message: String(localized: "The wallet could not be opened for sending. Please try again from the wallet screen.")
-            ))
-            app.popRoute()
         default:
             Log.error("Unable to open wallet for send flow: \(error)")
             app.alertState = .init(.general(
@@ -245,10 +238,10 @@ private struct SendFlowRouteView: View {
 
     var body: some View {
         switch sendRoute {
-        case let .setAmount(id: id, request: request):
-            SendFlowSetAmountScreen(id: id, amount: request?.amount())
-        case let .coinControlSetAmount(id: id, utxos: utxos):
-            SendFlowCoinControlSetAmountScreen(id: id, utxos: utxos)
+        case .setAmount:
+            SendFlowSetAmountScreen()
+        case let .coinControlSetAmount(id: _, utxos: utxos):
+            SendFlowCoinControlSetAmountScreen(utxos: utxos)
         case let .confirm(confirm):
             SendFlowConfirmScreen(
                 id: confirm.id,

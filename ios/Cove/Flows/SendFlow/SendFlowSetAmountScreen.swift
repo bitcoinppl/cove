@@ -13,20 +13,12 @@ import SwiftUI
 
 private typealias FocusField = SendFlowPresenter.FocusField
 private typealias SheetState = SendFlowPresenter.SheetState
-private typealias AlertState = SendFlowAlertState
 
 struct SendFlowSetAmountScreen: View {
     @Environment(AppManager.self) private var app
     @Environment(SendFlowManager.self) private var sendFlowManager
     @Environment(WalletManager.self) private var manager
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    let id: WalletId
-
-    @State var amount: Amount? = nil
-
-    // private
     @State private var isLoading: Bool = true
     @State private var loadingOpacity: CGFloat = 1
 
@@ -47,20 +39,8 @@ struct SendFlowSetAmountScreen: View {
         manager.walletMetadata
     }
 
-    private var network: Network {
-        metadata.network
-    }
-
-    private var totalSpentInFiat: String {
-        sendFlowManager.totalSpentInFiat
-    }
-
     private var address: Binding<String> {
         sendFlowManager.enteringAddress
-    }
-
-    private var totalSending: String {
-        sendFlowManager.sendAmountBtc
     }
 
     // MARK: Actions
@@ -103,15 +83,6 @@ struct SendFlowSetAmountScreen: View {
         return true
     }
 
-    /// doing it this way prevents an alert popping up when the user just goes back
-    private func setAlertState(_ error: SendFlowError) {
-        sendFlowManager.presenter.alertState = .init(.error(error))
-    }
-
-    var selectedFeeRate: FeeRateOptionWithTotalFee? {
-        sendFlowManager.selectedFeeRate
-    }
-
     var feeRateOptions: FeeRateOptionsWithTotalFee? {
         sendFlowManager.feeRateOptions
     }
@@ -145,18 +116,6 @@ struct SendFlowSetAmountScreen: View {
                 sendFlowManager: sendFlowManager
             )
         )
-    }
-
-    private var totalFeeString: String? {
-        sendFlowManager.totalFeeString
-    }
-
-    private var totalSpentBtc: String {
-        sendFlowManager.totalSpentInBtc
-    }
-
-    private func clearSendAmount() {
-        sendFlowManager.dispatch(action: .clearSendAmount)
     }
 
     private func pricesChanged(_: PriceResponse?, _ newPrices: PriceResponse?) {
@@ -255,21 +214,6 @@ struct SendFlowSetAmountScreen: View {
                 scrollPosition.scrollTo(id: newField)
             }
         }
-    }
-
-    private func setMaxSelected() {
-        Log.debug("setMaxSelected")
-        sendFlowManager.dispatch(action: .selectMaxSend)
-    }
-
-    private func clearAddress() {
-        Log.debug("clearAddress")
-        sendFlowManager.dispatch(action: .clearAddress)
-    }
-
-    private func pasteAddress() {
-        let address = UIPasteboard.general.string ?? ""
-        sendFlowManager.dispatch(action: .changeEnteringAddress(address))
     }
 
     private func showFeeSelection() {
@@ -525,12 +469,10 @@ private struct SendFlowFeeSelectionSheet: View {
         NavigationStack {
             let manager = WalletManager(preview: .only)
 
-            SendFlowSetAmountScreen(
-                id: WalletId()
-            )
-            .environment(manager)
-            .environment(AppManager.shared)
-            .environment(SendFlowPresenter(app: AppManager.shared, manager: manager))
+            SendFlowSetAmountScreen()
+                .environment(manager)
+                .environment(AppManager.shared)
+                .environment(SendFlowPresenter(app: AppManager.shared, manager: manager))
         }
     }
 }
@@ -540,12 +482,10 @@ private struct SendFlowFeeSelectionSheet: View {
         NavigationStack {
             let manager = WalletManager(preview: .only)
 
-            SendFlowSetAmountScreen(
-                id: WalletId()
-            )
-            .environment(manager)
-            .environment(AppManager.shared)
-            .environment(SendFlowPresenter(app: AppManager.shared, manager: manager))
+            SendFlowSetAmountScreen()
+                .environment(manager)
+                .environment(AppManager.shared)
+                .environment(SendFlowPresenter(app: AppManager.shared, manager: manager))
         }
     }
 }

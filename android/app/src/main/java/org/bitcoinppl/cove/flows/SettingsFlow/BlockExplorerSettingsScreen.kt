@@ -48,7 +48,6 @@ import kotlinx.coroutines.launch
 import org.bitcoinppl.cove.R
 import org.bitcoinppl.cove.TaggedItem
 import org.bitcoinppl.cove.UiText
-import org.bitcoinppl.cove.localizedDisplayText
 import org.bitcoinppl.cove.views.MaterialDivider
 import org.bitcoinppl.cove.views.MaterialSection
 import org.bitcoinppl.cove.views.SectionHeader
@@ -75,18 +74,17 @@ fun BlockExplorerSettingsScreen(
     val updateFailedMessage = stringResource(R.string.block_explorer_update_failed_message)
 
     // only Bitcoin explorer overrides are editable; other networks use built-in defaults
-    val editableNetworks = remember { listOf(Network.BITCOIN) }
-    var selectedNetwork by remember { mutableStateOf(Network.BITCOIN) }
-    var input by remember(selectedNetwork) {
-        mutableStateOf(config.customBlockExplorer(selectedNetwork) ?: "")
+    val network = Network.BITCOIN
+    var input by remember {
+        mutableStateOf(config.customBlockExplorer(network) ?: "")
     }
-    var preview by remember(selectedNetwork) {
-        mutableStateOf(config.effectiveBlockExplorerPreview(selectedNetwork))
+    var preview by remember {
+        mutableStateOf(config.effectiveBlockExplorerPreview(network))
     }
-    var selectedOption by remember(selectedNetwork) {
-        mutableStateOf(config.selectedBlockExplorerOption(selectedNetwork))
+    var selectedOption by remember {
+        mutableStateOf(config.selectedBlockExplorerOption(network))
     }
-    var isSaving by remember(selectedNetwork) { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
     val blockExplorerOptions = remember { allBlockExplorerOptions() }
 
     fun showAlert(
@@ -103,14 +101,14 @@ fun BlockExplorerSettingsScreen(
     }
 
     fun reload() {
-        input = config.customBlockExplorer(selectedNetwork) ?: ""
-        preview = config.effectiveBlockExplorerPreview(selectedNetwork)
-        selectedOption = config.selectedBlockExplorerOption(selectedNetwork)
+        input = config.customBlockExplorer(network) ?: ""
+        preview = config.effectiveBlockExplorerPreview(network)
+        selectedOption = config.selectedBlockExplorerOption(network)
     }
 
     fun updatePreview(value: String) {
         try {
-            preview = config.previewCustomBlockExplorer(selectedNetwork, value)
+            preview = config.previewCustomBlockExplorer(network, value)
         } catch (e: Exception) {
             preview = ""
         }
@@ -120,14 +118,13 @@ fun BlockExplorerSettingsScreen(
         if (isSaving) return
 
         val inputToSave = input
-        val networkToSave = selectedNetwork
         scope.launch {
             isSaving = true
             try {
-                val normalized = config.setCustomBlockExplorer(networkToSave, inputToSave)
+                val normalized = config.setCustomBlockExplorer(network, inputToSave)
                 input = normalized
-                preview = config.effectiveBlockExplorerPreview(networkToSave)
-                selectedOption = config.selectedBlockExplorerOption(networkToSave)
+                preview = config.effectiveBlockExplorerPreview(network)
+                selectedOption = config.selectedBlockExplorerOption(network)
                 keyboardController?.hide()
                 isSaving = false
 
@@ -143,9 +140,9 @@ fun BlockExplorerSettingsScreen(
 
     fun savePreset(option: BlockExplorerOption) {
         try {
-            input = config.setBlockExplorerOption(selectedNetwork, option) ?: ""
-            preview = config.effectiveBlockExplorerPreview(selectedNetwork)
-            selectedOption = config.selectedBlockExplorerOption(selectedNetwork)
+            input = config.setBlockExplorerOption(network, option) ?: ""
+            preview = config.effectiveBlockExplorerPreview(network)
+            selectedOption = config.selectedBlockExplorerOption(network)
         } catch (e: Exception) {
             showAlert(updateFailedTitle, updateFailedMessage)
         }
@@ -153,7 +150,7 @@ fun BlockExplorerSettingsScreen(
 
     fun reset() {
         try {
-            config.clearCustomBlockExplorer(selectedNetwork)
+            config.clearCustomBlockExplorer(network)
             reload()
         } catch (e: Exception) {
             showAlert(updateFailedTitle, updateFailedMessage)
@@ -207,27 +204,6 @@ fun BlockExplorerSettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(paddingValues),
         ) {
-            if (editableNetworks.size > 1) {
-                SectionHeader(stringResource(R.string.title_settings_network), showDivider = false)
-                MaterialSection {
-                    Column {
-                        editableNetworks.forEachIndexed { index, network ->
-                            NetworkPickerRow(
-                                network = network,
-                                isSelected = selectedNetwork == network,
-                                onClick = {
-                                    selectedNetwork = network
-                                },
-                            )
-
-                            if (index < editableNetworks.size - 1) {
-                                MaterialDivider()
-                            }
-                        }
-                    }
-                }
-            }
-
             SectionHeader(stringResource(R.string.block_explorer_description_title), showDivider = false)
             MaterialSection {
                 Text(
@@ -330,36 +306,6 @@ private fun BlockExplorerOptionRow(
         Text(
             text = option.localizedDisplayText().asString(),
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-
-        if (isSelected) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun NetworkPickerRow(
-    network: Network,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = network.localizedDisplayText().asString(),
-            style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
 

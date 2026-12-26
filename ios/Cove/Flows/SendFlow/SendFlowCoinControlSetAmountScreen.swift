@@ -13,16 +13,12 @@ import SwiftUI
 
 private typealias FocusField = SendFlowPresenter.FocusField
 private typealias SheetState = SendFlowPresenter.SheetState
-private typealias AlertState = SendFlowAlertState
 
 struct SendFlowCoinControlSetAmountScreen: View {
     @Environment(AppManager.self) private var app
     @Environment(SendFlowManager.self) private var sendFlowManager
     @Environment(WalletManager.self) private var manager
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    let id: WalletId
     let utxos: [Utxo]
 
     @State private var scannedRequest: TaggedItem<AddressWithNetwork>? = .none
@@ -45,26 +41,6 @@ struct SendFlowCoinControlSetAmountScreen: View {
         manager.walletMetadata
     }
 
-    private var network: Network {
-        metadata.network
-    }
-
-    private var totalSpentInFiat: String {
-        sendFlowManager.totalSpentInFiat
-    }
-
-    private var totalFeeString: String? {
-        sendFlowManager.totalFeeString
-    }
-
-    private var totalSpentBtc: String {
-        sendFlowManager.totalSpentInBtc
-    }
-
-    private var totalSending: String {
-        sendFlowManager.sendAmountBtc
-    }
-
     // MARK: Actions
 
     /// validate, create final psbt and send to next screen
@@ -74,15 +50,6 @@ struct SendFlowCoinControlSetAmountScreen: View {
 
     private func dismissIfValid() {
         if validate(true) { presenter.focusField = .none }
-    }
-
-    /// doing it this way prevents an alert popping up when the user just goes back
-    private func setAlertState(_ error: SendFlowError) {
-        sendFlowManager.presenter.alertState = .init(.error(error))
-    }
-
-    var selectedFeeRate: FeeRateOptionWithTotalFee? {
-        sendFlowManager.selectedFeeRate
     }
 
     var feeRateOptions: FeeRateOptionsWithTotalFee? {
@@ -128,10 +95,6 @@ struct SendFlowCoinControlSetAmountScreen: View {
 
     private func validate(_ displayAlert: Bool = false) -> Bool {
         sendFlowManager.validate(displayAlert: displayAlert)
-    }
-
-    private func validateAmount(displayAlert: Bool = false) -> Bool {
-        sendFlowManager.validateAmount(displayAlert: displayAlert)
     }
 
     private func validateAddress(displayAlert: Bool = false) -> Bool {
@@ -200,16 +163,6 @@ struct SendFlowCoinControlSetAmountScreen: View {
         )
 
         sendFlowManager.dispatch(action: .notifyFocusFieldChanged(old: oldField, new: newField))
-    }
-
-    private func clearAddress() {
-        Log.debug("clearAddress")
-        sendFlowManager.dispatch(action: .clearAddress)
-    }
-
-    private func pasteAddress() {
-        let address = UIPasteboard.general.string ?? ""
-        sendFlowManager.dispatch(action: .changeEnteringAddress(address))
     }
 
     private func showCustomAmount() {
@@ -452,7 +405,7 @@ private struct SendFlowCoinControlFeeSelectionSheet: View {
                 let sendFlowManager = SendFlowManager(rustSendFlowManager, presenter: presenter)
 
                 SendFlowCoinControlSetAmountScreen(
-                    id: WalletId(), utxos: previewNewUtxoList(outputCount: 15, changeCount: 3)
+                    utxos: previewNewUtxoList(outputCount: 15, changeCount: 3)
                 )
                 .environment(manager)
                 .environment(AppManager.shared)

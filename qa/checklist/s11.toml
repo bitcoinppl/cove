@@ -255,7 +255,7 @@ paths = [
   "ios/Cove/Flows/NewWalletFlow/HotWallet/HotWalletImportScreen.swift",
   "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
   "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/hot_wallet/HotWalletImportScreen.kt",
-  "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/QrCodeImportScreen.kt",
+  "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/ColdWalletQrScanScreen.kt",
 ]
 coverage = [
     "rust:rust/src/wallet_lifecycle/tests.rs::deleting_the_current_hot_wallet_clears_it_and_the_words_restore_it",
@@ -302,7 +302,7 @@ paths = [
   "ios/Cove/Flows/NewWalletFlow/HotWallet/HotWalletImportScreen.swift",
   "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
   "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/hot_wallet/HotWalletImportScreen.kt",
-  "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/QrCodeImportScreen.kt",
+  "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/ColdWalletQrScanScreen.kt",
 ]
 coverage = [
     "rust:rust/src/wallet_lifecycle/tests.rs::deleting_a_non_current_watch_wallet_keeps_the_selection_and_the_export_restores_it",
@@ -348,7 +348,7 @@ paths = [
   "ios/Cove/Flows/NewWalletFlow/HotWallet/HotWalletImportScreen.swift",
   "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift",
   "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/hot_wallet/HotWalletImportScreen.kt",
-  "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/QrCodeImportScreen.kt",
+  "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/ColdWalletQrScanScreen.kt",
 ]
 coverage = [
     "rust:rust/src/wallet_lifecycle/tests.rs::deleting_the_last_decoy_wallet_leaves_main_alone_and_the_export_restores_it",

@@ -20,8 +20,6 @@ struct BackupExportView: View {
     @State private var warningMessage: String? = nil
     @State private var exportTask: Task<Void, Never>? = nil
     @State private var tempFileURL: URL? = nil
-    @State private var shareSheetPresented = false
-    @State private var showSaveToPasswords = false
     @State private var pendingExportAfterPasswordSetup = false
     @State private var passwordCopiedMessage: String? = nil
     @State private var passwordDelegate: PasswordRetrievalDelegate? = nil
@@ -58,45 +56,40 @@ struct BackupExportView: View {
         PasswordCopiedAlert(
             message: $passwordCopiedMessage,
             continueExport: continuePendingExportIfReady,
-            content: SaveToPasswordsAlert(
-                isPresented: $showSaveToPasswords,
-                save: saveToPasswords,
-                skip: continuePendingExportIfReady,
-                content: ExportWarningAlert(
-                    message: $warningMessage,
-                    content: ExportFailureAlert(
-                        message: $errorMessage,
-                        content: ExportConfirmationAlert(
-                            isPresented: exportConfirmationIsPresented,
-                            export: exportBackup,
-                            content: BackupExportForm(
-                                password: $password,
-                                isPasswordVisible: $isPasswordVisible,
-                                isManualPasswordEntryVisible: isManualPasswordEntryVisible,
-                                isManualPasswordFieldFocused: $isManualPasswordFieldFocused,
-                                generatedPassword: generatedPassword,
-                                isPasswordValid: isPasswordValid,
-                                passwordStatusText: passwordStatusText,
-                                isExporting: isExporting,
-                                actions: BackupPasswordActions(
-                                    generate: prepareGeneratedPassword,
-                                    retrieve: retrieveFromPasswords,
-                                    toggleManualEntry: showManualPasswordEntry,
-                                    copy: copyPassword
-                                ),
-                                passwordSetupOptions: BackupPasswordSetupOptions(
-                                    isPresented: passwordSetupOptionsIsPresented,
-                                    generate: prepareGeneratedPassword,
-                                    retrieve: retrieveFromPasswords,
-                                    enterManually: showManualPasswordEntry,
-                                    cancel: cancelPendingExport
-                                ),
-                                saveToPasswords: saveToPasswords,
-                                clearGeneratedPassword: clearGeneratedPassword,
-                                export: handleExportTapped
-                            )
-                            .onDisappear(perform: handleDisappear)
+            content: ExportWarningAlert(
+                message: $warningMessage,
+                content: ExportFailureAlert(
+                    message: $errorMessage,
+                    content: ExportConfirmationAlert(
+                        isPresented: exportConfirmationIsPresented,
+                        export: exportBackup,
+                        content: BackupExportForm(
+                            password: $password,
+                            isPasswordVisible: $isPasswordVisible,
+                            isManualPasswordEntryVisible: isManualPasswordEntryVisible,
+                            isManualPasswordFieldFocused: $isManualPasswordFieldFocused,
+                            generatedPassword: generatedPassword,
+                            isPasswordValid: isPasswordValid,
+                            passwordStatusText: passwordStatusText,
+                            isExporting: isExporting,
+                            actions: BackupPasswordActions(
+                                generate: prepareGeneratedPassword,
+                                retrieve: retrieveFromPasswords,
+                                toggleManualEntry: showManualPasswordEntry,
+                                copy: copyPassword
+                            ),
+                            passwordSetupOptions: BackupPasswordSetupOptions(
+                                isPresented: passwordSetupOptionsIsPresented,
+                                generate: prepareGeneratedPassword,
+                                retrieve: retrieveFromPasswords,
+                                enterManually: showManualPasswordEntry,
+                                cancel: cancelPendingExport
+                            ),
+                            saveToPasswords: saveToPasswords,
+                            clearGeneratedPassword: clearGeneratedPassword,
+                            export: handleExportTapped
                         )
+                        .onDisappear(perform: handleDisappear)
                     )
                 )
             )
@@ -254,9 +247,7 @@ struct BackupExportView: View {
                         ? nil
                         : "Some data could not be exported:\n" + warnings.joined(separator: "\n")
 
-                    shareSheetPresented = true
                     ShareSheet.present(for: fileURL) { completed in
-                        shareSheetPresented = false
                         do {
                             try FileManager.default.removeItem(at: fileURL)
                         } catch {
@@ -654,23 +645,6 @@ private struct ExportWarningAlert<Content: View>: View {
 
     private func clearMessage() {
         message = nil
-    }
-}
-
-private struct SaveToPasswordsAlert<Content: View>: View {
-    @Binding var isPresented: Bool
-
-    let save: () -> Void
-    let skip: () -> Void
-    let content: Content
-
-    var body: some View {
-        content.alert("Save to Apple Passwords?", isPresented: $isPresented) {
-            Button("Save", action: save)
-            Button("Skip", role: .cancel, action: skip)
-        } message: {
-            Text("Save the backup password to Apple Passwords so you can retrieve it later during import. If you use a third-party password manager, copy the password and save it manually instead.")
-        }
     }
 }
 

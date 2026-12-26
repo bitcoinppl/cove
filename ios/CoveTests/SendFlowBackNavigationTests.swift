@@ -161,7 +161,7 @@ private struct SendNavigationTestRoot: View {
         NavigationStack(path: $probe.path) {
             SelectedWalletScreen(manager: manager)
                 .navigationDestination(for: Int.self) { _ in
-                    SendFlowSetAmountScreen(id: manager.id)
+                    SendFlowSetAmountScreen()
                 }
         }
         // the app root injects the safe area the wallet screen lays out with

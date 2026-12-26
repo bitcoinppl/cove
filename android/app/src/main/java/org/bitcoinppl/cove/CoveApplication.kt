@@ -1,8 +1,6 @@
 package org.bitcoinppl.cove
 
 import android.app.Application
-import android.content.ComponentCallbacks2
-import android.content.res.Configuration
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -108,7 +106,6 @@ open class CoveApplication : Application() {
 
         connectivityAccess?.start()
         setupLifecycleObserver()
-        setupMemoryCallbacks()
     }
 
     /**
@@ -215,26 +212,6 @@ open class CoveApplication : Application() {
                     // app going to background
                     handleBackground()
                 }
-            },
-        )
-    }
-
-    private fun setupMemoryCallbacks() {
-        registerComponentCallbacks(
-            object : ComponentCallbacks2 {
-                // NOTE: Do NOT cleanup FFI objects on any trim memory level.
-                // TRIM_MEMORY_COMPLETE is delivered while the process is still alive in background.
-                // Rust singletons cannot be reinitialized once closed, so cleanup would break
-                // the app when the user returns. Let Android kill the process if it needs memory.
-                override fun onTrimMemory(level: Int) {
-                    Log.d(TAG, "onTrimMemory called with level: $level (no cleanup performed)")
-                }
-
-                override fun onConfigurationChanged(newConfig: Configuration) {
-                    // no-op
-                }
-
-                override fun onLowMemory() = Unit
             },
         )
     }

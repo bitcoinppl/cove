@@ -17,11 +17,6 @@ struct BitcoinShieldIcon: View {
     var shieldColor: Color? = nil
     var bitcoinColor: Color? = nil
 
-    var isResizable = false
-    func resizable() -> Self {
-        Self(isResizable: true)
-    }
-
     /// private
     private var _shieldColor: Color {
         shieldColor ?? color ?? bitcoinColor ?? .primary
@@ -328,25 +323,13 @@ struct BitcoinShieldIcon: View {
     }
 
     var body: some View {
-        if isResizable {
-            GeometryReader { proxy in
-                ZStack { icon }
-                    .frame(width: size.width, height: size.height)
-                    .scaleEffect(
-                        x: proxy.size.width / size.width,
-                        y: proxy.size.height / size.height
-                    )
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-            }
-        } else {
-            ZStack { icon }
-                .frame(width: 103, height: 125)
-                .scaleEffect(
-                    x: size.width / 103,
-                    y: size.height / 125
-                )
-                .frame(width: size.width, height: size.height)
-        }
+        ZStack { icon }
+            .frame(width: 103, height: 125)
+            .scaleEffect(
+                x: size.width / 103,
+                y: size.height / 125
+            )
+            .frame(width: size.width, height: size.height)
     }
 }
 
