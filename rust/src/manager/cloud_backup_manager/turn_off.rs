@@ -1210,6 +1210,9 @@ mod tests {
 
     #[test]
     fn an_own_record_whose_secret_left_turns_a_confirmed_review_into_growth() {
+        // The Turn Off recheck re-reads the keychain before commit (#1162). A deletion that
+        // removed the secret after the review's Held snapshot must grow the impact so the
+        // commit does not delete the cloud copy that still holds it
         let facts = facts_read(&["a"], &[]);
         let confirmed = DisableImpact::assess(&evidence(&["a"], &["a"]), &facts);
         let lost = DisableImpact::assess(
@@ -1218,6 +1221,25 @@ mod tests {
         );
 
         assert!(lost.grew_since(&confirmed));
+    }
+
+    #[test]
+    fn unread_local_evidence_forces_unknown_assessment_and_two_confirmations() {
+        // A deletion in progress returns LocalEvidence::Unread so Turn Off cannot treat Held
+        // secrets as safe while the keychain is being cleared
+        let facts = facts_read(&["a"], &[]);
+        let impact = DisableImpact::assess(
+            &DisableEvidence {
+                local: LocalEvidence::Unread,
+                ..evidence(&["a"], &["a"])
+            },
+            &facts,
+        );
+
+        let screen = impact.screen();
+        assert!(matches!(screen.assessment, CloudBackupInventoryAssessment::Unknown { .. }));
+        assert_eq!(screen.confirmation, CloudBackupDisableConfirmation::Two);
+        assert!(impact.grew_since(&DisableImpact::assess(&evidence(&["a"], &["a"]), &facts)));
     }
 
     #[test]

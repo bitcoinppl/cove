@@ -22,6 +22,28 @@ use super::{
     shutdown::TerminalShutdownFailure, terminal_shutdown, test_support::enter_wallet_deletion,
 };
 
+#[test]
+fn destructive_work_in_progress_follows_coordinator_phase() {
+    let coordinator = WalletLifecycleCoordinator::default();
+    assert!(!coordinator.destructive_work_in_progress());
+
+    let wallet_id = crate::wallet::metadata::WalletId::preview_new_random();
+    coordinator.data.lock().phase = CoordinatorPhase::PreparingDeletion(wallet_id.clone());
+    assert!(coordinator.destructive_work_in_progress());
+
+    coordinator.data.lock().phase = CoordinatorPhase::Deleting(wallet_id);
+    assert!(coordinator.destructive_work_in_progress());
+
+    coordinator.data.lock().phase = CoordinatorPhase::PreparingFullWipe;
+    assert!(coordinator.destructive_work_in_progress());
+
+    coordinator.data.lock().phase = CoordinatorPhase::Wiping;
+    assert!(coordinator.destructive_work_in_progress());
+
+    coordinator.data.lock().phase = CoordinatorPhase::Available;
+    assert!(!coordinator.destructive_work_in_progress());
+}
+
 #[derive(Debug)]
 struct TestActor {
     release: Arc<Notify>,
