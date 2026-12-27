@@ -5871,6 +5871,42 @@ mod tests {
         assert!(after_failing, "the node failure never showed once Tor failed");
     }
 
+    // Arti tries again after a failed bootstrap attempt, so the wallet kept the node failure on
+    // screen and never scanned again when a later attempt connected
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_node_failure_waits_out_a_failed_tor_bootstrap_attempt() {
+        let tor = TorTest::start().await;
+        crate::database::test_support::init_test_database();
+        set_unreachable_tor_routed_esplora_node();
+
+        let proxy = closed_proxy_address();
+        tor.hold_built_in_starting(proxy.clone());
+
+        let metadata = WalletMetadata::preview_new();
+        let wallet = persisted_preview_wallet(metadata.clone());
+        let (_addr, receiver) = spawn_test_wallet_actor(wallet);
+        let while_connecting = messages_within(&receiver, Duration::from_secs(2)).await;
+
+        tor.fail_built_in_bootstrap_attempt(proxy.clone());
+        let after_failed_attempt = messages_within(&receiver, Duration::from_secs(2)).await;
+
+        // the wallet tries again once Tor is up, and that failure is real
+        tor.finish_built_in_start(proxy);
+        let after_connecting = wait_for_node_connection_failed(&receiver).await;
+
+        restore_default_bitcoin_node();
+        let _ = crate::wallet::delete_wallet_specific_data(&metadata.id);
+
+        assert!(
+            !while_connecting
+                .iter()
+                .chain(&after_failed_attempt)
+                .any(contains_node_connection_failed),
+            "the node failure showed while Tor was still retrying its bootstrap"
+        );
+        assert!(after_connecting, "the wallet never tried the node again once Tor was up");
+    }
+
     // a node on the local network connects directly, so Tor connecting can't be why it failed
     #[tokio::test(flavor = "current_thread")]
     async fn a_local_node_failure_while_tor_connects_shows_at_once() {

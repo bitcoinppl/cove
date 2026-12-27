@@ -134,6 +134,22 @@ impl TorState {
         }
     }
 
+    /// Whether built-in Tor is still joining the network, when a connection through it can fail
+    /// only because Tor isn't up yet
+    ///
+    /// A failed bootstrap attempt counts: the client keeps running with its route and tries
+    /// again after a delay. A failure that took the route away, such as a client that couldn't
+    /// start or settings that can't be read, is final
+    pub fn is_connecting(&self) -> bool {
+        match self.status {
+            TorStatus::Starting { .. } => true,
+            TorStatus::Failed { .. } => {
+                self.settings == Some(TorSettings::BuiltIn) && self.route.is_ok()
+            }
+            TorStatus::Off | TorStatus::Ready | TorStatus::UsingProxy => false,
+        }
+    }
+
     /// Whether Settings lists Tor: once it has been on, while it's on, and while its saved
     /// setting can't be read, so the user can always reach the screen that fixes or turns it off
     pub fn shows_in_settings(&self) -> bool {
@@ -218,21 +234,28 @@ impl TorService {
         self.state.borrow().settings == Some(TorSettings::Off)
     }
 
-    /// Whether built-in Tor is still joining the network, when a connection through it can fail
-    /// only because Tor isn't up yet
+    /// Whether built-in Tor is still joining the network, see [`TorState::is_connecting`]
     pub fn is_connecting(&self) -> bool {
-        matches!(self.state.borrow().status, TorStatus::Starting { .. })
+        self.state.borrow().is_connecting()
     }
 
-    /// Waits until Tor carries traffic, failing with the reason when it fails or turns off
+    /// Waits until Tor carries traffic, failing with the reason when it fails for good or turns
+    /// off
+    ///
+    /// A failed bootstrap attempt doesn't end the wait, since built-in Tor tries again
     pub async fn wait_until_connected(&self) -> Result<(), String> {
         let mut state = self.subscribe();
         loop {
-            match &state.borrow_and_update().status {
-                TorStatus::Ready | TorStatus::UsingProxy => return Ok(()),
-                TorStatus::Failed { message } => return Err(message.clone()),
-                TorStatus::Off => return Err("Tor is off".to_string()),
-                TorStatus::Starting { .. } => {}
+            {
+                let current = state.borrow_and_update();
+                match &current.status {
+                    TorStatus::Ready | TorStatus::UsingProxy => return Ok(()),
+                    TorStatus::Off => return Err("Tor is off".to_string()),
+                    TorStatus::Failed { message } if !current.is_connecting() => {
+                        return Err(message.clone());
+                    }
+                    TorStatus::Failed { .. } | TorStatus::Starting { .. } => {}
+                }
             }
 
             // the service lives for the whole process, so its channel never closes
