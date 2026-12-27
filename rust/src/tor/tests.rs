@@ -267,3 +267,25 @@ async fn choosing_the_running_mode_again_changes_nothing() {
     TorService::global().set_settings(TorSettings::Proxy(proxy)).unwrap();
     assert!(!state.has_changed().unwrap(), "saving the running mode republished it");
 }
+
+// Arti tries again after a failed bootstrap attempt, so a wait for Tor outlasts the attempt and
+// ends when a later one connects, while a failure that took the route away still ends it
+#[tokio::test]
+async fn a_wait_for_tor_outlasts_a_failed_bootstrap_attempt() {
+    let tor = TorTest::start().await;
+    let proxy = closed_proxy_address();
+    tor.hold_built_in_starting(proxy.clone());
+
+    let wait = tokio::spawn(TorService::global().wait_until_connected());
+    tor.fail_built_in_bootstrap_attempt(proxy.clone());
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!wait.is_finished(), "the wait gave up on a bootstrap attempt Tor retries");
+
+    tor.finish_built_in_start(proxy.clone());
+    assert_eq!(wait.await.unwrap(), Ok(()));
+
+    tor.hold_built_in_starting(proxy);
+    let wait = tokio::spawn(TorService::global().wait_until_connected());
+    tor.fail_built_in_start();
+    assert!(wait.await.unwrap().is_err(), "the wait outlasted a start that can't recover");
+}

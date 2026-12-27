@@ -203,6 +203,13 @@ impl TorTest {
         TorService::global().publish(Some(TorSettings::BuiltIn), route, status);
     }
 
+    /// Fails one bootstrap attempt of the start [`Self::hold_built_in_starting`] holds, the way
+    /// the running client reports it: its route stays, since Arti tries again after a delay
+    pub(crate) fn fail_built_in_bootstrap_attempt(&self, proxy: ProxyAddress) {
+        let status = TorStatus::Failed { message: "Tor couldn't join the network".to_string() };
+        TorService::global().publish(Some(TorSettings::BuiltIn), Ok(built_in_route(proxy)), status);
+    }
+
     /// Finishes the start [`Self::hold_built_in_starting`] holds
     pub(crate) fn finish_built_in_start(&self, proxy: ProxyAddress) {
         let status = TorStatus::Ready;
