@@ -6,7 +6,7 @@ use tracing::{info, warn};
 use zeroize::Zeroizing;
 
 use crate::backup::error::BackupError;
-use crate::backup::model::{WalletBackup, WalletSecret};
+use crate::backup::model::WalletBackup;
 use crate::backup::recovery::{
     RestoreArtifactSnapshot, SnapshotCaptureError, StorageOccupancy, ValidatedRestoreWalletId,
     WalletKeychainItems,
@@ -536,7 +536,7 @@ pub(crate) fn restore_cloud_descriptor_wallet(
     metadata: &WalletMetadata,
     backup: &WalletBackup,
 ) -> Result<CloudRestoredWallet, CloudRestoreError> {
-    let prepared = prepare_public_wallet(backup, matches!(&backup.secret, WalletSecret::Unknown))?;
+    let prepared = prepare_public_wallet(backup)?;
 
     match VerifiedCloudRestorePlan::<PublicWalletWrites>::prepare(metadata, prepared)? {
         LocalFit::Adopt(plan) => plan.execute(metadata),
@@ -572,6 +572,7 @@ mod tests {
     use bdk_wallet::{bitcoin::bip32::Xpub, descriptor::ExtendedDescriptor};
     use cove_device::keychain::Keychain;
 
+    use crate::backup::model::WalletSecret;
     use crate::database::Database;
     use crate::test_support::{
         WALLET_MNEMONIC_CRYPTOR_KEY_SUFFIX, WALLET_MNEMONIC_KEY_SUFFIX, WALLET_XPUB_KEY_SUFFIX,

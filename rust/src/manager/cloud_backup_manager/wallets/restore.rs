@@ -948,6 +948,18 @@ mod tests {
     }
 
     #[test]
+    fn startup_accepts_a_watch_only_copy_with_hot_wallet_metadata() {
+        let mut metadata = public_metadata("watch only");
+        metadata.wallet_type = crate::wallet::metadata::WalletType::Hot;
+        let mut wallet = test_public_wallet(&metadata, 0);
+        wallet.check_startup_restore().expect("watch-only descriptors can restore");
+        assert_eq!(wallet.recovery_material(), BackupRecoveryMaterial::PublicOnly);
+
+        wallet.entry.descriptors = None;
+        assert!(wallet.check_startup_restore().is_err());
+    }
+
+    #[test]
     fn startup_requires_importable_public_keys_and_readable_labels() {
         let metadata = public_metadata("cold wallet");
         let mut wallet = test_public_wallet(&metadata, 0);

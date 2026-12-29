@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use cove_cspp::CsppError;
 use cove_cspp::backup_data::PasskeyProviderHint;
 use cove_cspp::master_key::FolderKey;
 use cove_cspp::master_key_crypto;
@@ -146,8 +147,17 @@ enum PasskeyAttempt {
     /// Discovery found no passkey on this device, which says nothing about whether the backup's
     /// passkey exists elsewhere
     NoCredential,
-    /// The platform failed before it presented the request
+    /// The platform did not present the request or the opened key was unreadable
     Inconclusive,
+}
+
+impl From<CsppError> for PasskeyAttempt {
+    fn from(error: CsppError) -> Self {
+        match error {
+            CsppError::WrongKey => Self::Mismatch,
+            _ => Self::Inconclusive,
+        }
+    }
 }
 
 /// Where the wrapper's passkey was created; a hint whose wrapper names another namespace is
@@ -459,20 +469,20 @@ impl NamespacePasskeyMatchSession {
 
             self.attempted_candidates.insert(identity);
             let prf_key = prf_output_to_key(prf_output)?;
-            if let Ok(key) = master_key_crypto::open_namespace_master_key(
+            match master_key_crypto::open_namespace_master_key(
                 &candidate.encrypted,
                 &prf_key,
                 &candidate.namespace_id,
             ) {
-                matches.push(NamespaceMatch {
+                Ok(key) => matches.push(NamespaceMatch {
                     provider_hint: provider_hint(candidate),
                     key,
                     prf_salt: candidate.encrypted.prf_salt,
                     credential_id,
                     opened_wrapper: candidate.wrapper.clone(),
-                });
-            } else {
-                self.attempts.push(PasskeyAttempt::Mismatch);
+                }),
+
+                Err(error) => self.attempts.push(error.into()),
             }
         }
 
@@ -530,4 +540,16 @@ impl NamespacePasskeyMatchSession {
 
 fn cancellation_requested(cancellation: &AtomicBool) -> bool {
     cancellation.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_master_key_is_not_a_passkey_mismatch() {
+        let unreadable = CsppError::Decrypt("invalid key length".into());
+        assert_eq!(PasskeyAttempt::from(unreadable), PasskeyAttempt::Inconclusive);
+        assert_eq!(PasskeyAttempt::from(CsppError::WrongKey), PasskeyAttempt::Mismatch);
+    }
 }

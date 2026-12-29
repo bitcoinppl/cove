@@ -352,14 +352,15 @@ Cloud Backup manager exists, so the namespace has one owner at a time.
 The startup search only decides whether to offer Erase and Restore. After
 confirmation, Cove asks for the passkey. Each listed folder must have a
 readable wrapper. The selected passkey must open it or give a definite
-mismatch. A pending upload, failed read or incomplete passkey request
-stops the reset even if another folder opened.
+mismatch. An unreadable key, pending upload, failed read or incomplete
+passkey request stops the reset even if another folder opened.
 It uses the provider's full listing for each match and checks the upload
 state of the current wrapper and wallet files. At least one wallet must
 exist. Every listed wallet in the matching backups must download, decrypt
 and pass restore planning on an empty device. Cove decodes compressed labels
-and prepares the wallet in memory with the backup importer. If a check
-fails, the device keeps its data.
+and prepares the wallet in memory with the backup importer. As in normal
+cloud restore, a record with only public keys can restore watch-only even
+when its metadata says hot. If a check fails, the device keeps its data.
 The damaged database cannot tell Cove which local wallets are missing from
 the backup. The confirmation includes those wallets in the erase. Onboarding
 then runs the normal restore and can ask for the passkey again. Wipe Data
