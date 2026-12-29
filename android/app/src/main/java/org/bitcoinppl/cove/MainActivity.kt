@@ -220,20 +220,33 @@ class MainActivity : FragmentActivity() {
                 resetCatastrophicCloudRestoreCheck()
                 catastrophicCloudRestoreCheck = CatastrophicCloudRestoreCheck.Checking
                 catastrophicCloudRestoreCheckJob = lifecycleScope.launch {
-                    try {
-                        reset()
-                        resetBootstrapForRestore()
-                        bootstrapFailure = null
-                        needsCatastrophicRecovery = false
-                        bootstrapAttempt += 1
-                    } catch (_: CatastrophicRecoveryException.BackupNotVerified) {
-                        catastrophicCloudRestoreCheck =
-                            CatastrophicCloudRestoreCheck.Complete(CatastrophicCloudRestoreResult.Unreadable)
-                    } catch (error: CatastrophicRecoveryException.Failure) {
-                        Log.e(TAG, "[STARTUP] catastrophic recovery failed", error)
-                        needsCatastrophicRecovery = false
-                        val message = UiText.resource(R.string.common_remaining_failed_to_reset_local_data)
-                        bootstrapFailure = BootstrapFailure.Fatal(message)
+                    val failure =
+                        runCatching {
+                            reset()
+                            resetBootstrapForRestore()
+                        }.exceptionOrNull()
+
+                    when (failure) {
+                        null -> {
+                            bootstrapFailure = null
+                            needsCatastrophicRecovery = false
+                            bootstrapAttempt += 1
+                        }
+
+                        is kotlinx.coroutines.CancellationException -> throw failure
+
+                        is CatastrophicRecoveryException.BackupNotVerified -> {
+                            catastrophicCloudRestoreCheck = CatastrophicCloudRestoreCheck.NotVerified
+                        }
+
+                        is Exception -> {
+                            Log.e(TAG, "[STARTUP] catastrophic recovery failed", failure)
+                            needsCatastrophicRecovery = false
+                            val message = UiText.resource(R.string.common_remaining_failed_to_reset_local_data)
+                            bootstrapFailure = BootstrapFailure.Fatal(message)
+                        }
+
+                        else -> throw failure
                     }
                 }
             }

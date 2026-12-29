@@ -1834,9 +1834,11 @@ needs a backup.
 
 A cloud-only restore can confirm an existing backup only if the downloaded
 record ID matches the ID derived from the decrypted wallet and its metadata.
-A renamed file can restore the wallet. Cove queues a write to its own location
-and waits for confirmation before counting that copy. Existing sync rows
-remain under their current writer's control.
+Current files include their record ID. Cove refuses to read a file moved
+to a different ID. Older files without a stored record ID can still restore
+after a rename. Cove queues a write to the wallet's own location and waits
+for confirmation before counting that copy. Existing sync rows remain
+under their current writer's control.
 
 The Wipe Data PIN erases every wallet on every network in both wallet modes, so
 it can't be turned on while a hot wallet with unverified words has no other

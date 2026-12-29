@@ -43,6 +43,8 @@ internal sealed class CatastrophicCloudRestoreCheck {
 
     data object Checking : CatastrophicCloudRestoreCheck()
 
+    data object NotVerified : CatastrophicCloudRestoreCheck()
+
     data class Complete(
         val result: CatastrophicCloudRestoreResult,
     ) : CatastrophicCloudRestoreCheck()

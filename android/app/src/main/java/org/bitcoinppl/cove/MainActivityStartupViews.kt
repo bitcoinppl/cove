@@ -93,7 +93,12 @@ internal fun CatastrophicRecoveryView(
                     },
                 )
             }
-            val failureMessage = cloudRestoreResult?.localizedFailureMessage()
+            val failureMessage =
+                if (cloudRestoreCheck is CatastrophicCloudRestoreCheck.NotVerified) {
+                    UiText.resource(R.string.common_remaining_cloud_backup_not_verified)
+                } else {
+                    cloudRestoreResult?.localizedFailureMessage()
+                }
             if (failureMessage != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(

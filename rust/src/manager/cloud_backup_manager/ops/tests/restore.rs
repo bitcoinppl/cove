@@ -2489,6 +2489,44 @@ async fn restore_reports_an_unreadable_keychain_when_every_wallet_hits_it() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_current_upload_can_be_read_only_under_its_stored_record_id() {
+    use crate::manager::cloud_backup_manager::wallets::{
+        PreparedWalletBackup, WalletBackupReadError, WalletBackupReader, WalletUpload,
+    };
+
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+    reset_cloud_backup_test_state(&manager, globals);
+
+    let key = cove_cspp::master_key::MasterKey::generate();
+    let namespace = key.namespace_id();
+    let critical_key = zeroize::Zeroizing::new(key.critical_data_key());
+    let metadata = xpub_only_wallet_metadata();
+    let entry = wallet_entry_with_labels(&metadata, None);
+    let prepared = PreparedWalletBackup {
+        record_id: wallet_record_id(metadata.id.as_ref()),
+        revision_hash: entry.content_revision_hash.clone(),
+        metadata,
+        entry,
+    };
+
+    let upload = WalletUpload::encrypt(&prepared, &namespace, &critical_key).unwrap();
+    let (canonical, bytes) = upload.into_parts();
+    let renamed = wallet_record_id("other");
+    globals.cloud.set_wallet_backup(namespace.clone(), canonical.clone(), bytes.clone());
+    globals.cloud.set_wallet_backup(namespace.clone(), renamed.clone(), bytes);
+    let reader = WalletBackupReader::with_critical_key(
+        CloudStorage::global_explicit_client(),
+        namespace,
+        critical_key,
+    );
+
+    assert_eq!(reader.download(&canonical).await.unwrap().metadata.id, prepared.metadata.id);
+    assert!(matches!(reader.read(&renamed).await, Err(WalletBackupReadError::Parse(_))));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_renamed_record_restores_but_only_its_own_location_confirms() {
     let _guard = async_test_lock().lock().await;
     let globals = test_globals();
