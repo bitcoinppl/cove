@@ -7,6 +7,7 @@ target = "manual"
 paths = [
     "rust/src/key_teleport.rs",
     "rust/src/qr_scanner.rs",
+    "rust/src/qr_scanner/**",
     "rust/src/multi_format.rs",
     "ios/Cove/QrCodeScanView.swift",
     "ios/Cove/Extention/StringOrData+Ext.swift",
@@ -49,6 +50,7 @@ target = "manual"
 paths = [
     "rust/src/key_teleport.rs",
     "rust/src/qr_scanner.rs",
+    "rust/src/qr_scanner/**",
     "rust/src/multi_format.rs",
     "ios/Cove/QrCodeScanView.swift",
     "ios/Cove/Extention/StringOrData+Ext.swift",

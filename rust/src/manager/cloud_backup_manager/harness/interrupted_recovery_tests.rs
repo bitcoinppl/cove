@@ -18,7 +18,7 @@ use cove_cspp::backup_data::{
 };
 use cove_cspp::master_key::MasterKey;
 use cove_cspp::master_key_crypto::decrypt_master_key;
-use cove_cspp::wallet_crypto::decrypt_wallet_backup;
+use cove_cspp::wallet_crypto::{decrypt_wallet_backup, encrypt_wallet_entry};
 use cove_cspp::{Cspp, MasterKeyPromotionStatus};
 use cove_device::keychain::Keychain;
 
@@ -582,5 +582,312 @@ fn a_backup_missing_any_part_is_not_whole() {
             a_wallet_short.wallet_backups.remove(lost);
             assert_eq!(whole_backups(&a_wallet_short, &passkeys), BTreeSet::new());
         }
+    });
+}
+
+#[test]
+fn startup_waits_for_the_current_wrapper_even_under_another_passkey() {
+    use super::app::{bounded_block_on, startup_providers};
+    use crate::manager::cloud_backup_manager::catastrophic_recovery::{
+        CatastrophicRecoveryError, reset_local_data_for_cloud_restore,
+    };
+    use cove_cspp::backup_data::MASTER_KEY_RECORD_ID;
+    use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorage};
+
+    let test = concat!(
+        module_path!(),
+        "::startup_waits_for_the_current_wrapper_even_under_another_passkey"
+    );
+    run_case(test, &[PhaseEnd::Exit, PhaseEnd::Exit], |phase| {
+        if phase == 0 {
+            let mut app = seed_a_backup();
+            replace_the_backup(&mut app, Replacement::RegistersPasskey);
+            let_uploads_confirm(&mut app);
+            return;
+        }
+
+        let (cloud, passkey) = startup_providers();
+        let active = keychain_namespace().unwrap();
+        assert_ne!(active, seeded_namespace());
+        let mut account = UserPasskeys::load();
+        assert_eq!(account.credentials().len(), 2);
+        account.pick(account.credentials().first().cloned());
+        passkey.use_account(account);
+        cloud.list_uploads();
+        cloud.inner.set_legacy_wrapper_uploaded(active.clone());
+        cloud.inner.set_master_key_upload_pending(active.clone());
+
+        let client = CloudStorage::global_explicit_client();
+        let any_copy = bounded_block_on(
+            "legacy wrapper",
+            client.is_backup_uploaded(active.clone(), MASTER_KEY_RECORD_ID.to_owned()),
+        );
+        assert_eq!(any_copy.unwrap(), CloudBackupUploadStatus::Uploaded);
+
+        let attempt = || bounded_block_on("startup restore", reset_local_data_for_cloud_restore());
+        assert!(matches!(attempt(), Err(CatastrophicRecoveryError::BackupNotVerified)));
+        assert_eq!(keychain_namespace().as_deref(), Some(active.as_str()));
+        assert_eq!(seeds_on_device(), seeds());
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+
+        cloud.inner.finish_master_key_upload(&active);
+        attempt().expect("the other passkey now gives a definite mismatch");
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 2);
+        assert_eq!(keychain_namespace(), None);
+    });
+}
+
+#[test]
+fn startup_restore_requires_a_conclusive_answer_for_both_folders() {
+    use super::CloudFault;
+    use super::app::{bounded_block_on, startup_providers};
+    use crate::manager::cloud_backup_manager::catastrophic_recovery::{
+        CatastrophicRecoveryError, reset_local_data_for_cloud_restore,
+    };
+    use cove_device::cloud_storage::CloudStorageError;
+
+    let test =
+        concat!(module_path!(), "::startup_restore_requires_a_conclusive_answer_for_both_folders");
+    run_case(test, &[PhaseEnd::Exit, PhaseEnd::Exit], |phase| {
+        if phase == 0 {
+            seed_a_backup_to_merge();
+            return;
+        }
+
+        let (cloud, passkey) = startup_providers();
+        let active = keychain_namespace().unwrap();
+        let local = seeds_on_device();
+        assert_eq!(local.len(), 1);
+        let mut account = UserPasskeys::load();
+        account.pick(account.credentials().first().cloned());
+        passkey.use_account(account);
+        cloud.list_uploads();
+
+        let attempt = || bounded_block_on("startup restore", reset_local_data_for_cloud_restore());
+        let refused = || {
+            assert!(matches!(attempt(), Err(CatastrophicRecoveryError::BackupNotVerified)));
+            assert_eq!(keychain_namespace().as_deref(), Some(active.as_str()));
+            assert_eq!(seeds_on_device(), local);
+            assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+        };
+
+        cloud.inner.set_master_key_upload_pending(active.clone());
+        refused();
+        cloud.inner.finish_master_key_upload(&active);
+
+        cloud.script_next(
+            CloudCall::DownloadMasterKey,
+            CloudFault::Fail(CloudStorageError::Offline("interrupted".into())),
+        );
+        refused();
+        assert!(cloud.pending_scripts().is_empty());
+
+        passkey.set_mode(PasskeyMode::TargetedPresentationFailure);
+        refused();
+        passkey.set_mode(PasskeyMode::Succeeds);
+        attempt().expect("both folders can be read again");
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 3);
+        assert_eq!(keychain_namespace(), None);
+    });
+}
+
+#[test]
+fn startup_restore_requires_every_wallet_before_cleanup() {
+    use super::app::{bounded_block_on, startup_providers};
+    use super::{CallId, CloudFault};
+    use crate::manager::cloud_backup_manager::catastrophic_recovery::{
+        CatastrophicRecoveryError, reset_local_data_for_cloud_restore,
+    };
+    use cove_device::cloud_storage::CloudStorageError;
+
+    let test = concat!(module_path!(), "::startup_restore_requires_every_wallet_before_cleanup");
+    run_case(test, &[PhaseEnd::Exit, PhaseEnd::Exit], |phase| {
+        if phase == 0 {
+            drop(seed_a_backup());
+            return;
+        }
+
+        let (cloud, passkey) = startup_providers();
+        let namespace = seeded_namespace();
+        let mut account = UserPasskeys::load();
+        account.pick(account.credentials().first().cloned());
+        passkey.use_account(account);
+        cloud.list_uploads();
+
+        let attempt = || bounded_block_on("startup restore", reset_local_data_for_cloud_restore());
+        let refused = || {
+            assert!(matches!(attempt(), Err(CatastrophicRecoveryError::BackupNotVerified)));
+            assert_eq!(keychain_namespace().as_deref(), Some(namespace.as_str()));
+            assert_eq!(seeds_on_device(), seeds());
+            assert_eq!(cloud.count(CloudCall::DeleteNamespace), 0);
+        };
+
+        passkey.set_mode(PasskeyMode::NotCompleted);
+        refused();
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+
+        passkey.set_mode(PasskeyMode::Succeeds);
+        cloud.inner.set_master_key_upload_pending(namespace.clone());
+        refused();
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+        cloud.inner.finish_master_key_upload(&namespace);
+
+        cloud.script(
+            CallId::new(CloudCall::DownloadWallet, 2),
+            CloudFault::Fail(CloudStorageError::Offline("interrupted".into())),
+        );
+        refused();
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 2);
+        assert!(cloud.pending_scripts().is_empty());
+
+        let contents = cloud.inner.durable_contents();
+        let ((folder, record), bytes) = &contents.wallet_backups[0];
+        cloud.inner.set_wallet_backup(folder.clone(), record.clone(), vec![0]);
+        refused();
+
+        // this file opens, but the normal import cannot decompress its labels
+        let wrapper = &contents.master_key_backups[folder];
+        let key = opened_by_any(wrapper, UserPasskeys::load().credentials()).unwrap();
+        let encrypted = serde_json::from_slice(bytes).unwrap();
+        let mut entry = decrypt_wallet_backup(&encrypted, &key.critical_data_key()).unwrap();
+        entry.labels_zstd_jsonl = Some(vec![1, 2, 3]);
+        let unreadable = encrypt_wallet_entry(&entry, &key.critical_data_key()).unwrap();
+        cloud.inner.set_wallet_backup(
+            folder.clone(),
+            record.clone(),
+            serde_json::to_vec(&unreadable).unwrap(),
+        );
+        refused();
+
+        cloud.inner.restore_durable_contents(contents);
+        cloud.script_next(CloudCall::ListWalletFiles, CloudFault::Listing(Vec::new()));
+        refused();
+
+        // the authoritative listing works even when iCloud has no locally visible files
+        cloud.inner.set_wallet_files_snapshot(namespace.clone(), Vec::new(), false);
+        attempt().expect("the complete backup opens before reset");
+        assert_eq!(keychain_namespace(), None);
+        assert_eq!(whole_backups_on_disk(), [namespace].into());
+    });
+}
+
+#[test]
+fn wipe_pin_rechecks_the_full_inventory_before_deleting_any_key() {
+    use crate::app::{AppError, FfiApp};
+    use crate::manager::auth_manager::{RustAuthManager, UnlockPin};
+    use crate::wallet::metadata::WalletMode;
+
+    let test =
+        concat!(module_path!(), "::wipe_pin_rechecks_the_full_inventory_before_deleting_any_key");
+    run_case(test, &[PhaseEnd::Exit], |_| {
+        let app = TestApp::launch();
+        let auth = RustAuthManager::new();
+        auth.set_pin("111111".into()).unwrap();
+        let mut covered = save_hot_wallet("covered", Mnemonic::parse(SEEDS[0]).unwrap());
+        covered.verified = true;
+        let wallets = Database::global().wallets();
+        wallets
+            .save_all_wallets(covered.network, covered.wallet_mode, vec![covered.clone()])
+            .unwrap();
+        auth.set_wipe_data_pin("333333".into()).unwrap();
+
+        let mut later = save_hot_wallet("later", Mnemonic::parse(SEEDS[1]).unwrap());
+        later.wallet_mode = WalletMode::Decoy;
+        wallets
+            .save_all_wallets(covered.network, covered.wallet_mode, vec![covered.clone()])
+            .unwrap();
+        wallets.save_all_wallets(later.network, later.wallet_mode, vec![later.clone()]).unwrap();
+
+        assert_eq!(auth.resolve_unlock_pin("333333".into()), UnlockPin::WipeData);
+        let Err(AppError::WalletInventory(failure)) = FfiApp::global().dangerous_wipe_all_data()
+        else {
+            panic!("an uncovered wallet must stop the wipe");
+        };
+
+        assert_eq!(failure.network, None);
+        assert_eq!(failure.wallet_mode, None);
+        assert_eq!(failure.source_detail, "Unable to complete the request");
+        assert_eq!(wallets.complete_inventory().unwrap().len(), 2);
+        for wallet in [covered, later] {
+            assert!(Keychain::global().get_wallet_key(&wallet.id).unwrap().is_some());
+        }
+
+        assert_eq!(app.cloud.count(CloudCall::DeleteNamespace), 0);
+        assert!(auth.is_wipe_data_pin_enabled());
+    });
+}
+
+#[test]
+fn interrupted_merge_restores_on_a_new_device_before_the_staged_upload_lands() {
+    use super::process::run_device_case;
+    use super::{CloudFault, checkpoint};
+    use PhaseEnd::{Exit, KillAt};
+    use SweptDevice::{New, Same};
+
+    let test = concat!(
+        module_path!(),
+        "::interrupted_merge_restores_on_a_new_device_before_the_staged_upload_lands"
+    );
+    let phases = [
+        (Same, Exit),
+        (Same, KillAt("staged")),
+        (New, Exit),
+        (Same, KillAt("deleted")),
+        (New, Exit),
+        (Same, Exit),
+    ];
+
+    run_device_case(test, phases, |phase| match phase {
+        0 => seed_a_backup_to_merge(),
+
+        1 => {
+            let mut app = launch();
+            let first = app.passkey.account(|account| account.credentials().first().cloned());
+            pick(&app, first);
+            load_detail(&mut app);
+            app.cloud.stage_next_wallet();
+            app.dispatch(Action::RecoverOtherBackups).then_can(&[N::TurnOff]);
+            app.advance_clock(Duration::from_secs(60)).then_can(&[N::TurnOff]);
+            assert!(app.cloud.staged_wallet().is_some());
+            assert_eq!(app.cloud.count(CloudCall::DeleteNamespace), 0);
+            assert_eq!(whole_backups_on_disk(), [seeded_namespace()].into());
+            checkpoint("staged");
+        }
+
+        2 | 4 => {
+            assert_eq!(whole_backups_on_disk().len(), 1);
+            let mut app = launch();
+            assert!(app.cloud.staged_wallet().is_none());
+            assert_eq!(keychain_namespace(), None);
+            assert!(seeds_on_device().is_empty());
+            restore(&mut app);
+            assert_eq!(seeds_on_device(), seeds());
+        }
+
+        3 => {
+            let mut app = launch();
+            assert_eq!(app.cloud.count(CloudCall::DeleteNamespace), 0);
+            let staged = app.cloud.staged_wallet().expect("the same device retained the upload");
+            app.cloud.promote(&staged);
+            assert_eq!(whole_backups_on_disk().len(), 2);
+            app.cloud.script_next(CloudCall::DeleteNamespace, CloudFault::KillAfter("deleted"));
+            app.manager().resume_pending_cloud_upload_verification();
+            app.quiesce().then_can(&[N::TurnOff]);
+            panic!("the provider never received the delete");
+        }
+
+        5 => {
+            let mut app = launch();
+            let active = keychain_namespace().unwrap();
+            assert_consistent(&mut app);
+            assert_eq!(whole_backups_on_disk(), [active].into());
+            assert!(
+                !HarnessCloud::stored_contents()
+                    .master_key_backups
+                    .contains_key(&seeded_namespace())
+            );
+        }
+
+        _ => unreachable!(),
     });
 }

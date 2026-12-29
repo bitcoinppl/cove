@@ -371,6 +371,17 @@ fn full_wipe_revokes_before_the_worker_can_commit() {
     let wallet = funded(23_000);
     let metadata = wallet.metadata.clone();
     drop(wallet);
+
+    Database::global()
+        .wallets
+        .patch_wallet_metadata(
+            &metadata.id,
+            metadata.network,
+            metadata.wallet_mode,
+            WalletMetadataPatch::Verified(true),
+        )
+        .unwrap();
+
     let (entered, release) = pause(&metadata.id);
     let manager = unlocked_with_dashboard().portfolio_manager().unwrap();
     entered.recv_timeout(WAIT).unwrap();

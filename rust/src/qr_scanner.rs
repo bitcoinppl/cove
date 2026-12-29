@@ -10,15 +10,13 @@
 use cove_util::result_ext::ResultExt as _;
 use std::sync::Arc;
 
-use bbqr::{
-    continuous_join::{ContinuousJoinError, ContinuousJoinResult, ContinuousJoiner},
-    header::Header,
-};
+mod bounded_bbqr;
+
+use bounded_bbqr::{BbqrFrame, BbqrInProgress};
 use cove_ur::Ur;
 use foundation_ur::Decoder as UrDecoder;
 use parking_lot::Mutex;
 use tracing::{debug, warn};
-use zeroize::Zeroizing;
 
 use crate::{
     multi_format::StringOrData,
@@ -40,19 +38,6 @@ enum QrScanner {
 enum MultiQr {
     Bbqr(BbqrInProgress),
     Ur(Box<UrInProgress>),
-}
-
-/// BBQr scanning in progress
-///
-/// Accepted parts can carry secret material (seed transfers), so they are held
-/// in zeroizing storage and erased when scanning completes or resets. The bbqr
-/// joiner keeps its own plain internal copies with no zeroization hooks; this
-/// only removes our long-lived plaintext copies
-struct BbqrInProgress {
-    header: Header,
-    joiner: ContinuousJoiner,
-    accepted_parts: Vec<Zeroizing<String>>,
-    previous_progress: Option<ScanProgress>,
 }
 
 /// UR scanning in progress
@@ -122,18 +107,6 @@ impl UrInProgress {
 
         self.previous_progress = Some(progress.clone());
         Ok(ScanResult::InProgress { progress, haptic })
-    }
-}
-
-impl BbqrInProgress {
-    fn restore_accepted_parts(&mut self) -> Result<(), MultiQrError> {
-        let mut joiner = ContinuousJoiner::new();
-        for part in &self.accepted_parts {
-            joiner.add_part(part.as_str().to_owned()).map_err_str(MultiQrError::ParseError)?;
-        }
-
-        self.joiner = joiner;
-        Ok(())
     }
 }
 
@@ -348,45 +321,6 @@ fn parse_bbqr_data(
     }
 }
 
-/// Parse a BBQr QR code (caller already verified header parses).
-/// Returns the new state and the scan result.
-fn parse_bbqr(qr: &str, header: Header) -> Result<(QrScanner, ScanResult), MultiQrError> {
-    let mut joiner = ContinuousJoiner::new();
-    let join_result = joiner.add_part(qr.to_string()).map_err_str(MultiQrError::ParseError)?;
-
-    match join_result {
-        ContinuousJoinResult::Complete(result) => {
-            let multi_format = parse_bbqr_data(result.data, header.file_type)?;
-            let result =
-                ScanResult::Complete { data: multi_format, haptic: HapticFeedback::Success };
-            Ok((QrScanner::Complete(result.clone()), result))
-        }
-
-        ContinuousJoinResult::InProgress { parts_left } => {
-            let total = header.num_parts as u32;
-            let scanned = total - parts_left as u32;
-            let progress = ScanProgress::Bbqr { scanned, total };
-            let result = ScanResult::InProgress {
-                progress: progress.clone(),
-                haptic: HapticFeedback::Progress,
-            };
-
-            let state = QrScanner::InProgress(MultiQr::Bbqr(BbqrInProgress {
-                header,
-                joiner,
-                accepted_parts: vec![Zeroizing::new(qr.to_string())],
-                previous_progress: Some(progress),
-            }));
-
-            Ok((state, result))
-        }
-
-        ContinuousJoinResult::NotStarted => {
-            Err(MultiQrError::ParseError("BBQR not started".into()))
-        }
-    }
-}
-
 impl QrScanner {
     /// Scan a QR code and return the result.
     ///
@@ -406,7 +340,8 @@ impl QrScanner {
 
             Self::InProgress(MultiQr::Bbqr(bbqr)) => {
                 let qr = qr.into_string().map_err_str(MultiQrError::RecoverableFrame)?;
-                Self::scan_bbqr_part(bbqr, &qr)?
+                let frame = BbqrFrame::parse(&qr).map_err_str(MultiQrError::RecoverableFrame)?;
+                bbqr.scan(frame)?
             }
 
             Self::InProgress(MultiQr::Ur(ur)) => {
@@ -447,13 +382,27 @@ impl QrScanner {
         };
 
         // UR format
-        if qr.to_lowercase().starts_with("ur:") {
+        if qr.get(..3).is_some_and(|prefix| prefix.eq_ignore_ascii_case("ur:")) {
             return parse_ur(&qr);
         }
 
         // BBQr format
-        if let Ok(header) = Header::try_from_str(&qr) {
-            return parse_bbqr(&qr, header);
+        if qr.starts_with("B$") {
+            let frame = BbqrFrame::parse(&qr).map_err_str(MultiQrError::ParseError)?;
+            let mut scan = BbqrInProgress::new(&frame);
+
+            // the platforms ignore bad frames only while a multipart scan is active
+            let result = scan.scan(frame).map_err(|error| match error {
+                MultiQrError::RecoverableFrame(message) => MultiQrError::ParseError(message),
+                other => other,
+            })?;
+
+            let state = match &result {
+                ScanResult::Complete { .. } => Self::Complete(result.clone()),
+                ScanResult::InProgress { .. } => Self::InProgress(MultiQr::Bbqr(scan)),
+            };
+
+            return Ok((state, result));
         }
 
         // SeedQR (numeric string)
@@ -470,55 +419,6 @@ impl QrScanner {
             MultiFormat::try_from_string(&qr).map_err_str(MultiQrError::ParseError)?;
         let result = ScanResult::Complete { data: multi_format, haptic: HapticFeedback::Success };
         Ok((Self::Complete(result.clone()), result))
-    }
-
-    /// Process a BBQr part and return new state.
-    fn scan_bbqr_part(bbqr: &mut BbqrInProgress, qr: &str) -> Result<ScanResult, MultiQrError> {
-        let join_result = match bbqr.joiner.add_part(qr.to_string()) {
-            Ok(result) => result,
-            Err(error) => {
-                // only a failed completion decode mutates the joiner (the part
-                // was stored and parts_left consumed before decoding failed);
-                // header, index, and duplicate-content errors leave it untouched
-                if matches!(error, ContinuousJoinError::DecodeError(_)) {
-                    bbqr.restore_accepted_parts()?;
-                }
-
-                return Err(MultiQrError::RecoverableFrame(error.to_string()));
-            }
-        };
-
-        match join_result {
-            ContinuousJoinResult::Complete(result) => {
-                let multi_format = parse_bbqr_data(result.data, bbqr.header.file_type)?;
-                let result =
-                    ScanResult::Complete { data: multi_format, haptic: HapticFeedback::Success };
-                Ok(result)
-            }
-            ContinuousJoinResult::InProgress { parts_left } => {
-                let total = bbqr.header.num_parts as u32;
-                let scanned = total - parts_left as u32;
-                let progress = ScanProgress::Bbqr { scanned, total };
-
-                // determine haptic feedback based on progress change
-                let haptic = match &bbqr.previous_progress {
-                    Some(prev) if progress.is_greater_than(prev) => HapticFeedback::Progress,
-                    Some(_) => HapticFeedback::None, // duplicate part
-                    None => HapticFeedback::Progress,
-                };
-
-                if matches!(haptic, HapticFeedback::Progress) {
-                    bbqr.accepted_parts.push(Zeroizing::new(qr.to_string()));
-                }
-
-                bbqr.previous_progress = Some(progress.clone());
-                let result = ScanResult::InProgress { progress, haptic };
-                Ok(result)
-            }
-            ContinuousJoinResult::NotStarted => {
-                Err(MultiQrError::ParseError("BBQR not started".into()))
-            }
-        }
     }
 
     /// Process a UR part and return new state.
@@ -1321,6 +1221,23 @@ mod tests {
     }
 
     #[test]
+    fn bad_first_bbqr_frames_report_parse_errors_and_allow_a_new_scan() {
+        let scanner = QrScannerFFI::new();
+        for input in ["B$HU0100ZZ", "B$ZU0100AA", "B$HU0200ZZ", "B$HU02+061", "B$HU0B0a61"] {
+            assert!(matches!(
+                scanner.scan(StringOrData::String(input.to_owned())),
+                Err(MultiQrError::ParseError(_))
+            ));
+        }
+
+        let valid = single_part_bbqr_text(ACCOUNT_XPUB);
+        assert!(matches!(
+            scanner.scan(StringOrData::String(valid)),
+            Ok(ScanResult::Complete { .. })
+        ));
+    }
+
+    #[test]
     fn malformed_and_mismatched_bbqr_frames_preserve_progress() {
         let address = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
         let parts = multi_part_bbqr_text(address, 3);
@@ -1389,7 +1306,7 @@ mod tests {
         let scanner = QrScannerFFI::new();
 
         let retained_parts = || match &*scanner.0.lock() {
-            QrScanner::InProgress(MultiQr::Bbqr(bbqr)) => bbqr.accepted_parts.len(),
+            QrScanner::InProgress(MultiQr::Bbqr(bbqr)) => bbqr.scanned(),
             _ => panic!("scanner should still be in progress"),
         };
 
@@ -1634,7 +1551,7 @@ mod tests {
             [receiver_request, other_sender_parts[0].clone(), "bitcoin:not-a-bbqr-frame".into()];
         let scanner = QrScannerFFI::new();
         let retained_parts = || match &*scanner.0.lock() {
-            QrScanner::InProgress(MultiQr::Bbqr(bbqr)) => bbqr.accepted_parts.len(),
+            QrScanner::InProgress(MultiQr::Bbqr(bbqr)) => bbqr.scanned(),
             _ => panic!("scanner should still be in progress"),
         };
 

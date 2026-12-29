@@ -3,7 +3,7 @@ mod payload;
 mod restore;
 mod upload;
 
-use cove_cspp::backup_data::{WalletEntry, WalletSecret};
+use cove_cspp::backup_data::{WalletEntry, WalletRecordLocation, WalletSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::wallet::metadata::WalletMetadata;
@@ -47,6 +47,7 @@ impl StagedPrfKey {
 }
 
 pub(crate) struct DownloadedWalletBackup {
+    pub(crate) location: WalletRecordLocation,
     pub(crate) metadata: WalletMetadata,
     pub(crate) entry: WalletEntry,
 }

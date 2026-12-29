@@ -7,8 +7,8 @@ use crate::{
     keychain::Keychain,
     manager::{
         cloud_backup_manager::{
-            CloudBackupError, CloudBackupRecoveryCleanupPermit, CloudBackupResetPermit,
-            CloudBackupResetRecovery,
+            CloudBackupError, CloudBackupRecoveryCleanupPermit, CloudBackupRecoveryCoverage,
+            CloudBackupResetPermit, CloudBackupResetRecovery,
             begin_recovery_cleanup as begin_cloud_backup_recovery_cleanup,
         },
         key_teleport_manager::ReceiveSessionReset,
@@ -64,7 +64,13 @@ impl PreparedWalletDeletion {
     }
 }
 
-/// Capability for deletion after wallet and Cloud Backup writers have stopped
+/// A wipe PIN can delete only the inventory checked while both writers are stopped
+pub(crate) struct AuthorizedPinWipe<'a> {
+    permit: &'a PreparedFullWipe,
+    targets: Vec<RegisteredWalletDeletionTarget>,
+}
+
+/// Holds both writers stopped until the wipe commits or the supervisor resumes
 #[derive(Debug)]
 pub(crate) struct PreparedFullWipe {
     _lifecycle: PreparedWalletLifecycle,
@@ -84,19 +90,43 @@ impl PreparedFullWipe {
         }
     }
 
-    pub(crate) fn delete_wallet(
+    pub(crate) fn authorize_pin_wipe(
         &self,
-        target: &RegisteredWalletDeletionTarget,
-    ) -> Result<(), WalletDeletionFailure> {
-        delete_registered_wallet(target)
+    ) -> Result<AuthorizedPinWipe<'_>, WalletInventoryFailure> {
+        let inventory = Database::global().wallets.complete_inventory()?;
+        let coverage = CloudBackupRecoveryCoverage::load();
+
+        // check every row before grouping duplicate ids across networks and modes
+        if inventory.iter().any(|wallet| coverage.needs_backup(wallet)) {
+            return Err(WalletInventoryFailure {
+                network: None,
+                wallet_mode: None,
+                source_detail: "Unable to complete the request".into(),
+            });
+        }
+
+        Ok(AuthorizedPinWipe { permit: self, targets: targets_from_inventory(inventory) })
+    }
+}
+
+impl AuthorizedPinWipe<'_> {
+    pub(crate) fn delete_registered_wallets(&self) -> Result<(), WalletDeletionFailure> {
+        let mut first_failure = None;
+        for target in &self.targets {
+            if let Err(error) = delete_registered_wallet(target) {
+                first_failure.get_or_insert(error);
+            }
+        }
+
+        first_failure.map_or(Ok(()), Err)
     }
 
     pub(crate) async fn clear_cloud_backup_local_state(&self) -> Result<(), CloudBackupError> {
-        self.cloud_reset.clear_local_state().await
+        self.permit.cloud_reset.clear_local_state().await
     }
 
     pub(crate) fn delete_all_wallet_items(&self) -> Result<(), String> {
-        self.recovery_cleanup.delete_all_wallet_items()
+        self.permit.recovery_cleanup.delete_all_wallet_items()
     }
 
     /// Commit the returned reset at the database reset, since a failed wipe must leave
@@ -104,13 +134,15 @@ impl PreparedFullWipe {
     pub(crate) fn delete_key_teleport_receive_session(
         &self,
     ) -> Result<ReceiveSessionReset, String> {
-        self.recovery_cleanup.delete_key_teleport_receive_session()
+        self.permit.recovery_cleanup.delete_key_teleport_receive_session()
     }
 
     pub(crate) fn purge_orphan_wallet_artifacts(&self) -> std::io::Result<()> {
-        self.recovery_cleanup.purge_orphan_wallet_artifacts()
+        self.permit.recovery_cleanup.purge_orphan_wallet_artifacts()
     }
+}
 
+impl PreparedFullWipe {
     pub(crate) async fn complete_after_database_reset(self) -> Result<(), String> {
         self.cloud_reset.complete_after_database_reset().await.map_err(|error| error.to_string())
     }

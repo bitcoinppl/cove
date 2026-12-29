@@ -2,8 +2,8 @@
 //!
 //! A passkey request presents platform UI, so only a user's tap may start one, and only inside
 //! the operation that tap started. The types carry that rule instead of each caller:
-//! - a [`UserPermit`] is built only from a `PermitTicket`, which only `dispatch` mints, for the
-//!   intents listed in `dispatch.rs`
+//! - a [`UserPermit`] needs a ticket from dispatch, or the explicit startup restore tap
+//!   before the database and supervisor exist
 //! - the operation record holds the permit's [`PermitGrant`]; the permit is live exactly while
 //!   that grant exists, so ending, resetting or replacing the operation revokes every copy of the
 //!   permit at once, and a nested operation or a continuation can hold a grant of its own
@@ -70,6 +70,12 @@ impl PermitGrant {
     /// Grants the permit for an admitted tap
     pub(crate) fn new(ticket: PermitTicket) -> Self {
         Self::for_intent(ticket.intent())
+    }
+
+    pub(crate) fn startup_restore(
+        _tap: crate::manager::cloud_backup_manager::catastrophic_recovery::StartupRestoreTap,
+    ) -> Self {
+        Self::for_intent(PermitIntent::RestoreFromCloudBackup)
     }
 
     fn for_intent(intent: PermitIntent) -> Self {

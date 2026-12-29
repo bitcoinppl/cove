@@ -52,6 +52,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites and build instructions.
 - Select your preferred fiat currency and Bitcoin unit
 - Connect to your own Electrum or Esplora node
 - Enable end-to-end encrypted Cloud Backup and restore protected by passkeys, using iCloud Drive on iOS and Google Drive on Android
+  - Erase and Restore checks your passkey and reads the backed-up wallets before it erases local data
+  - The Wipe Data PIN checks that each hot wallet has verified recovery words or a confirmed backup each time you use it
 - Use PIN or biometric app lock, plus Wipe Data and Decoy trick PINs
 
 ## Demo Video

@@ -32,7 +32,9 @@ use super::error::BackupError;
 use super::model::{
     BackupImportReport, BackupPayload, WalletBackup, WalletSecret, WalletSecretType,
 };
-use super::recovery::{RestoreArtifactSnapshot, RestoreMarkerGuard, WalletRestoreLease};
+use super::recovery::{
+    RestoreArtifactSnapshot, RestoreMarkerGuard, ValidatedRestoreWalletId, WalletRestoreLease,
+};
 
 mod cloud_restore;
 
@@ -212,8 +214,7 @@ fn preflight_wallets(payload: &BackupPayload) -> Result<Vec<PreparedImportWallet
         let metadata: WalletMetadata = serde_json::from_value(wallet_backup.metadata.clone())
             .map_err(|error| BackupError::deserialization("wallet metadata", &error))?;
 
-        let validated_id =
-            crate::backup::recovery::ValidatedRestoreWalletId::validate(&metadata.id)?;
+        let validated_id = ValidatedRestoreWalletId::validate(&metadata.id)?;
 
         let path_key = validated_id.path_key();
 
@@ -224,9 +225,9 @@ fn preflight_wallets(payload: &BackupPayload) -> Result<Vec<PreparedImportWallet
             )));
         }
 
-        let validation = validate_wallet_type_secret(&metadata.wallet_type, &wallet_backup.secret)?;
+        validate_wallet_type_secret(&metadata.wallet_type, &wallet_backup.secret)?;
 
-        let kind = prepare_wallet_kind(&metadata, wallet_backup, validation)?;
+        let kind = prepare_wallet_kind(&metadata, wallet_backup)?;
         let identity =
             identity_key_for_backup(&metadata, wallet_backup).map_err_str(BackupError::Restore)?;
 
@@ -237,10 +238,19 @@ fn preflight_wallets(payload: &BackupPayload) -> Result<Vec<PreparedImportWallet
     Ok(wallets)
 }
 
+/// Try the import in memory before startup recovery can discard local storage
+pub(crate) fn check_startup_import(
+    metadata: &WalletMetadata,
+    backup: &WalletBackup,
+) -> Result<(), BackupError> {
+    ValidatedRestoreWalletId::validate(&metadata.id)?;
+    prepare_wallet_kind(metadata, backup)?;
+    Ok(())
+}
+
 fn prepare_wallet_kind(
     metadata: &WalletMetadata,
     backup: &WalletBackup,
-    validation: WalletTypeSecretValidation,
 ) -> Result<PreparedWalletKind, BackupError> {
     let kind = match &backup.secret {
         WalletSecret::Mnemonic(words) => {
@@ -258,8 +268,7 @@ fn prepare_wallet_kind(
             Ok(PreparedWalletKind::Hot(PreparedHotWallet::from_secret(secret, metadata)))
         }
         WalletSecret::TapSignerBackup(_) | WalletSecret::None | WalletSecret::Unknown => {
-            prepare_public_wallet(backup, validation == WalletTypeSecretValidation::Degraded)
-                .map(PreparedWalletKind::Public)
+            prepare_public_wallet(backup).map(PreparedWalletKind::Public)
         }
     }?;
 
@@ -299,10 +308,7 @@ fn validate_prepared_wallet_storage(
     Ok(())
 }
 
-fn prepare_public_wallet(
-    backup: &WalletBackup,
-    degraded: bool,
-) -> Result<PreparedPublicWallet, BackupError> {
+fn prepare_public_wallet(backup: &WalletBackup) -> Result<PreparedPublicWallet, BackupError> {
     let xpub = backup
         .xpub
         .as_deref()
@@ -335,6 +341,7 @@ fn prepare_public_wallet(
         _ => None,
     };
 
+    let degraded = matches!(&backup.secret, WalletSecret::Unknown);
     Ok(PreparedPublicWallet { xpub, descriptors, tap_signer_backup, degraded })
 }
 
@@ -1305,9 +1312,8 @@ mod tests {
         let duplicate_key = identity_key_for_backup(&metadata, &backup).unwrap();
         let mut existing_identities = ExistingWalletIdentitySet::default();
         existing_identities.insert(duplicate_key);
-        let validation =
-            validate_wallet_type_secret(&metadata.wallet_type, &backup.secret).unwrap();
-        let prepared_kind = prepare_wallet_kind(&metadata, &backup, validation).unwrap();
+        validate_wallet_type_secret(&metadata.wallet_type, &backup.secret).unwrap();
+        let prepared_kind = prepare_wallet_kind(&metadata, &backup).unwrap();
         let prepared = PreparedImportWallet {
             metadata: metadata.clone(),
             snapshot: RestoreArtifactSnapshot::default(),
@@ -1326,9 +1332,8 @@ mod tests {
     async fn preflight_rejects_invalid_public_identity() {
         let metadata = cold_metadata("Existing malformed public wallet");
         let backup = invalid_descriptor_wallet(&metadata);
-        let validation =
-            validate_wallet_type_secret(&metadata.wallet_type, &backup.secret).unwrap();
-        let result = prepare_wallet_kind(&metadata, &backup, validation);
+        validate_wallet_type_secret(&metadata.wallet_type, &backup.secret).unwrap();
+        let result = prepare_wallet_kind(&metadata, &backup);
 
         // error text reaches logs, so it must not carry the user-entered wallet name
         assert!(matches!(

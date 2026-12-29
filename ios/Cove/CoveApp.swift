@@ -121,6 +121,7 @@ struct CoveApplicationRoot: View {
     @State private var startupState: StartupState = .loading
     @State private var externalRequests = ExternalRequestInbox()
     @State private var bdkMigrationWarning: String?
+    @State private var showBackupCheckFailure = false
     @State private var bootstrapRequestID = 0
 
     private let connectivity: any LifecycleConnectivityAccess
@@ -195,12 +196,15 @@ extension CoveApplicationRoot {
         case .catastrophicError:
             CatastrophicErrorView(
                 onRestoreFromCloud: {
-                    resetCatastrophicRecoveryStateAndRebootstrap()
+                    restoreAfterCloudCheck()
                 },
                 onWipeOnly: {
                     resetCatastrophicRecoveryStateAndRebootstrap()
                 }
             )
+            .alert("Cove could not verify the backup. Local data was kept.", isPresented: $showBackupCheckFailure) {
+                Button("OK", role: .cancel) {}
+            }
         case .recoveryRequired:
             StartupRecoveryView(onContinue: continueBootstrapRecovery)
         case let .keychainUnavailable(errorDescription):
@@ -239,6 +243,24 @@ extension CoveApplicationRoot {
 
         // the keychain failed before storage was touched, so a clean bootstrap is safe to rerun
         rebootstrap()
+    }
+
+    private func restoreAfterCloudCheck() {
+        startupState = .loading
+        Task { @MainActor in
+            do {
+                try await resetLocalDataForCloudRestore()
+                rebootstrap()
+            } catch CatastrophicRecoveryError.BackupNotVerified {
+                startupState = .catastrophicError
+                showBackupCheckFailure = true
+            } catch {
+                Log.error("[STARTUP] failed to reset local data for cloud restore")
+                startupState = .fatalError(
+                    String(localized: "Cove couldn't reset local data. Please contact feedback@covebitcoinwallet.com.")
+                )
+            }
+        }
     }
 
     private func resetCatastrophicRecoveryStateAndRebootstrap() {

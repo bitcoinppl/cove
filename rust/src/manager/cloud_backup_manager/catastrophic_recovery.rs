@@ -1,16 +1,20 @@
 use crate::database::Database;
 use cove_device::{
-    cloud_storage::{CloudAccessPolicy, CloudStorage, CloudStorageError},
+    cloud_storage::{CloudBackupUploadStatus, CloudStorage, CloudStorageError},
     keychain::Keychain,
+    passkey::PasskeyAccess,
 };
 use cove_util::ResultExt as _;
 use tracing::warn;
 
 use super::CloudBackupKeychain;
+use super::wallets::{FolderReader, NamespacePasskeyMatcher, PasskeyRequestAuthority, PermitGrant};
 
 #[derive(Debug, Clone, uniffi::Error, thiserror::Error)]
 #[uniffi::export(Display)]
 pub enum CatastrophicRecoveryError {
+    #[error("Cove could not verify the backup. Local data was kept.")]
+    BackupNotVerified,
     #[error("{0}")]
     Failure(String),
 }
@@ -47,12 +51,93 @@ pub enum CatastrophicCloudRestoreInconclusiveReason {
     Unknown,
 }
 
-/// Reset local state for the database-encryption-key-mismatch recovery flow
+/// Only the explicit startup confirmation can request a passkey before bootstrap
+pub(crate) struct StartupRestoreTap(());
+
+struct VerifiedRestore;
+
+#[derive(Debug)]
+enum StartupCheckFailure {
+    FolderListing,
+    PasskeyOrWrapper,
+    WalletListing,
+    WalletUpload,
+    WalletRead,
+    WalletImport,
+    NoWallets,
+}
+
+impl StartupRestoreTap {
+    async fn verify(self) -> Result<VerifiedRestore, StartupCheckFailure> {
+        let cloud = CloudStorage::global_explicit_client();
+        let namespaces =
+            cloud.list_namespaces().await.map_err(|_| StartupCheckFailure::FolderListing)?;
+
+        let grant = PermitGrant::startup_restore(self);
+        let authority = PasskeyRequestAuthority::Interactive(grant.permit());
+        let matcher = NamespacePasskeyMatcher::new(&cloud, PasskeyAccess::global(), &authority);
+        let matches = matcher
+            .match_for_erase(&namespaces)
+            .await
+            .ok_or(StartupCheckFailure::PasskeyOrWrapper)?;
+
+        let mut has_wallet = false;
+        for matched in matches {
+            let reader = FolderReader::new(cloud.clone(), &matched.key);
+
+            // iCloud's fast snapshot contains only the files visible on this device
+            let records = cloud
+                .list_wallet_backups(reader.namespace().to_owned())
+                .await
+                .map_err(|_| StartupCheckFailure::WalletListing)?;
+
+            for id in records {
+                let status = cloud
+                    .is_current_backup_uploaded(reader.namespace().to_owned(), id.clone())
+                    .await
+                    .map_err(|_| StartupCheckFailure::WalletUpload)?;
+
+                if status != CloudBackupUploadStatus::Uploaded {
+                    return Err(StartupCheckFailure::WalletUpload);
+                }
+
+                let wallet =
+                    reader.download(&id).await.map_err(|_| StartupCheckFailure::WalletRead)?;
+                wallet.check_startup_restore().map_err(|_| StartupCheckFailure::WalletImport)?;
+                has_wallet = true;
+            }
+        }
+
+        has_wallet.then_some(VerifiedRestore).ok_or(StartupCheckFailure::NoWallets)
+    }
+}
+
+/// Verify the selected passkey and wallet contents before the confirmed Erase and Restore
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn reset_local_data_for_cloud_restore() -> Result<(), CatastrophicRecoveryError> {
+    let verified = StartupRestoreTap(()).verify().await.map_err(|stage| {
+        warn!(?stage, "Startup backup verification stopped");
+        CatastrophicRecoveryError::BackupNotVerified
+    })?;
+
+    reset_local_data(ResetConsent::CloudRestore(verified))
+}
+
+enum ResetConsent {
+    CloudRestore(VerifiedRestore),
+    WipeOnly,
+}
+
+/// Erase local data after the separate Wipe Data confirmation
 ///
 /// Removes wallet keychain items, deletes local databases, then reinitializes
 /// the database handle so bootstrap can start from a clean state
 #[uniffi::export]
 pub fn reset_local_data_for_catastrophic_recovery() -> Result<(), CatastrophicRecoveryError> {
+    reset_local_data(ResetConsent::WipeOnly)
+}
+
+fn reset_local_data(_consent: ResetConsent) -> Result<(), CatastrophicRecoveryError> {
     // the cleanup permit is held until the database is reinitialized, so no Cloud Backup manager
     // can bootstrap on the old database in between; it would own a namespace this reset deletes
     let cleanup = wipe_local_data_for_catastrophic_recovery()?;
@@ -68,7 +153,7 @@ pub async fn check_catastrophic_cloud_restore_backup(
     provider: CatastrophicCloudRestoreProvider,
 ) -> CatastrophicCloudRestoreResult {
     catastrophic_cloud_restore_check_result(
-        CloudStorage::global().has_restorable_cloud_backup(CloudAccessPolicy::ConsentAllowed).await,
+        CloudStorage::global_explicit_client().has_cloud_restore_candidate().await,
         provider,
     )
 }

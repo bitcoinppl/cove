@@ -274,7 +274,7 @@ impl RustCloudBackupManager {
         };
 
         let step = match outcome {
-            WalletRestoreOutcome::Restored { wallet, labels_warning } => {
+            WalletRestoreOutcome::Restored { wallet, labels_warning, .. } => {
                 report.wallets_restored += 1;
                 let replaces_source = labels_warning.is_none();
                 record_labels_warning(report, labels_warning);

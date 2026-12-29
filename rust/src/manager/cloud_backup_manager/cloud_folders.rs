@@ -99,8 +99,7 @@ impl DownloadedWrapper {
 /// Which master key wrappers a read downloads
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WrapperRead {
-    /// Only a wrapper whose upload is confirmed; one whose upload isn't is
-    /// [`CloudFolder::UploadPending`]
+    /// Only the wrapper the provider would download, once its upload is confirmed
     Uploaded,
     /// Any wrapper this device can download, without reading its upload state
     ///
@@ -327,7 +326,8 @@ async fn read_upload_state(
 ) -> Result<Option<CloudFolder>, CloudBackupError> {
     let upload_state = log_elapsed(
         "Cloud folder upload-state read",
-        cloud.is_backup_uploaded(namespace_id.to_string(), MASTER_KEY_RECORD_ID.to_string()),
+        cloud
+            .is_current_backup_uploaded(namespace_id.to_string(), MASTER_KEY_RECORD_ID.to_string()),
     )
     .await;
     if cancellation_requested(cancellation) {

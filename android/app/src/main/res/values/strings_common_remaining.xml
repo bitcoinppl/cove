@@ -19,6 +19,7 @@
     <string name="common_remaining_no_cloud_backup_found">No Cloud Backup was found for the selected %1$s.</string>
     <string name="common_remaining_cannot_check_cloud_backup_offline">Cannot check %1$s while offline.</string>
     <string name="common_remaining_cloud_backup_unreadable">Cloud Backup data could not be read.</string>
+    <string name="common_remaining_cloud_backup_not_verified">Cove could not verify the backup. Local data was kept.</string>
     <string name="common_remaining_cloud_backup_authorization_required">%1$s access is required before local data can be reset.</string>
     <string name="common_remaining_cloud_backup_quota_exceeded">%1$s quota is exceeded. Cove could not check for a Cloud Backup.</string>
     <string name="common_remaining_cloud_backup_provider_unavailable">%1$s is unavailable. Cove could not check for a Cloud Backup.</string>
@@ -78,7 +79,7 @@
     <string name="common_remaining_wipe_local_data_message">This will permanently delete wallet data on this device. Make sure your recovery phrases are backed up before continuing.</string>
     <string name="common_remaining_wipe_data">Wipe Data</string>
     <string name="common_remaining_restore_cloud_backup_title">Restore from Cloud Backup?</string>
-    <string name="common_remaining_restore_cloud_backup_message">Cove found Cloud Backup data for the selected Google account. This will erase the damaged local data on this device, then verify your passkey during restore.</string>
+    <string name="common_remaining_restore_cloud_backup_message">Cove will check your passkey and read the backup first. If the check succeeds, Cove will erase all local data, including wallets missing from the backup. You may need your passkey again to restore.</string>
     <string name="common_remaining_erase_and_restore">Erase and Restore</string>
     <string name="common_remaining_storage_error_title">Storage Error</string>
     <string name="common_remaining_storage_error_help">Please contact feedback@covebitcoinwallet.com for help</string>

@@ -253,6 +253,7 @@ target = "rust"
 paths = [
     "rust/src/key_teleport.rs",
     "rust/src/qr_scanner.rs",
+    "rust/src/qr_scanner/**",
     "rust/src/manager/key_teleport_manager.rs",
     "rust/src/manager/key_teleport_manager/**",
     "ios/Cove/Flows/KeyTeleportFlow/**",

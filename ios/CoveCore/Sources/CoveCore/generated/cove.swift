@@ -29427,6 +29427,7 @@ enum CatastrophicRecoveryError: Swift.Error, Equatable, Hashable, Foundation.Loc
 
 
 
+    case BackupNotVerified
     case Failure(String
     )
 
@@ -29469,7 +29470,8 @@ public struct FfiConverterTypeCatastrophicRecoveryError: FfiConverterRustBuffer 
 
 
 
-        case 1: return .Failure(
+        case 1: return .BackupNotVerified
+        case 2: return .Failure(
             try FfiConverterString.read(from: &buf)
             )
 
@@ -29484,8 +29486,12 @@ public struct FfiConverterTypeCatastrophicRecoveryError: FfiConverterRustBuffer 
 
 
 
-        case let .Failure(v1):
+        case .BackupNotVerified:
             writeInt(&buf, Int32(1))
+
+
+        case let .Failure(v1):
+            writeInt(&buf, Int32(2))
             FfiConverterString.write(v1, into: &buf)
 
         }
@@ -64499,7 +64505,7 @@ public func checkCatastrophicCloudRestoreBackup(provider: CatastrophicCloudResto
         )
 }
 /**
- * Reset local state for the database-encryption-key-mismatch recovery flow
+ * Erase local data after the separate Wipe Data confirmation
  *
  * Removes wallet keychain items, deletes local databases, then reinitializes
  * the database handle so bootstrap can start from a clean state
@@ -64509,6 +64515,23 @@ public func resetLocalDataForCatastrophicRecovery()throws   {try rustCallWithErr
     uniffi_cove_fn_func_reset_local_data_for_catastrophic_recovery(uniffiCallStatus
     )
 }
+}
+/**
+ * Verify the selected passkey and wallet contents before the confirmed Erase and Restore
+ */
+public func resetLocalDataForCloudRestore()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cove_fn_func_reset_local_data_for_cloud_restore(
+                )
+            },
+            pollFunc: ffi_cove_rust_future_poll_void,
+            completeFunc: ffi_cove_rust_future_complete_void,
+            freeFunc: ffi_cove_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCatastrophicRecoveryError_lift
+        )
 }
 public func csppMasterKeyDirectory() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -65072,7 +65095,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery() != 15492) {
+    if (uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery() != 39659) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cove_checksum_func_reset_local_data_for_cloud_restore() != 10304) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cove_checksum_func_cspp_master_key_directory() != 28735) {

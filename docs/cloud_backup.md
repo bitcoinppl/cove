@@ -349,6 +349,23 @@ before the clear leaves the backup as it was.
 Catastrophic recovery clears the namespace only while no
 Cloud Backup manager exists, so the namespace has one owner at a time.
 
+The startup search only decides whether to offer Erase and Restore. After
+confirmation, Cove asks for the passkey. Each listed folder must have a
+readable wrapper. The selected passkey must open it or give a definite
+mismatch. An unreadable key, pending upload, failed read or incomplete
+passkey request stops the reset even if another folder opened.
+It uses the provider's full listing for each match and checks the upload
+state of the current wrapper and wallet files. At least one wallet must
+exist. Every listed wallet in the matching backups must download, decrypt
+and pass restore planning on an empty device. Cove decodes compressed labels
+and prepares the wallet in memory with the backup importer. As in normal
+cloud restore, a record with only public keys can restore watch-only even
+when its metadata says hot. If a check fails, the device keeps its data.
+The damaged database cannot tell Cove which local wallets are missing from
+the backup. The confirmation includes those wallets in the erase. Onboarding
+then runs the normal restore and can ask for the passkey again. Wipe Data
+has its own confirmation and does not require cloud access.
+
 A finished reinitialize, including one at the end of a Google Drive account
 switch, hands its slot straight to a verification of the new backup under a new
 claim. That verification reports the backup as enabled, so it reads the cloud,
@@ -669,7 +686,9 @@ Restore, and both the list and the passkey match of Recover Other Backups read
 that classification, and the matcher tries a passkey only on the readable folders, so
 none of them reads the same cloud contents another way. Enable, Restore and
 Recover's passkey match read a master key only once its upload is confirmed
-(`WrapperRead::Uploaded`). Onboarding's silent check and the Other Backups list
+(`WrapperRead::Uploaded`). The folder reader checks the current location
+before passkey matching. It accepts an older location only when the current
+one has no wrapper. Onboarding's silent check and the Other Backups list
 download any master key they can see (`WrapperRead::Visible`): on a new iPhone a
 master key that synced may report its upload state as unknown, which would hide
 it, and on Android a confirmed upload binds the Drive account, which onboarding
@@ -1812,6 +1831,20 @@ report that it could be old.
 limits and the tests.
 
 ### Wipe Data PIN coverage
+
+Each use of the PIN, including a retry, checks the full inventory after
+wallet and backup writers stop. A failure in either mode or on any network
+stops the wipe before the first key deletion. The lock screen does not name
+the wallet or mode. The setup screen can still show the user which wallet
+needs a backup.
+
+A cloud-only restore can confirm an existing backup only if the downloaded
+record ID matches the ID derived from the decrypted wallet and its metadata.
+Current files include their record ID. Cove refuses to read a file moved
+to a different ID. Older files without a stored record ID can still restore
+after a rename. Cove queues a write to the wallet's own location and waits
+for confirmation before counting that copy. Existing sync rows remain
+under their current writer's control.
 
 The Wipe Data PIN erases every wallet on every network in both wallet modes, so
 it can't be turned on while a hot wallet with unverified words has no other

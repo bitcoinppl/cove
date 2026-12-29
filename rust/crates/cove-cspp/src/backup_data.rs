@@ -176,7 +176,25 @@ pub struct WalletEntry {
     pub updated_at: u64,
 }
 
+/// Whether the provider returned the file under the decrypted wallet's own record ID
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalletRecordLocation {
+    /// The provider holds this wallet at its expected location
+    Canonical,
+    /// The file can be recovered but the wallet still needs its own upload
+    Renamed,
+}
+
 impl WalletEntry {
+    /// Classify a download using the wallet identity inside the encrypted payload
+    pub fn record_location(&self, downloaded_id: &str) -> WalletRecordLocation {
+        if wallet_record_id(&self.wallet_id) == downloaded_id {
+            WalletRecordLocation::Canonical
+        } else {
+            WalletRecordLocation::Renamed
+        }
+    }
+
     /// Deserializes a wallet entry and fills compatibility metadata for old payloads
     ///
     /// The bytes are decrypted backup content, so a failure keeps only its category and position
