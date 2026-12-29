@@ -350,7 +350,10 @@ Catastrophic recovery clears the namespace only while no
 Cloud Backup manager exists, so the namespace has one owner at a time.
 
 The startup search only decides whether to offer Erase and Restore. After
-confirmation, Cove asks for the passkey and opens the matching wrappers.
+confirmation, Cove asks for the passkey. Each listed folder must have a
+readable wrapper. The selected passkey must open it or give a definite
+mismatch. A pending upload, failed read or incomplete passkey request
+stops the reset even if another folder opened.
 It uses the provider's full listing for each match and checks the upload
 state of the current wrapper and wallet files. At least one wallet must
 exist. Every listed wallet in the matching backups must download, decrypt

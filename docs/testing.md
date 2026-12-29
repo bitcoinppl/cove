@@ -534,6 +534,8 @@ staged revision and stops again after the provider deletes the source but
 before the reply. A second clean restore checks the remaining backup.
 The same suite checks a wallet added after PIN setup and startup recovery
 after cancellation, a failed second download and an unreadable record.
+With two backup folders, a pending wrapper, a failed wrapper download or
+a failed follow-up passkey request must keep the local wallet intact.
 
 Rust sequence tests for Cloud Backup run the real manager through `rust/src/manager/cloud_backup_manager/harness`. Run them with `cargo nextest run -p cove --lib -E 'test(manager::cloud_backup_manager::harness)'` from `rust/`, and every Cloud Backup test with `just test-cloud-backup`, which takes another filter expression as its argument. nextest runs each test in its own process, so no test sees process-global fakes or a manager another test left behind, and the Cloud Backup tests run in parallel; `rust/.config/nextest.toml` ends a test that runs past two minutes. CI still runs them under `cargo test`, so a test must also pass when it shares a process with the others.
 

@@ -840,6 +840,8 @@ pub(crate) enum PasskeyMode {
     NotCompleted,
     /// The provider failed after presenting
     ProviderFailure,
+    /// Discovery succeeds but the platform cannot present a follow-up request
+    TargetedPresentationFailure,
     /// The sheet is on screen until the test releases the request, which then answers with the
     /// mock results
     Slow(Hold),
@@ -1040,6 +1042,14 @@ impl HarnessPasskey {
 
         match mode {
             PasskeyMode::Succeeds => answer(),
+            PasskeyMode::TargetedPresentationFailure if kind == PasskeyCall::Authenticate => {
+                Err(PasskeyError::RequestFailed {
+                    operation,
+                    reason: PasskeyFailureReason::PlatformAuthorizationFailed,
+                })
+            }
+
+            PasskeyMode::TargetedPresentationFailure => answer(),
             PasskeyMode::NotCompleted => Err(PasskeyError::NotCompleted),
             PasskeyMode::ProviderFailure => Err(PasskeyError::RequestFailed {
                 operation,

@@ -9,10 +9,7 @@ use cove_util::ResultExt as _;
 use tracing::warn;
 
 use super::CloudBackupKeychain;
-use super::wallets::{
-    FolderReader, NamespaceMatchSnapshotOutcome, NamespacePasskeyMatcher, PasskeyRequestAuthority,
-    PermitGrant,
-};
+use super::wallets::{FolderReader, NamespacePasskeyMatcher, PasskeyRequestAuthority, PermitGrant};
 
 #[derive(Debug, Clone, uniffi::Error, thiserror::Error)]
 #[uniffi::export(Display)]
@@ -60,23 +57,33 @@ pub(crate) struct StartupRestoreTap(());
 
 struct VerifiedRestore;
 
+#[derive(Debug)]
+enum StartupCheckFailure {
+    FolderListing,
+    PasskeyOrWrapper,
+    WrapperUpload,
+    WalletListing,
+    WalletUpload,
+    WalletRead,
+    WalletImport,
+    NoWallets,
+}
+
 impl StartupRestoreTap {
-    async fn verify(self) -> Option<VerifiedRestore> {
+    async fn verify(self) -> Result<VerifiedRestore, StartupCheckFailure> {
         let cloud = CloudStorage::global_explicit_client();
-        let namespaces = cloud.list_namespaces().await.ok()?;
+        let namespaces =
+            cloud.list_namespaces().await.map_err(|_| StartupCheckFailure::FolderListing)?;
+
         let grant = PermitGrant::startup_restore(self);
         let authority = PasskeyRequestAuthority::Interactive(grant.permit());
         let matcher = NamespacePasskeyMatcher::new(&cloud, PasskeyAccess::global(), &authority);
+        let matches = matcher
+            .match_for_erase(&namespaces)
+            .await
+            .ok_or(StartupCheckFailure::PasskeyOrWrapper)?;
 
-        // a normal restore can keep partial progress after cancellation, an erase cannot
-        let mut session = matcher.start_session();
-        let NamespaceMatchSnapshotOutcome::Matched(matches) =
-            session.match_snapshot(&namespaces).await.ok()?
-        else {
-            return None;
-        };
-
-        let mut verified = None;
+        let mut has_wallet = false;
         for matched in matches {
             let reader = FolderReader::new(cloud.clone(), &matched.key);
 
@@ -87,40 +94,47 @@ impl StartupRestoreTap {
                     MASTER_KEY_RECORD_ID.to_owned(),
                 )
                 .await
-                .ok()?;
+                .map_err(|_| StartupCheckFailure::WrapperUpload)?;
 
             if wrapper != CloudBackupUploadStatus::Uploaded {
-                return None;
+                return Err(StartupCheckFailure::WrapperUpload);
             }
 
             // iCloud's fast snapshot contains only the files visible on this device
-            let records = cloud.list_wallet_backups(reader.namespace().to_owned()).await.ok()?;
+            let records = cloud
+                .list_wallet_backups(reader.namespace().to_owned())
+                .await
+                .map_err(|_| StartupCheckFailure::WalletListing)?;
 
             for id in records {
                 let status = cloud
                     .is_current_backup_uploaded(reader.namespace().to_owned(), id.clone())
                     .await
-                    .ok()?;
+                    .map_err(|_| StartupCheckFailure::WalletUpload)?;
 
                 if status != CloudBackupUploadStatus::Uploaded {
-                    return None;
+                    return Err(StartupCheckFailure::WalletUpload);
                 }
 
-                let wallet = reader.download(&id).await.ok()?;
-                wallet.check_startup_restore().ok()?;
-                verified = Some(VerifiedRestore);
+                let wallet =
+                    reader.download(&id).await.map_err(|_| StartupCheckFailure::WalletRead)?;
+                wallet.check_startup_restore().map_err(|_| StartupCheckFailure::WalletImport)?;
+                has_wallet = true;
             }
         }
 
-        verified
+        has_wallet.then_some(VerifiedRestore).ok_or(StartupCheckFailure::NoWallets)
     }
 }
 
 /// Verify the selected passkey and wallet contents before the confirmed Erase and Restore
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn reset_local_data_for_cloud_restore() -> Result<(), CatastrophicRecoveryError> {
-    let verified =
-        StartupRestoreTap(()).verify().await.ok_or(CatastrophicRecoveryError::BackupNotVerified)?;
+    let verified = StartupRestoreTap(()).verify().await.map_err(|stage| {
+        warn!(?stage, "Startup backup verification stopped");
+        CatastrophicRecoveryError::BackupNotVerified
+    })?;
+
     reset_local_data(ResetConsent::CloudRestore(verified))
 }
 

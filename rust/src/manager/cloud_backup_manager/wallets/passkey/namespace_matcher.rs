@@ -219,6 +219,24 @@ impl NamespacePasskeyMatcher {
         }
     }
 
+    /// Return matches only when every listed wrapper opened or definitively rejected this passkey
+    pub(crate) async fn match_for_erase(
+        &self,
+        namespaces: &[String],
+    ) -> Option<Vec<NamespaceMatch>> {
+        let mut session = self.start_session();
+        let NamespaceMatchSnapshotOutcome::Matched(matches) =
+            session.match_snapshot(namespaces).await.ok()?
+        else {
+            return None;
+        };
+
+        // ordinary restore can use a partial match while other folders are still syncing
+        let mismatches =
+            session.attempts.iter().filter(|attempt| **attempt == PasskeyAttempt::Mismatch).count();
+        (matches.len() + mismatches == namespaces.len()).then_some(matches)
+    }
+
     /// Downloads candidate wrappers and tries the selected passkey against each PRF salt
     pub(crate) async fn match_namespaces(
         &self,

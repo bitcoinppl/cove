@@ -255,6 +255,7 @@ extension CoveApplicationRoot {
                 startupState = .catastrophicError
                 showBackupCheckFailure = true
             } catch {
+                Log.error("[STARTUP] failed to reset local data for cloud restore")
                 startupState = .fatalError(
                     String(localized: "Cove couldn't reset local data. Please contact feedback@covebitcoinwallet.com.")
                 )

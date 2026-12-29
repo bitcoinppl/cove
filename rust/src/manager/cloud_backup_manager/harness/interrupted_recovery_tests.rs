@@ -586,6 +586,60 @@ fn a_backup_missing_any_part_is_not_whole() {
 }
 
 #[test]
+fn startup_restore_requires_a_conclusive_answer_for_both_folders() {
+    use super::CloudFault;
+    use super::app::{bounded_block_on, startup_providers};
+    use crate::manager::cloud_backup_manager::catastrophic_recovery::{
+        CatastrophicRecoveryError, reset_local_data_for_cloud_restore,
+    };
+    use cove_device::cloud_storage::CloudStorageError;
+
+    let test =
+        concat!(module_path!(), "::startup_restore_requires_a_conclusive_answer_for_both_folders");
+    run_case(test, &[PhaseEnd::Exit, PhaseEnd::Exit], |phase| {
+        if phase == 0 {
+            seed_a_backup_to_merge();
+            return;
+        }
+
+        let (cloud, passkey) = startup_providers();
+        let active = keychain_namespace().unwrap();
+        let local = seeds_on_device();
+        assert_eq!(local.len(), 1);
+        let mut account = UserPasskeys::load();
+        account.pick(account.credentials().first().cloned());
+        passkey.use_account(account);
+        cloud.list_uploads();
+
+        let attempt = || bounded_block_on("startup restore", reset_local_data_for_cloud_restore());
+        let refused = || {
+            assert!(matches!(attempt(), Err(CatastrophicRecoveryError::BackupNotVerified)));
+            assert_eq!(keychain_namespace().as_deref(), Some(active.as_str()));
+            assert_eq!(seeds_on_device(), local);
+            assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+        };
+
+        cloud.inner.set_master_key_upload_pending(active.clone());
+        refused();
+        cloud.inner.finish_master_key_upload(&active);
+
+        cloud.script_next(
+            CloudCall::DownloadMasterKey,
+            CloudFault::Fail(CloudStorageError::Offline("interrupted".into())),
+        );
+        refused();
+        assert!(cloud.pending_scripts().is_empty());
+
+        passkey.set_mode(PasskeyMode::TargetedPresentationFailure);
+        refused();
+        passkey.set_mode(PasskeyMode::Succeeds);
+        attempt().expect("both folders can be read again");
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 3);
+        assert_eq!(keychain_namespace(), None);
+    });
+}
+
+#[test]
 fn startup_restore_requires_every_wallet_before_cleanup() {
     use super::app::{bounded_block_on, startup_providers};
     use super::{CallId, CloudFault};
