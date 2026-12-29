@@ -1,6 +1,8 @@
 use std::str::FromStr as _;
 
-use cove_cspp::backup_data::{EncryptedWalletBackup, WalletBackupVersion, WalletEntry};
+use cove_cspp::backup_data::{
+    EncryptedWalletBackup, WalletBackupVersion, WalletEntry, WalletRecordLocation,
+};
 use cove_cspp::master_key::{FolderKey, NamespaceKey};
 use cove_cspp::wallet_crypto::WalletReadKey;
 use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorageClient, CloudStorageError};
@@ -190,7 +192,7 @@ impl WalletBackupReader {
         };
 
         // the metadata is decrypted backup content, so only the parse position is kept
-        let metadata = serde_json::from_value(entry.metadata.clone())
+        let metadata: WalletMetadata = serde_json::from_value(entry.metadata.clone())
             .map_err(JsonDecodeError::from)
             .map_err(|source| {
                 WalletBackupReadError::Parse(CloudBackupError::internal_context(
@@ -199,7 +201,14 @@ impl WalletBackupReader {
                 ))
             })?;
 
-        Ok(WalletBackupLookup::Found(DownloadedWalletBackup { metadata, entry }))
+        if metadata.id.as_str() != entry.wallet_id {
+            return Err(WalletBackupReadError::Parse(CloudBackupError::Internal(
+                "wallet metadata does not match the backup identity".into(),
+            )));
+        }
+
+        let location = entry.record_location(record_id);
+        Ok(WalletBackupLookup::Found(DownloadedWalletBackup { location, metadata, entry }))
     }
 
     pub(crate) async fn lookup_entry(
@@ -358,7 +367,11 @@ pub(crate) struct WalletRestoreSession<'a> {
 pub(crate) enum WalletRestoreOutcome {
     /// The backup was restored as a new local wallet, under the backup's own wallet id or, when
     /// local data held that id, under a new one
-    Restored { wallet: CloudRestoredWallet, labels_warning: Option<LabelRestoreWarning> },
+    Restored {
+        wallet: CloudRestoredWallet,
+        location: WalletRecordLocation,
+        labels_warning: Option<LabelRestoreWarning>,
+    },
     /// The local wallet `wallet`, with the backup's identity, now holds its secret as well, and
     /// the backup's labels where it had none; `wallet` is its metadata after the upgrade, and
     /// its own backup is stale until it uploads again
@@ -590,6 +603,13 @@ fn cloud_restore_error(context: &str, error: CloudRestoreError) -> CloudBackupEr
 }
 
 impl DownloadedWalletBackup {
+    /// Parse the signing material and plan against an empty device without opening local storage
+    pub(crate) fn check_startup_restore(&self) -> Result<(), CloudBackupError> {
+        self.signing_secret()?;
+        self.plan_restore(&LocalWalletIdentities::default())?;
+        Ok(())
+    }
+
     /// Restores a cloud-only record against the current local wallets, adding its secret to a
     /// matching local wallet that lacks it
     ///
@@ -775,7 +795,7 @@ impl DownloadedWalletBackup {
     /// Restores the backup as its own new wallet
     fn restore_new(&self) -> Result<WalletRestoreOutcome, CloudBackupError> {
         let (wallet, labels_warning) = self.restore()?;
-        Ok(WalletRestoreOutcome::Restored { wallet, labels_warning })
+        Ok(WalletRestoreOutcome::Restored { wallet, location: self.location, labels_warning })
     }
 
     /// The backup's public keys alone, which is all its identity keys read
@@ -902,7 +922,11 @@ mod tests {
         let mut entry = test_wallet_entry(metadata);
         entry.descriptors = Some(public_descriptors(account));
 
-        DownloadedWalletBackup { metadata: metadata.clone(), entry }
+        DownloadedWalletBackup {
+            location: WalletRecordLocation::Canonical,
+            metadata: metadata.clone(),
+            entry,
+        }
     }
 
     fn test_invalid_public_wallet(metadata: &WalletMetadata) -> DownloadedWalletBackup {
@@ -912,7 +936,11 @@ mod tests {
             internal: "also not a descriptor".to_string(),
         });
 
-        DownloadedWalletBackup { metadata: metadata.clone(), entry }
+        DownloadedWalletBackup {
+            location: WalletRecordLocation::Canonical,
+            metadata: metadata.clone(),
+            entry,
+        }
     }
 
     #[test]
@@ -1003,7 +1031,8 @@ mod tests {
             "xpub6CiKnWv7PPyyeb4kCwK4fidKqVjPfD9TP6MiXnzBVGZYNanNdY3mMvywcrdDc6wK82jyBSd95vsk26QujnJWPrSaPfYeyW7NyX37HHGtfQM"
                 .into(),
         );
-        let wallet = DownloadedWalletBackup { metadata, entry };
+        let wallet =
+            DownloadedWalletBackup { location: WalletRecordLocation::Canonical, metadata, entry };
         let (mut session, committed) = session_with([]);
 
         let first_outcome = session.restore(&wallet).unwrap();
@@ -1058,7 +1087,11 @@ mod tests {
 
             let mut entry = test_wallet_entry(&metadata);
             entry.secret = WalletSecret::Xprv(xpriv.to_string());
-            let wallet = DownloadedWalletBackup { metadata: metadata.clone(), entry };
+            let wallet = DownloadedWalletBackup {
+                location: WalletRecordLocation::Canonical,
+                metadata: metadata.clone(),
+                entry,
+            };
             let (mut session, _) = session_with([]);
 
             let outcome = session.restore(&wallet).unwrap();
@@ -1102,7 +1135,11 @@ mod tests {
             "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
                 .to_string(),
         );
-        let wallet = DownloadedWalletBackup { metadata: metadata.clone(), entry };
+        let wallet = DownloadedWalletBackup {
+            location: WalletRecordLocation::Canonical,
+            metadata: metadata.clone(),
+            entry,
+        };
         let (mut session, _) = session_with([]);
 
         let outcome = session.restore(&wallet).unwrap();
@@ -1148,7 +1185,11 @@ mod tests {
             external: format!("tr({internal_key}/0/*,pk({leaf_key}/0/*))"),
             internal: format!("tr({internal_key}/1/*,pk({leaf_key}/1/*))"),
         });
-        let wallet = DownloadedWalletBackup { metadata: metadata.clone(), entry };
+        let wallet = DownloadedWalletBackup {
+            location: WalletRecordLocation::Canonical,
+            metadata: metadata.clone(),
+            entry,
+        };
         let (mut session, _) = session_with([]);
 
         let outcome = session.restore(&wallet).unwrap();

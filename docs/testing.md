@@ -527,6 +527,14 @@ On Android, `KeyTeleportRevealCaptureTest` reads the real receiver request and s
 
 ## Cloud Backup sequence tests
 
+The interrupted merge case stops the original process with one wallet upload
+staged. A new process gets only the uploaded files, passkeys and clock. It
+must restore both signing wallets. The original device then promotes the
+staged revision and stops again after the provider deletes the source but
+before the reply. A second clean restore checks the remaining backup.
+The same suite checks a wallet added after PIN setup and startup recovery
+after cancellation, a failed second download and an unreadable record.
+
 Rust sequence tests for Cloud Backup run the real manager through `rust/src/manager/cloud_backup_manager/harness`. Run them with `cargo nextest run -p cove --lib -E 'test(manager::cloud_backup_manager::harness)'` from `rust/`, and every Cloud Backup test with `just test-cloud-backup`, which takes another filter expression as its argument. nextest runs each test in its own process, so no test sees process-global fakes or a manager another test left behind, and the Cloud Backup tests run in parallel; `rust/.config/nextest.toml` ends a test that runs past two minutes. CI still runs them under `cargo test`, so a test must also pass when it shares a process with the others.
 
 - **One process per phase.** `run_case` re-runs the test binary for each phase of a case, on one data root. Each child installs its own paused-clock Tokio runtime before anything spawns, so every actor of the case runs there, and opens the database, keychain and fake cloud files in the case root. When a phase body returns, the child stops that runtime, dropping every task and joining its blocking threads, before libtest exits the process: exit runs OpenSSL's atexit cleanup, and SQLCipher work still running on the runtime would crash on the freed state. A phase ending in `PhaseEnd::Exit` is a full relaunch; `PhaseEnd::KillAt(name)` has the parent SIGKILL the child when it reaches `checkpoint(name)`, which is how crash tests stop a process mid-operation. Each child prints a start line before its phase body, and the parent fails a phase whose child never printed it, so a filtered or ignored child can't pass by running nothing. An ignored case runs with `cargo test -p cove --lib -- <name> --ignored`.

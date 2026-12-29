@@ -1,16 +1,23 @@
 use crate::database::Database;
 use cove_device::{
-    cloud_storage::{CloudAccessPolicy, CloudStorage, CloudStorageError},
+    cloud_storage::{CloudBackupUploadStatus, CloudStorage, CloudStorageError},
     keychain::Keychain,
+    passkey::PasskeyAccess,
 };
 use cove_util::ResultExt as _;
 use tracing::warn;
 
 use super::CloudBackupKeychain;
+use super::wallets::{
+    FolderReader, NamespaceMatchSnapshotOutcome, NamespacePasskeyMatcher, PasskeyRequestAuthority,
+    PermitGrant,
+};
 
 #[derive(Debug, Clone, uniffi::Error, thiserror::Error)]
 #[uniffi::export(Display)]
 pub enum CatastrophicRecoveryError {
+    #[error("Cove could not verify the backup. Local data was kept.")]
+    BackupNotVerified,
     #[error("{0}")]
     Failure(String),
 }
@@ -47,12 +54,77 @@ pub enum CatastrophicCloudRestoreInconclusiveReason {
     Unknown,
 }
 
-/// Reset local state for the database-encryption-key-mismatch recovery flow
+/// Only the explicit startup confirmation can request a passkey before bootstrap
+pub(crate) struct StartupRestoreTap(());
+
+struct VerifiedRestore;
+
+impl StartupRestoreTap {
+    async fn verify(self) -> Option<VerifiedRestore> {
+        let cloud = CloudStorage::global_explicit_client();
+        let namespaces = cloud.list_namespaces().await.ok()?;
+        let grant = PermitGrant::startup_restore(self);
+        let authority = PasskeyRequestAuthority::Interactive(grant.permit());
+        let matcher = NamespacePasskeyMatcher::new(&cloud, PasskeyAccess::global(), &authority);
+
+        // a normal restore can keep partial progress after cancellation, an erase cannot
+        let mut session = matcher.start_session();
+        let NamespaceMatchSnapshotOutcome::Matched(matches) =
+            session.match_snapshot(&namespaces).await.ok()?
+        else {
+            return None;
+        };
+
+        let mut verified = None;
+        for matched in matches {
+            let reader = FolderReader::new(cloud.clone(), &matched.key);
+
+            // iCloud's fast snapshot contains only the files visible on this device
+            let records = cloud.list_wallet_backups(reader.namespace().to_owned()).await.ok()?;
+
+            for id in records {
+                let status = cloud
+                    .is_current_backup_uploaded(reader.namespace().to_owned(), id.clone())
+                    .await
+                    .ok()?;
+
+                if status != CloudBackupUploadStatus::Uploaded {
+                    return None;
+                }
+
+                let wallet = reader.download(&id).await.ok()?;
+                wallet.check_startup_restore().ok()?;
+                verified = Some(VerifiedRestore);
+            }
+        }
+
+        verified
+    }
+}
+
+/// Verify the selected passkey and wallet contents before the confirmed Erase and Restore
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn reset_local_data_for_cloud_restore() -> Result<(), CatastrophicRecoveryError> {
+    let verified =
+        StartupRestoreTap(()).verify().await.ok_or(CatastrophicRecoveryError::BackupNotVerified)?;
+    reset_local_data(ResetConsent::CloudRestore(verified))
+}
+
+enum ResetConsent {
+    CloudRestore(VerifiedRestore),
+    WipeOnly,
+}
+
+/// Erase local data after the separate Wipe Data confirmation
 ///
 /// Removes wallet keychain items, deletes local databases, then reinitializes
 /// the database handle so bootstrap can start from a clean state
 #[uniffi::export]
 pub fn reset_local_data_for_catastrophic_recovery() -> Result<(), CatastrophicRecoveryError> {
+    reset_local_data(ResetConsent::WipeOnly)
+}
+
+fn reset_local_data(_consent: ResetConsent) -> Result<(), CatastrophicRecoveryError> {
     // the cleanup permit is held until the database is reinitialized, so no Cloud Backup manager
     // can bootstrap on the old database in between; it would own a namespace this reset deletes
     let cleanup = wipe_local_data_for_catastrophic_recovery()?;
@@ -68,7 +140,7 @@ pub async fn check_catastrophic_cloud_restore_backup(
     provider: CatastrophicCloudRestoreProvider,
 ) -> CatastrophicCloudRestoreResult {
     catastrophic_cloud_restore_check_result(
-        CloudStorage::global().has_restorable_cloud_backup(CloudAccessPolicy::ConsentAllowed).await,
+        CloudStorage::global_explicit_client().has_cloud_restore_candidate().await,
         provider,
     )
 }

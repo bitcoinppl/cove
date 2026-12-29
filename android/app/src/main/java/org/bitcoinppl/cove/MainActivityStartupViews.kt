@@ -112,6 +112,7 @@ internal fun CatastrophicRecoveryView(
             Spacer(modifier = Modifier.height(8.dp))
             TextButton(
                 onClick = { showWipeConfirmation = true },
+                enabled = cloudRestoreCheck !is CatastrophicCloudRestoreCheck.Checking,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(R.string.common_remaining_wipe_local_data), color = MaterialTheme.colorScheme.error)

@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.bitcoinppl.cove.Auth
+import org.bitcoinppl.cove_core.BootstrapStep
+import org.bitcoinppl.cove_core.bootstrapProgress
+import org.bitcoinppl.cove_core.passkeyRequestMayPresent
 
 /**
  * Whether a passkey request can present UI now
@@ -98,7 +101,10 @@ object ForegroundUiBridge {
      */
     internal suspend fun awaitPresenter(
         timeoutMs: Long = PRESENTER_READINESS_TIMEOUT_MS,
-        isAppLocked: () -> Boolean = { Auth.isLocked },
+        isAppLocked: () -> Boolean = {
+            // startup recovery can present only under its live grant, before an app lock exists
+            if (bootstrapProgress() == BootstrapStep.COMPLETE) Auth.isLocked else !passkeyRequestMayPresent()
+        },
     ): PresenterReadiness {
         if (isAppLocked()) return PresenterReadiness.NotReady
 

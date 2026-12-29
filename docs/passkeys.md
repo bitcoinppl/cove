@@ -7,6 +7,10 @@ Notes on passkey behavior that matters for Cloud Backup flows.
 A passkey request puts a system sheet on screen, so only a user's tap may start
 one, and only inside the operation that tap started.
 
+- Before the database opens, the startup backup search can run without a
+  passkey. Confirming Erase and Restore grants the startup check permission
+  to present a passkey request. The grant ends when that check finishes.
+  A cancelled request stops the reset, even after an earlier match.
 - Admission mints a permit ticket only for these taps: Enable (and an answer
   to the Enable prompt), Confirm Saved Passkey, Restore from Cloud Backup,
   Verify, Repair Passkey, Recover Other Backups, Recreate Manifest, Restore

@@ -1218,6 +1218,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery(
     ): Short
+    external fun uniffi_cove_checksum_func_reset_local_data_for_cloud_restore(
+    ): Short
     external fun uniffi_cove_checksum_func_cspp_master_key_directory(
     ): Short
     external fun uniffi_cove_checksum_func_cspp_master_key_record_id(
@@ -4122,6 +4124,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cove_fn_func_reset_local_data_for_catastrophic_recovery(uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_cove_fn_func_reset_local_data_for_cloud_restore(
+    ): Long
     external fun uniffi_cove_fn_func_cspp_master_key_directory(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun uniffi_cove_fn_func_cspp_master_key_record_id(uniffi_out_err: UniffiRustCallStatus,
@@ -4406,7 +4410,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_cove_checksum_func_check_catastrophic_cloud_restore_backup() != 22456.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery() != 15492.toShort()) {
+    if (lib.uniffi_cove_checksum_func_reset_local_data_for_catastrophic_recovery() != 39659.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_cove_checksum_func_reset_local_data_for_cloud_restore() != 10304.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_cove_checksum_func_cspp_master_key_directory() != 28735.toShort()) {
@@ -47233,6 +47240,12 @@ public object FfiConverterTypeCatastrophicCloudRestoreResult : FfiConverterRustB
 
 sealed class CatastrophicRecoveryException: kotlin.Exception() {
 
+    class BackupNotVerified(
+        ) : CatastrophicRecoveryException() {
+        override val message
+            get() = ""
+    }
+
     class Failure(
 
         val v1: kotlin.String
@@ -47269,7 +47282,8 @@ public object FfiConverterTypeCatastrophicRecoveryError : FfiConverterRustBuffer
 
 
         return when(buf.getInt()) {
-            1 -> CatastrophicRecoveryException.Failure(
+            1 -> CatastrophicRecoveryException.BackupNotVerified()
+            2 -> CatastrophicRecoveryException.Failure(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -47278,6 +47292,10 @@ public object FfiConverterTypeCatastrophicRecoveryError : FfiConverterRustBuffer
 
     override fun allocationSize(value: CatastrophicRecoveryException): ULong {
         return when(value) {
+            is CatastrophicRecoveryException.BackupNotVerified -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
             is CatastrophicRecoveryException.Failure -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
@@ -47288,8 +47306,12 @@ public object FfiConverterTypeCatastrophicRecoveryError : FfiConverterRustBuffer
 
     override fun write(value: CatastrophicRecoveryException, buf: ByteBuffer) {
         when(value) {
-            is CatastrophicRecoveryException.Failure -> {
+            is CatastrophicRecoveryException.BackupNotVerified -> {
                 buf.putInt(1)
+                Unit
+            }
+            is CatastrophicRecoveryException.Failure -> {
+                buf.putInt(2)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
@@ -87712,7 +87734,7 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
     }
 
         /**
-         * Reset local state for the database-encryption-key-mismatch recovery flow
+         * Erase local data after the separate Wipe Data confirmation
          *
          * Removes wallet keychain items, deletes local databases, then reinitializes
          * the database handle so bootstrap can start from a clean state
@@ -87726,6 +87748,25 @@ object UrExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<UrExce
 }
 
 
+
+        /**
+         * Verify the selected passkey and wallet contents before the confirmed Erase and Restore
+         */
+    @Throws(CatastrophicRecoveryException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `resetLocalDataForCloudRestore`() {
+        return uniffiRustCallAsync(
+        UniffiLib.uniffi_cove_fn_func_reset_local_data_for_cloud_restore(),
+        { future, callback, continuation -> UniffiLib.ffi_cove_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_cove_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_cove_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+
+        // Error FFI converter
+        CatastrophicRecoveryException.ErrorHandler,
+    )
+    }
  fun `csppMasterKeyDirectory`(): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->

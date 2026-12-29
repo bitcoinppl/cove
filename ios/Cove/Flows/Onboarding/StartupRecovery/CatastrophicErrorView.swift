@@ -56,7 +56,7 @@ struct CatastrophicErrorView: View {
         var message: LocalizedStringKey {
             switch self {
             case .restore:
-                "Cove found Cloud Backup data for the selected iCloud account. This will erase the damaged local data on this device, then verify your passkey during restore."
+                "Cove will check your passkey and read the backup first. If the check succeeds, Cove will erase all local data, including wallets missing from the backup. You may need your passkey again to restore."
             case .wipe:
                 "This will permanently delete all wallet data on this device. Make sure you have your recovery phrases backed up. This cannot be undone."
             }

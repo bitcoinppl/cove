@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use cove_cspp::backup_data::WalletRecordLocation;
 use cove_cspp::master_key::FolderKey;
 use cove_device::cloud_storage::{CloudStorage, CloudStorageClient, CloudStorageError};
 use cove_device::keychain::Keychain;
@@ -131,30 +132,32 @@ impl CloudBackupPreparedWalletRestore {
 
         // the record is the restored wallet's own backup only under the backup's wallet id
         if let Self::Owned(reader) = self
-            && let WalletRestoreOutcome::Restored { wallet: restored, .. } = &outcome
+            && let WalletRestoreOutcome::Restored {
+                wallet: restored,
+                location: WalletRecordLocation::Canonical,
+                ..
+            } = &outcome
             && restored.placement() == CloudRestorePlacement::BackupWalletId
         {
-            record_restored_backup(reader.namespace(), &wallet);
+            record_restored_backup(reader.namespace(), record_id, &wallet);
         }
 
         Ok(outcome)
     }
 }
 
-/// Records the backup this restore just read and decrypted as confirmed
-///
-/// A restored wallet is already in the cloud, so it uploads nothing and would otherwise have
-/// no row, which leaves it counted as unbacked, for example by the Wipe Data PIN check. A
-/// row another writer holds is left alone
-fn record_restored_backup(namespace: &str, wallet: &DownloadedWalletBackup) {
-    let wallet_id = wallet.metadata.id.clone();
-    let record_id = cove_cspp::backup_data::wallet_record_id(wallet_id.as_ref());
+/// Record the exact download that proved the wallet has its own copy, preserving any writer's row
+fn record_restored_backup(namespace: &str, downloaded_id: &str, wallet: &DownloadedWalletBackup) {
     let confirmed = PersistedCloudBlobState::Confirmed(CloudBlobConfirmedState {
         revision_hash: wallet.entry.content_revision_hash.clone(),
         confirmed_at: cove_util::time::unix_timestamp_secs_or_zero(),
     });
-    let row =
-        PersistedCloudBlobSyncState::wallet(namespace.to_owned(), wallet_id, record_id, confirmed);
+    let row = PersistedCloudBlobSyncState::wallet(
+        namespace.to_owned(),
+        wallet.metadata.id.clone(),
+        downloaded_id.to_owned(),
+        confirmed,
+    );
 
     if let Err(error) = Database::global().cloud_blob_sync_states.set_if_absent(&row) {
         warn!("Failed to record the restored wallet's backup as confirmed: {error}");
@@ -349,8 +352,8 @@ impl RustCloudBackupManager {
     /// missing, straight after the restore commits, so it is uploaded even if the restore result
     /// is never applied
     ///
-    /// That is a wallet a restore added a secret to, and a wallet restored under a new wallet id,
-    /// which the backup's record does not describe
+    /// A wallet needs a new upload when it gained a secret, received a new ID or came from
+    /// a renamed file
     pub(crate) fn handle_cloud_only_restore_committed(
         &self,
         result: &Result<WalletRestoreOutcome, CloudBackupError>,
@@ -359,8 +362,9 @@ impl RustCloudBackupManager {
             Ok(WalletRestoreOutcome::SecretAdded { wallet, .. }) => {
                 self.handle_restored_wallet_needs_backup(wallet.id.clone());
             }
-            Ok(WalletRestoreOutcome::Restored { wallet, .. })
-                if wallet.placement() == CloudRestorePlacement::NewWalletId =>
+            Ok(WalletRestoreOutcome::Restored { wallet, location, .. })
+                if wallet.placement() == CloudRestorePlacement::NewWalletId
+                    || *location == WalletRecordLocation::Renamed =>
             {
                 self.handle_restored_wallet_needs_backup(wallet.metadata().id.clone());
             }

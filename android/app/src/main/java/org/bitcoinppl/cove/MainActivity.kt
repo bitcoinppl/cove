@@ -69,6 +69,7 @@ import org.bitcoinppl.cove_core.BootstrapStep
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreInconclusiveReason
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreProvider
 import org.bitcoinppl.cove_core.CatastrophicCloudRestoreResult
+import org.bitcoinppl.cove_core.CatastrophicRecoveryException
 import org.bitcoinppl.cove_core.ColdWalletRoute
 import org.bitcoinppl.cove_core.HotWalletRoute
 import org.bitcoinppl.cove_core.ImportType
@@ -84,6 +85,7 @@ import org.bitcoinppl.cove_core.bootstrapProgress
 import org.bitcoinppl.cove_core.checkCatastrophicCloudRestoreBackup
 import org.bitcoinppl.cove_core.resetBootstrapForRestore
 import org.bitcoinppl.cove_core.resetLocalDataForCatastrophicRecovery
+import org.bitcoinppl.cove_core.resetLocalDataForCloudRestore
 
 class MainActivity : FragmentActivity() {
     // view-based privacy cover - updates synchronously (unlike Compose state)
@@ -214,22 +216,27 @@ class MainActivity : FragmentActivity() {
                 catastrophicCloudRestoreCheck = CatastrophicCloudRestoreCheck.Idle
             }
 
-            fun resetCatastrophicRecoveryAndRetry(
-                logContext: String,
-                clearDriveAccountBinding: Boolean,
-            ) {
+            fun resetCatastrophicRecoveryAndRetry(reset: suspend () -> Unit) {
                 resetCatastrophicCloudRestoreCheck()
-                try {
-                    resetCatastrophicLocalData(clearDriveAccountBinding)
-                    resetBootstrapForRestore()
-                    bootstrapFailure = null
-                    needsCatastrophicRecovery = false
-                    bootstrapAttempt += 1
-                } catch (e: Exception) {
-                    Log.e(TAG, "[STARTUP] catastrophic recovery $logContext failed", e)
-                    needsCatastrophicRecovery = false
-                    bootstrapFailure =
-                        BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_failed_to_reset_local_data))
+                catastrophicCloudRestoreCheck = CatastrophicCloudRestoreCheck.Checking
+                catastrophicCloudRestoreCheckJob = lifecycleScope.launch {
+                    try {
+                        reset()
+                        resetBootstrapForRestore()
+                        bootstrapFailure = null
+                        needsCatastrophicRecovery = false
+                        bootstrapAttempt += 1
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: CatastrophicRecoveryException.BackupNotVerified) {
+                        catastrophicCloudRestoreCheck =
+                            CatastrophicCloudRestoreCheck.Complete(CatastrophicCloudRestoreResult.Unreadable)
+                    } catch (error: Exception) {
+                        Log.e(TAG, "[STARTUP] catastrophic recovery failed", error)
+                        needsCatastrophicRecovery = false
+                        bootstrapFailure =
+                            BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_failed_to_reset_local_data))
+                    }
                 }
             }
 
@@ -341,19 +348,16 @@ class MainActivity : FragmentActivity() {
                         checkCloudBackupBeforeCatastrophicReset()
                     },
                     onConfirmRestoreFromCloud = {
-                        resetCatastrophicRecoveryAndRetry(
-                            logContext = "restore",
-                            clearDriveAccountBinding = false,
-                        )
+                        resetCatastrophicRecoveryAndRetry {
+                            resetLocalDataForCloudRestore()
+                            CoveApplication.disabledRelays.clear()
+                        }
                     },
                     onDismissRestoreFromCloud = {
                         resetCatastrophicCloudRestoreCheck()
                     },
                     onWipeLocalData = {
-                        resetCatastrophicRecoveryAndRetry(
-                            logContext = "wipe",
-                            clearDriveAccountBinding = true,
-                        )
+                        resetCatastrophicRecoveryAndRetry { resetLocalDataAndDriveBindingForCatastrophicRecovery() }
                     },
                     onContactSupport = {
                         val intent =
@@ -623,15 +627,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun resetLocalDataAndDriveBindingForCatastrophicRecovery() {
-        resetCatastrophicLocalData(clearDriveAccountBinding = true)
-    }
-
-    private fun resetCatastrophicLocalData(clearDriveAccountBinding: Boolean) {
         resetLocalDataForCatastrophicRecovery()
         CoveApplication.disabledRelays.clear()
-        if (clearDriveAccountBinding) {
-            clearCloudBackupDriveAccountBinding(this)
-        }
+        clearCloudBackupDriveAccountBinding(this)
     }
 
     companion object {

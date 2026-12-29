@@ -78,7 +78,7 @@
     <string name="common_remaining_wipe_local_data_message">This will permanently delete wallet data on this device. Make sure your recovery phrases are backed up before continuing.</string>
     <string name="common_remaining_wipe_data">Wipe Data</string>
     <string name="common_remaining_restore_cloud_backup_title">Restore from Cloud Backup?</string>
-    <string name="common_remaining_restore_cloud_backup_message">Cove found Cloud Backup data for the selected Google account. This will erase the damaged local data on this device, then verify your passkey during restore.</string>
+    <string name="common_remaining_restore_cloud_backup_message">Cove will check your passkey and read the backup first. If the check succeeds, Cove will erase all local data, including wallets missing from the backup. You may need your passkey again to restore.</string>
     <string name="common_remaining_erase_and_restore">Erase and Restore</string>
     <string name="common_remaining_storage_error_title">Storage Error</string>
     <string name="common_remaining_storage_error_help">Please contact feedback@covebitcoinwallet.com for help</string>

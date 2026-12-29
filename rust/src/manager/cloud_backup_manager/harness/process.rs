@@ -148,6 +148,15 @@ impl Drop for PhaseChild {
 /// progress within [`WAIT_LIMIT`], fails the test with what it was waiting on. A body that
 /// returns stops the case runtime before the child exits; see [`super::runtime::shutdown`]
 pub(crate) fn run_case(test_path: &str, phases: &[PhaseEnd], body: impl FnOnce(usize)) {
+    run_device_case(test_path, phases.iter().map(|end| (SweptDevice::Same, *end)), body);
+}
+
+/// Fork new-device reads from the account before any retry changes the original device's files
+pub(crate) fn run_device_case(
+    test_path: &str,
+    phases: impl IntoIterator<Item = (SweptDevice, PhaseEnd)>,
+    body: impl FnOnce(usize),
+) {
     if run_as_child(body) {
         return;
     }
@@ -155,9 +164,18 @@ pub(crate) fn run_case(test_path: &str, phases: &[PhaseEnd], body: impl FnOnce(u
     let test_name = test_name(test_path);
     let root = crate::database::test_support::harness_case_root(test_name);
 
-    for (index, end) in phases.iter().enumerate() {
-        let phase = Phase { test_name, root: &root, index };
-        if let Err(failure) = phase.run((*end).into(), |line| println!("[phase {index}] {line}")) {
+    for (index, (device, end)) in phases.into_iter().enumerate() {
+        let copy;
+        let phase_root = if device == SweptDevice::Same {
+            &root
+        } else {
+            copy = crate::database::test_support::harness_case_root(test_name);
+            copy_seed(device, &root, &copy).expect("copy account for the new device");
+            &copy
+        };
+
+        let phase = Phase { test_name, root: phase_root, index };
+        if let Err(failure) = phase.run(end.into(), |line| println!("[phase {index}] {line}")) {
             panic!("{failure}");
         }
     }

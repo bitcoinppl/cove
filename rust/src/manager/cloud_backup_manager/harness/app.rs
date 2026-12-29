@@ -274,7 +274,12 @@ pub(crate) fn launch_keychain() -> HarnessKeychain {
     env().keychain.clone()
 }
 
-fn bounded_block_on<T>(what: &str, future: impl Future<Output = T>) -> T {
+/// Use the platform providers before the Cloud Backup supervisor can own the database
+pub(crate) fn startup_providers() -> (HarnessCloud, HarnessPasskey) {
+    (env().cloud.clone(), env().passkey.clone())
+}
+
+pub(crate) fn bounded_block_on<T>(what: &str, future: impl Future<Output = T>) -> T {
     let _deadline = Deadline::arm(what);
     env().handle.block_on(future)
 }

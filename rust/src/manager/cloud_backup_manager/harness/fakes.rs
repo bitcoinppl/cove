@@ -339,12 +339,30 @@ fn label_hold(id: CallId<CloudCall>, fault: &CloudFault) {
     }
 }
 
+/// An upload in the device container has its own bytes until the provider takes that revision
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct StagedWallet {
+    namespace: String,
+    record: String,
+    bytes: Vec<u8>,
+    previous: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Default)]
+enum Delivery {
+    #[default]
+    Immediate,
+    StageNext,
+    Pending(StagedWallet),
+}
+
 /// File-backed fake cloud that survives process death
 #[derive(Debug, Clone)]
 pub(crate) struct HarnessCloud {
     pub(crate) inner: MockCloudStorage,
     file: Arc<PathBuf>,
     calls: Arc<Mutex<CloudCalls>>,
+    delivery: Arc<Mutex<Delivery>>,
     /// Whether listings show what uploads stored, as a provider's do, rather than only the files a
     /// test listed
     lists_uploads: Arc<AtomicBool>,
@@ -353,7 +371,20 @@ pub(crate) struct HarnessCloud {
 impl HarnessCloud {
     pub(crate) fn load(inner: MockCloudStorage, file: PathBuf) -> Self {
         inner.restore_durable_contents(read_json::<MockCloudDurableContents>(&file));
+        let staged = read_json::<Option<StagedWallet>>(&file.with_file_name("staged.json"));
+        let delivery = if let Some(wallet) = staged {
+            inner.set_wallet_backup(
+                wallet.namespace.clone(),
+                wallet.record.clone(),
+                wallet.bytes.clone(),
+            );
+            Delivery::Pending(wallet)
+        } else {
+            Delivery::Immediate
+        };
+
         let cloud = Self {
+            delivery: Arc::new(Mutex::new(delivery)),
             inner,
             file: Arc::new(file),
             calls: Arc::default(),
@@ -365,7 +396,47 @@ impl HarnessCloud {
     }
 
     pub(crate) fn persist(&self) {
-        write_json(&self.file, &self.inner.durable_contents());
+        let mut uploaded = self.inner.durable_contents();
+
+        if let Delivery::Pending(wallet) = &*self.delivery.lock() {
+            let key = (wallet.namespace.clone(), wallet.record.clone());
+            uploaded.wallet_backups.retain(|(id, _)| id != &key);
+
+            if let Some(previous) = &wallet.previous {
+                uploaded.wallet_backups.push((key, previous.clone()));
+            } else if let Some(files) = uploaded.wallet_files.get_mut(&wallet.namespace) {
+                let name = wallet_filename_from_record_id(&wallet.record);
+                files.retain(|file| file != &name);
+            }
+        }
+
+        write_json(&self.file, &uploaded);
+    }
+
+    pub(crate) fn stage_next_wallet(&self) {
+        let mut delivery = self.delivery.lock();
+        assert!(matches!(*delivery, Delivery::Immediate));
+        *delivery = Delivery::StageNext;
+    }
+
+    pub(crate) fn staged_wallet(&self) -> Option<StagedWallet> {
+        match &*self.delivery.lock() {
+            Delivery::Pending(wallet) => Some(wallet.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn promote(&self, expected: &StagedWallet) {
+        before_durable_write("cloud promote wallet");
+
+        {
+            let mut delivery = self.delivery.lock();
+            assert!(matches!(&*delivery, Delivery::Pending(wallet) if wallet == expected));
+            *delivery = Delivery::Immediate;
+        }
+
+        self.persist();
+        std::fs::remove_file(self.file.with_file_name("staged.json")).unwrap();
     }
 
     /// What the provider holds on disk now, read without the app or any fake in memory
@@ -599,8 +670,27 @@ impl CloudStorageAccess for HarnessCloud {
         policy: CloudAccessPolicy,
     ) -> Result<(), CloudStorageError> {
         let fault = self.begin(CloudCall::UploadWallet, Some(&namespace), policy).await?;
+        let staged = match &*self.delivery.lock() {
+            Delivery::Immediate => None,
+            Delivery::StageNext => Some(StagedWallet {
+                previous: self.inner.wallet_backup_bytes(&namespace, &record_id),
+                namespace: namespace.clone(),
+                record: record_id.clone(),
+                bytes: data.clone(),
+            }),
+            Delivery::Pending(_) => panic!("another wallet upload before promotion"),
+        };
+
         let result =
             self.inner.upload_wallet_backup(namespace, record_id, location, data, policy).await;
+
+        if let Some(wallet) = staged
+            && result.is_ok()
+        {
+            write_json(&self.file.with_file_name("staged.json"), &Some(&wallet));
+            *self.delivery.lock() = Delivery::Pending(wallet);
+        }
+
         if self.lists_uploads.load(Ordering::SeqCst) {
             self.list_stored_records();
         }
@@ -705,7 +795,14 @@ impl CloudStorageAccess for HarnessCloud {
         policy: CloudAccessPolicy,
     ) -> Result<CloudBackupUploadStatus, CloudStorageError> {
         let fault = self.begin(CloudCall::IsBackupUploaded, Some(&namespace), policy).await?;
-        let result = self.inner.is_backup_uploaded(namespace, record_id, locations, policy).await;
+        let pending = matches!(&*self.delivery.lock(), Delivery::Pending(wallet)
+            if wallet.namespace == namespace && wallet.record == record_id);
+        let result = if pending {
+            Ok(CloudBackupUploadStatus::Pending)
+        } else {
+            self.inner.is_backup_uploaded(namespace, record_id, locations, policy).await
+        };
+
         self.answer(fault, result)
     }
 

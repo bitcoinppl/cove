@@ -34,7 +34,7 @@ use crate::{
     },
     wallet::deletion::{
         PreparedFullWipe, PreparedWalletDeletion, WalletDeletionFailure, WalletDeletionIntent,
-        WalletInventoryFailure, targets_from_inventory,
+        WalletInventoryFailure,
     },
     wallet::metadata::{WalletId, WalletMetadata},
     wallet_lifecycle::{
@@ -725,18 +725,8 @@ async fn wipe_all_data_with_tier(
 
     let prepared = PreparedFullWipe::new(lifecycle, cloud_reset);
     let wipe_result = async {
-        let inventory = database.wallets.complete_inventory().map_err(AppError::WalletInventory)?;
-
-        let mut first_failure = None;
-        for target in targets_from_inventory(inventory) {
-            if let Err(error) = prepared.delete_wallet(&target) {
-                first_failure.get_or_insert(error);
-            }
-        }
-
-        if let Some(error) = first_failure {
-            return Err(AppError::WalletDeletion(error));
-        }
+        let prepared = prepared.authorize_pin_wipe().map_err(AppError::WalletInventory)?;
+        prepared.delete_registered_wallets().map_err(AppError::WalletDeletion)?;
 
         prepared
             .delete_all_wallet_items()
@@ -1244,8 +1234,10 @@ mod tests {
 
         let mut first = WalletMetadata::preview_new();
         first.id = WalletId::preview_new_random();
+        first.verified = true;
         let mut second = WalletMetadata::preview_new();
         second.id = WalletId::preview_new_random();
+        second.verified = true;
 
         let database = Database::global();
         for metadata in [&first, &second] {

@@ -234,15 +234,6 @@ impl CloudStorage {
     ) -> Result<bool, CloudStorageError> {
         Ok(!self.client(policy).list_namespaces().await?.is_empty())
     }
-
-    /// Check if any namespace has a structurally valid master key backup
-    // runtime-free: awaits only the platform's CloudStorageAccess callbacks
-    pub async fn has_restorable_cloud_backup(
-        &self,
-        policy: CloudAccessPolicy,
-    ) -> Result<bool, CloudStorageError> {
-        self.client(policy).has_restorable_cloud_backup().await
-    }
 }
 
 impl CloudStorageClient {
@@ -431,7 +422,8 @@ impl CloudStorageClient {
         Ok(!self.list_namespaces().await?.is_empty())
     }
 
-    pub async fn has_restorable_cloud_backup(&self) -> Result<bool, CloudStorageError> {
+    /// Look for a supported wrapper without requesting a passkey or proving recovery
+    pub async fn has_cloud_restore_candidate(&self) -> Result<bool, CloudStorageError> {
         let namespaces = self.list_namespaces().await?;
         let mut fallback_error = None;
 
@@ -445,7 +437,7 @@ impl CloudStorageClient {
                 }
             };
 
-            match validate_restorable_master_key_backup(&namespace, &master_json) {
+            match check_candidate_wrapper(&namespace, &master_json) {
                 Ok(()) => return Ok(true),
                 Err(error) => {
                     warn!(
@@ -480,10 +472,7 @@ pub fn is_valid_cloud_backup_namespace_id(namespace: &str) -> bool {
     namespace.len() == 32 && namespace.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn validate_restorable_master_key_backup(
-    namespace: &str,
-    master_json: &[u8],
-) -> Result<(), CloudStorageError> {
+fn check_candidate_wrapper(namespace: &str, master_json: &[u8]) -> Result<(), CloudStorageError> {
     let encrypted: EncryptedMasterKeyBackup = serde_json::from_slice(master_json)
         .map_err(|_| CloudStorageError::DownloadFailed("master key backup is unreadable".into()))?;
 
@@ -896,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn restorable_cloud_backup_requires_valid_downloadable_master_key() {
+    fn cloud_restore_candidate_requires_valid_downloadable_master_key() {
         let mut storage =
             test_storage(CloudAccessPolicy::ConsentAllowed, vec![VALID_NAMESPACE.into()]);
         storage
@@ -904,34 +893,37 @@ mod tests {
             .insert(VALID_NAMESPACE.into(), Ok(master_key_backup(VALID_NAMESPACE)));
         let cloud = cloud_with_storage(storage);
 
-        let has_backup =
-            block_on_ready(cloud.has_restorable_cloud_backup(CloudAccessPolicy::ConsentAllowed))
-                .unwrap();
+        let has_backup = block_on_ready(
+            cloud.client(CloudAccessPolicy::ConsentAllowed).has_cloud_restore_candidate(),
+        )
+        .unwrap();
 
         assert!(has_backup);
     }
 
     #[test]
-    fn restorable_cloud_backup_ignores_invalid_namespaces_and_missing_master_keys() {
+    fn cloud_restore_candidate_ignores_invalid_namespaces_and_missing_master_keys() {
         let cloud = cloud_with_storage(test_storage(
             CloudAccessPolicy::Silent,
             vec!["../secret".into(), VALID_NAMESPACE.into()],
         ));
 
         let has_backup =
-            block_on_ready(cloud.has_restorable_cloud_backup(CloudAccessPolicy::Silent)).unwrap();
+            block_on_ready(cloud.client(CloudAccessPolicy::Silent).has_cloud_restore_candidate())
+                .unwrap();
 
         assert!(!has_backup);
     }
 
     #[test]
-    fn restorable_cloud_backup_reports_unreadable_master_key_when_no_valid_backup_exists() {
+    fn cloud_restore_candidate_reports_unreadable_master_key_when_no_valid_backup_exists() {
         let mut storage = test_storage(CloudAccessPolicy::Silent, vec![VALID_NAMESPACE.into()]);
         storage.master_key_backups.insert(VALID_NAMESPACE.into(), Ok(b"not json".to_vec()));
         let cloud = cloud_with_storage(storage);
 
-        let error = block_on_ready(cloud.has_restorable_cloud_backup(CloudAccessPolicy::Silent))
-            .unwrap_err();
+        let error =
+            block_on_ready(cloud.client(CloudAccessPolicy::Silent).has_cloud_restore_candidate())
+                .unwrap_err();
 
         assert_eq!(
             error,
@@ -940,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn restorable_cloud_backup_continues_after_namespace_download_error() {
+    fn cloud_restore_candidate_continues_after_namespace_download_error() {
         let other_namespace = "fedcba9876543210fedcba9876543210";
         let mut storage = test_storage(
             CloudAccessPolicy::Silent,
@@ -955,13 +947,14 @@ mod tests {
         let cloud = cloud_with_storage(storage);
 
         let has_backup =
-            block_on_ready(cloud.has_restorable_cloud_backup(CloudAccessPolicy::Silent)).unwrap();
+            block_on_ready(cloud.client(CloudAccessPolicy::Silent).has_cloud_restore_candidate())
+                .unwrap();
 
         assert!(has_backup);
     }
 
     #[test]
-    fn restorable_cloud_backup_rejects_wrong_namespace_master_key_metadata() {
+    fn cloud_restore_candidate_rejects_wrong_namespace_master_key_metadata() {
         let other_namespace = "fedcba9876543210fedcba9876543210";
         let mut storage = test_storage(CloudAccessPolicy::Silent, vec![VALID_NAMESPACE.into()]);
         storage
@@ -969,8 +962,9 @@ mod tests {
             .insert(VALID_NAMESPACE.into(), Ok(master_key_backup(other_namespace)));
         let cloud = cloud_with_storage(storage);
 
-        let error = block_on_ready(cloud.has_restorable_cloud_backup(CloudAccessPolicy::Silent))
-            .unwrap_err();
+        let error =
+            block_on_ready(cloud.client(CloudAccessPolicy::Silent).has_cloud_restore_candidate())
+                .unwrap_err();
 
         assert_eq!(
             error,

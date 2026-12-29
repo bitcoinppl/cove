@@ -71,7 +71,9 @@ enum PresenterIdle {
     /// facts alone would count a locked app as ready
     @MainActor
     static func isAppLocked() -> Bool {
-        AuthManager.shared.lockState == .locked
+        // startup recovery can present only under its live grant, before an app lock exists
+        guard bootstrapProgress() == .complete else { return !passkeyRequestMayPresent() }
+        return AuthManager.shared.lockState == .locked
     }
 
     /// Returns whether no controller from `rootViewController` down its presented chain is busy

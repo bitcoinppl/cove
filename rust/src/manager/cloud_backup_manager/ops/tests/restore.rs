@@ -27,6 +27,7 @@ async fn restore_downloaded_wallet_does_not_reupload_wallet_or_mutate_backup_cou
 
     let metadata = xpub_only_wallet_metadata();
     let wallet = DownloadedWalletBackup {
+        location: cove_cspp::backup_data::WalletRecordLocation::Canonical,
         metadata: metadata.clone(),
         entry: WalletEntry {
             wallet_id: metadata.id.to_string(),
@@ -75,6 +76,7 @@ async fn restore_downloaded_wallet_restores_labels_without_marking_cloud_backup_
     );
     let metadata = xpub_only_wallet_metadata();
     let wallet = DownloadedWalletBackup {
+        location: cove_cspp::backup_data::WalletRecordLocation::Canonical,
         metadata: metadata.clone(),
         entry: wallet_entry_with_labels(&metadata, Some(&labels_jsonl)),
     };
@@ -351,15 +353,17 @@ async fn restore_keeps_malformed_decrypted_values_out_of_logs() {
     entry["wallet_id"] = serde_json::Value::from(wallet_id_marker);
     let wallet_id_record_id = upload(&wallet, entry);
 
-    // the backup parses, but its xpub does not, and neither the wallet's name nor the id inside
-    // its metadata, which the envelope does not check, may be logged with it. Without a
-    // fingerprint its fallback duplicate key is its own id, so it can never be skipped as a
-    // duplicate of the wallet that restores
+    // the envelope agrees with the entry, but the nested metadata names another wallet
+    let wallet = xpub_only_wallet_metadata();
+    let mut entry = serde_json::to_value(wallet_entry_with_labels(&wallet, None)).unwrap();
+    entry["metadata"]["id"] = serde_json::Value::from(metadata_id_marker);
+    let mismatched_metadata_id = upload(&wallet, entry);
+
+    // without a fingerprint this invalid xpub cannot be skipped as a duplicate
     let mut wallet = xpub_only_wallet_metadata();
     wallet.master_fingerprint = None;
     let mut entry = serde_json::to_value(wallet_entry_with_labels(&wallet, None)).unwrap();
     entry["metadata"]["name"] = serde_json::Value::from(wallet_name_marker);
-    entry["metadata"]["id"] = serde_json::Value::from(metadata_id_marker);
     entry["xpub"] = serde_json::Value::from("not-an-xpub");
     upload(&wallet, entry);
 
@@ -388,8 +392,13 @@ async fn restore_keeps_malformed_decrypted_values_out_of_logs() {
         zeroize::Zeroizing::new(master_key.critical_data_key()),
     );
     let mut errors = Vec::new();
-    let malformed_record_ids =
-        [&bad_metadata_record_id, &bad_entry_record_id, &wallet_id_record_id, &envelope_record_id];
+    let malformed_record_ids = [
+        &bad_metadata_record_id,
+        &bad_entry_record_id,
+        &wallet_id_record_id,
+        &mismatched_metadata_id,
+        &envelope_record_id,
+    ];
     for record_id in malformed_record_ids {
         match reader.lookup(record_id).await {
             Ok(WalletBackupLookup::Found(_)) => panic!("malformed wallet backup was read"),
@@ -413,8 +422,9 @@ async fn restore_keeps_malformed_decrypted_values_out_of_logs() {
     }
 
     assert_eq!(report.wallets_restored, 1);
-    assert_eq!(report.wallets_failed, 5);
-    assert_eq!(logs.matches("Failed to download wallet backup").count(), 4, "download logs");
+    assert_eq!(report.wallets_failed, 6);
+    assert_eq!(logs.matches("Failed to download wallet backup").count(), 5, "download logs");
+    assert!(logs.contains("wallet metadata does not match the backup identity"));
     assert_eq!(logs.matches("Failed to restore wallet backup").count(), 1, "restore logs");
     assert!(logs.contains("parse wallet metadata: data error"), "metadata cause missing");
     assert!(
@@ -2476,4 +2486,46 @@ async fn restore_reports_an_unreadable_keychain_when_every_wallet_hits_it() {
         Database::global().cloud_backup_state.get().unwrap().status(),
         PersistedCloudBackupStatus::Disabled
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_renamed_record_restores_but_only_its_own_location_confirms() {
+    let _guard = async_test_lock().lock().await;
+    let globals = test_globals();
+    let manager = init_manager();
+
+    for renamed in [true, false] {
+        configure_enabled_cloud_backup(&manager, globals, 0);
+        let key = cove_cspp::Cspp::new(Keychain::global().clone())
+            .load_master_key_from_store()
+            .unwrap()
+            .unwrap();
+        let namespace = key.namespace_id();
+        let wallet = xpub_only_wallet_metadata();
+        let canonical = wallet_record_id(wallet.id.as_ref());
+        let downloaded = if renamed { wallet_record_id("other") } else { canonical.clone() };
+        let entry = wallet_entry_with_labels(&wallet, None);
+        globals.cloud.set_wallet_backup(
+            namespace,
+            downloaded.clone(),
+            encrypted_wallet_backup_bytes_for_entry(&entry, &key, 1),
+        );
+
+        let outcome = manager
+            .do_restore_cloud_wallet(
+                &unowned_writes(&manager, CloudBackupExclusiveOperation::RestoreCloudWallet),
+                &downloaded,
+                permit(PermitIntent::RestoreCloudWallet),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(outcome, WalletRestoreOutcome::Restored { .. }));
+        let row = Database::global().cloud_blob_sync_states.get(&canonical).unwrap().unwrap();
+
+        if renamed {
+            assert!(row.is_dirty(), "{row:?}");
+        } else {
+            assert!(matches!(row.state, PersistedCloudBlobState::Confirmed(_)));
+        }
+    }
 }
