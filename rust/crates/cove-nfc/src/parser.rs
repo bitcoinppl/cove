@@ -164,6 +164,22 @@ fn text_data_length(payload_length: u32, language_code_length: u8) -> Option<usi
     usize::try_from(payload_length.checked_sub(prefix_length)?).ok()
 }
 
+/// Decodes UTF-16 text, which is big-endian unless it starts with a byte order mark
+fn decode_utf16_text(text: &[u8]) -> String {
+    let (text, little_endian) = match text {
+        [0xFF, 0xFE, rest @ ..] => (rest, true),
+        [0xFE, 0xFF, rest @ ..] => (rest, false),
+        _ => (text, false),
+    };
+
+    let from_bytes: fn([u8; 2]) -> u16 =
+        if little_endian { u16::from_le_bytes } else { u16::from_be_bytes };
+
+    let units =
+        text.as_chunks::<2>().0.iter().map(|&chunk| from_bytes(chunk)).collect::<Vec<u16>>();
+    String::from_utf16_lossy(&units)
+}
+
 fn parse_payload(
     input: &mut Stream<'_>,
     payload_length: u32,
@@ -201,14 +217,7 @@ fn parse_payload(
         let text = take(remaining_length).parse_next(input)?;
 
         let parsed_text = if is_utf16 {
-            String::from_utf16_lossy(
-                &text
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-                    .collect::<Vec<u16>>(),
-            )
+            decode_utf16_text(text)
         } else {
             String::from_utf8_lossy(text).to_string()
         };
@@ -1026,6 +1035,32 @@ mod tests {
         for (bytes, missing) in cases {
             let error = parse_ndef_record(&mut stream::new(bytes)).unwrap_err();
             assert_eq!(error, ErrMode::Incomplete(Needed::new(missing)));
+        }
+    }
+
+    #[test]
+    fn utf16_text_follows_its_byte_order_mark() {
+        // short well-known text record: UTF-16 flag, language "en", then the text bytes
+        let text_record = |text: &[u8]| {
+            let mut bytes = vec![0xD1, 1, 3 + text.len() as u8, b'T', 0x82, b'e', b'n'];
+            bytes.extend_from_slice(text);
+            bytes
+        };
+
+        let cases: [(&[u8], &str); 3] = [
+            (&[0xFF, 0xFE, b'h', 0, b'i', 0], "hi"),
+            (&[0xFE, 0xFF, 0, b'h', 0, b'i'], "hi"),
+            (&[0, b'h', 0, b'i'], "hi"),
+        ];
+
+        for (text, expected) in cases {
+            let bytes = text_record(text);
+            let record = parse_ndef_record(&mut stream::new(&bytes)).unwrap();
+            let NdefPayload::Text(payload) = record.payload else { panic!("payload is not text") };
+
+            assert_eq!(payload.format, TextPayloadFormat::Utf16);
+            assert_eq!(payload.language, "en");
+            assert_eq!(payload.text, expected, "text bytes {text:02x?}");
         }
     }
 }
