@@ -390,7 +390,13 @@ impl QrScanner {
         if qr.starts_with("B$") {
             let frame = BbqrFrame::parse(&qr).map_err_str(MultiQrError::ParseError)?;
             let mut scan = BbqrInProgress::new(&frame);
-            let result = scan.scan(frame)?;
+
+            // the platforms ignore bad frames only while a multipart scan is active
+            let result = scan.scan(frame).map_err(|error| match error {
+                MultiQrError::RecoverableFrame(message) => MultiQrError::ParseError(message),
+                other => other,
+            })?;
+
             let state = match &result {
                 ScanResult::Complete { .. } => Self::Complete(result.clone()),
                 ScanResult::InProgress { .. } => Self::InProgress(MultiQr::Bbqr(scan)),
@@ -1212,6 +1218,23 @@ mod tests {
                 assert!(matches!(result, ScanResult::Complete { .. }));
             }
         }
+    }
+
+    #[test]
+    fn bad_first_bbqr_frames_report_parse_errors_and_allow_a_new_scan() {
+        let scanner = QrScannerFFI::new();
+        for input in ["B$HU0100ZZ", "B$ZU0100AA", "B$HU0200ZZ", "B$HU02+061", "B$HU0B0a61"] {
+            assert!(matches!(
+                scanner.scan(StringOrData::String(input.to_owned())),
+                Err(MultiQrError::ParseError(_))
+            ));
+        }
+
+        let valid = single_part_bbqr_text(ACCOUNT_XPUB);
+        assert!(matches!(
+            scanner.scan(StringOrData::String(valid)),
+            Ok(ScanResult::Complete { .. })
+        ));
     }
 
     #[test]

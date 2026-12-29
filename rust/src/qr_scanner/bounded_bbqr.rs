@@ -26,6 +26,10 @@ impl<'a> BbqrFrame<'a> {
             return Err("Invalid BBQr frame size or encoding");
         }
 
+        if !qr[4..HEADER_LENGTH].bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()) {
+            return Err("Invalid BBQr part count or index");
+        }
+
         let header = Header::try_from_str(qr).map_err(|_| "Invalid BBQr header")?;
         let index =
             usize::from_str_radix(&qr[6..HEADER_LENGTH], 36).map_err(|_| "Invalid BBQr index")?;

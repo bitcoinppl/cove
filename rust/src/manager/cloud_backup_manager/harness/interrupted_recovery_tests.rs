@@ -18,7 +18,7 @@ use cove_cspp::backup_data::{
 };
 use cove_cspp::master_key::MasterKey;
 use cove_cspp::master_key_crypto::decrypt_master_key;
-use cove_cspp::wallet_crypto::decrypt_wallet_backup;
+use cove_cspp::wallet_crypto::{decrypt_wallet_backup, encrypt_wallet_entry};
 use cove_cspp::{Cspp, MasterKeyPromotionStatus};
 use cove_device::keychain::Keychain;
 
@@ -635,9 +635,24 @@ fn startup_restore_requires_every_wallet_before_cleanup() {
         assert!(cloud.pending_scripts().is_empty());
 
         let contents = cloud.inner.durable_contents();
-        let ((folder, record), _) = &contents.wallet_backups[0];
+        let ((folder, record), bytes) = &contents.wallet_backups[0];
         cloud.inner.set_wallet_backup(folder.clone(), record.clone(), vec![0]);
         refused();
+
+        // this file opens, but the normal import cannot decompress its labels
+        let wrapper = &contents.master_key_backups[folder];
+        let key = opened_by_any(wrapper, UserPasskeys::load().credentials()).unwrap();
+        let encrypted = serde_json::from_slice(bytes).unwrap();
+        let mut entry = decrypt_wallet_backup(&encrypted, &key.critical_data_key()).unwrap();
+        entry.labels_zstd_jsonl = Some(vec![1, 2, 3]);
+        let unreadable = encrypt_wallet_entry(&entry, &key.critical_data_key()).unwrap();
+        cloud.inner.set_wallet_backup(
+            folder.clone(),
+            record.clone(),
+            serde_json::to_vec(&unreadable).unwrap(),
+        );
+        refused();
+
         cloud.inner.restore_durable_contents(contents);
         cloud.script_next(CloudCall::ListWalletFiles, CloudFault::Listing(Vec::new()));
         refused();

@@ -603,11 +603,11 @@ fn cloud_restore_error(context: &str, error: CloudRestoreError) -> CloudBackupEr
 }
 
 impl DownloadedWalletBackup {
-    /// Parse the signing material and plan against an empty device without opening local storage
+    /// Plan against an empty device and try the import without opening local storage
     pub(crate) fn check_startup_restore(&self) -> Result<(), CloudBackupError> {
-        self.signing_secret()?;
         self.plan_restore(&LocalWalletIdentities::default())?;
-        Ok(())
+        crate::backup::import::check_startup_import(&self.metadata, &self.restore_model()?)
+            .map_err(|error| CloudBackupError::internal_context("prepare startup restore", error))
     }
 
     /// Restores a cloud-only record against the current local wallets, adding its secret to a
@@ -819,6 +819,16 @@ impl DownloadedWalletBackup {
         fallback_identity_key_for_backup(&self.metadata)
     }
 
+    fn restore_model(&self) -> Result<WalletBackup, CloudBackupError> {
+        Ok(WalletBackup {
+            metadata: self.entry.metadata.clone(),
+            secret: convert_cloud_secret(&self.entry.secret),
+            descriptors: descriptor_pair_from_cloud(&self.entry.descriptors),
+            xpub: self.entry.xpub.clone(),
+            labels_jsonl: decode_cloud_labels_jsonl(&self.entry)?,
+        })
+    }
+
     /// Restores the backup as a new local wallet, returning it with any label import warning
     ///
     /// The wallet lands under a new wallet id when local data holds the backup's id, so labels
@@ -826,13 +836,7 @@ impl DownloadedWalletBackup {
     fn restore(
         &self,
     ) -> Result<(CloudRestoredWallet, Option<LabelRestoreWarning>), CloudBackupError> {
-        let backup_model = WalletBackup {
-            metadata: self.entry.metadata.clone(),
-            secret: convert_cloud_secret(&self.entry.secret),
-            descriptors: descriptor_pair_from_cloud(&self.entry.descriptors),
-            xpub: self.entry.xpub.clone(),
-            labels_jsonl: decode_cloud_labels_jsonl(&self.entry)?,
-        };
+        let backup_model = self.restore_model()?;
 
         let wallet = match self.signing_secret()? {
             Some(KeychainWalletSecret::Mnemonic(mnemonic)) => {
@@ -941,6 +945,24 @@ mod tests {
             metadata: metadata.clone(),
             entry,
         }
+    }
+
+    #[test]
+    fn startup_requires_importable_public_keys_and_readable_labels() {
+        let metadata = public_metadata("cold wallet");
+        let mut wallet = test_public_wallet(&metadata, 0);
+        wallet.check_startup_restore().expect("valid public descriptors");
+
+        wallet.entry.labels_zstd_jsonl = Some(vec![1, 2, 3]);
+        assert!(wallet.check_startup_restore().is_err());
+        wallet.entry.labels_zstd_jsonl = None;
+
+        wallet.entry.xpub = Some("invalid xpub".into());
+        assert!(wallet.check_startup_restore().is_err());
+        wallet.entry.xpub = None;
+
+        wallet.entry.descriptors = None;
+        assert!(wallet.check_startup_restore().is_err());
     }
 
     #[test]

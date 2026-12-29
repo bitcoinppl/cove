@@ -32,7 +32,9 @@ use super::error::BackupError;
 use super::model::{
     BackupImportReport, BackupPayload, WalletBackup, WalletSecret, WalletSecretType,
 };
-use super::recovery::{RestoreArtifactSnapshot, RestoreMarkerGuard, WalletRestoreLease};
+use super::recovery::{
+    RestoreArtifactSnapshot, RestoreMarkerGuard, ValidatedRestoreWalletId, WalletRestoreLease,
+};
 
 mod cloud_restore;
 
@@ -212,8 +214,7 @@ fn preflight_wallets(payload: &BackupPayload) -> Result<Vec<PreparedImportWallet
         let metadata: WalletMetadata = serde_json::from_value(wallet_backup.metadata.clone())
             .map_err(|error| BackupError::deserialization("wallet metadata", &error))?;
 
-        let validated_id =
-            crate::backup::recovery::ValidatedRestoreWalletId::validate(&metadata.id)?;
+        let validated_id = ValidatedRestoreWalletId::validate(&metadata.id)?;
 
         let path_key = validated_id.path_key();
 
@@ -235,6 +236,17 @@ fn preflight_wallets(payload: &BackupPayload) -> Result<Vec<PreparedImportWallet
     }
 
     Ok(wallets)
+}
+
+/// Try the import in memory before startup recovery can discard local storage
+pub(crate) fn check_startup_import(
+    metadata: &WalletMetadata,
+    backup: &WalletBackup,
+) -> Result<(), BackupError> {
+    ValidatedRestoreWalletId::validate(&metadata.id)?;
+    let validation = validate_wallet_type_secret(&metadata.wallet_type, &backup.secret)?;
+    prepare_wallet_kind(metadata, backup, validation)?;
+    Ok(())
 }
 
 fn prepare_wallet_kind(
