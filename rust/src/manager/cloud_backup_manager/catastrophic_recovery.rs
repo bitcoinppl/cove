@@ -1,5 +1,4 @@
 use crate::database::Database;
-use cove_cspp::backup_data::MASTER_KEY_RECORD_ID;
 use cove_device::{
     cloud_storage::{CloudBackupUploadStatus, CloudStorage, CloudStorageError},
     keychain::Keychain,
@@ -61,7 +60,6 @@ struct VerifiedRestore;
 enum StartupCheckFailure {
     FolderListing,
     PasskeyOrWrapper,
-    WrapperUpload,
     WalletListing,
     WalletUpload,
     WalletRead,
@@ -86,19 +84,6 @@ impl StartupRestoreTap {
         let mut has_wallet = false;
         for matched in matches {
             let reader = FolderReader::new(cloud.clone(), &matched.key);
-
-            // a legacy wrapper must not vouch for a replacement still uploading on this device
-            let wrapper = cloud
-                .is_current_backup_uploaded(
-                    reader.namespace().to_owned(),
-                    MASTER_KEY_RECORD_ID.to_owned(),
-                )
-                .await
-                .map_err(|_| StartupCheckFailure::WrapperUpload)?;
-
-            if wrapper != CloudBackupUploadStatus::Uploaded {
-                return Err(StartupCheckFailure::WrapperUpload);
-            }
 
             // iCloud's fast snapshot contains only the files visible on this device
             let records = cloud

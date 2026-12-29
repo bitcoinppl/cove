@@ -586,6 +586,58 @@ fn a_backup_missing_any_part_is_not_whole() {
 }
 
 #[test]
+fn startup_waits_for_the_current_wrapper_even_under_another_passkey() {
+    use super::app::{bounded_block_on, startup_providers};
+    use crate::manager::cloud_backup_manager::catastrophic_recovery::{
+        CatastrophicRecoveryError, reset_local_data_for_cloud_restore,
+    };
+    use cove_cspp::backup_data::MASTER_KEY_RECORD_ID;
+    use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorage};
+
+    let test = concat!(
+        module_path!(),
+        "::startup_waits_for_the_current_wrapper_even_under_another_passkey"
+    );
+    run_case(test, &[PhaseEnd::Exit, PhaseEnd::Exit], |phase| {
+        if phase == 0 {
+            let mut app = seed_a_backup();
+            replace_the_backup(&mut app, Replacement::RegistersPasskey);
+            let_uploads_confirm(&mut app);
+            return;
+        }
+
+        let (cloud, passkey) = startup_providers();
+        let active = keychain_namespace().unwrap();
+        assert_ne!(active, seeded_namespace());
+        let mut account = UserPasskeys::load();
+        assert_eq!(account.credentials().len(), 2);
+        account.pick(account.credentials().first().cloned());
+        passkey.use_account(account);
+        cloud.list_uploads();
+        cloud.inner.set_legacy_wrapper_uploaded(active.clone());
+        cloud.inner.set_master_key_upload_pending(active.clone());
+
+        let client = CloudStorage::global_explicit_client();
+        let any_copy = bounded_block_on(
+            "legacy wrapper",
+            client.is_backup_uploaded(active.clone(), MASTER_KEY_RECORD_ID.to_owned()),
+        );
+        assert_eq!(any_copy.unwrap(), CloudBackupUploadStatus::Uploaded);
+
+        let attempt = || bounded_block_on("startup restore", reset_local_data_for_cloud_restore());
+        assert!(matches!(attempt(), Err(CatastrophicRecoveryError::BackupNotVerified)));
+        assert_eq!(keychain_namespace().as_deref(), Some(active.as_str()));
+        assert_eq!(seeds_on_device(), seeds());
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+
+        cloud.inner.finish_master_key_upload(&active);
+        attempt().expect("the other passkey now gives a definite mismatch");
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 2);
+        assert_eq!(keychain_namespace(), None);
+    });
+}
+
+#[test]
 fn startup_restore_requires_a_conclusive_answer_for_both_folders() {
     use super::CloudFault;
     use super::app::{bounded_block_on, startup_providers};

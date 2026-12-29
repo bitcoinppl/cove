@@ -685,7 +685,9 @@ Restore, and both the list and the passkey match of Recover Other Backups read
 that classification, and the matcher tries a passkey only on the readable folders, so
 none of them reads the same cloud contents another way. Enable, Restore and
 Recover's passkey match read a master key only once its upload is confirmed
-(`WrapperRead::Uploaded`). Onboarding's silent check and the Other Backups list
+(`WrapperRead::Uploaded`). The folder reader checks the current location
+before passkey matching. It accepts an older location only when the current
+one has no wrapper. Onboarding's silent check and the Other Backups list
 download any master key they can see (`WrapperRead::Visible`): on a new iPhone a
 master key that synced may report its upload state as unknown, which would hide
 it, and on Android a confirmed upload binds the Drive account, which onboarding

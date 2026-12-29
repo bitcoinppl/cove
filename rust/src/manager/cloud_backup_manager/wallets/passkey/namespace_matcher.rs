@@ -234,7 +234,7 @@ impl NamespacePasskeyMatcher {
         // ordinary restore can use a partial match while other folders are still syncing
         let mismatches =
             session.attempts.iter().filter(|attempt| **attempt == PasskeyAttempt::Mismatch).count();
-        (matches.len() + mismatches == namespaces.len()).then_some(matches)
+        (matches.len() + mismatches == session.folders.len()).then_some(matches)
     }
 
     /// Downloads candidate wrappers and tries the selected passkey against each PRF salt

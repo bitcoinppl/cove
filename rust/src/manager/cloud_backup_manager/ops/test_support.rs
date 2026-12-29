@@ -247,6 +247,7 @@ struct MockCloudState {
     uploaded_wallets_pending_confirmation: bool,
     uploaded_master_key_pending_confirmation: bool,
     pending_master_key_uploads: HashSet<String>,
+    uploaded_legacy_wrappers: HashSet<String>,
     uploaded_wallet_backups: Vec<(String, String)>,
     wallet_backup_success_count: usize,
     deleted_namespace_policies: Vec<CloudAccessPolicy>,
@@ -695,6 +696,10 @@ impl MockCloudStorage {
     /// Reports only `namespace`'s master key upload as unconfirmed
     pub(crate) fn set_master_key_upload_pending(&self, namespace: String) {
         self.state.lock().pending_master_key_uploads.insert(namespace);
+    }
+
+    pub(crate) fn set_legacy_wrapper_uploaded(&self, namespace: String) {
+        self.state.lock().uploaded_legacy_wrappers.insert(namespace);
     }
 
     /// Undoes `set_master_key_upload_pending`, as iCloud finishing the upload would
@@ -1202,7 +1207,7 @@ impl CloudStorageAccess for MockCloudStorage {
         &self,
         namespace: String,
         record_id: String,
-        _locations: Vec<cove_device::cloud_storage::RemoteBackupLocation>,
+        locations: Vec<cove_device::cloud_storage::RemoteBackupLocation>,
         _policy: CloudAccessPolicy,
     ) -> Result<cove_device::cloud_storage::CloudBackupUploadStatus, CloudStorageError> {
         let state = self.state.lock();
@@ -1213,6 +1218,15 @@ impl CloudStorageAccess for MockCloudStorage {
         }
 
         if record_id == MASTER_KEY_RECORD_ID {
+            if state.uploaded_legacy_wrappers.contains(&namespace)
+                && locations.iter().any(|location| {
+                    location.relative_path
+                        == cove_cspp::backup_data::remote_layout::legacy_master_key_location()
+                })
+            {
+                return Ok(cove_device::cloud_storage::CloudBackupUploadStatus::Uploaded);
+            }
+
             let pending = state.uploaded_master_key_pending_confirmation
                 || state.pending_master_key_uploads.contains(&namespace);
             if pending && state.master_key_backups.contains_key(&namespace) {
