@@ -150,11 +150,13 @@ section = "7"
 title = "Corrupt/replayed multipart frames and memory bounds"
 platforms = ["ios", "android"]
 target = "rust"
-paths = ["rust/src/qr_scanner.rs", "rust/src/key_teleport.rs", "ios/Cove/ScanManager+KeyTeleport.swift", "ios/Cove/ScanManager.swift", "android/app/src/main/java/org/bitcoinppl/cove/KeyTeleportScanHandler.kt", "android/app/src/main/java/org/bitcoinppl/cove/ScanManager.kt"]
+paths = ["rust/src/qr_scanner.rs", "rust/src/qr_scanner/**", "rust/src/key_teleport.rs", "ios/Cove/ScanManager+KeyTeleport.swift", "ios/Cove/ScanManager.swift", "android/app/src/main/java/org/bitcoinppl/cove/KeyTeleportScanHandler.kt", "android/app/src/main/java/org/bitcoinppl/cove/ScanManager.kt"]
 coverage = [
     "rust:rust/src/qr_scanner.rs::key_teleport_sender_frames_survive_foreign_and_replayed_frames",
     "rust:rust/src/qr_scanner.rs::replayed_and_bad_bbqr_frames_do_not_grow_retained_parts",
     "rust:rust/src/qr_scanner.rs::malformed_final_bbqr_frame_does_not_poison_progress",
+    "rust:rust/src/qr_scanner/bounded_bbqr.rs::oversized_frames_do_not_advance_the_scan",
+    "rust:rust/src/qr_scanner/bounded_bbqr.rs::output_limit_includes_the_last_byte",
 ]
 # 1.4.0: ios HUMAN, android HUMAN
 # frame handling lives in the rust qr scanner; live camera frames are exercised by the s20 rows

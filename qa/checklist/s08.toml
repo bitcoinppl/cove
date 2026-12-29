@@ -178,6 +178,7 @@ target = "ui"
 paths = [
     "rust/src/key_teleport.rs",
     "rust/src/qr_scanner.rs",
+    "rust/src/qr_scanner/**",
     "ios/Cove/ScanManager+KeyTeleport.swift",
     "ios/Cove/ScanManager.swift",
     "android/app/src/main/java/org/bitcoinppl/cove/KeyTeleportScanHandler.kt",

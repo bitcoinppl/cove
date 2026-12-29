@@ -226,16 +226,14 @@ class MainActivity : FragmentActivity() {
                         bootstrapFailure = null
                         needsCatastrophicRecovery = false
                         bootstrapAttempt += 1
-                    } catch (error: kotlinx.coroutines.CancellationException) {
-                        throw error
                     } catch (_: CatastrophicRecoveryException.BackupNotVerified) {
                         catastrophicCloudRestoreCheck =
                             CatastrophicCloudRestoreCheck.Complete(CatastrophicCloudRestoreResult.Unreadable)
-                    } catch (error: Exception) {
+                    } catch (error: CatastrophicRecoveryException.Failure) {
                         Log.e(TAG, "[STARTUP] catastrophic recovery failed", error)
                         needsCatastrophicRecovery = false
-                        bootstrapFailure =
-                            BootstrapFailure.Fatal(UiText.resource(R.string.common_remaining_failed_to_reset_local_data))
+                        val message = UiText.resource(R.string.common_remaining_failed_to_reset_local_data)
+                        bootstrapFailure = BootstrapFailure.Fatal(message)
                     }
                 }
             }

@@ -352,7 +352,7 @@ Cloud Backup manager exists, so the namespace has one owner at a time.
 The startup search only decides whether to offer Erase and Restore. After
 confirmation, Cove asks for the passkey and opens the matching wrappers.
 It uses the provider's full listing for each match and checks the upload
-state of the file it will read. At least one wallet must exist. Every listed
+state of the current wrapper and wallet files. At least one wallet must exist. Every listed
 wallet in the matching backups must download, decrypt and pass restore
 planning on an empty device. If a check fails, the device keeps its data.
 The damaged database cannot tell Cove which local wallets are missing from

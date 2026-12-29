@@ -212,7 +212,7 @@ section = "9"
 title = "Plain QR and single-part BBQr public-key import"
 platforms = ["ios", "android"]
 target = "ui"
-paths = ["rust/src/qr_scanner.rs", "rust/src/multi_format.rs", "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift", "ios/Cove/ScanManager.swift", "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/*.kt", "android/app/src/main/java/org/bitcoinppl/cove/ScanManager.kt"]
+paths = ["rust/src/qr_scanner.rs", "rust/src/qr_scanner/**", "rust/src/multi_format.rs", "ios/Cove/Flows/NewWalletFlow/ColdWallet/QrCodeImportScreen.swift", "ios/Cove/ScanManager.swift", "android/app/src/main/java/org/bitcoinppl/cove/flows/NewWalletFlow/cold_wallet/*.kt", "android/app/src/main/java/org/bitcoinppl/cove/ScanManager.kt"]
 coverage = [
   "rust:rust/src/qr_scanner.rs::test_qr_scanner_plain_zpub",
   "rust:rust/src/qr_scanner.rs::test_qr_scanner_single_part_bbqr_zpub",

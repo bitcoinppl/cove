@@ -117,6 +117,7 @@ paths = [
   "rust/crates/cove-ur/src/crypto_psbt.rs",
   "rust/crates/cove-types/src/confirm.rs",
   "rust/src/qr_scanner.rs",
+  "rust/src/qr_scanner/**",
   "rust/src/multi_format.rs",
 ]
 coverage = [
@@ -153,6 +154,7 @@ paths = [
   "android/app/src/main/java/org/bitcoinppl/cove/QrCodeGenerator.kt",
   "rust/crates/cove-types/src/confirm.rs",
   "rust/src/qr_scanner.rs",
+  "rust/src/qr_scanner/**",
 ]
 coverage = [
   "rust:rust/src/hardware_signing_tests.rs::signed_animated_ur_and_bbqr_from_an_external_signer_finalize_the_saved_draft",

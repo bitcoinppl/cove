@@ -621,6 +621,11 @@ fn startup_restore_requires_every_wallet_before_cleanup() {
         assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
 
         passkey.set_mode(PasskeyMode::Succeeds);
+        cloud.inner.set_master_key_upload_pending(namespace.clone());
+        refused();
+        assert_eq!(cloud.count(CloudCall::DownloadWallet), 0);
+        cloud.inner.finish_master_key_upload(&namespace);
+
         cloud.script(
             CallId::new(CloudCall::DownloadWallet, 2),
             CloudFault::Fail(CloudStorageError::Offline("interrupted".into())),
