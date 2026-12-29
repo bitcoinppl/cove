@@ -241,10 +241,14 @@ pub(crate) async fn submit_report(report: DiagnosticsUploadReport) -> Result<Str
         encrypted_gzipped_json(&report, &recipient)
     })
     .await?;
-    let route = crate::tor::current_route().map_err(UploadError::Route)?;
-    let client = cove_http::new_client_without_redirects(&route).map_err(UploadError::Client)?;
 
     for attempt in 1..=MAX_UPLOAD_ATTEMPTS {
+        // read the route before every attempt, so a retry after Tor turns on doesn't go out
+        // directly, and a retry with no route available stops instead
+        let route = crate::tor::current_route().map_err(UploadError::Route)?;
+        let client =
+            cove_http::new_client_without_redirects(&route).map_err(UploadError::Client)?;
+
         match submit_report_once(&client, body.clone(), PRODUCTION_ENCRYPTION_KEY).await {
             Ok(report_id) => return Ok(report_id),
             Err(error) if attempt < MAX_UPLOAD_ATTEMPTS && upload_error_is_retryable(&error) => {
@@ -854,6 +858,37 @@ mod tests {
         assert!(matches!(error, UploadError::Status { status, .. } if status.is_server_error()));
         assert!(error.user_message().contains("may have been received"));
         assert_eq!(request_count.load(Ordering::Relaxed), 1);
+    }
+
+    // Tor turning on while the first attempt waits to retry must route the retry through Tor
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_retry_after_tor_turns_on_goes_through_tor() {
+        use crate::test_support::socks_proxy::{ProxiedTarget, RecordingSocksProxy, TorTest};
+
+        let _tor = TorTest::start().await;
+        let proxy = RecordingSocksProxy::start();
+        let addr = {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("test server binds");
+
+            listener.local_addr().expect("test server has local addr")
+        };
+        let _upload_url =
+            EnvVarGuard::set("COVE_DIAGNOSTICS_URL", &format!("http://{addr}/reports"));
+
+        // the first attempt is refused at once, so Tor turns on during the retry delay
+        let proxy_address = proxy.proxy_address();
+        let turn_on_tor = tokio::spawn(async move {
+            tokio::time::sleep(UPLOAD_RETRY_DELAY / 2).await;
+            crate::tor::TorService::global()
+                .set_settings(crate::tor::TorSettings::Proxy(proxy_address))
+                .expect("Tor proxy is saved");
+        });
+
+        let error = submit_report(report()).await.unwrap_err();
+        turn_on_tor.await.expect("Tor turned on");
+
+        assert!(matches!(&error, UploadError::Request(error) if error.is_connect()), "{error:?}");
+        assert_eq!(proxy.targets(), [ProxiedTarget::Address(addr)], "the retry went out directly");
     }
 
     #[tokio::test(flavor = "current_thread")]
