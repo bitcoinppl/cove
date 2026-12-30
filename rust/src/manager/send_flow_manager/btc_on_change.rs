@@ -75,6 +75,11 @@ impl BtcOnChangeHandler {
         // emit the cleaned string so the raw pasted text doesn't stay visible in the UI.
         let sanitization_changed = new != new_value_trimmed;
 
+        let allows_point = self.mode.unit == BitcoinUnit::Btc;
+        if let Some(text) = sanitize::replace_typed_comma(old, &new, allows_point) {
+            return Changeset { entering_amount_btc: Some(text), ..Default::default() };
+        }
+
         // early exit if nothing changed
         if old == new {
             return Changeset {
@@ -191,5 +196,38 @@ impl BtcOnChangeHandler {
         }
 
         changeset
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handler(unit: BitcoinUnit) -> BtcOnChangeHandler {
+        let mode = AmountEntryMode { unit, fiat_or_btc: FiatOrBtc::Btc };
+        BtcOnChangeHandler { mode, max_selected: None, btc_price_in_fiat: None }
+    }
+
+    #[test]
+    fn typed_comma_enters_a_decimal_point() {
+        let handler = handler(BitcoinUnit::Btc);
+        let text = |old, new| handler.on_change(old, new).entering_amount_btc;
+
+        assert_eq!(text("0", "0,").as_deref(), Some("0."));
+        assert_eq!(text("0.5", "0.5,").as_deref(), Some("0.5"));
+        assert_eq!(handler.on_change("0.00", "0.001").amount_btc, Some(Amount::from_sat(100_000)));
+    }
+
+    #[test]
+    fn typed_comma_is_rejected_for_sats() {
+        let result = handler(BitcoinUnit::Sat).on_change("12", "12,");
+        assert_eq!(result.entering_amount_btc.as_deref(), Some("12"));
+    }
+
+    #[test]
+    fn thousands_separator_is_not_a_decimal_point() {
+        let result = handler(BitcoinUnit::Btc).on_change("1000", "1,000");
+        assert_eq!(result.entering_amount_btc, None);
+        assert_eq!(result.amount_btc, None);
     }
 }

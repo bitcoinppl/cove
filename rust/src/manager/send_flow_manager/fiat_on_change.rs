@@ -76,6 +76,10 @@ impl FiatOnChangeHandler {
         // emit the cleaned string so the raw pasted text doesn't stay visible in the UI.
         let sanitization_changed = new_value != new_value_trimmed;
 
+        if let Some(text) = sanitize::replace_typed_comma(old_value, &new_value, true) {
+            return Ok(Changeset { entering_fiat_amount: Some(text), ..Default::default() });
+        }
+
         let symbol = self.selected_currency.symbol();
 
         let number_of_decimal_points = new_value.chars().filter(|c| *c == '.').count();
@@ -198,6 +202,12 @@ mod tests {
             jpy: 100_000,
         };
         FiatOnChangeHandler::new(prices, FiatCurrency::Usd, None)
+    }
+
+    #[test]
+    fn typed_comma_enters_a_decimal_point() {
+        let result = handler().on_change("$12", "$12,").unwrap();
+        assert_eq!(result.entering_fiat_amount.as_deref(), Some("$12."));
     }
 
     #[test]
