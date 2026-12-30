@@ -72,6 +72,22 @@ pub fn sanitize_btc_amount(input: &str) -> Option<String> {
     strip_tokens(input, BTC_TOKENS)
 }
 
+/// The text to show after a comma is typed at the end of `old`, or `None` for any other edit
+///
+/// Decimal keypads in comma locales type `,` as the decimal separator. The commas the app
+/// writes itself are thousands separators, which are never the last character
+pub fn replace_typed_comma(old: &str, new: &str, allows_point: bool) -> Option<String> {
+    if new.strip_suffix(',') != Some(old) {
+        return None;
+    }
+
+    if allows_point && !old.contains('.') {
+        return Some(format!("{old}."));
+    }
+
+    Some(old.to_string())
+}
+
 // returns the dollars and the cents (with the decimal point) as a string
 pub fn seperate_and_limit_dollars_and_cents(
     amount: &str,
