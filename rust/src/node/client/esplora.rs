@@ -15,7 +15,7 @@ use tap::TapFallible as _;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-use cove_http::NetworkRoute;
+use cove_http::{HostKind, NetworkRoute};
 
 use crate::node::Node;
 
@@ -27,12 +27,68 @@ pub struct EsploraClient {
     options: NodeClientOptions,
 }
 
+/// reqwest's own redirect limit. A custom policy has to apply it itself
+const MAX_REDIRECTS: usize = 10;
+
+/// Direct client for a node on the local network
+///
+/// The redirect policy reads Tor when a redirect arrives. Turning Tor on leaves a local node's
+/// route direct, so the client built earlier is still the one that sends
+#[allow(
+    clippy::disallowed_methods,
+    reason = "esplora-client takes a reqwest 0.12 client so the redirect policy can be set"
+)]
+fn local_direct_client(
+    url: &str,
+    route: &NetworkRoute,
+    purpose: ClientPurpose,
+) -> Result<AsyncClient, Error> {
+    let builder = esplora_reqwest::Client::builder()
+        .redirect(esplora_reqwest::redirect::Policy::custom(local_redirects_while_tor_is_on));
+
+    // a payjoin broadcast is bounded the same way as on the ordinary builder
+    let builder = match purpose {
+        ClientPurpose::Standard => builder,
+        ClientPurpose::PayjoinBroadcast => builder.timeout(route.timeouts().request),
+    };
+
+    let http = builder.build().map_err(|error| {
+        Error::CreateEsploraClient(esplora_client::Error::Reqwest(error).into())
+    })?;
+
+    Ok(AsyncClient::from_client(url.to_string(), http))
+}
+
+fn local_redirects_while_tor_is_on(
+    attempt: esplora_reqwest::redirect::Attempt<'_>,
+) -> esplora_reqwest::redirect::Action {
+    // a public host on this direct connection would see the user's address
+    if !follows_direct_redirect(attempt.url().host_str()) {
+        return attempt.stop();
+    }
+
+    esplora_reqwest::redirect::Policy::limited(MAX_REDIRECTS).redirect(attempt)
+}
+
+/// Whether a direct connection may follow a redirect to `host`
+///
+/// While Tor is on, only a local host is followed. Tor is read when the redirect arrives, so a
+/// client built before Tor was turned on still stops
+pub(crate) fn follows_direct_redirect(host: Option<&str>) -> bool {
+    let local = host.is_some_and(|host| HostKind::of(host) == HostKind::Local);
+    local || crate::tor::TorService::global().is_off()
+}
+
 impl EsploraClient {
     pub(crate) const fn default_options() -> NodeClientOptions {
         NodeClientOptions { batch_size: ESPLORA_BATCH_SIZE }
     }
 
     /// A client for `node` on `route`, through the SOCKS proxy when the route is Tor
+    ///
+    /// A local node connects directly even while Tor is on. Its client follows a redirect to
+    /// another local host, and leaves a redirect to anywhere else unanswered while Tor is on,
+    /// so a public host never sees the direct connection
     #[allow(clippy::disallowed_methods, reason = "the one place that builds Esplora clients")]
     pub fn new_from_node(
         node: &Node,
@@ -44,6 +100,11 @@ impl EsploraClient {
         // connecting with weaker trust than the node asked for
         if node.tls.is_some() {
             return Err(Error::PinnedCertificateUnsupported(node.api_type));
+        }
+
+        if node.host_kind() == HostKind::Local && !route.is_tor() {
+            let client = local_direct_client(&node.url, route, purpose)?;
+            return Ok(Self::new_with_options(client.into(), options));
         }
 
         let builder = esplora_client::Builder::new(&node.url);

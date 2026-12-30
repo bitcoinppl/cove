@@ -3,6 +3,10 @@
 //! These drive the app's real node clients against the fake node, with a recording SOCKS5
 //! proxy standing in for Tor
 
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Duration;
+
 use bdk_wallet::KeychainKind;
 use bdk_wallet::chain::{TxGraph, spk_client::SyncRequest};
 use bitcoin::Network;
@@ -13,7 +17,7 @@ use crate::{
     database::{Database, global_config::GlobalConfigKey},
     network::Network as CoveNetwork,
     node::{
-        Node,
+        self, Node,
         client::{Error as NodeClientError, NodeClient},
     },
     test_support::{
@@ -266,4 +270,143 @@ async fn choosing_the_running_mode_again_changes_nothing() {
     // the screens send every pick, and leave it to the service to skip one that changes nothing
     TorService::global().set_settings(TorSettings::Proxy(proxy)).unwrap();
     assert!(!state.has_changed().unwrap(), "saving the running mode republished it");
+}
+
+// names and addresses, not lookups: a public host string is refused while Tor is on, and a local
+// one is not
+#[tokio::test]
+async fn a_public_redirect_target_is_refused_while_tor_is_on() {
+    let tor = TorTest::start().await;
+    tor.use_proxy(closed_proxy_address());
+
+    for host in [
+        "mempool.space",
+        "203.0.113.10",
+        "2001:db8::1",
+        "[::ffff:8.8.8.8]",
+        "abcdefghijklmnop.onion",
+        "100.64.0.1",
+        "127.0.0.1.example",
+        "",
+    ] {
+        assert!(
+            !node::client::esplora::follows_direct_redirect(Some(host)),
+            "{host} would be fetched on the direct connection"
+        );
+    }
+
+    assert!(!node::client::esplora::follows_direct_redirect(None));
+}
+
+#[tokio::test]
+async fn a_local_redirect_target_is_allowed_while_tor_is_on() {
+    let tor = TorTest::start().await;
+    tor.use_proxy(closed_proxy_address());
+
+    for host in [
+        "127.0.0.1",
+        "192.168.1.20",
+        "10.0.0.5",
+        "localhost",
+        "LOCALHOST",
+        "umbrel.local",
+        "umbrel.local.",
+        "[::1]",
+    ] {
+        assert!(node::client::esplora::follows_direct_redirect(Some(host)), "{host} was refused");
+    }
+}
+
+#[tokio::test]
+async fn a_public_redirect_target_is_allowed_while_tor_is_off() {
+    let _tor = TorTest::start().await;
+
+    assert!(node::client::esplora::follows_direct_redirect(Some("mempool.space")));
+}
+
+// the same client follows a redirect that stays on the local network, such as another port of
+// the node the user added
+#[tokio::test]
+async fn a_local_esplora_redirect_to_another_local_host_is_followed_while_tor_is_on() {
+    let tor = TorTest::start().await;
+    tor.use_proxy(closed_proxy_address());
+
+    let target = http_server(height_response(42));
+    let node = local_node_redirecting_to(&format!("http://{target}/blocks/tip/height"));
+
+    let height = redirect_height(&node).await.expect("local redirect failed");
+
+    assert_eq!(height, 42);
+}
+
+// 203.0.113.10 is documentation space, so it is a public address with no name to look up.
+// the client was built while Tor was off; a local node's route stays direct, so this client is
+// kept, and the next request must still stop at the redirect
+#[tokio::test]
+async fn a_local_esplora_client_does_not_follow_a_public_redirect_while_tor_is_on() {
+    let tor = TorTest::start().await;
+    let node = local_node_redirecting_to("http://203.0.113.10/blocks/tip/height");
+    let client = NodeClient::new(&node).await.unwrap();
+    tor.use_proxy(closed_proxy_address());
+
+    let error = tokio::time::timeout(Duration::from_secs(5), client.get_height())
+        .await
+        .expect("the height request hung")
+        .unwrap_err();
+
+    assert!(error.to_string().contains("HTTP status 302"), "the redirect was followed: {error}");
+}
+
+fn local_node_redirecting_to(location: &str) -> Node {
+    let local = http_server(redirect_response(location));
+    Node::new_esplora("local".into(), format!("http://{local}"), CoveNetwork::Bitcoin)
+}
+
+async fn redirect_height(node: &Node) -> Result<usize, NodeClientError> {
+    let client = NodeClient::new(node).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), client.get_height())
+        .await
+        .expect("the height request hung")
+}
+
+fn redirect_response(location: &str) -> String {
+    format!(
+        "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    )
+}
+
+fn height_response(height: u32) -> String {
+    let body = height.to_string();
+    format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+}
+
+fn http_server(response: String) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("http test server binds");
+    let address = listener.local_addr().expect("http test server has an address");
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+
+            read_http_head(&mut stream);
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+
+    address
+}
+
+fn read_http_head(stream: &mut TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut buf = Vec::new();
+    let mut chunk = [0; 512];
+
+    while buf.windows(4).all(|window| window != b"\r\n\r\n") && buf.len() < 8192 {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => buf.extend_from_slice(&chunk[..count]),
+        }
+    }
 }
