@@ -82,10 +82,10 @@ impl AutoComplete for Bip39AutoComplete {
 impl Bip39WordSpecificAutocomplete {
     #[uniffi::constructor]
     pub fn new(word_number: u16, number_of_words: NumberOfBip39Words) -> Self {
-        match (word_number, number_of_words) {
-            (12, NumberOfBip39Words::Twelve) => Self::LastWord(number_of_words),
-            (24, NumberOfBip39Words::TwentyFour) => Self::LastWord(number_of_words),
-            _ => Self::Regular(Bip39AutoComplete::new()),
+        if usize::from(word_number) == number_of_words.to_word_count() {
+            Self::LastWord(number_of_words)
+        } else {
+            Self::Regular(Bip39AutoComplete::new())
         }
     }
 

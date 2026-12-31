@@ -6,10 +6,8 @@
 //! settling the pending source deletes whose replacements it may have confirmed
 
 use act_zero::call;
-use cove_cspp::backup_data::EncryptedWalletBackup;
 use cove_device::cloud_storage::{CloudBackupUploadStatus, CloudStorage, CloudStorageError};
 use cove_device::keychain::Keychain;
-use cove_util::json::JsonDecodeError;
 use tracing::{error, info, warn};
 
 use super::MASTER_KEY_UPLOAD_CONFIRMATION_GRACE;
@@ -21,7 +19,9 @@ use crate::database::cloud_backup::{
     PersistedCloudBlobSyncState,
 };
 use crate::manager::cloud_backup_manager::verify::PendingVerificationSettlement;
-use crate::manager::cloud_backup_manager::wallets::WalletBackupReader;
+use crate::manager::cloud_backup_manager::wallets::{
+    WalletBackupLookup, WalletBackupReadError, WalletBackupReader,
+};
 use crate::manager::cloud_backup_manager::{
     PendingUploadVerificationState, RustCloudBackupManager, SYNC_HEALTH_MISSING_MASTER_KEY_MESSAGE,
     master_key_wrapper_revision_hash,
@@ -31,49 +31,40 @@ enum BlobCheckResult {
     Confirmed,
     NotYetUploaded,
     Stale(String),
-    AuthorizationRequired { error: String },
-    Failed { error: String, retryable: bool, issue: Option<CloudStorageIssue> },
+    Retry(String),
+    Failed { error: String, issue: Option<CloudStorageIssue> },
 }
 
 impl BlobCheckResult {
     fn terminal_failure(error: String) -> Self {
-        Self::Failed { error, retryable: false, issue: None }
+        Self::Failed { error, issue: None }
     }
 
-    /// An unreadable keychain, such as a locked device, proves nothing about the key, so the
-    /// check stays pending and resumes on a later pass
     fn master_key_load_failure(error: cove_cspp::CsppError) -> Self {
-        let retryable = matches!(error, cove_cspp::CsppError::Read(_));
+        let message = format!("load local master key: {error}");
 
-        Self::Failed { error: format!("load local master key: {error}"), retryable, issue: None }
-    }
-
-    fn cloud_storage_failure(error: CloudStorageError) -> Self {
-        if error.requires_account_action() {
-            return Self::AuthorizationRequired { error: error.to_string() };
+        match error {
+            cove_cspp::CsppError::Read(_) => Self::Retry(message),
+            _ => Self::terminal_failure(message),
         }
-
-        let retryable = matches!(
-            error,
-            CloudStorageError::Offline(_)
-                | CloudStorageError::NotAvailable(_)
-                | CloudStorageError::DownloadFailed(_)
-        );
-
-        let issue = RustCloudBackupManager::persistable_cloud_storage_issue(error.clone().into());
-
-        Self::Failed { error: error.to_string(), retryable, issue }
     }
 }
 
-/// Summary of one pending upload verifier pass
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PendingUploadRunOutcome {
-    Idle,
-    StillPending,
-    Confirmed,
-    Failed,
-    BlockedOnAuthorization,
+impl TryFrom<CloudStorageError> for BlobCheckResult {
+    type Error = CloudStorageError;
+
+    fn try_from(error: CloudStorageError) -> Result<Self, Self::Error> {
+        match error {
+            error if error.requires_account_action() => Err(error),
+            CloudStorageError::Offline(_)
+            | CloudStorageError::NotAvailable(_)
+            | CloudStorageError::DownloadFailed(_) => Ok(Self::Retry(error.to_string())),
+            _ => Ok(Self::Failed {
+                issue: CloudStorageIssue::from(&error).persistable(),
+                error: error.to_string(),
+            }),
+        }
+    }
 }
 
 const MAX_PENDING_WALLET_UPLOAD_CONFIRMATION_ATTEMPTS: u32 = 3;
@@ -95,101 +86,57 @@ impl PendingUploadVerifier {
             }
         };
 
-        let mut had_pending = false;
-        let mut any_failed = false;
-        let mut blocked_on_authorization = false;
-
         for sync_state in &states {
-            let current_state = match &sync_state.state {
-                PersistedCloudBlobState::UploadedPendingConfirmation(state) => state.clone(),
-                _ => continue,
+            let PersistedCloudBlobState::UploadedPendingConfirmation(current) = &sync_state.state
+            else {
+                continue;
             };
 
-            had_pending = true;
-            let result = self.check_blob(sync_state, &current_state).await;
+            let result = match Self::check_blob(sync_state, current)
+                .await
+                .or_else(BlobCheckResult::try_from)
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    warn!("Pending upload verification paused for cloud authorization: {error}");
+                    return self.publish(PendingUploadVerificationState::BlockedOnAuthorization);
+                }
+            };
 
-            if let BlobCheckResult::AuthorizationRequired { error } = &result {
-                warn!(
-                    "Pending upload verification: paused until cloud authorization is restored error={error}"
-                );
-                // pause without changing blob state so authorization recovery can resume
-                blocked_on_authorization = true;
-                break;
-            }
+            let next = Self::apply_blob_result(sync_state, current, &result);
 
-            let next_state = Self::apply_blob_result(sync_state, &current_state, &result);
-            let persisted = match table.set_if_current(sync_state, &next_state) {
-                Ok(persisted) => persisted,
+            match table.set_if_current(sync_state, &next) {
+                Ok(true) => self.record_result(&next, result),
+                Ok(false) => continue,
                 Err(error) => {
                     error!("Pending upload verification: failed to persist state: {error}");
                     return PendingUploadVerificationState::Confirming;
                 }
-            };
-
-            if !persisted {
-                continue;
             }
-
-            if matches!(next_state.state, PersistedCloudBlobState::Failed(_)) {
-                any_failed = true;
-                self.0.show_upload_state(&next_state);
-            }
-
-            self.log_blob_result(&next_state, &result);
-            self.schedule_retry_if_needed(&next_state);
         }
 
-        if !blocked_on_authorization
-            && let Some(settlement) = self.ready_pending_verification_settlement().await
-        {
-            // a worker may wait on the lifecycle owner, and waiting here means the pending state
-            // read below already reflects the settle
-            if let Err(error) =
+        if let Some(settlement) = self.ready_pending_verification_settlement().await
+            && let Err(error) =
                 call!(self.0.supervisor.settle_pending_verification(settlement)).await
-            {
-                warn!(
-                    "Pending upload verification: lifecycle owner stopped before settling: {error}"
-                );
-            }
+        {
+            warn!("Pending upload verification: lifecycle owner stopped before settling: {error}");
         }
 
-        // after this pass's confirmations, so a source whose replacements just confirmed is
-        // deleted in the same pass
-        if !blocked_on_authorization {
-            PendingSourceDeletes(&self.0).settle().await;
-        }
+        PendingSourceDeletes(&self.0).settle().await;
 
-        let has_pending = self.0.has_pending_cloud_upload_verification();
-        self.send_pending_state(blocked_on_authorization, has_pending);
+        let state = if self.0.has_pending_cloud_upload_verification() {
+            PendingUploadVerificationState::Confirming
+        } else {
+            PendingUploadVerificationState::Idle
+        };
+
+        self.publish(state)
+    }
+
+    fn publish(&self, state: PendingUploadVerificationState) -> PendingUploadVerificationState {
+        self.0.reconcile_pending_upload_verification(state);
         self.0.refresh_sync_health();
-
-        let outcome =
-            Self::run_outcome(blocked_on_authorization, had_pending, has_pending, any_failed);
-        match outcome {
-            PendingUploadRunOutcome::Idle => {
-                info!("Pending upload verification: no pending blobs");
-            }
-            PendingUploadRunOutcome::StillPending => {
-                info!("Pending upload verification: still pending");
-            }
-            PendingUploadRunOutcome::Confirmed => {
-                info!("Pending upload verification: all blobs confirmed");
-            }
-            PendingUploadRunOutcome::Failed => {
-                warn!("Pending upload verification: completed with failures");
-            }
-            PendingUploadRunOutcome::BlockedOnAuthorization => {}
-        }
-
-        match outcome {
-            PendingUploadRunOutcome::BlockedOnAuthorization => {
-                PendingUploadVerificationState::BlockedOnAuthorization
-            }
-            PendingUploadRunOutcome::StillPending => PendingUploadVerificationState::Confirming,
-            PendingUploadRunOutcome::Idle
-            | PendingUploadRunOutcome::Confirmed
-            | PendingUploadRunOutcome::Failed => PendingUploadVerificationState::Idle,
-        }
+        state
     }
 
     /// Reads the owner's configuration and wallet set first, then the upload evidence under them,
@@ -208,193 +155,66 @@ impl PendingUploadVerifier {
         self.0.ready_pending_verification_settlement(basis).await
     }
 
-    fn run_outcome(
-        blocked_on_authorization: bool,
-        had_pending: bool,
-        has_pending: bool,
-        any_failed: bool,
-    ) -> PendingUploadRunOutcome {
-        if blocked_on_authorization {
-            return PendingUploadRunOutcome::BlockedOnAuthorization;
-        }
-
-        if has_pending {
-            return PendingUploadRunOutcome::StillPending;
-        }
-
-        if any_failed {
-            return PendingUploadRunOutcome::Failed;
-        }
-
-        if had_pending {
-            return PendingUploadRunOutcome::Confirmed;
-        }
-
-        PendingUploadRunOutcome::Idle
-    }
-
     async fn check_blob(
-        &self,
-        sync_state: &PersistedCloudBlobSyncState,
+        row: &PersistedCloudBlobSyncState,
         current: &CloudBlobUploadedPendingConfirmationState,
-    ) -> BlobCheckResult {
-        if sync_state.is_master_key_wrapper() {
-            return self.check_master_key_wrapper(&sync_state.namespace_id, current).await;
-        }
+    ) -> Result<BlobCheckResult, CloudStorageError> {
+        use BlobCheckResult as Check;
 
-        self.check_wallet_blob(sync_state, current).await
-    }
-
-    async fn check_master_key_wrapper(
-        &self,
-        namespace_id: &str,
-        current: &CloudBlobUploadedPendingConfirmationState,
-    ) -> BlobCheckResult {
         let cloud = CloudStorage::global_silent_client();
+        let namespace = &row.namespace_id;
+        let record_id = row.record_id();
 
-        // a legacy copy counts only when nothing is at the written location, so it never vouches
-        // for a new upload still staged there, and a wrapper Verify read only at the legacy
-        // location still confirms
-        match cloud
-            .is_current_backup_uploaded(
-                namespace_id.to_string(),
-                cove_cspp::backup_data::MASTER_KEY_RECORD_ID.to_string(),
-            )
-            .await
-        {
-            Ok(CloudBackupUploadStatus::Uploaded) => {
-                info!("Pending upload verification: master key wrapper upload_state=uploaded")
-            }
-            Ok(CloudBackupUploadStatus::Pending) => {
-                info!("Pending upload verification: master key wrapper upload_state=pending");
-                return BlobCheckResult::NotYetUploaded;
-            }
-            Ok(CloudBackupUploadStatus::NotFound) => {
-                info!("Pending upload verification: master key wrapper upload_state=not_found");
-                return BlobCheckResult::NotYetUploaded;
-            }
-            Err(error) => return BlobCheckResult::cloud_storage_failure(error),
+        // A legacy wrapper may be the current backup. Only the written copy proves a wallet upload.
+        let status = if row.is_master_key_wrapper() {
+            cloud.is_current_backup_uploaded(namespace.clone(), record_id.to_owned()).await?
+        } else {
+            cloud.is_written_backup_uploaded(namespace.clone(), record_id.to_owned()).await?
+        };
+
+        if status != CloudBackupUploadStatus::Uploaded {
+            return Ok(Check::NotYetUploaded);
         }
 
-        match cloud.download_master_key_backup(namespace_id.to_string()).await {
-            Ok(bytes) => {
-                let remote_revision = master_key_wrapper_revision_hash(&bytes);
-                if remote_revision == current.revision_hash {
-                    BlobCheckResult::Confirmed
-                } else {
-                    warn!(
-                        "master key wrapper hash mismatch expected_revision={} actual_revision={remote_revision}",
-                        current.revision_hash
-                    );
-                    BlobCheckResult::NotYetUploaded
+        if row.is_master_key_wrapper() {
+            return match cloud.download_master_key_backup(namespace.clone()).await {
+                Ok(bytes) if master_key_wrapper_revision_hash(&bytes) == current.revision_hash => {
+                    Ok(Check::Confirmed)
                 }
-            }
-            Err(CloudStorageError::NotFound(_)) => BlobCheckResult::NotYetUploaded,
-            Err(error) => BlobCheckResult::cloud_storage_failure(error),
-        }
-    }
-
-    async fn check_wallet_blob(
-        &self,
-        sync_state: &PersistedCloudBlobSyncState,
-        current: &CloudBlobUploadedPendingConfirmationState,
-    ) -> BlobCheckResult {
-        let cloud = CloudStorage::global_silent_client();
-
-        // this device wrote the record to its upload location, so a legacy copy proves nothing,
-        // and a missing written copy uploads again rather than being judged by a legacy one
-        match cloud
-            .is_written_backup_uploaded(
-                sync_state.namespace_id.clone(),
-                sync_state.record_id().to_string(),
-            )
-            .await
-        {
-            Ok(CloudBackupUploadStatus::Uploaded) => info!(
-                "Pending upload verification: wallet upload_state=uploaded record_id={}",
-                sync_state.record_id()
-            ),
-            Ok(CloudBackupUploadStatus::Pending) => {
-                info!(
-                    "Pending upload verification: wallet upload_state=pending record_id={}",
-                    sync_state.record_id()
-                );
-                return BlobCheckResult::NotYetUploaded;
-            }
-            Ok(CloudBackupUploadStatus::NotFound) => {
-                info!(
-                    "Pending upload verification: wallet upload_state=not_found record_id={}",
-                    sync_state.record_id()
-                );
-                return BlobCheckResult::NotYetUploaded;
-            }
-            Err(error) => return BlobCheckResult::cloud_storage_failure(error),
+                Ok(_) | Err(CloudStorageError::NotFound(_)) => Ok(Check::NotYetUploaded),
+                Err(error) => Err(error),
+            };
         }
 
         let cspp = cove_cspp::Cspp::new(Keychain::global().clone());
         let master_key = match cspp.load_master_key_from_store() {
-            Ok(master_key) => {
-                master_key.and_then(|key| key.for_namespace(&sync_state.namespace_id).into_owned())
-            }
-            Err(error) => return BlobCheckResult::master_key_load_failure(error),
+            Ok(master_key) => master_key.and_then(|key| key.for_namespace(namespace).into_owned()),
+            Err(error) => return Ok(Check::master_key_load_failure(error)),
         };
 
         // a copy another backup's key opens is no backup of this one, as if there were no key
         let Some(master_key) = master_key else {
-            return BlobCheckResult::terminal_failure("no local master key available".into());
+            return Ok(Check::terminal_failure("no local master key available".into()));
         };
 
-        let reader = WalletBackupReader::new(cloud.clone(), &master_key);
+        let reader = WalletBackupReader::new(cloud, &master_key);
 
-        let wallet_download_result = cloud
-            .download_wallet_backup(
-                sync_state.namespace_id.clone(),
-                sync_state.record_id().to_string(),
-            )
-            .await;
-
-        let wallet_json = match wallet_download_result {
-            Ok(wallet_json) => wallet_json,
-            Err(CloudStorageError::NotFound(_)) => return BlobCheckResult::NotYetUploaded,
-            Err(error) => return BlobCheckResult::cloud_storage_failure(error),
-        };
-
-        let encrypted: EncryptedWalletBackup = match serde_json::from_slice(&wallet_json) {
-            Ok(encrypted) => encrypted,
-            Err(error) => {
-                let error = JsonDecodeError::from(error);
-                return BlobCheckResult::terminal_failure(format!(
-                    "deserialize wallet backup: {error}"
-                ));
+        match reader.read_entry(record_id).await {
+            Ok(WalletBackupLookup::Found(entry))
+                if entry.content_revision_hash == current.revision_hash =>
+            {
+                Ok(Check::Confirmed)
             }
-        };
-
-        if let Err(unsupported) = encrypted.backup_version() {
-            return BlobCheckResult::terminal_failure(format!(
-                "unsupported wallet backup version {}",
-                unsupported.0
-            ));
-        }
-        match reader.decrypt_entry(&encrypted) {
-            Ok(entry) => {
-                if let Err(error) = encrypted.remote_metadata.normalized_wallet(
-                    &sync_state.namespace_id,
-                    sync_state.record_id(),
-                    Some(entry.wallet_id.as_str()),
-                ) {
-                    return BlobCheckResult::terminal_failure(format!(
-                        "normalize wallet payload: {error}"
-                    ));
-                }
-
-                if entry.content_revision_hash == current.revision_hash {
-                    BlobCheckResult::Confirmed
-                } else {
-                    BlobCheckResult::Stale(entry.content_revision_hash.clone())
-                }
+            Ok(WalletBackupLookup::Found(entry)) => {
+                Ok(Check::Stale(entry.content_revision_hash.clone()))
             }
-            Err(error) => {
-                BlobCheckResult::terminal_failure(format!("decrypt wallet backup: {error}"))
+            Ok(WalletBackupLookup::NotFound) => Ok(Check::NotYetUploaded),
+            Ok(WalletBackupLookup::UnsupportedVersion(version)) => {
+                Ok(Check::terminal_failure(format!("unsupported wallet backup version {version}")))
+            }
+            Err(WalletBackupReadError::Download(error)) => Err(error),
+            Err(WalletBackupReadError::Parse(error) | WalletBackupReadError::Decrypt(error)) => {
+                Ok(Check::terminal_failure(error.to_string()))
             }
         }
     }
@@ -432,17 +252,15 @@ impl PendingUploadVerifier {
             }
             BlobCheckResult::NotYetUploaded
             | BlobCheckResult::Stale(_)
-            | BlobCheckResult::Failed { retryable: true, .. } => {
-                PersistedCloudBlobState::UploadedPendingConfirmation(
-                    CloudBlobUploadedPendingConfirmationState {
-                        revision_hash: current.revision_hash.clone(),
-                        uploaded_at: current.uploaded_at,
-                        attempt_count: next_attempt_count,
-                        last_checked_at: Some(checked_at),
-                    },
-                )
-            }
-            BlobCheckResult::Failed { error, retryable: false, issue } => {
+            | BlobCheckResult::Retry(_) => PersistedCloudBlobState::UploadedPendingConfirmation(
+                CloudBlobUploadedPendingConfirmationState {
+                    revision_hash: current.revision_hash.clone(),
+                    uploaded_at: current.uploaded_at,
+                    attempt_count: next_attempt_count,
+                    last_checked_at: Some(checked_at),
+                },
+            ),
+            BlobCheckResult::Failed { error, issue } => {
                 PersistedCloudBlobState::Failed(CloudBlobFailedState {
                     revision_hash: Some(current.revision_hash.clone()),
                     retryable: false,
@@ -451,116 +269,38 @@ impl PendingUploadVerifier {
                     failed_at: checked_at,
                 })
             }
-            BlobCheckResult::AuthorizationRequired { .. } => unreachable!(
-                "authorization-required results should pause verification without persisting a new state"
-            ),
         };
 
         sync_state.with_state(state)
     }
 
-    fn schedule_retry_if_needed(&self, sync_state: &PersistedCloudBlobSyncState) {
-        let wallet_id = match sync_state.record_key() {
-            CloudBackupRecordKey::Wallet(wallet_id, _) => wallet_id.clone(),
-            CloudBackupRecordKey::MasterKeyWrapper | CloudBackupRecordKey::Corrupted(_) => {
-                return;
-            }
-        };
+    fn record_result(&self, row: &PersistedCloudBlobSyncState, result: BlobCheckResult) {
+        let record_id = row.record_id();
 
-        if !matches!(sync_state.state, PersistedCloudBlobState::Dirty(_)) {
+        if let PersistedCloudBlobState::Failed(failure) = &row.state {
+            warn!(record_id, "Pending upload verification failed: {}", failure.error);
+            self.0.show_upload_state(row);
             return;
         }
 
-        self.0.schedule_wallet_upload(wallet_id, true);
-    }
-
-    fn log_blob_result(&self, sync_state: &PersistedCloudBlobSyncState, result: &BlobCheckResult) {
-        match (&sync_state.state, result) {
-            (PersistedCloudBlobState::Confirmed(_), BlobCheckResult::Confirmed) => {
-                info!(
-                    "Pending upload verification: confirmed record_id={}",
-                    sync_state.record_id()
-                );
-            }
-            (
-                PersistedCloudBlobState::UploadedPendingConfirmation(state),
-                BlobCheckResult::NotYetUploaded,
-            ) => {
-                info!(
-                    "Pending upload verification: not yet uploaded record_id={} attempts={} checked_at={}",
-                    sync_state.record_id(),
-                    state.attempt_count,
-                    state.last_checked_at.unwrap_or_default()
-                );
-            }
-            (PersistedCloudBlobState::Dirty(_), BlobCheckResult::NotYetUploaded) => {
-                warn!(
-                    "Pending upload verification: retrying wallet upload after repeated missing remote confirmation"
-                );
-            }
-            (
-                PersistedCloudBlobState::UploadedPendingConfirmation(state),
-                BlobCheckResult::Stale(remote_revision),
-            ) => {
-                info!(
-                    "Pending upload verification: stale remote revision record_id={} attempts={} checked_at={} expected_revision={} remote_revision={remote_revision}",
-                    sync_state.record_id(),
-                    state.attempt_count,
-                    state.last_checked_at.unwrap_or_default(),
-                    state.revision_hash
-                );
-            }
-            (PersistedCloudBlobState::Dirty(_), BlobCheckResult::Stale(remote_revision)) => {
-                warn!(
-                    "Pending upload verification: retrying wallet upload after repeated stale remote revision remote_revision={remote_revision}"
-                );
-            }
-            (
-                PersistedCloudBlobState::UploadedPendingConfirmation(state),
-                BlobCheckResult::Failed { error, .. },
-            ) => {
-                warn!(
-                    "Pending upload verification: check failed attempts={} checked_at={} error={error}",
-                    state.attempt_count,
-                    state.last_checked_at.unwrap_or_default()
-                );
-            }
-            (PersistedCloudBlobState::Failed(_), BlobCheckResult::Failed { error, .. }) => {
-                warn!("Pending upload verification: terminal failure error={error}");
-            }
-            (
-                PersistedCloudBlobState::UploadedPendingConfirmation(state),
-                BlobCheckResult::AuthorizationRequired { error },
-            ) => {
-                warn!(
-                    "Pending upload verification: authorization required attempts={} checked_at={} error={error}",
-                    state.attempt_count,
-                    state.last_checked_at.unwrap_or_default()
-                );
-            }
-            _ => {}
-        }
-    }
-
-    fn send_pending_state(&self, blocked_on_authorization: bool, pending: bool) {
-        if blocked_on_authorization {
-            let state = PendingUploadVerificationState::BlockedOnAuthorization;
-            self.0.reconcile_pending_upload_verification(state);
+        if row.is_dirty()
+            && let CloudBackupRecordKey::Wallet(wallet_id, _) = row.record_key()
+        {
+            warn!(record_id, "Retrying wallet upload after repeated missing or stale revisions");
+            self.0.schedule_wallet_upload(wallet_id.clone(), true);
             return;
         }
 
-        if pending {
-            let state = PendingUploadVerificationState::Confirming;
-            self.0.reconcile_pending_upload_verification(state);
-            return;
+        match result {
+            BlobCheckResult::Confirmed => info!(record_id, "Upload confirmed"),
+            BlobCheckResult::Stale(revision) => {
+                info!(record_id, revision, "Remote revision is stale")
+            }
+            BlobCheckResult::NotYetUploaded => info!(record_id, "Upload still pending"),
+            BlobCheckResult::Retry(error) | BlobCheckResult::Failed { error, .. } => {
+                warn!(record_id, "Upload check failed: {error}")
+            }
         }
-
-        let state = match self.0.pending_verification_completion() {
-            Some(_) => PendingUploadVerificationState::Confirming,
-            None => PendingUploadVerificationState::Idle,
-        };
-
-        self.0.reconcile_pending_upload_verification(state);
     }
 
     fn should_retry_wallet_upload(
@@ -729,7 +469,7 @@ mod tests {
         let blob = PendingUploadVerifier::apply_blob_result(
             &blob,
             &current,
-            &BlobCheckResult::Failed { error: "offline".into(), retryable: true, issue: None },
+            &BlobCheckResult::Retry("offline".into()),
         );
 
         assert!(matches!(blob.state, PersistedCloudBlobState::UploadedPendingConfirmation(_)));
@@ -747,7 +487,7 @@ mod tests {
         let blob = PendingUploadVerifier::apply_blob_result(
             &blob,
             &current,
-            &BlobCheckResult::Failed { error: "bad data".into(), retryable: false, issue: None },
+            &BlobCheckResult::terminal_failure("bad data".into()),
         );
 
         assert!(matches!(blob.state, PersistedCloudBlobState::Failed(_)));
@@ -755,10 +495,9 @@ mod tests {
 
     #[test]
     fn cloud_storage_failure_result_retries_offline_errors() {
-        let result =
-            BlobCheckResult::cloud_storage_failure(CloudStorageError::Offline("offline".into()));
+        let result = BlobCheckResult::try_from(CloudStorageError::Offline("offline".into()));
 
-        assert!(matches!(result, BlobCheckResult::Failed { retryable: true, .. }));
+        assert!(matches!(result, Ok(BlobCheckResult::Retry(_))));
     }
 
     #[test]
@@ -778,26 +517,22 @@ mod tests {
         let corrupt = BlobCheckResult::master_key_load_failure(cove_cspp::CsppError::InvalidData(
             "bad entries".into(),
         ));
-        assert!(matches!(corrupt, BlobCheckResult::Failed { retryable: false, .. }));
+        assert!(matches!(corrupt, BlobCheckResult::Failed { issue: None, .. }));
     }
 
     #[test]
-    fn run_outcome_treats_failures_as_distinct_from_confirmed() {
-        assert_eq!(
-            PendingUploadVerifier::run_outcome(false, true, false, true),
-            PendingUploadRunOutcome::Failed
-        );
-        assert_eq!(
-            PendingUploadVerifier::run_outcome(false, true, false, false),
-            PendingUploadRunOutcome::Confirmed
-        );
-        assert_eq!(
-            PendingUploadVerifier::run_outcome(false, false, false, false),
-            PendingUploadRunOutcome::Idle
-        );
-        assert_eq!(
-            PendingUploadVerifier::run_outcome(true, true, true, true),
-            PendingUploadRunOutcome::BlockedOnAuthorization
-        );
+    fn account_action_pauses_instead_of_writing_a_failure() {
+        for error in [
+            CloudStorageError::AuthorizationRequired("consent".into()),
+            CloudStorageError::AccountUnavailable("missing".into()),
+        ] {
+            assert_eq!(BlobCheckResult::try_from(error.clone()).err(), Some(error));
+        }
+
+        let quota = BlobCheckResult::try_from(CloudStorageError::QuotaExceeded).unwrap();
+        assert!(matches!(
+            quota,
+            BlobCheckResult::Failed { issue: Some(CloudStorageIssue::QuotaExceeded), .. }
+        ));
     }
 }

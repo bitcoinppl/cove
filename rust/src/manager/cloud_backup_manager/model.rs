@@ -216,14 +216,8 @@ pub(crate) enum CloudBackupDetailInventorySnapshotResult {
     AccessError(CloudBackupError),
 }
 
-/// Private reducer wrapper that projects public Cloud Backup state
-#[derive(Debug, Clone, Default)]
-pub(crate) struct CloudBackupStateReducer {
-    state: CloudBackupReducerState,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct CloudBackupReducerState {
+pub(crate) struct CloudBackupStateReducer {
     phase: CloudBackupLifecyclePhase,
     configured: CloudBackupConfiguredReducerState,
     active_operation: Option<CloudBackupExclusiveOperationClaim>,
@@ -265,10 +259,10 @@ struct CloudBackupConfiguredReducerState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CloudBackupConfiguredPrompt {
     None,
-    PasskeyChoice(CloudBackupPasskeyChoiceIntent),
+    RepairPasskey,
 }
 
-impl Default for CloudBackupReducerState {
+impl Default for CloudBackupStateReducer {
     fn default() -> Self {
         Self {
             phase: CloudBackupLifecyclePhase::Disabled,
@@ -301,8 +295,8 @@ impl Default for CloudBackupConfiguredReducerState {
     }
 }
 
-impl CloudBackupReducerState {
-    fn public_state(&self) -> super::CloudBackupState {
+impl CloudBackupStateReducer {
+    pub(crate) fn public_state(&self) -> super::CloudBackupState {
         super::CloudBackupState { lifecycle: self.public_lifecycle() }
     }
 
@@ -398,7 +392,9 @@ impl CloudBackupReducerState {
         }
     }
 
-    fn is_awaiting_enable_prompt(&self) -> bool {
+    /// Whether Enable stopped at one of its prompts, the existing-backup prompt or the passkey
+    /// choice, and waits on the user's answer with nothing held
+    pub(crate) fn is_awaiting_enable_prompt(&self) -> bool {
         matches!(
             self.phase,
             CloudBackupLifecyclePhase::Enabling(
@@ -410,7 +406,8 @@ impl CloudBackupReducerState {
         )
     }
 
-    fn root_prompt(&self) -> CloudBackupRootPrompt {
+    /// The prompt over the root screen: a paused Enable's question, or a configured reminder
+    pub(crate) fn root_prompt(&self) -> CloudBackupRootPrompt {
         match &self.phase {
             CloudBackupLifecyclePhase::Enabling(
                 CloudBackupEnableFlow::AwaitingForceNewConfirmation(context, existing),
@@ -434,28 +431,8 @@ impl CloudBackupReducerState {
         }
     }
 
-    fn accept_enable_prompt(
-        &mut self,
-        choice: CloudBackupEnablePromptChoice,
-    ) -> Option<CloudBackupAcceptedEnablePrompt> {
-        let accepted = self.enable_prompt_answer(choice);
-        if accepted.is_some() {
-            // accept_enable_prompt deliberately routes every accepted choice through
-            // the CloudBackupLifecyclePhase::Enabling state with
-            // the CloudBackupEnableFlow::DiscoveringExistingBackup flow
-            // and CloudBackupConfiguredPrompt::None so discovery/preparation can choose
-            // the use-existing, force-new, or no-discovery follow-up
-            self.phase = CloudBackupLifecyclePhase::Enabling(
-                CloudBackupEnableFlow::DiscoveringExistingBackup,
-            );
-            self.configured.prompt = CloudBackupConfiguredPrompt::None;
-        }
-
-        accepted
-    }
-
     /// The Enable `choice` starts from the Enable prompt on screen, if one shows
-    fn enable_prompt_answer(
+    pub(crate) fn enable_prompt_answer(
         &self,
         choice: CloudBackupEnablePromptChoice,
     ) -> Option<CloudBackupAcceptedEnablePrompt> {
@@ -489,8 +466,10 @@ impl CloudBackupReducerState {
     }
 
     fn configured_root_prompt(&self) -> CloudBackupRootPrompt {
-        if let CloudBackupConfiguredPrompt::PasskeyChoice(intent) = &self.configured.prompt {
-            return CloudBackupRootPrompt::PasskeyChoice(intent.clone());
+        if self.configured.prompt == CloudBackupConfiguredPrompt::RepairPasskey {
+            return CloudBackupRootPrompt::PasskeyChoice(
+                CloudBackupPasskeyChoiceIntent::RepairPasskey,
+            );
         }
 
         if self.should_show_missing_passkey_reminder() {
@@ -525,7 +504,7 @@ impl CloudBackupReducerState {
         )
     }
 
-    fn status(&self) -> CloudBackupStatus {
+    pub(crate) fn status(&self) -> CloudBackupStatus {
         match self.active_operation.map(CloudBackupExclusiveOperationClaim::operation) {
             Some(
                 CloudBackupExclusiveOperation::Enable
@@ -608,7 +587,7 @@ impl CloudBackupReducerState {
 
     /// The row a configured backup shows: a passkey that needs the user first, then the
     /// verification and sync health
-    fn configured_settings_row(&self) -> CloudBackupSettingsRowStatus {
+    pub(crate) fn configured_settings_row(&self) -> CloudBackupSettingsRowStatus {
         match &self.configured.passkey {
             CloudBackupPasskeyState::Missing | CloudBackupPasskeyState::NeedsRepair { .. } => {
                 CloudBackupSettingsRowStatus::PasskeyMissing
@@ -695,7 +674,7 @@ impl CloudBackupReducerState {
         now.saturating_sub(last_verified_at) >= STALE_VERIFICATION_THRESHOLD.as_secs()
     }
 
-    fn active_operation(&self) -> Option<CloudBackupExclusiveOperationClaim> {
+    pub(crate) fn active_operation(&self) -> Option<CloudBackupExclusiveOperationClaim> {
         self.active_operation
     }
 
@@ -711,7 +690,7 @@ impl CloudBackupReducerState {
         }
     }
 
-    fn verification(&self) -> VerificationState {
+    pub(crate) fn verification(&self) -> VerificationState {
         match &self.configured.verification {
             CloudBackupVerificationState::NotVerified
             | CloudBackupVerificationState::Required
@@ -769,7 +748,15 @@ impl CloudBackupReducerState {
                 self.apply_status(CloudBackupStatus::Restoring);
             }
             // the running Turn Off gives the status, and the record shows Disabling once it commits
-            CloudBackupExclusiveOperation::Disable => {}
+            CloudBackupExclusiveOperation::Disable
+            | CloudBackupExclusiveOperation::VerifyReinitializedBackup
+            | CloudBackupExclusiveOperation::Verify
+            | CloudBackupExclusiveOperation::RecoverOtherBackups
+            | CloudBackupExclusiveOperation::DeleteOtherBackups
+            | CloudBackupExclusiveOperation::RestoreCloudWallet
+            | CloudBackupExclusiveOperation::RestoreAllCloudWallets
+            | CloudBackupExclusiveOperation::DeleteCloudWallet
+            | CloudBackupExclusiveOperation::DiscardPendingEnable => {}
             CloudBackupExclusiveOperation::RecreateManifest => {
                 self.resolve_recovery(RecoveryState::Recovering(RecoveryAction::RecreateManifest));
             }
@@ -781,18 +768,10 @@ impl CloudBackupReducerState {
             CloudBackupExclusiveOperation::RepairPasskey => {
                 self.resolve_recovery(RecoveryState::Recovering(RecoveryAction::RepairPasskey));
             }
-            CloudBackupExclusiveOperation::VerifyReinitializedBackup
-            | CloudBackupExclusiveOperation::Verify => {}
             CloudBackupExclusiveOperation::DeleteUndecryptableWalletBackups => {
                 self.configured.undecryptable_wallet_deletion =
                     CloudBackupUndecryptableWalletDeletionState::Idle;
             }
-            CloudBackupExclusiveOperation::RecoverOtherBackups
-            | CloudBackupExclusiveOperation::DeleteOtherBackups
-            | CloudBackupExclusiveOperation::RestoreCloudWallet
-            | CloudBackupExclusiveOperation::RestoreAllCloudWallets
-            | CloudBackupExclusiveOperation::DeleteCloudWallet
-            | CloudBackupExclusiveOperation::DiscardPendingEnable => {}
         }
     }
 
@@ -1003,12 +982,7 @@ impl CloudBackupReducerState {
         self.configured.pending_upload_verification = pending;
 
         match pending {
-            PendingUploadVerificationState::Idle => {
-                if matches!(self.configured.sync, CloudBackupSyncState::Blocked(_)) {
-                    self.configured.sync = CloudBackupSyncState::Idle;
-                }
-            }
-            PendingUploadVerificationState::Confirming => {
+            PendingUploadVerificationState::Idle | PendingUploadVerificationState::Confirming => {
                 if matches!(self.configured.sync, CloudBackupSyncState::Blocked(_)) {
                     self.configured.sync = CloudBackupSyncState::Idle;
                 }
@@ -1071,9 +1045,7 @@ impl CloudBackupReducerState {
             self.configured.verification = self.idle_verification_state();
         }
 
-        let presentation = if let Some(presentation) =
-            Self::verification_decision_presentation_for_state(self)
-        {
+        let presentation = if let Some(presentation) = self.verification_decision_presentation() {
             presentation
         } else if matches!(
             self.verification_presentation,
@@ -1194,52 +1166,37 @@ impl CloudBackupReducerState {
         }
     }
 
-    fn verification_decision_presentation_for_state(
-        state: &CloudBackupReducerState,
-    ) -> Option<CloudBackupVerificationPresentation> {
-        if !matches!(
-            state.verification_metadata,
-            CloudBackupVerificationMetadata::NeedsVerification
-        ) {
-            return None;
-        }
-
-        if !state.should_prompt_verification {
-            return None;
-        }
-
-        if !matches!(state.verification(), VerificationState::Idle | VerificationState::Cancelled) {
+    fn verification_decision_presentation(&self) -> Option<CloudBackupVerificationPresentation> {
+        if !self.should_prompt_verification
+            || !matches!(
+                self.verification_metadata,
+                CloudBackupVerificationMetadata::NeedsVerification
+            )
+            || !matches!(
+                self.verification(),
+                VerificationState::Idle | VerificationState::Cancelled
+            )
+        {
             return None;
         }
 
         CloudBackupVerificationCoordinator::needs_decision(
             CloudBackupVerificationReason::BackupChanged,
-            CloudBackupVerificationCoordinator::current_source(&state.verification_presentation),
+            CloudBackupVerificationCoordinator::current_source(&self.verification_presentation),
         )
         .presentation
-    }
-}
-
-impl CloudBackupStateReducer {
-    pub(crate) fn public_state(&self) -> super::CloudBackupState {
-        self.state.public_state()
     }
 
     /// The public configured state, or `None` outside the configured phase
     pub(crate) fn configured_state(&self) -> Option<CloudBackupConfiguredState> {
-        matches!(self.state.phase, CloudBackupLifecyclePhase::Configured)
-            .then(|| self.state.public_configured_state())
-    }
-
-    pub(crate) fn status(&self) -> CloudBackupStatus {
-        self.state.status()
+        matches!(self.phase, CloudBackupLifecyclePhase::Configured)
+            .then(|| self.public_configured_state())
     }
 
     /// Why the provider last couldn't confirm the master key wrapper of the backup in
     /// `namespace`, if no check has confirmed it since
     pub(crate) fn master_key_issue_at_provider(&self, namespace: &str) -> Option<MasterKeyIssue> {
-        self.state
-            .unconfirmed_master_key
+        self.unconfirmed_master_key
             .as_ref()
             .filter(|unconfirmed| unconfirmed.namespace == namespace)
             .map(|unconfirmed| unconfirmed.issue)
@@ -1250,45 +1207,28 @@ impl CloudBackupStateReducer {
         self.projected_pending_enable_recovery().is_some()
     }
 
-    /// The Enable `choice` would start from the Enable prompt on screen, leaving the prompt
-    pub(crate) fn enable_prompt_answer(
-        &self,
-        choice: CloudBackupEnablePromptChoice,
-    ) -> Option<CloudBackupAcceptedEnablePrompt> {
-        self.state.enable_prompt_answer(choice)
-    }
-
     /// The recovery the lifecycle shows, as the supervisor last projected it
     pub(crate) fn projected_pending_enable_recovery(
         &self,
     ) -> Option<&CloudBackupPendingEnableRecovery> {
-        match &self.state.phase {
+        match &self.phase {
             CloudBackupLifecyclePhase::PendingEnableRecovery(recovery) => Some(recovery),
             _ => None,
         }
     }
 
-    pub(crate) fn verification(&self) -> VerificationState {
-        self.state.verification()
-    }
-
     pub(crate) fn verification_presentation(&self) -> &CloudBackupVerificationPresentation {
-        &self.state.verification_presentation
+        &self.verification_presentation
     }
 
     /// The running Restore All, which the inventory owner projects with its rows
     pub(crate) fn restore_all_runtime(&self) -> &CloudBackupRestoreAllRuntimeState {
-        &self.state.restore_all
-    }
-
-    /// The prompt over the root screen: a paused Enable's question, or a configured reminder
-    pub(crate) fn root_prompt(&self) -> CloudBackupRootPrompt {
-        self.state.root_prompt()
+        &self.restore_all
     }
 
     /// The Enable flow the reducer shows, if it shows one
     pub(crate) fn enable_flow(&self) -> Option<&CloudBackupEnableFlow> {
-        match &self.state.phase {
+        match &self.phase {
             CloudBackupLifecyclePhase::Enabling(flow) => Some(flow),
             _ => None,
         }
@@ -1296,7 +1236,7 @@ impl CloudBackupStateReducer {
 
     /// The restore progress the reducer shows, if it shows one
     pub(crate) fn restore_flow(&self) -> Option<&CloudBackupRestoreFlow> {
-        match &self.state.phase {
+        match &self.phase {
             CloudBackupLifecyclePhase::Restoring(flow) => Some(flow),
             _ => None,
         }
@@ -1307,51 +1247,36 @@ impl CloudBackupStateReducer {
     /// Read whatever the reducer's own phase says, since the supervisor's runtime decides whether
     /// the backup is configured; the reducer only holds what a configured screen draws
     pub(crate) fn configured_presentation(&self) -> CloudBackupConfiguredState {
-        self.state.public_configured_state()
-    }
-
-    /// The Settings row of a configured backup, from its passkey, verification and sync health
-    pub(crate) fn configured_settings_row(&self) -> CloudBackupSettingsRowStatus {
-        self.state.configured_settings_row()
+        self.public_configured_state()
     }
 
     pub(crate) fn drive_account_switch_recovery(
         &self,
     ) -> Option<CloudBackupDriveAccountSwitchRecovery> {
-        self.state.drive_account_switch_recovery.clone()
-    }
-
-    pub(crate) fn active_operation(&self) -> Option<CloudBackupExclusiveOperationClaim> {
-        self.state.active_operation()
-    }
-
-    /// Whether Enable stopped at one of its prompts, the existing-backup prompt or the passkey
-    /// choice, and waits on the user's answer with nothing held
-    pub(crate) fn is_awaiting_enable_prompt(&self) -> bool {
-        self.state.is_awaiting_enable_prompt()
+        self.drive_account_switch_recovery.clone()
     }
 
     pub(crate) fn apply_event(
         &mut self,
         event: CloudBackupStateReducerEvent,
     ) -> CloudBackupStateReducerEffects {
-        let previous = PublishedProjection::capture(&self.state);
+        use CloudBackupStateReducerEvent as Event;
+
+        let previous = PublishedProjection::capture(self);
         let mut effects = CloudBackupStateReducerEffects::default();
 
         match event {
-            CloudBackupStateReducerEvent::ExclusiveOperationStarted(claim) => {
-                self.state.project_exclusive_operation_start(claim);
+            Event::ExclusiveOperationStarted(claim) => {
+                self.project_exclusive_operation_start(claim)
             }
-            CloudBackupStateReducerEvent::ExclusiveOperationFinished(claim) => {
-                self.state.finish_exclusive_operation(claim);
+            Event::ExclusiveOperationFinished(claim) => self.finish_exclusive_operation(claim),
+            Event::ExclusiveOperationHandedOff { from, to } => {
+                self.hand_off_exclusive_operation(from, to)
             }
-            CloudBackupStateReducerEvent::ExclusiveOperationHandedOff { from, to } => {
-                self.state.hand_off_exclusive_operation(from, to);
+            Event::EnableContextStarted(context) => {
+                self.active_enable_context = Some(context);
             }
-            CloudBackupStateReducerEvent::EnableContextStarted(context) => {
-                self.state.active_enable_context = Some(context);
-            }
-            CloudBackupStateReducerEvent::RuntimeStatusReconciled(status) => {
+            Event::RuntimeStatusReconciled(status) => {
                 // the supervisor ends a recovery it projected, so a persisted status never
                 // replaces it; an operation that now owns the lifecycle still wins
                 let keeps_recovery = self.shows_pending_enable_recovery()
@@ -1363,169 +1288,138 @@ impl CloudBackupStateReducer {
                     );
 
                 if !keeps_recovery {
-                    self.state.apply_status(status);
+                    self.apply_status(status);
                 }
             }
-            CloudBackupStateReducerEvent::PendingEnableRecoveryProjected(recovery) => {
-                self.state.active_enable_context = None;
-                self.state.phase = CloudBackupLifecyclePhase::PendingEnableRecovery(recovery);
+            Event::PendingEnableRecoveryProjected(recovery) => {
+                self.active_enable_context = None;
+                self.phase = CloudBackupLifecyclePhase::PendingEnableRecovery(recovery);
             }
-            CloudBackupStateReducerEvent::PendingEnableRecoveryCleared(status) => {
+            Event::PendingEnableRecoveryCleared(status) => {
                 if self.shows_pending_enable_recovery() {
-                    self.state.apply_status(status);
+                    self.apply_status(status);
                 }
             }
-            CloudBackupStateReducerEvent::ExistingBackupFoundPromptSet { context, existing } => {
-                self.state.active_enable_context = Some(context);
-                self.state.phase = CloudBackupLifecyclePhase::Enabling(
+            Event::ExistingBackupFoundPromptSet { context, existing } => {
+                self.active_enable_context = Some(context);
+                self.phase = CloudBackupLifecyclePhase::Enabling(
                     CloudBackupEnableFlow::AwaitingForceNewConfirmation(context, existing),
                 );
             }
-            CloudBackupStateReducerEvent::EnablePromptCleared => {
-                if self.state.is_awaiting_enable_prompt() {
-                    self.state.active_enable_context = None;
-                    self.state.phase = CloudBackupLifecyclePhase::Disabled;
+            Event::EnablePromptCleared => {
+                if self.is_awaiting_enable_prompt() {
+                    self.active_enable_context = None;
+                    self.phase = CloudBackupLifecyclePhase::Disabled;
                 }
             }
-            CloudBackupStateReducerEvent::PasskeyChoicePromptSet(intent) => match &intent {
+            Event::PasskeyChoicePromptSet(intent) => match &intent {
                 CloudBackupPasskeyChoiceIntent::Enable(context, _) => {
-                    self.state.active_enable_context = Some(*context);
-                    self.state.phase = CloudBackupLifecyclePhase::Enabling(
+                    self.active_enable_context = Some(*context);
+                    self.phase = CloudBackupLifecyclePhase::Enabling(
                         CloudBackupEnableFlow::AwaitingPasskeyChoice(intent),
                     );
                 }
                 CloudBackupPasskeyChoiceIntent::RepairPasskey => {
-                    self.state.configured.prompt =
-                        CloudBackupConfiguredPrompt::PasskeyChoice(intent);
-                    self.state.phase = CloudBackupLifecyclePhase::Configured;
+                    self.configured.prompt = CloudBackupConfiguredPrompt::RepairPasskey;
+                    self.phase = CloudBackupLifecyclePhase::Configured;
                 }
             },
-            CloudBackupStateReducerEvent::PasskeyChoicePromptCleared => {
+            Event::PasskeyChoicePromptCleared => {
                 if matches!(
-                    self.state.phase,
+                    self.phase,
                     CloudBackupLifecyclePhase::Enabling(
                         CloudBackupEnableFlow::AwaitingPasskeyChoice(
                             CloudBackupPasskeyChoiceIntent::Enable(_, _)
                         )
                     )
                 ) {
-                    self.state.active_enable_context = None;
-                    self.state.phase = CloudBackupLifecyclePhase::Disabled;
+                    self.active_enable_context = None;
+                    self.phase = CloudBackupLifecyclePhase::Disabled;
                 }
-                self.state.configured.prompt = CloudBackupConfiguredPrompt::None;
+                self.configured.prompt = CloudBackupConfiguredPrompt::None;
             }
-            CloudBackupStateReducerEvent::MissingPasskeyPromptDismissed => {
-                self.state.missing_passkey_dismissed = true;
+            Event::MissingPasskeyPromptDismissed => {
+                self.missing_passkey_dismissed = true;
             }
-            CloudBackupStateReducerEvent::MissingPasskeyDismissalCleared => {
-                self.state.missing_passkey_dismissed = false;
+            Event::MissingPasskeyDismissalCleared => {
+                self.missing_passkey_dismissed = false;
             }
-            CloudBackupStateReducerEvent::PromptStateCleared => {
-                self.state.clear_prompt_state();
+            Event::PromptStateCleared => self.clear_prompt_state(),
+            Event::EnableProgressReported(progress) => self.report_enable_progress(progress),
+            Event::RestoreProgressReported(progress) => self.report_restore_progress(progress),
+            Event::RestoreAllStarted { claim, total } => self.start_restore_all(claim, total),
+            Event::RestoreAllProgressed { claim, completed, current_wallet_name } => {
+                self.report_restore_all_progress(claim, completed, current_wallet_name);
             }
-            CloudBackupStateReducerEvent::EnableProgressReported(progress) => {
-                self.state.report_enable_progress(progress);
+            Event::RestoreAllCancellationRequested(claim) => {
+                self.request_restore_all_cancellation(claim)
             }
-            CloudBackupStateReducerEvent::RestoreProgressReported(progress) => {
-                self.state.report_restore_progress(progress);
+            Event::RestoreAllFinished { claim, retry_remaining } => {
+                self.finish_restore_all(claim, retry_remaining)
             }
-            CloudBackupStateReducerEvent::RestoreAllStarted { claim, total } => {
-                self.state.start_restore_all(claim, total);
-            }
-            CloudBackupStateReducerEvent::RestoreAllProgressed {
-                claim,
-                completed,
-                current_wallet_name,
-            } => {
-                self.state.report_restore_all_progress(claim, completed, current_wallet_name);
-            }
-            CloudBackupStateReducerEvent::RestoreAllCancellationRequested(claim) => {
-                self.state.request_restore_all_cancellation(claim);
-            }
-            CloudBackupStateReducerEvent::RestoreAllFinished { claim, retry_remaining } => {
-                self.state.finish_restore_all(claim, retry_remaining);
-            }
-            CloudBackupStateReducerEvent::RestoreAllRetryRequired => {
-                if !matches!(
-                    self.state.restore_all,
-                    CloudBackupRestoreAllRuntimeState::Running { .. }
-                ) {
-                    self.state.restore_all = CloudBackupRestoreAllRuntimeState::RetryRemaining;
+            Event::RestoreAllRetryRequired => {
+                if !matches!(self.restore_all, CloudBackupRestoreAllRuntimeState::Running { .. }) {
+                    self.restore_all = CloudBackupRestoreAllRuntimeState::RetryRemaining;
                 }
             }
-            CloudBackupStateReducerEvent::RestoreAllReset => {
-                if !matches!(
-                    self.state.restore_all,
-                    CloudBackupRestoreAllRuntimeState::Running { .. }
-                ) {
-                    self.state.restore_all = CloudBackupRestoreAllRuntimeState::Idle;
+            Event::RestoreAllReset => {
+                if !matches!(self.restore_all, CloudBackupRestoreAllRuntimeState::Running { .. }) {
+                    self.restore_all = CloudBackupRestoreAllRuntimeState::Idle;
                 }
             }
-            CloudBackupStateReducerEvent::SyncHealthObserved(check) => {
+            Event::SyncHealthObserved(check) => {
                 let (health, master_key) = check.into_parts();
-                self.state.sync_health = health;
+                self.sync_health = health;
 
                 // the blocked upload's message names the account problem health just reported
-                let pending = self.state.configured.pending_upload_verification;
+                let pending = self.configured.pending_upload_verification;
                 if pending == PendingUploadVerificationState::BlockedOnAuthorization {
-                    self.state.reconcile_pending_upload_verification(pending);
+                    self.reconcile_pending_upload_verification(pending);
                 }
 
                 match master_key {
                     MasterKeyFinding::NotAsked => {}
-                    MasterKeyFinding::Confirmed => self.state.unconfirmed_master_key = None,
+                    MasterKeyFinding::Confirmed => self.unconfirmed_master_key = None,
                     MasterKeyFinding::Unconfirmed(unconfirmed) => {
-                        self.state.unconfirmed_master_key = Some(unconfirmed);
+                        self.unconfirmed_master_key = Some(unconfirmed);
                     }
                 }
             }
-            CloudBackupStateReducerEvent::EnableFlowAdvanced(enable_state) => {
-                self.state.apply_enable_flow(enable_state);
+            Event::EnableFlowAdvanced(enable_state) => self.apply_enable_flow(enable_state),
+            Event::PendingUploadVerificationReconciled(pending) => {
+                self.reconcile_pending_upload_verification(pending)
             }
-            CloudBackupStateReducerEvent::PendingUploadVerificationReconciled(pending) => {
-                self.state.reconcile_pending_upload_verification(pending);
-            }
-            CloudBackupStateReducerEvent::PendingUploadVerificationAndFlagsReconciled {
+            Event::PendingUploadVerificationAndFlagsReconciled {
                 pending,
                 metadata,
                 should_prompt,
             } => {
-                self.state.reconcile_pending_upload_verification(pending);
-                self.state.reconcile_verification_flags(metadata, should_prompt);
+                self.reconcile_pending_upload_verification(pending);
+                self.reconcile_verification_flags(metadata, should_prompt);
                 effects.verification_decision_pending =
-                    CloudBackupReducerState::verification_decision_presentation_for_state(
-                        &self.state,
-                    )
-                    .is_some();
+                    self.verification_decision_presentation().is_some();
             }
-            CloudBackupStateReducerEvent::VerificationFlagsReconciled {
-                metadata,
-                should_prompt,
-            } => {
-                self.state.reconcile_verification_flags(metadata, should_prompt);
+            Event::VerificationFlagsReconciled { metadata, should_prompt } => {
+                self.reconcile_verification_flags(metadata, should_prompt);
             }
-            CloudBackupStateReducerEvent::VerificationPresentationReconciled(presentation) => {
-                self.state.verification_presentation = presentation;
+            Event::VerificationPresentationReconciled(presentation) => {
+                self.verification_presentation = presentation;
             }
-            CloudBackupStateReducerEvent::VerificationStateResolved(verification) => {
+            Event::VerificationStateResolved(verification) => {
                 if !matches!(verification, VerificationState::Idle | VerificationState::Cancelled) {
-                    self.state.reconcile_pending_upload_verification(
+                    self.reconcile_pending_upload_verification(
                         PendingUploadVerificationState::Idle,
                     );
                 }
-                self.state.resolve_verification(verification);
+                self.resolve_verification(verification);
             }
-            CloudBackupStateReducerEvent::SyncStateResolved(sync) => {
-                self.state.resolve_sync(sync);
+            Event::SyncStateResolved(sync) => self.resolve_sync(sync),
+            Event::RecoveryStateResolved(recovery) => self.resolve_recovery(recovery),
+            Event::DriveAccountSwitchRecoveryReported(recovery) => {
+                self.drive_account_switch_recovery = recovery;
             }
-            CloudBackupStateReducerEvent::RecoveryStateResolved(recovery) => {
-                self.state.resolve_recovery(recovery);
-            }
-            CloudBackupStateReducerEvent::DriveAccountSwitchRecoveryReported(recovery) => {
-                self.state.drive_account_switch_recovery = recovery;
-            }
-            CloudBackupStateReducerEvent::UndecryptableWalletDeletionStateResolved(state) => {
-                self.state.configured.undecryptable_wallet_deletion = state;
+            Event::UndecryptableWalletDeletionStateResolved(state) => {
+                self.configured.undecryptable_wallet_deletion = state;
             }
         }
 
@@ -1538,9 +1432,16 @@ impl CloudBackupStateReducer {
         &mut self,
         choice: CloudBackupEnablePromptChoice,
     ) -> (Option<CloudBackupAcceptedEnablePrompt>, CloudBackupStateReducerEffects) {
-        let previous = PublishedProjection::capture(&self.state);
+        let previous = PublishedProjection::capture(self);
         let mut effects = CloudBackupStateReducerEffects::default();
-        let accepted = self.state.accept_enable_prompt(choice);
+        let accepted = self.enable_prompt_answer(choice);
+
+        if accepted.is_some() {
+            self.phase = CloudBackupLifecyclePhase::Enabling(
+                CloudBackupEnableFlow::DiscoveringExistingBackup,
+            );
+            self.configured.prompt = CloudBackupConfiguredPrompt::None;
+        }
 
         self.resolve_effects(previous, &mut effects);
 
@@ -1555,20 +1456,20 @@ impl CloudBackupStateReducer {
         // the row also follows the active operation, upload confirmation and sync health, which
         // can change while the lifecycle stays the same, such as when the enable claim is released
         // after the lifecycle already became Configured
-        let lifecycle = self.state.public_lifecycle();
-        let settings_row_status = self.state.settings_row_status();
+        let lifecycle = self.public_lifecycle();
+        let settings_row_status = self.settings_row_status();
         if lifecycle != previous.lifecycle || settings_row_status != previous.settings_row_status {
             effects.lifecycle = Some(CloudBackupLifecycleEffect { lifecycle, settings_row_status });
         }
 
-        let status = self.state.status();
+        let status = self.status();
         if previous.status == CloudBackupStatus::Enabling && status == CloudBackupStatus::Enabled {
-            effects.enable_completed = self.state.active_enable_context.take();
+            effects.enable_completed = self.active_enable_context.take();
         }
 
         effects.status_changed = status != previous.status;
         effects.verification_presentation_changed =
-            self.state.verification_presentation != previous.verification_presentation;
+            self.verification_presentation != previous.verification_presentation;
     }
 }
 
@@ -1581,7 +1482,7 @@ struct PublishedProjection {
 }
 
 impl PublishedProjection {
-    fn capture(state: &CloudBackupReducerState) -> Self {
+    fn capture(state: &CloudBackupStateReducer) -> Self {
         Self {
             status: state.status(),
             lifecycle: state.public_lifecycle(),
@@ -1632,29 +1533,29 @@ pub(crate) mod test_support {
     impl CloudBackupStateReducer {
         pub(crate) fn snapshot(&self) -> CloudBackupModelSnapshot {
             CloudBackupModelSnapshot {
-                root_prompt: self.state.root_prompt(),
-                status: self.state.status(),
-                sync_health: self.state.sync_health.clone(),
-                progress: self.state.progress(),
-                restore_progress: restore_progress(&self.state),
-                enable_state: enable_state(&self.state),
-                pending_upload_verification: pending_upload_verification(&self.state),
-                verification_presentation: self.state.verification_presentation.clone(),
+                root_prompt: self.root_prompt(),
+                status: self.status(),
+                sync_health: self.sync_health.clone(),
+                progress: self.progress(),
+                restore_progress: restore_progress(self),
+                enable_state: enable_state(self),
+                pending_upload_verification: pending_upload_verification(self),
+                verification_presentation: self.verification_presentation.clone(),
                 // the inventory owner holds the detail, so the manager's snapshot fills it in
                 detail: None,
-                verification: self.state.verification(),
+                verification: self.verification(),
             }
         }
     }
 
-    fn restore_progress(state: &CloudBackupReducerState) -> Option<CloudBackupRestoreFlow> {
+    fn restore_progress(state: &CloudBackupStateReducer) -> Option<CloudBackupRestoreFlow> {
         match &state.phase {
             CloudBackupLifecyclePhase::Restoring(flow) => Some(flow.clone()),
             _ => None,
         }
     }
 
-    fn enable_state(state: &CloudBackupReducerState) -> CloudBackupEnableState {
+    fn enable_state(state: &CloudBackupStateReducer) -> CloudBackupEnableState {
         let CloudBackupLifecyclePhase::Enabling(flow) = &state.phase else {
             return CloudBackupEnableState::Idle;
         };
@@ -1681,7 +1582,7 @@ pub(crate) mod test_support {
     }
 
     fn pending_upload_verification(
-        state: &CloudBackupReducerState,
+        state: &CloudBackupStateReducer,
     ) -> PendingUploadVerificationState {
         state.configured.pending_upload_verification
     }
@@ -1718,8 +1619,8 @@ mod tests {
     fn configured_state(
         verification: CloudBackupVerificationState,
         sync_health: CloudSyncHealth,
-    ) -> CloudBackupReducerState {
-        CloudBackupReducerState {
+    ) -> CloudBackupStateReducer {
+        CloudBackupStateReducer {
             phase: CloudBackupLifecyclePhase::Configured,
             configured: CloudBackupConfiguredReducerState {
                 passkey: CloudBackupPasskeyState::Available,
@@ -1733,12 +1634,8 @@ mod tests {
 
     #[test]
     fn restore_all_runtime_events_project_progress_and_cancellation() {
-        let mut model = CloudBackupStateReducer {
-            state: configured_state(
-                CloudBackupVerificationState::NotVerified,
-                CloudSyncHealth::Unknown,
-            ),
-        };
+        let mut model =
+            configured_state(CloudBackupVerificationState::NotVerified, CloudSyncHealth::Unknown);
         let claim = CloudBackupExclusiveOperationClaim::new(
             CloudBackupExclusiveOperation::RestoreAllCloudWallets,
             operation_id(1),

@@ -208,7 +208,6 @@ impl WalletBuilder {
         let mut metadata = WalletMetadata::new_for_hardware(target, id.clone(), "", None);
 
         let pubport_descriptors = match pubport {
-            Format::Descriptor(descriptors) => descriptors,
             Format::Json(json) => {
                 let (descriptors, address_type) = preferred_json_descriptors(&json)?;
 
@@ -219,9 +218,10 @@ impl WalletBuilder {
 
                 descriptors
             }
-            Format::Wasabi(descriptors) => descriptors,
-            Format::Electrum(descriptors) => descriptors,
-            Format::KeyExpression(descriptors) => descriptors,
+            Format::Descriptor(descriptors)
+            | Format::Wasabi(descriptors)
+            | Format::Electrum(descriptors)
+            | Format::KeyExpression(descriptors) => descriptors,
         };
 
         // compute xpub and descriptors early so they're available for the upgrade path

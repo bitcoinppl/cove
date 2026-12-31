@@ -6,7 +6,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use redb::TableHandle as _;
 
-use crate::bootstrap::{AppInitError, BootstrapStep};
+use crate::bootstrap::{AppInitError, BootstrapStep, ErrorCategory};
 use crate::database::encrypted_backend::{EncryptedBackend, encryption_key};
 use crate::database::migration::MigrationFailure;
 use crate::database::{DATABASE, Database, wallet_data::DATABASE_CONNECTIONS};
@@ -55,51 +55,6 @@ struct LastBootstrapFailure {
     wallet_migration_failures: Vec<MigrationFailure>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ErrorCategory {
-    KeyDerivation,
-    KeychainUnavailable,
-    MainDatabaseMigration,
-    WalletDatabaseMigration,
-    Cancelled,
-    AlreadyCalled,
-    DatabaseKeyMismatch,
-    DatabaseVerificationFailed,
-    RecoveryRequired,
-}
-
-impl ErrorCategory {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::KeyDerivation => "key_derivation",
-            Self::KeychainUnavailable => "keychain_unavailable",
-            Self::MainDatabaseMigration => "main_database_migration",
-            Self::WalletDatabaseMigration => "wallet_database_migration",
-            Self::Cancelled => "cancelled",
-            Self::AlreadyCalled => "already_called",
-            Self::DatabaseKeyMismatch => "database_key_mismatch",
-            Self::DatabaseVerificationFailed => "database_verification_failed",
-            Self::RecoveryRequired => "recovery_required",
-        }
-    }
-}
-
-impl From<&AppInitError> for ErrorCategory {
-    fn from(error: &AppInitError) -> Self {
-        match error {
-            AppInitError::KeyDerivation(_) => Self::KeyDerivation,
-            AppInitError::KeychainUnavailable(_) => Self::KeychainUnavailable,
-            AppInitError::MainDatabaseMigration(_) => Self::MainDatabaseMigration,
-            AppInitError::WalletDatabaseMigration(_) => Self::WalletDatabaseMigration,
-            AppInitError::Cancelled(_) => Self::Cancelled,
-            AppInitError::AlreadyCalled(_) => Self::AlreadyCalled,
-            AppInitError::DatabaseKeyMismatch(_) => Self::DatabaseKeyMismatch,
-            AppInitError::DatabaseVerificationFailed(_) => Self::DatabaseVerificationFailed,
-            AppInitError::RecoveryRequired(_) => Self::RecoveryRequired,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 struct DatabaseFileReport {
     present_file: bool,
@@ -112,21 +67,12 @@ enum TableInventory {
     Unavailable(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 enum WalletDirStatus {
     Known,
     Orphan,
     Unknown,
-}
-
-impl WalletDirStatus {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Known => "known",
-            Self::Orphan => "orphan",
-            Self::Unknown => "unknown",
-        }
-    }
 }
 
 pub(crate) fn record_bootstrap_failure(error: &AppInitError) {
@@ -273,7 +219,7 @@ pub(crate) fn text_report_for_paths(
 
     if let Some(failure) = last_failure {
         report_line!(report, "Last failure recorded: {}", failure.timestamp);
-        report_line!(report, "Last failure category: {}", failure.category.as_str());
+        report_line!(report, "Last failure category: {}", failure.category.as_ref());
         report_line!(report, "Last failure step: {:?}", failure.step);
         report_line!(
             report,
@@ -416,7 +362,7 @@ fn append_wallet_dirs(
             None => WalletDirStatus::Unknown,
         };
 
-        report_line!(report, "- {name} ({})", status.as_str());
+        report_line!(report, "- {name} ({})", status.as_ref());
         append_wallet_database_state(report, &path, status, live.wallet_db_for(wallet_dir, name));
     }
 }

@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 # from parent crate
 cove-macros = { path = "../cove-macros" }
-cove-util = { path = "../cove-util" }
 
 # error handling
 thiserror = { workspace = true }

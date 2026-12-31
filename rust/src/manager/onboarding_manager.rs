@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::sync::Arc;
 
 use cove_device::cloud_storage::CloudStorage;
 use cove_util::ResultExt as _;
@@ -18,7 +18,7 @@ use crate::{
             CloudBackupRestoreReport, CloudBackupVerificationSource, CloudStorageIssue,
             SavedPasskeyConfirmationMode,
         },
-        connectivity_manager::CONNECTIVITY_MANAGER,
+        connectivity_manager::{CONNECTIVITY_MANAGER, ConnectivityStatus},
     },
     mnemonic::{Mnemonic as StoredMnemonic, MnemonicExt, NumberOfBip39Words},
     pending_wallet::PendingWallet,
@@ -38,15 +38,10 @@ mod cloud_restore;
 mod flow_state;
 mod progress;
 
-#[cfg(test)]
-use self::cloud_restore::{CloudRestoreBackupSnapshot, CloudRestoreInspectionError};
 pub(crate) use self::cloud_restore::{determine_cloud_check_outcome, inspect_cloud_restore_backup};
-#[cfg(test)]
-use self::flow_state::{CloudCheckState, RestoreOrigin};
 pub(crate) use self::flow_state::{
-    CloudRestoreDiscovery, CompletionTarget, CreatedWalletFlow, FlowState, InternalEvent,
-    InternalState, OnboardingCloudBackupEnableStart, PostOnboardingDestination, TermsContext,
-    TransitionCommand,
+    CompletionTarget, CreatedWalletFlow, FlowState, InternalEvent, InternalState,
+    OnboardingCloudBackupEnableStart, PostOnboardingDestination, TermsContext, TransitionCommand,
 };
 pub(crate) use self::progress::{OnboardingProgress, resolve_initial_flow};
 
@@ -99,10 +94,15 @@ pub enum OnboardingCloudRestoreState {
     Inconclusive,
 }
 
-#[derive(Clone, Default, uniffi::Record)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the mobile snapshot exposes flags derived from the onboarding flow"
+)]
+#[derive(Clone, Default, derive_more::Debug, uniffi::Record)]
 pub struct OnboardingState {
     pub step: OnboardingStep,
     pub branch: Option<OnboardingBranch>,
+    #[debug("<redacted len={}>", created_words.len())]
     pub created_words: Vec<String>,
     pub cloud_backup_enabled: bool,
     pub secret_words_saved: bool,
@@ -119,26 +119,6 @@ pub struct OnboardingState {
 pub enum OnboardingError {
     WalletCreationFailed,
     CompletionFailed,
-}
-
-impl fmt::Debug for OnboardingState {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("OnboardingState")
-            .field("step", &self.step)
-            .field("branch", &self.branch)
-            .field("created_words", &format_args!("<redacted len={}>", self.created_words.len()))
-            .field("cloud_backup_enabled", &self.cloud_backup_enabled)
-            .field("secret_words_saved", &self.secret_words_saved)
-            .field("cloud_restore_state", &self.cloud_restore_state)
-            .field("cloud_restore_issue", &self.cloud_restore_issue)
-            .field("cloud_restore_provider_hint", &self.cloud_restore_provider_hint)
-            .field("should_offer_cloud_restore", &self.should_offer_cloud_restore)
-            .field("cloud_restore_alert_visible", &self.cloud_restore_alert_visible)
-            .field("restore_state", &self.restore_state)
-            .field("error", &self.error)
-            .finish()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Enum)]
@@ -185,7 +165,7 @@ impl From<CloudRestoreProviderHint> for CloudBackupPasskeyHint {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, uniffi::Enum, strum::AsRefStr)]
 pub enum OnboardingAction {
     ContinueSetup,
     CheckCloudRestoreAgain,
@@ -218,11 +198,11 @@ pub enum OnboardingAction {
 
 type Message = OnboardingReconcileMessage;
 
-#[derive(Clone, uniffi::Enum)]
+#[derive(Clone, derive_more::Debug, uniffi::Enum)]
 pub enum OnboardingReconcileMessage {
     Step(OnboardingStep),
     Branch(Option<OnboardingBranch>),
-    CreatedWords(Vec<String>),
+    CreatedWords(#[debug("<redacted len={}>", _0.len())] Vec<String>),
     CloudBackupEnabled(bool),
     SecretWordsSaved(bool),
     CloudRestoreState(OnboardingCloudRestoreState),
@@ -233,81 +213,6 @@ pub enum OnboardingReconcileMessage {
     RestoreStateChanged(OnboardingRestoreState),
     ErrorChanged(Option<OnboardingError>),
     Complete,
-}
-
-impl fmt::Debug for OnboardingReconcileMessage {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Step(step) => formatter.debug_tuple("Step").field(step).finish(),
-            Self::Branch(branch) => formatter.debug_tuple("Branch").field(branch).finish(),
-            Self::CreatedWords(words) => formatter
-                .debug_tuple("CreatedWords")
-                .field(&format_args!("<redacted len={}>", words.len()))
-                .finish(),
-            Self::CloudBackupEnabled(enabled) => {
-                formatter.debug_tuple("CloudBackupEnabled").field(enabled).finish()
-            }
-            Self::SecretWordsSaved(saved) => {
-                formatter.debug_tuple("SecretWordsSaved").field(saved).finish()
-            }
-            Self::CloudRestoreState(state) => {
-                formatter.debug_tuple("CloudRestoreState").field(state).finish()
-            }
-            Self::CloudRestoreIssueChanged(message) => {
-                formatter.debug_tuple("CloudRestoreIssueChanged").field(message).finish()
-            }
-            Self::CloudRestoreProviderHintChanged(hint) => {
-                formatter.debug_tuple("CloudRestoreProviderHintChanged").field(hint).finish()
-            }
-            Self::ShouldOfferCloudRestore(should_offer) => {
-                formatter.debug_tuple("ShouldOfferCloudRestore").field(should_offer).finish()
-            }
-            Self::CloudRestoreAlertVisible(visible) => {
-                formatter.debug_tuple("CloudRestoreAlertVisible").field(visible).finish()
-            }
-            Self::RestoreStateChanged(state) => {
-                formatter.debug_tuple("RestoreStateChanged").field(state).finish()
-            }
-            Self::ErrorChanged(message) => {
-                formatter.debug_tuple("ErrorChanged").field(message).finish()
-            }
-            Self::Complete => formatter.write_str("Complete"),
-        }
-    }
-}
-
-impl OnboardingAction {
-    const fn kind(&self) -> &'static str {
-        match self {
-            Self::ContinueSetup => "ContinueSetup",
-            Self::CheckCloudRestoreAgain => "CheckCloudRestoreAgain",
-            Self::ContinueFromWelcome => "ContinueFromWelcome",
-            Self::SelectHasBitcoin { .. } => "SelectHasBitcoin",
-            Self::SelectStorage { .. } => "SelectStorage",
-            Self::CreateSoftwareWallet => "CreateSoftwareWallet",
-            Self::ContinueWalletCreation => "ContinueWalletCreation",
-            Self::ShowSecretWords => "ShowSecretWords",
-            Self::SecretWordsSaved => "SecretWordsSaved",
-            Self::OpenCloudBackup => "OpenCloudBackup",
-            Self::CloudBackupEnabled => "CloudBackupEnabled",
-            Self::SkipCloudBackup => "SkipCloudBackup",
-            Self::ContinueFromBackup => "ContinueFromBackup",
-            Self::ContinueFromExchangeFunding => "ContinueFromExchangeFunding",
-            Self::SoftwareImportCompleted { .. } => "SoftwareImportCompleted",
-            Self::HardwareImportCompleted { .. } => "HardwareImportCompleted",
-            Self::OpenCloudRestore => "OpenCloudRestore",
-            Self::DismissCloudRestoreAlert => "DismissCloudRestoreAlert",
-            Self::StartRestore => "StartRestore",
-            Self::RetryRestore => "RetryRestore",
-            Self::SkipRestore => "SkipRestore",
-            Self::ContinueWithoutCloudRestore => "ContinueWithoutCloudRestore",
-            Self::ContinueFromRestoreComplete => "ContinueFromRestoreComplete",
-            Self::AcceptTerms => "AcceptTerms",
-            Self::Back => "Back",
-            Self::BeginCloudBackupEnable => "BeginCloudBackupEnable",
-            Self::ContinueFromCloudBackupSuccess => "ContinueFromCloudBackupSuccess",
-        }
-    }
 }
 
 #[uniffi::export(callback_interface)]
@@ -437,7 +342,7 @@ impl RustOnboardingManager {
     }
 
     pub fn dispatch(&self, action: OnboardingAction) {
-        info!("Onboarding: dispatch action={}", action.kind());
+        info!("Onboarding: dispatch action={}", action.as_ref());
 
         let command =
             self.mutate_state(|state, deferred| state.apply_user_action(action, deferred));
@@ -448,22 +353,22 @@ impl RustOnboardingManager {
 impl RustOnboardingManager {
     fn start_connectivity_listener(self: &Arc<Self>) {
         let manager = Arc::downgrade(self);
-        let receiver = CONNECTIVITY_MANAGER.subscribe();
+        let mut status = CONNECTIVITY_MANAGER.subscribe();
 
-        std::thread::spawn(move || {
-            while receiver.recv().is_ok() {
-                let Some(manager) = manager.upgrade() else {
-                    break;
-                };
-
-                let connected = CONNECTIVITY_MANAGER.connected();
-                manager.handle_connectivity_change(connected);
+        cove_tokio::task::spawn(async move {
+            while status.changed().await.is_ok() {
+                let Some(manager) = manager.upgrade() else { break };
+                let current = *status.borrow_and_update();
+                cove_tokio::unblock::run_blocking(move || {
+                    manager.handle_connectivity_change(current)
+                })
+                .await;
             }
         });
     }
 
-    fn handle_connectivity_change(self: &Arc<Self>, connected: bool) {
-        if !connected {
+    fn handle_connectivity_change(&self, status: ConnectivityStatus) {
+        if status != ConnectivityStatus::Connected {
             return;
         }
 
@@ -529,8 +434,8 @@ impl RustOnboardingManager {
             TransitionCommand::StartRestore { attempt_id } => {
                 self.start_restore_attempt(attempt_id);
             }
-            TransitionCommand::BeginCloudBackupEnable { discovery } => {
-                Self::begin_cloud_backup_enable(discovery);
+            TransitionCommand::BeginCloudBackupEnable(start) => {
+                Self::begin_cloud_backup_enable(start);
             }
             TransitionCommand::CompleteOnboarding(target) => self.complete_onboarding(target),
         }
@@ -552,66 +457,38 @@ impl RustOnboardingManager {
         state: &Arc<RwLock<InternalState>>,
         reconciler: &MessageSender<Message>,
     ) {
-        while let Ok(event) = receiver.recv_async().await {
-            let internal_event = match event {
-                CloudBackupRestoreEvent::Progress(flow) => {
-                    InternalEvent::RestoreProgress { attempt_id, flow }
-                }
-                CloudBackupRestoreEvent::Complete(report) => {
-                    InternalEvent::RestoreComplete { attempt_id, report }
-                }
-                CloudBackupRestoreEvent::NoBackupFound => {
-                    InternalEvent::RestoreNoBackupFound { attempt_id }
-                }
-                CloudBackupRestoreEvent::Failed(reason) => InternalEvent::RestoreFailed {
-                    attempt_id,
-                    failure: OnboardingRestoreFailure::Failed(reason),
-                },
+        loop {
+            let event = match receiver.recv_async().await {
+                Ok(event) => InternalEvent::Restore { attempt_id, event },
+                Err(_) => InternalEvent::RestoreInterrupted { attempt_id },
             };
-            Self::apply_restore_event(state, reconciler, internal_event);
+
+            let ongoing = matches!(
+                event,
+                InternalEvent::Restore { event: CloudBackupRestoreEvent::Progress(_), .. }
+            );
+
+            Self::mutate_state_fields(state, reconciler, |state, deferred| {
+                state.apply_event(event, deferred)
+            });
+
+            if !ongoing {
+                break;
+            }
         }
-
-        // the restore can end without a terminal event (cancelled, superseded claim, or a
-        // dropped task), and Restoring has no user exit, so fail the attempt to offer retry
-        let interrupted = InternalEvent::RestoreFailed {
-            attempt_id,
-            failure: OnboardingRestoreFailure::Interrupted,
-        };
-
-        if Self::apply_restore_event(state, reconciler, interrupted) {
-            warn!("Onboarding: restore attempt {attempt_id} ended without a terminal event");
-        }
-    }
-
-    fn apply_restore_event(
-        state: &Arc<RwLock<InternalState>>,
-        reconciler: &MessageSender<Message>,
-        event: InternalEvent,
-    ) -> bool {
-        Self::mutate_state_fields(state, reconciler, |state, deferred| {
-            let was_current_restore_attempt = state.flow.is_restore_event_current(&event);
-            state.apply_event(event, deferred);
-            was_current_restore_attempt
-        })
     }
 
     /// Starts onboarding's Cloud Backup enable for what restore discovery found
     ///
     /// It reads only the Cloud Backup manager, so the Cloud Backup harness drives it as
     /// onboarding does
-    pub(crate) fn begin_cloud_backup_enable(discovery: CloudRestoreDiscovery) {
-        info!("Onboarding: begin cloud backup enable discovery={discovery:?}");
+    pub(crate) fn begin_cloud_backup_enable(start: OnboardingCloudBackupEnableStart) {
         let context = CloudBackupEnableContext {
             saved_passkey_confirmation: SavedPasskeyConfirmationMode::Automatic,
             verification_source: CloudBackupVerificationSource::Onboarding,
         };
         CLOUD_BACKUP_MANAGER.clear_enable_prompt();
         CLOUD_BACKUP_MANAGER.clear_passkey_choice_prompt();
-
-        let Some(start) = OnboardingCloudBackupEnableStart::from_discovery(discovery) else {
-            warn!("Onboarding: ignored cloud backup enable while restore discovery is checking");
-            return;
-        };
 
         match start {
             OnboardingCloudBackupEnableStart::ConfirmKnownBackup(hint) => {
@@ -773,7 +650,10 @@ mod tests {
     use cove_device::cloud_storage::CloudStorageError;
     use cove_types::network::Network;
 
-    use super::flow_state::CloudBackupFlow;
+    use super::cloud_restore::{CloudRestoreBackupSnapshot, CloudRestoreInspectionError};
+    use super::flow_state::{
+        CloudBackupFlow, CloudCheckState, CloudRestoreDiscovery, RestoreOffer, RestoreOrigin,
+    };
     use super::*;
     use crate::wallet::metadata::WalletMode;
 
@@ -854,7 +734,7 @@ mod tests {
             FlowState::CloudBackup(CloudBackupFlow::SoftwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -874,7 +754,7 @@ mod tests {
             FlowState::CloudBackup(CloudBackupFlow::HardwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -896,7 +776,7 @@ mod tests {
             FlowState::CloudBackupSuccess(CloudBackupFlow::SoftwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id);
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -918,7 +798,7 @@ mod tests {
             FlowState::CloudBackupSuccess(CloudBackupFlow::HardwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id);
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -1012,15 +892,15 @@ mod tests {
 
         assert_eq!(
             command,
-            TransitionCommand::BeginCloudBackupEnable {
-                discovery: CloudRestoreDiscovery::BackupFound(None)
-            }
+            TransitionCommand::BeginCloudBackupEnable(
+                OnboardingCloudBackupEnableStart::ConfirmKnownBackup(None)
+            )
         );
         match flow {
             FlowState::CloudBackup(CloudBackupFlow::SoftwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -1039,15 +919,15 @@ mod tests {
 
         assert_eq!(
             command,
-            TransitionCommand::BeginCloudBackupEnable {
-                discovery: CloudRestoreDiscovery::NoBackupFound
-            }
+            TransitionCommand::BeginCloudBackupEnable(
+                OnboardingCloudBackupEnableStart::CreateNewPasskey
+            )
         );
         match flow {
             FlowState::CloudBackup(CloudBackupFlow::HardwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -1108,15 +988,15 @@ mod tests {
 
         assert_eq!(
             command,
-            TransitionCommand::BeginCloudBackupEnable {
-                discovery: CloudRestoreDiscovery::Inconclusive(CloudCheckIssue::Offline)
-            }
+            TransitionCommand::BeginCloudBackupEnable(
+                OnboardingCloudBackupEnableStart::ChooseExistingOrNew
+            )
         );
         match flow {
             FlowState::CloudBackup(CloudBackupFlow::HardwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -1138,7 +1018,7 @@ mod tests {
             FlowState::CloudBackup(CloudBackupFlow::SoftwareImport { wallet_id: id }) => {
                 assert_eq!(id, wallet_id)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -1156,19 +1036,7 @@ mod tests {
         );
 
         assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::None,
-                    },
-                ..
-            } => {
-                assert_eq!(id, wallet_id)
-            }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
+        assert_terms_select_wallet(&flow, &wallet_id, PostOnboardingDestination::None);
     }
 
     #[test]
@@ -1185,19 +1053,7 @@ mod tests {
         );
 
         assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::None,
-                    },
-                ..
-            } => {
-                assert_eq!(id, wallet_id)
-            }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
+        assert_terms_select_wallet(&flow, &wallet_id, PostOnboardingDestination::None);
     }
 
     #[test]
@@ -1205,7 +1061,7 @@ mod tests {
         let wallet_id = WalletId::new();
         let flow = FlowState::CloudBackup(CloudBackupFlow::HardwareImport { wallet_id });
 
-        let state = flow.ui_state(&CloudRestoreDiscovery::Checking, false, false);
+        let state = flow.ui_state(&CloudRestoreDiscovery::Checking, RestoreOffer::Available);
 
         assert_eq!(state.step, OnboardingStep::CloudBackup);
         assert_eq!(state.branch, Some(OnboardingBranch::Hardware));
@@ -1370,17 +1226,7 @@ mod tests {
         );
 
         assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::VerifyWords,
-                    },
-                ..
-            } => assert_eq!(id, wallet_id),
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
+        assert_terms_select_wallet(&flow, &wallet_id, PostOnboardingDestination::VerifyWords);
     }
 
     #[test]
@@ -1399,17 +1245,7 @@ mod tests {
         );
 
         assert_eq!(command, TransitionCommand::None);
-        match flow {
-            FlowState::Terms {
-                context:
-                    TermsContext::SelectWallet {
-                        wallet_id: id,
-                        post_onboarding: PostOnboardingDestination::VerifyWords,
-                    },
-                ..
-            } => assert_eq!(id, wallet_id),
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
+        assert_terms_select_wallet(&flow, &wallet_id, PostOnboardingDestination::VerifyWords);
     }
 
     #[test]
@@ -1463,7 +1299,7 @@ mod tests {
                 assert_eq!(command, TransitionCommand::None);
             }
 
-            assert!(reaches(&flow), "unexpected flow state kind: {}", flow.kind());
+            assert!(reaches(&flow), "unexpected flow state kind: {}", flow.as_ref());
         }
     }
 
@@ -1491,14 +1327,12 @@ mod tests {
         let mut discovery = CloudRestoreDiscovery::BackupFound(None);
 
         flow.apply_event(
-            InternalEvent::RestoreFailed {
+            InternalEvent::Restore {
                 attempt_id: 1,
-                failure: OnboardingRestoreFailure::Failed(
-                    CloudBackupFailureReason::PasskeyNotFound,
-                ),
+                event: CloudBackupRestoreEvent::Failed(CloudBackupFailureReason::PasskeyNotFound),
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert!(matches!(
@@ -1550,7 +1384,7 @@ mod tests {
         )
         .await;
 
-        assert!(matches!(manager.state.read().flow, FlowState::RestoreComplete { .. }));
+        assert!(matches!(manager.state.read().flow, FlowState::RestoreComplete(_)));
     }
 
     #[test]
@@ -1573,7 +1407,7 @@ mod tests {
             }
         ));
 
-        let ui = flow.ui_state(&CloudRestoreDiscovery::BackupFound(None), true, false);
+        let ui = flow.ui_state(&CloudRestoreDiscovery::BackupFound(None), RestoreOffer::Available);
         assert_eq!(ui.step, OnboardingStep::Restoring);
         assert_eq!(
             ui.restore_state,
@@ -1592,9 +1426,12 @@ mod tests {
         let mut discovery = CloudRestoreDiscovery::BackupFound(None);
 
         flow.apply_event(
-            InternalEvent::RestoreProgress { attempt_id: 7, flow: progress.clone() },
+            InternalEvent::Restore {
+                attempt_id: 7,
+                event: CloudBackupRestoreEvent::Progress(progress.clone()),
+            },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert!(matches!(
@@ -1606,7 +1443,7 @@ mod tests {
             } if flow == &progress
         ));
 
-        let ui = flow.ui_state(&discovery, true, false);
+        let ui = flow.ui_state(&discovery, RestoreOffer::Available);
         assert_eq!(ui.step, OnboardingStep::Restoring);
         assert_eq!(ui.restore_state, OnboardingRestoreState::Restoring(progress));
     }
@@ -1622,20 +1459,20 @@ mod tests {
         let mut discovery = CloudRestoreDiscovery::BackupFound(None);
 
         flow.apply_event(
-            InternalEvent::RestoreComplete { attempt_id: 7, report: report.clone() },
+            InternalEvent::Restore {
+                attempt_id: 7,
+                event: CloudBackupRestoreEvent::Complete(report.clone()),
+            },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert!(matches!(
             flow,
-            FlowState::RestoreComplete {
-                origin: RestoreOrigin::Welcome,
-                report: ref stored_report,
-            } if stored_report == &report
+            FlowState::RestoreComplete(ref stored_report) if stored_report == &report
         ));
 
-        let ui = flow.ui_state(&discovery, true, false);
+        let ui = flow.ui_state(&discovery, RestoreOffer::Available);
         assert_eq!(ui.step, OnboardingStep::RestoreComplete);
         assert_eq!(ui.restore_state, OnboardingRestoreState::Complete(report));
     }
@@ -1650,9 +1487,9 @@ mod tests {
         let mut discovery = CloudRestoreDiscovery::BackupFound(None);
 
         flow.apply_event(
-            InternalEvent::RestoreNoBackupFound { attempt_id: 7 },
+            InternalEvent::Restore { attempt_id: 7, event: CloudBackupRestoreEvent::NoBackupFound },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert!(matches!(
@@ -1661,7 +1498,7 @@ mod tests {
         ));
         assert_eq!(discovery, CloudRestoreDiscovery::NoBackupFound);
 
-        let ui = flow.ui_state(&discovery, true, false);
+        let ui = flow.ui_state(&discovery, RestoreOffer::Available);
         assert_eq!(ui.step, OnboardingStep::RestoreUnavailable);
         assert_eq!(ui.cloud_restore_state, OnboardingCloudRestoreState::NoBackupFound);
     }
@@ -1676,9 +1513,9 @@ mod tests {
         let mut discovery = CloudRestoreDiscovery::BackupFound(None);
 
         flow.apply_event(
-            InternalEvent::RestoreNoBackupFound { attempt_id: 6 },
+            InternalEvent::Restore { attempt_id: 6, event: CloudBackupRestoreEvent::NoBackupFound },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert!(matches!(flow, FlowState::Restoring { attempt_id: 7, .. }));
@@ -1687,10 +1524,7 @@ mod tests {
 
     #[test]
     fn done_from_restore_complete_goes_to_latest_wallet_terms() {
-        let mut flow = FlowState::RestoreComplete {
-            origin: RestoreOrigin::Welcome,
-            report: preview_restore_report(),
-        };
+        let mut flow = FlowState::RestoreComplete(preview_restore_report());
 
         let command = flow.apply_user_action(
             OnboardingAction::ContinueFromRestoreComplete,
@@ -1701,11 +1535,7 @@ mod tests {
         assert_eq!(command, TransitionCommand::None);
         assert!(matches!(
             flow,
-            FlowState::Terms {
-                context: TermsContext::SelectLatestOrNew,
-                error: None,
-                progress: None,
-            }
+            FlowState::Terms { context: TermsContext::SelectLatestOrNew, error: None }
         ));
     }
 
@@ -1727,14 +1557,12 @@ mod tests {
 
         let mut discovery = CloudRestoreDiscovery::BackupFound(None);
         flow.apply_event(
-            InternalEvent::RestoreFailed {
+            InternalEvent::Restore {
                 attempt_id: 1,
-                failure: OnboardingRestoreFailure::Failed(
-                    CloudBackupFailureReason::PasskeyNotFound,
-                ),
+                event: CloudBackupRestoreEvent::Failed(CloudBackupFailureReason::PasskeyNotFound),
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert!(matches!(flow, FlowState::Restoring { attempt_id: 2, .. }));
@@ -1831,7 +1659,7 @@ mod tests {
                     connected: true,
                 },
                 &mut discovery,
-                true,
+                RestoreOffer::Available,
             );
 
             assert_eq!(discovery, CloudRestoreDiscovery::BackupFound(None));
@@ -1853,7 +1681,7 @@ mod tests {
                 connected: true,
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert_eq!(discovery, CloudRestoreDiscovery::BackupFound(None));
@@ -1873,7 +1701,7 @@ mod tests {
                 connected: true,
             },
             &mut state.cloud_restore_discovery,
-            state.restore_offer_allowed,
+            state.restore_offer,
         );
         let mut deferred = DeferredSender::new(MessageSender::new(flume::bounded(16).0));
         state.sync_ui(&mut deferred);
@@ -1965,10 +1793,10 @@ mod tests {
             flow.apply_event(
                 InternalEvent::WalletCreationFailed { branch, error: "create failed".into() },
                 &mut discovery,
-                false,
+                RestoreOffer::Suppressed,
             );
 
-            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, false, false);
+            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, RestoreOffer::Available);
             assert_eq!(state.step, step);
             assert_eq!(state.error, Some(OnboardingError::WalletCreationFailed));
         }
@@ -2002,7 +1830,7 @@ mod tests {
 
             assert_eq!(command, expected_command);
 
-            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, false, false);
+            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, RestoreOffer::Available);
             assert_eq!(state.step, expected_step);
             assert_eq!(state.error, None);
         }
@@ -2031,7 +1859,7 @@ mod tests {
 
             assert_eq!(command, TransitionCommand::None);
 
-            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, false, false);
+            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, RestoreOffer::Available);
             assert_eq!(state.step, expected_step);
             assert_eq!(state.error, None);
         }
@@ -2055,7 +1883,7 @@ mod tests {
         ];
 
         for (flow, expected_step) in scenarios {
-            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, false, false);
+            let state = flow.ui_state(&CloudRestoreDiscovery::Checking, RestoreOffer::Available);
 
             assert_eq!(state.step, expected_step);
             assert_eq!(state.error, Some(OnboardingError::WalletCreationFailed));
@@ -2073,7 +1901,7 @@ mod tests {
                 connected: true,
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert_eq!(discovery, CloudRestoreDiscovery::NoBackupFound);
@@ -2091,7 +1919,7 @@ mod tests {
                 connected: true,
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert_eq!(
@@ -2112,12 +1940,15 @@ mod tests {
                 connected: false,
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert_eq!(discovery, CloudRestoreDiscovery::Inconclusive(CloudCheckIssue::Offline));
         assert!(matches!(flow, FlowState::RestoreOffline { origin: RestoreOrigin::Welcome }));
-        assert_eq!(flow.ui_state(&discovery, false, false).step, OnboardingStep::RestoreOffline);
+        assert_eq!(
+            flow.ui_state(&discovery, RestoreOffer::Available).step,
+            OnboardingStep::RestoreOffline
+        );
     }
 
     #[test]
@@ -2131,7 +1962,7 @@ mod tests {
                 connected: true,
             },
             &mut discovery,
-            true,
+            RestoreOffer::Available,
         );
 
         assert_eq!(
@@ -2305,7 +2136,7 @@ mod tests {
                     connected: true,
                 },
                 &mut state.cloud_restore_discovery,
-                state.restore_offer_allowed,
+                state.restore_offer,
             );
             let mut deferred = DeferredSender::new(MessageSender::new(flume::bounded(16).0));
             state.sync_ui(&mut deferred);
@@ -2346,7 +2177,7 @@ mod tests {
             preview_manager(FlowState::Welcome { error: None }, CloudRestoreDiscovery::Checking);
         manager.state.write().cloud_check = CloudCheckState::InFlight;
 
-        manager.handle_connectivity_change(true);
+        manager.handle_connectivity_change(ConnectivityStatus::Connected);
 
         assert_eq!(cloud_check_state(&manager), CloudCheckState::InFlightWithRetryQueued);
         assert_eq!(manager.state().cloud_restore_state, OnboardingCloudRestoreState::Checking);
@@ -2400,7 +2231,7 @@ mod tests {
         );
         manager.state.write().cloud_check = CloudCheckState::InFlight;
 
-        manager.handle_connectivity_change(true);
+        manager.handle_connectivity_change(ConnectivityStatus::Connected);
 
         assert_eq!(
             manager.apply_cloud_check_finished(
@@ -2423,7 +2254,7 @@ mod tests {
             preview_manager(FlowState::Welcome { error: None }, CloudRestoreDiscovery::Checking);
         manager.state.write().cloud_check = CloudCheckState::InFlight;
 
-        manager.handle_connectivity_change(true);
+        manager.handle_connectivity_change(ConnectivityStatus::Connected);
 
         assert_eq!(
             manager.apply_cloud_check_finished(CloudCheckOutcome::NoBackupConfirmed, true),
@@ -2575,7 +2406,7 @@ mod tests {
                 assert!(flow.secret_words_saved);
                 assert!(!flow.cloud_backup_enabled);
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -2604,7 +2435,7 @@ mod tests {
                 assert_eq!(flow.branch, OnboardingBranch::NewUser);
                 assert!(!flow.cloud_backup_enabled);
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -2628,37 +2459,27 @@ mod tests {
         assert!(!resolution.start_cloud_check);
         assert!(matches!(
             resolution.flow,
-            FlowState::Terms {
-                context: TermsContext::SelectLatestOrNew,
-                error: None,
-                progress: None,
-            }
+            FlowState::Terms { context: TermsContext::SelectLatestOrNew, error: None }
         ));
     }
 
     #[test]
     fn completion_failure_sets_terms_error_without_completing() {
-        let mut flow = FlowState::Terms {
-            context: TermsContext::SelectWallet {
-                wallet_id: WalletId::new(),
-                post_onboarding: PostOnboardingDestination::None,
-            },
-            error: None,
-            progress: None,
-        };
+        let mut flow =
+            FlowState::Terms { context: TermsContext::Imported(WalletId::new()), error: None };
         let mut discovery = CloudRestoreDiscovery::Checking;
 
         flow.apply_event(
             InternalEvent::CompletionFailed { error: "selection failed".into() },
             &mut discovery,
-            false,
+            RestoreOffer::Suppressed,
         );
 
         match flow {
             FlowState::Terms { error: Some(error), .. } => {
                 assert_eq!(error, OnboardingError::CompletionFailed)
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
+            other => panic!("unexpected flow state kind: {}", other.as_ref()),
         }
     }
 
@@ -2695,15 +2516,7 @@ mod tests {
         flow: FlowState,
         cloud_restore_discovery: CloudRestoreDiscovery,
     ) -> InternalState {
-        let should_offer_cloud_restore =
-            matches!(cloud_restore_discovery, CloudRestoreDiscovery::BackupFound(_));
-        let cloud_restore_alert_visible = should_offer_cloud_restore
-            && matches!(flow, FlowState::HardwareImport | FlowState::SoftwareImport { .. });
-        let ui = flow.ui_state(
-            &cloud_restore_discovery,
-            should_offer_cloud_restore,
-            cloud_restore_alert_visible,
-        );
+        let ui = flow.ui_state(&cloud_restore_discovery, RestoreOffer::Available);
         let mut state = InternalState::new(flow);
         state.cloud_restore_discovery = cloud_restore_discovery;
         state.ui = ui;
@@ -2743,16 +2556,17 @@ mod tests {
         expected_wallet_id: &WalletId,
         expected_destination: PostOnboardingDestination,
     ) {
-        match flow {
-            FlowState::Terms {
-                context: TermsContext::SelectWallet { wallet_id, post_onboarding },
-                ..
-            } => {
-                assert_eq!(wallet_id, expected_wallet_id);
-                assert_eq!(*post_onboarding, expected_destination);
+        let FlowState::Terms { context, .. } = flow else {
+            panic!("unexpected flow state kind: {}", flow.as_ref());
+        };
+
+        assert_eq!(
+            context.completion_target(),
+            CompletionTarget::SelectWallet {
+                wallet_id: expected_wallet_id.clone(),
+                post_onboarding: expected_destination,
             }
-            other => panic!("unexpected flow state kind: {}", other.kind()),
-        }
+        );
     }
 
     fn assert_restore_offer_back_origin(flow: FlowState, origin: RestoreOrigin) {
@@ -2764,7 +2578,7 @@ mod tests {
             (flow, origin) => {
                 panic!(
                     "unexpected flow state kind after restore offer back: {} for {origin:?}",
-                    flow.kind()
+                    flow.as_ref()
                 )
             }
         }

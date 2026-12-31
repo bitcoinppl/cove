@@ -576,38 +576,16 @@ impl WalletActor {
         }
     }
 
-    pub(crate) fn new_with_metadata(
+    pub(crate) fn new(
         wallet: Wallet,
         reconciler: MessageSender<WalletManagerReconcileMessage>,
-        scan_status: Arc<RwLock<WalletScanStatus>>,
-        wallet_snapshot: Arc<RwLock<WalletSnapshot>>,
-        metadata: Arc<LiveWalletMetadata>,
-        payjoin_config: PayjoinConfig,
-    ) -> Result<Self, crate::database::wallet_data::WalletDataError> {
-        let db = WalletDataDb::new_or_existing(wallet.id.clone())?;
-
-        Ok(Self::new_with_metadata_and_db(
-            wallet,
-            reconciler,
-            scan_status,
-            wallet_snapshot,
-            db,
-            metadata,
-            payjoin_config,
-        ))
-    }
-
-    pub(crate) fn new_with_metadata_and_db(
-        mut wallet: Wallet,
-        reconciler: MessageSender<WalletManagerReconcileMessage>,
-        scan_status: Arc<RwLock<WalletScanStatus>>,
-        wallet_snapshot: Arc<RwLock<WalletSnapshot>>,
         db: WalletDataDb,
-        metadata: Arc<LiveWalletMetadata>,
         payjoin_config: PayjoinConfig,
     ) -> Self {
         let seed = rand::rng().random();
-        wallet.metadata = metadata.read().clone();
+        let metadata = Arc::new(LiveWalletMetadata::new(wallet.metadata.clone()));
+        let wallet_snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
+        let scan_status = Arc::new(RwLock::new(WalletScanStatus::Idle));
 
         Self {
             addr: Default::default(),
@@ -2142,42 +2120,6 @@ impl SpendPolicy {
 #[cfg(test)]
 pub(crate) mod test_support {
     pub(crate) use super::payjoin_broadcast::test_support::drain_wallet_requests;
-    use std::sync::Arc;
-
-    use parking_lot::RwLock;
-
-    use crate::{
-        database::wallet_data::WalletDataDb,
-        manager::{
-            deferred_sender::MessageSender,
-            wallet_manager::{WalletManagerReconcileMessage, WalletScanStatus, WalletSnapshot},
-        },
-        wallet::Wallet,
-    };
-
-    use super::WalletActor;
-
-    impl WalletActor {
-        pub(crate) fn new_with_db(
-            wallet: Wallet,
-            reconciler: MessageSender<WalletManagerReconcileMessage>,
-            scan_status: Arc<RwLock<WalletScanStatus>>,
-            wallet_snapshot: Arc<RwLock<WalletSnapshot>>,
-            db: WalletDataDb,
-        ) -> Self {
-            let metadata = Arc::new(super::LiveWalletMetadata::new(wallet.metadata.clone()));
-
-            Self::new_with_metadata_and_db(
-                wallet,
-                reconciler,
-                scan_status,
-                wallet_snapshot,
-                db,
-                metadata,
-                super::PayjoinConfig::for_app(),
-            )
-        }
-    }
 }
 
 #[cfg(test)]
@@ -2210,7 +2152,6 @@ mod tests {
         fees::{FeeRateOption, FeeRateOptions, FeeSpeed},
         network::Network as CoveNetwork,
     };
-    use parking_lot::RwLock;
     use std::{
         collections::HashSet,
         str::FromStr as _,
@@ -2252,7 +2193,6 @@ mod tests {
             deferred_sender::MessageSender,
             wallet_manager::{
                 TransactionLockState, WalletManagerReconcileMessage, WalletScanStatus,
-                WalletSnapshot,
             },
         },
         node::Node,
@@ -2447,32 +2387,19 @@ mod tests {
         }
     }
 
-    fn test_scan_status() -> Arc<RwLock<WalletScanStatus>> {
-        Arc::new(RwLock::new(WalletScanStatus::Idle))
-    }
-
-    fn test_wallet_snapshot(wallet: &Wallet) -> Arc<RwLock<WalletSnapshot>> {
-        Arc::new(RwLock::new(WalletSnapshot::from_wallet(wallet)))
-    }
-
     fn new_test_wallet_actor(
         wallet: Wallet,
         sender: flume::Sender<SingleOrMany>,
     ) -> super::WalletActor {
         crate::test_support::ensure_tokio_runtime();
 
-        let wallet_snapshot = test_wallet_snapshot(&wallet);
-        let metadata = Arc::new(super::LiveWalletMetadata::new(wallet.metadata.clone()));
-
-        super::WalletActor::new_with_metadata(
+        let db = WalletDataDb::new_or_existing(wallet.id.clone()).expect("wallet data opens");
+        super::WalletActor::new(
             wallet,
             MessageSender::new(sender),
-            test_scan_status(),
-            wallet_snapshot,
-            metadata,
+            db,
             super::PayjoinConfig::for_app(),
         )
-        .expect("actor is created")
     }
 
     fn test_keychain() -> &'static Keychain {

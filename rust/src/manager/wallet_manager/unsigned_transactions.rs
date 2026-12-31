@@ -36,7 +36,7 @@ impl RustWalletManager {
             .begin_persistence_operation(self.id.clone())
             .map_err(|error| Error::SaveUnsignedTransactionError(error.into()))?;
         self.ensure_active()?;
-        if self.unsigned_transactions.is_in_memory() {
+        if !self.uses_persistent_storage() {
             return Ok(DraftSave::New(DraftId::new()));
         }
 
@@ -80,7 +80,7 @@ impl RustWalletManager {
     pub(crate) fn get_unsigned_transactions_internal(
         &self,
     ) -> Result<Vec<Arc<UnsignedTransaction>>, Error> {
-        if self.unsigned_transactions.is_in_memory() {
+        if !self.uses_persistent_storage() {
             return Ok(Vec::new());
         }
 
@@ -94,7 +94,7 @@ impl RustWalletManager {
         tx_id: TxId,
         draft_id: DraftId,
     ) -> Result<(), Error> {
-        if self.unsigned_transactions.is_in_memory() {
+        if !self.uses_persistent_storage() {
             return Ok(());
         }
 
@@ -115,7 +115,7 @@ impl RustWalletManager {
         &self,
         tx_id: Arc<TxId>,
     ) -> Result<(), Error> {
-        if self.unsigned_transactions.is_in_memory() {
+        if !self.uses_persistent_storage() {
             return Ok(());
         }
 

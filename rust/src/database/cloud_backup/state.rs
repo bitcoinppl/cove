@@ -985,8 +985,7 @@ impl CloudBackupRecordKey {
     pub fn record_id(&self) -> &str {
         match self {
             Self::MasterKeyWrapper => Self::master_key_record_id(),
-            Self::Wallet(_, record_id) => record_id,
-            Self::Corrupted(record_id) => record_id,
+            Self::Wallet(_, record_id) | Self::Corrupted(record_id) => record_id,
         }
     }
 

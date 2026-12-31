@@ -123,8 +123,6 @@ impl Drawn {
                 | CloudBackupEnableFlow::AwaitingPasskeyChoice(_),
                 // the prompt's choices are the root prompt's own controls
             ) => &[A::DiscardPendingEnable],
-            // a running Enable has no Cancel; each of its steps is bounded
-            CloudBackupScreenBody::Enabling(_) => &[],
             CloudBackupScreenBody::Restoring(_) => &[A::CancelRestore],
             // removing the incomplete setup is the recovery's only control; with support-only
             // cleanup the user contacts support, and nothing draws a Discard here
@@ -154,8 +152,8 @@ impl Drawn {
             },
             CloudBackupScreenBody::LoadFailed => &[A::RetryLoad],
             CloudBackupScreenBody::Corrupted => &[A::ResetOnThisDevice],
-            // each draws the controls it carries, in `drawn_controls`
-            CloudBackupScreenBody::Configured(_)
+            CloudBackupScreenBody::Enabling(_)
+            | CloudBackupScreenBody::Configured(_)
             | CloudBackupScreenBody::SavedPasskeyConfirmation(_) => &[],
         };
 

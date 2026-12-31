@@ -190,9 +190,9 @@ impl RustCoinControlManager {
         };
 
         match (sort, button) {
-            (Sort::Date(d), Key::Date) => Present::Selected(d),
-            (Sort::Amount(d), Key::Amount) => Present::Selected(d),
-            (Sort::Name(d), Key::Name) => Present::Selected(d),
+            (Sort::Date(d), Key::Date)
+            | (Sort::Amount(d), Key::Amount)
+            | (Sort::Name(d), Key::Name) => Present::Selected(d),
             (Sort::Change(UtxoType::Output), Key::Change) => Present::Selected(D::Ascending),
             (Sort::Change(UtxoType::Change), Key::Change) => Present::Selected(D::Descending),
             _ => Present::NotSelected,
@@ -696,8 +696,7 @@ impl SortState {
 
     pub const fn sorter(&self) -> CoinControlListSort {
         match self {
-            Self::Active(sort) => *sort,
-            Self::Inactive(sort) => *sort,
+            Self::Active(sort) | Self::Inactive(sort) => *sort,
         }
     }
 }

@@ -105,12 +105,13 @@ impl From<PersistedLegacyCloudBackupState> for PersistedCloudBackupState {
 
 fn legacy_passkey_state(status: PersistedCloudBackupStatus) -> PersistedPasskeyState {
     match status {
-        PersistedCloudBackupStatus::PasskeyMissing => PersistedPasskeyState::Missing,
         PersistedCloudBackupStatus::Disabled
         | PersistedCloudBackupStatus::Enabled
         | PersistedCloudBackupStatus::Unverified
         | PersistedCloudBackupStatus::Disabling => PersistedPasskeyState::Available,
-        PersistedCloudBackupStatus::Corrupted => PersistedPasskeyState::Missing,
+        PersistedCloudBackupStatus::PasskeyMissing | PersistedCloudBackupStatus::Corrupted => {
+            PersistedPasskeyState::Missing
+        }
     }
 }
 

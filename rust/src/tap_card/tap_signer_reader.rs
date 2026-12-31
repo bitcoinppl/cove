@@ -224,7 +224,8 @@ impl SetupCmd {
 }
 
 /// A command sent to a connected TAPSIGNER
-#[derive(Clone, Hash, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Hash, PartialEq, Eq, uniffi::Enum, strum::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum TapSignerCmd {
     /// Initialize and set up the card
     Setup(Arc<SetupCmd>),
@@ -244,62 +245,7 @@ pub enum TapSignerCmd {
 
 impl fmt::Debug for TapSignerCmd {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let operation = match self {
-            Self::Setup(_) => "setup",
-            Self::ContinueSetup(_) => "continue_setup",
-            Self::ContinueOperation(_) => "continue_operation",
-            Self::Backup { .. } => "backup",
-            Self::Derive { .. } => "derive",
-            Self::Change { .. } => "change",
-            Self::Sign { .. } => "sign",
-        };
-
-        formatter.debug_struct("TapSignerCmd").field("operation", &operation).finish()
-    }
-}
-
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
-enum TapSignerOperation {
-    Setup(Arc<SetupCmd>),
-    ContinueSetup(Arc<TapSignerSetupContinuation>),
-    ContinueOperation(Arc<TapSignerOperationContinuation>),
-    Backup(Arc<TapSignerCvc>),
-    Derive(Arc<TapSignerCvc>),
-    Change { current_cvc: Arc<TapSignerCvc>, new_cvc: Arc<TapSignerCvc> },
-    Sign { psbt: Arc<Psbt>, cvc: Arc<TapSignerCvc> },
-}
-
-impl TapSignerOperation {
-    const fn kind(&self) -> &'static str {
-        match self {
-            Self::Setup(_) => "setup",
-            Self::ContinueSetup(_) => "continue_setup",
-            Self::ContinueOperation(_) => "continue_operation",
-            Self::Backup(_) => "backup",
-            Self::Derive(_) => "derive",
-            Self::Change { .. } => "change",
-            Self::Sign { .. } => "sign",
-        }
-    }
-}
-
-impl TryFrom<TapSignerCmd> for TapSignerOperation {
-    type Error = TapSignerReaderError;
-
-    fn try_from(command: TapSignerCmd) -> Result<Self> {
-        match command {
-            TapSignerCmd::Setup(command) => Ok(Self::Setup(command)),
-            TapSignerCmd::ContinueSetup(continuation) => Ok(Self::ContinueSetup(continuation)),
-            TapSignerCmd::ContinueOperation(continuation) => {
-                Ok(Self::ContinueOperation(continuation))
-            }
-            TapSignerCmd::Backup { cvc } => Ok(Self::Backup(cvc)),
-            TapSignerCmd::Derive { cvc } => Ok(Self::Derive(cvc)),
-            TapSignerCmd::Change { current_cvc, new_cvc } => {
-                Ok(Self::Change { current_cvc, new_cvc })
-            }
-            TapSignerCmd::Sign { psbt, cvc } => Ok(Self::Sign { psbt, cvc }),
-        }
+        formatter.debug_struct("TapSignerCmd").field("operation", &self.as_ref()).finish()
     }
 }
 
@@ -374,192 +320,144 @@ pub struct DeriveInfo {
     pub birth_height: Option<u64>,
 }
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
-enum SetupContinuationStage {
-    ReconcileInit {
-        cmd: Arc<SetupCmd>,
-        error: TapSignerReaderError,
-    },
-    RetryBackup {
-        cmd: Arc<SetupCmd>,
-        pre_backup_count: Option<u32>,
-        backup: Option<Vec<u8>>,
-        error: TapSignerReaderError,
-    },
-    RetryDerive {
-        cmd: Arc<SetupCmd>,
-        backup: Vec<u8>,
-        error: TapSignerReaderError,
-    },
-    RetryChange {
-        cmd: Arc<SetupCmd>,
-        backup: Vec<u8>,
-        derive_info: DeriveInfo,
-        error: TapSignerReaderError,
-    },
-    ReconcileChange {
-        cmd: Arc<SetupCmd>,
-        backup: Vec<u8>,
-        derive_info: DeriveInfo,
-        error: TapSignerReaderError,
-    },
-}
-
-impl SetupContinuationStage {
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::ReconcileInit { .. } => "reconcile_init",
-            Self::RetryBackup { .. } => "retry_backup",
-            Self::RetryDerive { .. } => "retry_derive",
-            Self::RetryChange { .. } => "retry_change",
-            Self::ReconcileChange { .. } => "reconcile_change",
-        }
-    }
-
-    fn error(&self) -> &TapSignerReaderError {
-        match self {
-            Self::ReconcileInit { error, .. }
-            | Self::RetryBackup { error, .. }
-            | Self::RetryDerive { error, .. }
-            | Self::RetryChange { error, .. }
-            | Self::ReconcileChange { error, .. } => error,
-        }
-    }
-
-    fn with_error(&self, error: TapSignerReaderError) -> Self {
-        match self {
-            Self::ReconcileInit { cmd, .. } => Self::ReconcileInit { cmd: cmd.clone(), error },
-            Self::RetryBackup { cmd, pre_backup_count, backup, .. } => Self::RetryBackup {
-                cmd: cmd.clone(),
-                pre_backup_count: *pre_backup_count,
-                backup: backup.clone(),
-                error,
-            },
-            Self::RetryDerive { cmd, backup, .. } => {
-                Self::RetryDerive { cmd: cmd.clone(), backup: backup.clone(), error }
-            }
-            Self::RetryChange { cmd, backup, derive_info, .. } => Self::RetryChange {
-                cmd: cmd.clone(),
-                backup: backup.clone(),
-                derive_info: derive_info.clone(),
-                error,
-            },
-            Self::ReconcileChange { cmd, backup, derive_info, .. } => Self::ReconcileChange {
-                cmd: cmd.clone(),
-                backup: backup.clone(),
-                derive_info: derive_info.clone(),
-                error,
-            },
-        }
-    }
-}
-
-/// Opaque continuation for an uncertain TAPSIGNER setup command
-#[derive(uniffi::Object)]
-pub struct TapSignerSetupContinuation {
+#[derive(Clone)]
+struct Continuation<S> {
     id: String,
     card_identity: String,
-    stage: SetupContinuationStage,
+    stage: S,
+    error: TapSignerReaderError,
     claimed: Arc<AtomicBool>,
 }
 
-impl TapSignerSetupContinuation {
-    fn new(card_identity: String, stage: SetupContinuationStage) -> Arc<Self> {
-        // logged once when the command becomes uncertain, later retries reuse the continuation
-        warn!("TAPSIGNER setup needs a retry at {}: {}", stage.kind(), stage.error().log_summary());
-
-        Arc::new(Self {
+impl<S> Continuation<S> {
+    fn new(card_identity: String, stage: S, error: TapSignerReaderError) -> Self {
+        Self {
             id: Nanoid::<21>::new().to_string(),
             card_identity,
             stage,
-            claimed: Arc::new(AtomicBool::new(false)),
-        })
-    }
-
-    fn with_id(id: String, card_identity: String, stage: SetupContinuationStage) -> Arc<Self> {
-        Arc::new(Self { id, card_identity, stage, claimed: Arc::new(AtomicBool::new(false)) })
-    }
-
-    fn retry_with_error(&self, error: TapSignerReaderError) -> Arc<Self> {
-        Self::with_id(self.id.clone(), self.card_identity.clone(), self.stage.with_error(error))
-    }
-
-    fn with_stage(&self, stage: SetupContinuationStage) -> Arc<Self> {
-        Self::with_id(self.id.clone(), self.card_identity.clone(), stage)
-    }
-
-    fn preserve_id(&self, response: SetupCmdResponse) -> SetupCmdResponse {
-        match response {
-            SetupCmdResponse::Retry(continuation) => {
-                SetupCmdResponse::Retry(self.with_stage(continuation.stage.clone()))
-            }
-            SetupCmdResponse::Complete(complete) => SetupCmdResponse::Complete(complete),
+            error,
+            claimed: Arc::default(),
         }
     }
 
-    fn claim(&self) -> Option<ContinuationClaim> {
-        ContinuationClaim::try_new(&self.claimed)
-    }
-
-    fn stage(&self) -> &SetupContinuationStage {
-        &self.stage
-    }
-
-    fn card_identity(&self) -> &str {
-        &self.card_identity
-    }
-}
-
-impl Clone for TapSignerSetupContinuation {
-    fn clone(&self) -> Self {
+    fn retry(&self, stage: S, error: TapSignerReaderError) -> Self {
         Self {
             id: self.id.clone(),
             card_identity: self.card_identity.clone(),
-            stage: self.stage.clone(),
-            claimed: self.claimed.clone(),
+            stage,
+            error,
+            claimed: Arc::default(),
         }
+    }
+
+    fn claim(&self, card_identity: &str) -> Result<ContinuationClaim> {
+        if self.card_identity != card_identity {
+            return Err(TapSignerReaderError::ContinuationCardMismatch);
+        }
+
+        ContinuationClaim::try_new(&self.claimed)
+            .ok_or(TapSignerReaderError::SetupContinuationAlreadyUsed)
     }
 }
 
-impl fmt::Debug for TapSignerSetupContinuation {
+impl<S: AsRef<str>> fmt::Debug for Continuation<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("TapSignerSetupContinuation")
+            .debug_struct("Continuation")
             .field("id", &self.id)
-            .field("stage", &self.stage.kind())
+            .field("stage", &self.stage.as_ref())
             .finish()
     }
 }
 
-impl Hash for TapSignerSetupContinuation {
+impl<S> Hash for Continuation<S> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
     }
 }
 
-impl PartialEq for TapSignerSetupContinuation {
+impl<S> PartialEq for Continuation<S> {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }
 }
 
-impl Eq for TapSignerSetupContinuation {}
+impl<S> Eq for Continuation<S> {}
+
+#[derive(Clone, strum::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
+enum SetupContinuationStage {
+    ReconcileInit { cmd: Arc<SetupCmd> },
+    RetryBackup { cmd: Arc<SetupCmd>, pre_backup_count: Option<u32>, backup: Option<Vec<u8>> },
+    RetryDerive { cmd: Arc<SetupCmd>, backup: Vec<u8> },
+    RetryChange { cmd: Arc<SetupCmd>, backup: Vec<u8>, derive_info: DeriveInfo },
+    ReconcileChange { cmd: Arc<SetupCmd>, backup: Vec<u8>, derive_info: DeriveInfo },
+}
+
+enum SetupAttempt<'a> {
+    First(&'a str),
+    Resume(&'a TapSignerSetupContinuation),
+}
+
+impl SetupAttempt<'_> {
+    fn interrupted(
+        self,
+        stage: SetupContinuationStage,
+        error: TapSignerReaderError,
+    ) -> Result<SetupCmdResponse> {
+        if !error.is_transport_uncertainty() {
+            return Err(error);
+        }
+
+        let continuation = match self {
+            Self::First(card) => TapSignerSetupContinuation::new(card.to_owned(), stage, error),
+            Self::Resume(previous) => previous.with_stage(stage, error),
+        };
+
+        Ok(SetupCmdResponse::Retry(continuation))
+    }
+}
+
+/// Opaque continuation for an uncertain TAPSIGNER setup command
+#[derive(Debug, Clone, Hash, PartialEq, Eq, uniffi::Object)]
+pub struct TapSignerSetupContinuation {
+    inner: Continuation<SetupContinuationStage>,
+}
+
+impl TapSignerSetupContinuation {
+    fn new(
+        card_identity: String,
+        stage: SetupContinuationStage,
+        error: TapSignerReaderError,
+    ) -> Arc<Self> {
+        warn!("TAPSIGNER setup needs a retry at {}: {}", stage.as_ref(), error.log_summary());
+        Arc::new(Self { inner: Continuation::new(card_identity, stage, error) })
+    }
+
+    fn retry_with_error(&self, error: TapSignerReaderError) -> Arc<Self> {
+        self.with_stage(self.inner.stage.clone(), error)
+    }
+
+    fn with_stage(&self, stage: SetupContinuationStage, error: TapSignerReaderError) -> Arc<Self> {
+        Arc::new(Self { inner: self.inner.retry(stage, error) })
+    }
+}
 
 #[uniffi::export]
 impl TapSignerSetupContinuation {
     /// Return the stable id of this continuation
     pub fn id(&self) -> String {
-        self.id.clone()
+        self.inner.id.clone()
     }
 
     /// Return the typed error that caused this continuation
     pub fn error(&self) -> TapSignerReaderError {
-        self.stage.error().clone()
+        self.inner.error.clone()
     }
 
     /// Return a safe user-facing description of the continuation stage
     pub fn message(&self) -> String {
-        match self.stage {
+        match self.inner.stage {
             SetupContinuationStage::ReconcileInit { .. } => {
                 "TAPSIGNER initialization needs card status reconciliation".to_string()
             }
@@ -579,164 +477,63 @@ impl TapSignerSetupContinuation {
     }
 }
 
-#[derive(Clone, Hash, PartialEq, Eq)]
+#[derive(Clone, strum::AsRefStr)]
+#[strum(serialize_all = "snake_case", prefix = "reconcile_")]
 enum OperationContinuationStage {
-    Backup {
-        cvc: Arc<TapSignerCvc>,
-        pre_backup_count: Option<u32>,
-        backup: Option<Vec<u8>>,
-        error: TapSignerReaderError,
-    },
-    Derive {
-        cvc: Arc<TapSignerCvc>,
-        error: TapSignerReaderError,
-    },
-    Change {
-        current_cvc: Arc<TapSignerCvc>,
-        new_cvc: Arc<TapSignerCvc>,
-        error: TapSignerReaderError,
-    },
-}
-
-impl OperationContinuationStage {
-    fn error(&self) -> &TapSignerReaderError {
-        match self {
-            Self::Backup { error, .. }
-            | Self::Derive { error, .. }
-            | Self::Change { error, .. } => error,
-        }
-    }
-
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Backup { .. } => "reconcile_backup",
-            Self::Derive { .. } => "reconcile_derive",
-            Self::Change { .. } => "reconcile_change",
-        }
-    }
-
-    fn with_error(&self, error: TapSignerReaderError) -> Self {
-        match self {
-            Self::Backup { cvc, pre_backup_count, backup, .. } => Self::Backup {
-                cvc: cvc.clone(),
-                pre_backup_count: *pre_backup_count,
-                backup: backup.clone(),
-                error,
-            },
-            Self::Derive { cvc, .. } => Self::Derive { cvc: cvc.clone(), error },
-            Self::Change { current_cvc, new_cvc, .. } => {
-                Self::Change { current_cvc: current_cvc.clone(), new_cvc: new_cvc.clone(), error }
-            }
-        }
-    }
+    Backup { cvc: Arc<TapSignerCvc>, pre_backup_count: Option<u32>, backup: Option<Vec<u8>> },
+    Derive { cvc: Arc<TapSignerCvc> },
+    Change { current_cvc: Arc<TapSignerCvc>, new_cvc: Arc<TapSignerCvc> },
 }
 
 /// Opaque continuation for an uncertain standalone TAPSIGNER operation
-#[derive(uniffi::Object)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq, uniffi::Object)]
 pub struct TapSignerOperationContinuation {
-    id: String,
-    card_identity: String,
-    stage: OperationContinuationStage,
-    claimed: Arc<AtomicBool>,
+    inner: Continuation<OperationContinuationStage>,
 }
 
 impl TapSignerOperationContinuation {
-    fn new(card_identity: String, stage: OperationContinuationStage) -> Arc<Self> {
-        // logged once when the command becomes uncertain, later retries reuse the continuation
-        warn!(
-            "TAPSIGNER operation needs a retry at {}: {}",
-            stage.kind(),
-            stage.error().log_summary()
-        );
-
-        Arc::new(Self {
-            id: Nanoid::<21>::new().to_string(),
-            card_identity,
-            stage,
-            claimed: Arc::new(AtomicBool::new(false)),
-        })
-    }
-
-    fn with_id(id: String, card_identity: String, stage: OperationContinuationStage) -> Arc<Self> {
-        Arc::new(Self { id, card_identity, stage, claimed: Arc::new(AtomicBool::new(false)) })
+    fn new(
+        card_identity: String,
+        stage: OperationContinuationStage,
+        error: TapSignerReaderError,
+    ) -> Arc<Self> {
+        warn!("TAPSIGNER operation needs a retry at {}: {}", stage.as_ref(), error.log_summary());
+        Arc::new(Self { inner: Continuation::new(card_identity, stage, error) })
     }
 
     fn retry_with_error(&self, error: TapSignerReaderError) -> Arc<Self> {
-        Self::with_id(self.id.clone(), self.card_identity.clone(), self.stage.with_error(error))
+        self.with_stage(self.inner.stage.clone(), error)
     }
 
-    fn with_stage(&self, stage: OperationContinuationStage) -> Arc<Self> {
-        Self::with_id(self.id.clone(), self.card_identity.clone(), stage)
-    }
-
-    fn claim(&self) -> Option<ContinuationClaim> {
-        ContinuationClaim::try_new(&self.claimed)
-    }
-
-    fn card_identity(&self) -> &str {
-        &self.card_identity
-    }
-
-    fn stage(&self) -> &OperationContinuationStage {
-        &self.stage
+    fn with_stage(
+        &self,
+        stage: OperationContinuationStage,
+        error: TapSignerReaderError,
+    ) -> Arc<Self> {
+        Arc::new(Self { inner: self.inner.retry(stage, error) })
     }
 }
-
-impl Clone for TapSignerOperationContinuation {
-    fn clone(&self) -> Self {
-        Self {
-            id: self.id.clone(),
-            card_identity: self.card_identity.clone(),
-            stage: self.stage.clone(),
-            claimed: self.claimed.clone(),
-        }
-    }
-}
-
-impl fmt::Debug for TapSignerOperationContinuation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("TapSignerOperationContinuation")
-            .field("id", &self.id)
-            .field("stage", &self.stage.kind())
-            .finish()
-    }
-}
-
-impl Hash for TapSignerOperationContinuation {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
-
-impl PartialEq for TapSignerOperationContinuation {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-impl Eq for TapSignerOperationContinuation {}
 
 #[uniffi::export]
 impl TapSignerOperationContinuation {
     /// Return the stable id of this continuation
     pub fn id(&self) -> String {
-        self.id.clone()
+        self.inner.id.clone()
     }
 
     /// Return the typed error that caused this continuation
     pub fn error(&self) -> TapSignerReaderError {
-        self.stage.error().clone()
+        self.inner.error.clone()
     }
 
     /// Return whether this continuation can be passed to another retry attempt
     pub fn can_retry(&self) -> bool {
-        !self.claimed.load(Ordering::Acquire)
+        !self.inner.claimed.load(Ordering::Acquire)
     }
 
     /// Return a safe user-facing description of the continuation stage
     pub fn message(&self) -> String {
-        match self.stage {
+        match self.inner.stage {
             OperationContinuationStage::Backup { .. } => {
                 "TAPSIGNER backup needs card status reconciliation".to_string()
             }
@@ -774,11 +571,9 @@ pub fn resolve_tap_signer_command(
         return TapSignerCommandResolution::Fresh;
     }
 
-    let matches = match (&cmd, pending.stage()) {
-        (TapSignerCmd::Backup { cvc }, OperationContinuationStage::Backup { cvc: stored, .. }) => {
-            stored == cvc
-        }
-        (TapSignerCmd::Derive { cvc }, OperationContinuationStage::Derive { cvc: stored, .. }) => {
+    let matches = match (&cmd, &pending.inner.stage) {
+        (TapSignerCmd::Backup { cvc }, OperationContinuationStage::Backup { cvc: stored, .. })
+        | (TapSignerCmd::Derive { cvc }, OperationContinuationStage::Derive { cvc: stored, .. }) => {
             stored == cvc
         }
         (
@@ -897,19 +692,19 @@ pub struct TapSignerReader {
     id: String,
     card_identity: String,
     reader: Mutex<VerifiedTapSigner>,
-    cmd: RwLock<Option<TapSignerOperation>>,
+    cmd: RwLock<Option<TapSignerCmd>>,
     transport: TapcardTransport,
     network: Network,
 }
 
 impl fmt::Debug for TapSignerReader {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let operation = self.cmd.read().as_ref().map(TapSignerOperation::kind);
+        let command = self.cmd.read();
 
         formatter
             .debug_struct("TapSignerReader")
             .field("id", &self.id)
-            .field("operation", &operation)
+            .field("operation", &command.as_ref().map(TapSignerCmd::as_ref))
             .finish()
     }
 }
@@ -962,7 +757,6 @@ impl TapSignerReader {
         transport: Box<dyn TapcardTransportProtocol>,
         cmd: Option<TapSignerCmd>,
     ) -> Result<Self> {
-        let cmd = cmd.map(TapSignerOperation::try_from).transpose()?;
         let transport = TapcardTransport(Arc::new(transport));
         let card = VerifiedTapSigner::connect(transport.clone()).await?;
 
@@ -976,7 +770,7 @@ impl TapSignerReader {
     async fn with_card(
         card: VerifiedTapSigner,
         transport: TapcardTransport,
-        cmd: Option<TapSignerOperation>,
+        cmd: Option<TapSignerCmd>,
     ) -> Result<Self> {
         let id: Nanoid = Nanoid::new();
         let network = Database::global().global_config.selected_network();
@@ -1006,24 +800,22 @@ impl TapSignerReader {
         // the reader is single use: taking the command makes a second run() a NoCommand error
         let operation = self.cmd.write().take().ok_or(TapSignerReaderError::NoCommand)?;
 
-        debug!(operation = operation.kind(), "running TapSigner operation");
+        debug!(operation = operation.as_ref(), "running TapSigner operation");
 
         match operation {
-            TapSignerOperation::Setup(cmd) => {
-                Ok(TapSignerResponse::Setup(self.setup_inner(cmd).await?))
-            }
-            TapSignerOperation::ContinueSetup(continuation) => {
+            TapSignerCmd::Setup(cmd) => Ok(TapSignerResponse::Setup(self.setup_inner(cmd).await?)),
+            TapSignerCmd::ContinueSetup(continuation) => {
                 Ok(TapSignerResponse::Setup(self.continue_setup(continuation).await?))
             }
-            TapSignerOperation::ContinueOperation(continuation) => {
+            TapSignerCmd::ContinueOperation(continuation) => {
                 self.continue_operation(continuation).await
             }
-            TapSignerOperation::Backup(cvc) => self.run_backup(cvc).await,
-            TapSignerOperation::Derive(cvc) => self.run_derive(cvc).await,
-            TapSignerOperation::Change { current_cvc, new_cvc } => {
+            TapSignerCmd::Backup { cvc } => self.run_backup(cvc).await,
+            TapSignerCmd::Derive { cvc } => self.run_derive(cvc).await,
+            TapSignerCmd::Change { current_cvc, new_cvc } => {
                 self.run_change(current_cvc, new_cvc).await
             }
-            TapSignerOperation::Sign { psbt, cvc } => {
+            TapSignerCmd::Sign { psbt, cvc } => {
                 Ok(TapSignerResponse::Sign(self.sign_with_cvc(psbt, &cvc).await?.into()))
             }
         }
@@ -1032,26 +824,14 @@ impl TapSignerReader {
 
 impl TapSignerReader {
     async fn setup_inner(&self, cmd: Arc<SetupCmd>) -> Result<SetupCmdResponse> {
+        let attempt = SetupAttempt::First(&self.card_identity);
         let initialized = self.reader.lock().await.path.is_some();
-        if !initialized {
-            match self.init_card(&cmd).await {
-                Ok(()) => {}
-                Err(error) if error.is_transport_uncertainty() => {
-                    let continuation = TapSignerSetupContinuation::new(
-                        self.card_identity.clone(),
-                        SetupContinuationStage::ReconcileInit { cmd, error },
-                    );
-                    return Ok(SetupCmdResponse::Retry(continuation));
-                }
-                Err(error) => return Err(error),
-            }
+
+        if !initialized && let Err(error) = self.init_card(&cmd).await {
+            return attempt.interrupted(SetupContinuationStage::ReconcileInit { cmd }, error);
         }
 
-        self.backup_after_init(cmd).await
-    }
-
-    fn continuation_matches(&self, card_identity: &str) -> bool {
-        self.card_identity == card_identity
+        self.backup_after_init(attempt, cmd).await
     }
 
     async fn run_backup(&self, cvc: Arc<TapSignerCvc>) -> Result<TapSignerResponse> {
@@ -1061,12 +841,8 @@ impl TapSignerReader {
             Err(error) if error.is_transport_uncertainty() => {
                 let continuation = TapSignerOperationContinuation::new(
                     self.card_identity.clone(),
-                    OperationContinuationStage::Backup {
-                        cvc,
-                        pre_backup_count,
-                        backup: None,
-                        error,
-                    },
+                    OperationContinuationStage::Backup { cvc, pre_backup_count, backup: None },
+                    error,
                 );
                 return Ok(TapSignerResponse::Retry(continuation));
             }
@@ -1082,8 +858,8 @@ impl TapSignerReader {
                         cvc,
                         pre_backup_count,
                         backup: Some(backup),
-                        error,
                     },
+                    error,
                 );
                 Ok(TapSignerResponse::Retry(continuation))
             }
@@ -1097,7 +873,8 @@ impl TapSignerReader {
             Err(error) if error.is_transport_uncertainty() => {
                 let continuation = TapSignerOperationContinuation::new(
                     self.card_identity.clone(),
-                    OperationContinuationStage::Derive { cvc, error },
+                    OperationContinuationStage::Derive { cvc },
+                    error,
                 );
                 Ok(TapSignerResponse::Retry(continuation))
             }
@@ -1110,24 +887,13 @@ impl TapSignerReader {
         current_cvc: Arc<TapSignerCvc>,
         new_cvc: Arc<TapSignerCvc>,
     ) -> Result<TapSignerResponse> {
-        match self.change(&new_cvc, &current_cvc).await {
-            Ok(()) => {}
+        match self.change_and_refresh(&new_cvc, &current_cvc).await {
+            Ok(()) => Ok(TapSignerResponse::Change),
             Err(error) if error.is_transport_uncertainty() => {
                 let continuation = TapSignerOperationContinuation::new(
                     self.card_identity.clone(),
-                    OperationContinuationStage::Change { current_cvc, new_cvc, error },
-                );
-                return Ok(TapSignerResponse::Retry(continuation));
-            }
-            Err(error) => return Err(error),
-        }
-
-        match self.refresh_status().await {
-            Ok(_) => Ok(TapSignerResponse::Change),
-            Err(error) if error.is_transport_uncertainty() => {
-                let continuation = TapSignerOperationContinuation::new(
-                    self.card_identity.clone(),
-                    OperationContinuationStage::Change { current_cvc, new_cvc, error },
+                    OperationContinuationStage::Change { current_cvc, new_cvc },
+                    error,
                 );
                 Ok(TapSignerResponse::Retry(continuation))
             }
@@ -1230,7 +996,11 @@ impl TapSignerReader {
         unreachable!("bounded init retry loop always returns")
     }
 
-    async fn backup_after_init(&self, cmd: Arc<SetupCmd>) -> Result<SetupCmdResponse> {
+    async fn backup_after_init(
+        &self,
+        attempt: SetupAttempt<'_>,
+        cmd: Arc<SetupCmd>,
+    ) -> Result<SetupCmdResponse> {
         let pre_backup_count = self.reader.lock().await.num_backups;
         if let Some(count) = pre_backup_count.filter(|count| *count >= MAX_BACKUPS) {
             return Err(TapSignerReaderError::BackupLimitReached(count));
@@ -1238,88 +1008,54 @@ impl TapSignerReader {
 
         let backup = match self.backup(&cmd.factory_cvc).await {
             Ok(backup) => backup,
-            Err(error) if error.is_transport_uncertainty() => {
-                let continuation = TapSignerSetupContinuation::new(
-                    self.card_identity.clone(),
-                    SetupContinuationStage::RetryBackup {
-                        cmd,
-                        pre_backup_count,
-                        backup: None,
-                        error,
-                    },
+            Err(error) => {
+                return attempt.interrupted(
+                    SetupContinuationStage::RetryBackup { cmd, pre_backup_count, backup: None },
+                    error,
                 );
-                return Ok(SetupCmdResponse::Retry(continuation));
             }
-            Err(error) => return Err(error),
         };
 
         if let Err(error) = self.refresh_status().await {
-            if error.is_transport_uncertainty() {
-                let continuation = TapSignerSetupContinuation::new(
-                    self.card_identity.clone(),
-                    SetupContinuationStage::RetryBackup {
-                        cmd,
-                        pre_backup_count,
-                        backup: Some(backup),
-                        error,
-                    },
-                );
-                return Ok(SetupCmdResponse::Retry(continuation));
-            }
-            return Err(error);
+            return attempt.interrupted(
+                SetupContinuationStage::RetryBackup { cmd, pre_backup_count, backup: Some(backup) },
+                error,
+            );
         }
 
-        self.derive_and_change(cmd, backup).await
+        self.derive_and_change(attempt, cmd, backup).await
     }
 
     async fn derive_and_change(
         &self,
+        attempt: SetupAttempt<'_>,
         cmd: Arc<SetupCmd>,
         backup: Vec<u8>,
     ) -> Result<SetupCmdResponse> {
         let derive_info = match self.derive(&cmd.factory_cvc).await {
             Ok(derive_info) => derive_info,
-            Err(error) if error.is_transport_uncertainty() => {
-                let continuation = TapSignerSetupContinuation::new(
-                    self.card_identity.clone(),
-                    SetupContinuationStage::RetryDerive { cmd, backup, error },
-                );
-                return Ok(SetupCmdResponse::Retry(continuation));
+            Err(error) => {
+                return attempt
+                    .interrupted(SetupContinuationStage::RetryDerive { cmd, backup }, error);
             }
-            Err(error) => return Err(error),
         };
 
-        self.change_after_derive(cmd, backup, derive_info).await
+        self.change_after_derive(attempt, cmd, backup, derive_info).await
     }
 
     async fn change_after_derive(
         &self,
+        attempt: SetupAttempt<'_>,
         cmd: Arc<SetupCmd>,
         backup: Vec<u8>,
         derive_info: DeriveInfo,
     ) -> Result<SetupCmdResponse> {
-        match self.change(&cmd.new_cvc, &cmd.factory_cvc).await {
-            Ok(()) => {}
-            Err(error) if error.is_transport_uncertainty() => {
-                let continuation = TapSignerSetupContinuation::new(
-                    self.card_identity.clone(),
-                    SetupContinuationStage::ReconcileChange { cmd, backup, derive_info, error },
-                );
-                return Ok(SetupCmdResponse::Retry(continuation));
-            }
-            Err(error) => return Err(error),
-        }
-
-        match self.refresh_status().await {
-            Ok(_) => Ok(setup_complete_response(backup, derive_info)),
-            Err(error) if error.is_transport_uncertainty() => {
-                let continuation = TapSignerSetupContinuation::new(
-                    self.card_identity.clone(),
-                    SetupContinuationStage::ReconcileChange { cmd, backup, derive_info, error },
-                );
-                Ok(SetupCmdResponse::Retry(continuation))
-            }
-            Err(error) => Err(error),
+        match self.change_and_refresh(&cmd.new_cvc, &cmd.factory_cvc).await {
+            Ok(()) => Ok(setup_complete_response(backup, derive_info)),
+            Err(error) => attempt.interrupted(
+                SetupContinuationStage::ReconcileChange { cmd, backup, derive_info },
+                error,
+            ),
         }
     }
 
@@ -1327,17 +1063,14 @@ impl TapSignerReader {
         &self,
         continuation: Arc<TapSignerSetupContinuation>,
     ) -> Result<SetupCmdResponse> {
-        if !self.continuation_matches(continuation.card_identity()) {
-            return Err(TapSignerReaderError::ContinuationCardMismatch);
-        }
-        let claim =
-            continuation.claim().ok_or(TapSignerReaderError::SetupContinuationAlreadyUsed)?;
+        let claim = continuation.inner.claim(&self.card_identity)?;
 
-        let result = match continuation.stage() {
-            SetupContinuationStage::ReconcileInit { cmd, .. } => {
+        let attempt = SetupAttempt::Resume(&continuation);
+        let result = match &continuation.inner.stage {
+            SetupContinuationStage::ReconcileInit { cmd } => {
                 self.reconcile_init(Arc::clone(&continuation), cmd.clone()).await
             }
-            SetupContinuationStage::RetryBackup { cmd, pre_backup_count, backup, .. } => {
+            SetupContinuationStage::RetryBackup { cmd, pre_backup_count, backup } => {
                 self.retry_backup(
                     Arc::clone(&continuation),
                     cmd.clone(),
@@ -1346,19 +1079,16 @@ impl TapSignerReader {
                 )
                 .await
             }
-            SetupContinuationStage::RetryDerive { cmd, backup, .. } => {
-                self.retry_derive(Arc::clone(&continuation), cmd.clone(), backup.clone()).await
+            SetupContinuationStage::RetryDerive { cmd, backup } => {
+                self.derive_and_change(attempt, cmd.clone(), backup.clone()).await
             }
-            SetupContinuationStage::RetryChange { cmd, backup, derive_info, .. } => {
-                self.retry_change(
-                    Arc::clone(&continuation),
-                    cmd.clone(),
-                    backup.clone(),
-                    derive_info.clone(),
-                )
-                .await
+
+            SetupContinuationStage::RetryChange { cmd, backup, derive_info } => {
+                self.change_after_derive(attempt, cmd.clone(), backup.clone(), derive_info.clone())
+                    .await
             }
-            SetupContinuationStage::ReconcileChange { cmd, backup, derive_info, .. } => {
+
+            SetupContinuationStage::ReconcileChange { cmd, backup, derive_info } => {
                 self.reconcile_change(
                     Arc::clone(&continuation),
                     cmd.clone(),
@@ -1370,6 +1100,7 @@ impl TapSignerReader {
         };
 
         claim.consume();
+
         result
     }
 
@@ -1393,21 +1124,17 @@ impl TapSignerReader {
             }
         };
 
-        if path.is_some() {
-            let response = self.backup_after_init(cmd).await?;
-            return Ok(continuation.preserve_id(response));
+        if path.is_none()
+            && let Err(error) = self.init_card(&cmd).await
+        {
+            if error.is_transport_uncertainty() {
+                return Ok(SetupCmdResponse::Retry(continuation.retry_with_error(error)));
+            }
+
+            return Err(error);
         }
 
-        match self.init_card(&cmd).await {
-            Ok(()) => {
-                let response = self.backup_after_init(cmd).await?;
-                Ok(continuation.preserve_id(response))
-            }
-            Err(error) if error.is_transport_uncertainty() => {
-                Ok(SetupCmdResponse::Retry(continuation.retry_with_error(error)))
-            }
-            Err(error) => Err(error),
-        }
+        self.backup_after_init(SetupAttempt::Resume(&continuation), cmd).await
     }
 
     async fn retry_backup(
@@ -1432,8 +1159,9 @@ impl TapSignerReader {
 
         let num_backups = match reconcile_backup_counter(num_backups, pre_backup_count, backup)? {
             BackupReconciliation::UseStored(backup) => {
-                let response = self.derive_and_change(cmd, backup).await?;
-                return Ok(continuation.preserve_id(response));
+                return self
+                    .derive_and_change(SetupAttempt::Resume(&continuation), cmd, backup)
+                    .await;
             }
             BackupReconciliation::Reissue { num_backups } => num_backups,
         };
@@ -1453,61 +1181,14 @@ impl TapSignerReader {
                         cmd,
                         pre_backup_count: Some(num_backups),
                         backup: Some(backup),
-                        error,
                     },
+                    error,
                 )));
             }
             return Err(error);
         }
 
-        let response = self.derive_and_change(cmd, backup).await?;
-        Ok(continuation.preserve_id(response))
-    }
-
-    async fn retry_derive(
-        &self,
-        continuation: Arc<TapSignerSetupContinuation>,
-        cmd: Arc<SetupCmd>,
-        backup: Vec<u8>,
-    ) -> Result<SetupCmdResponse> {
-        let derive_info = match self.derive(&cmd.factory_cvc).await {
-            Ok(derive_info) => derive_info,
-            Err(error) if error.is_transport_uncertainty() => {
-                return Ok(SetupCmdResponse::Retry(continuation.retry_with_error(error)));
-            }
-            Err(error) => return Err(error),
-        };
-
-        let response = self.change_after_derive(cmd, backup, derive_info).await?;
-        Ok(continuation.preserve_id(response))
-    }
-
-    async fn retry_change(
-        &self,
-        continuation: Arc<TapSignerSetupContinuation>,
-        cmd: Arc<SetupCmd>,
-        backup: Vec<u8>,
-        derive_info: DeriveInfo,
-    ) -> Result<SetupCmdResponse> {
-        match self.change(&cmd.new_cvc, &cmd.factory_cvc).await {
-            Ok(()) => {}
-            Err(error) if error.is_transport_uncertainty() => {
-                let stage =
-                    SetupContinuationStage::ReconcileChange { cmd, backup, derive_info, error };
-                return Ok(SetupCmdResponse::Retry(continuation.with_stage(stage)));
-            }
-            Err(error) => return Err(error),
-        }
-
-        match self.refresh_status().await {
-            Ok(_) => Ok(setup_complete_response(backup, derive_info)),
-            Err(error) if error.is_transport_uncertainty() => {
-                let stage =
-                    SetupContinuationStage::ReconcileChange { cmd, backup, derive_info, error };
-                Ok(SetupCmdResponse::Retry(continuation.with_stage(stage)))
-            }
-            Err(error) => Err(error),
-        }
+        self.derive_and_change(SetupAttempt::Resume(&continuation), cmd, backup).await
     }
 
     async fn reconcile_change(
@@ -1520,8 +1201,8 @@ impl TapSignerReader {
         match self.probe_change_cvc(&cmd.factory_cvc, &cmd.new_cvc).await? {
             ChangeProbe::NewCvcApplied => Ok(setup_complete_response(backup, derive_info)),
             ChangeProbe::OldCvcStillValid(error) => {
-                let stage = SetupContinuationStage::RetryChange { cmd, backup, derive_info, error };
-                Ok(SetupCmdResponse::Retry(continuation.with_stage(stage)))
+                let stage = SetupContinuationStage::RetryChange { cmd, backup, derive_info };
+                Ok(SetupCmdResponse::Retry(continuation.with_stage(stage, error)))
             }
             ChangeProbe::Uncertain(error) => {
                 Ok(SetupCmdResponse::Retry(continuation.retry_with_error(error)))
@@ -1567,14 +1248,10 @@ impl TapSignerReader {
         &self,
         continuation: Arc<TapSignerOperationContinuation>,
     ) -> Result<TapSignerResponse> {
-        if !self.continuation_matches(continuation.card_identity()) {
-            return Err(TapSignerReaderError::ContinuationCardMismatch);
-        }
-        let claim =
-            continuation.claim().ok_or(TapSignerReaderError::SetupContinuationAlreadyUsed)?;
+        let claim = continuation.inner.claim(&self.card_identity)?;
 
-        let result = match continuation.stage() {
-            OperationContinuationStage::Backup { cvc, pre_backup_count, backup, .. } => {
+        let result = match &continuation.inner.stage {
+            OperationContinuationStage::Backup { cvc, pre_backup_count, backup } => {
                 self.reconcile_operation_backup(
                     Arc::clone(&continuation),
                     cvc.clone(),
@@ -1583,14 +1260,14 @@ impl TapSignerReader {
                 )
                 .await
             }
-            OperationContinuationStage::Derive { cvc, .. } => match self.derive(cvc).await {
+            OperationContinuationStage::Derive { cvc } => match self.derive(cvc).await {
                 Ok(derive_info) => Ok(TapSignerResponse::Import(derive_info)),
                 Err(error) if error.is_transport_uncertainty() => {
                     Ok(TapSignerResponse::Retry(continuation.retry_with_error(error)))
                 }
                 Err(error) => Err(error),
             },
-            OperationContinuationStage::Change { current_cvc, new_cvc, .. } => {
+            OperationContinuationStage::Change { current_cvc, new_cvc } => {
                 self.reconcile_operation_change(
                     Arc::clone(&continuation),
                     current_cvc.clone(),
@@ -1639,9 +1316,8 @@ impl TapSignerReader {
                     cvc,
                     pre_backup_count: Some(num_backups),
                     backup: Some(backup),
-                    error,
                 };
-                return Ok(TapSignerResponse::Retry(continuation.with_stage(stage)));
+                return Ok(TapSignerResponse::Retry(continuation.with_stage(stage, error)));
             }
             return Err(error);
         }
@@ -1688,7 +1364,7 @@ impl TapSignerReader {
             .map_err(TapSignerReaderError::uncertain_after_mutation)
     }
 
-    async fn change(
+    async fn change_and_refresh(
         &self,
         new_cvc: &Arc<TapSignerCvc>,
         current_cvc: &Arc<TapSignerCvc>,
@@ -1702,7 +1378,10 @@ impl TapSignerReader {
             .await
             .map_err(TransportError::from)
             .map_err(Error::from)
-            .map_err(TapSignerReaderError::uncertain_after_mutation)
+            .map_err(TapSignerReaderError::uncertain_after_mutation)?;
+
+        self.refresh_status().await?;
+        Ok(())
     }
 
     async fn derive(&self, cvc: &Arc<TapSignerCvc>) -> Result<DeriveInfo> {
@@ -1890,12 +1569,8 @@ impl TapSignerReaderError {
 
     fn uncertain_after_mutation(self) -> Self {
         match self {
-            Self::TapSignerError(TransportError::CiborDe(message)) => {
-                Self::TapSignerError(TransportError::Transport(format!(
-                    "mutating response decode was uncertain: {message}"
-                )))
-            }
-            Self::TapSignerError(TransportError::CiborValue(message)) => {
+            Self::TapSignerError(TransportError::CiborDe(message))
+            | Self::TapSignerError(TransportError::CiborValue(message)) => {
                 Self::TapSignerError(TransportError::Transport(format!(
                     "mutating response decode was uncertain: {message}"
                 )))
@@ -2318,8 +1993,8 @@ mod tests {
                 cmd: setup,
                 pre_backup_count: Some(0),
                 backup: None,
-                error: TapSignerReaderError::ManualRecoveryRequired,
             },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
 
         let result = reader.continue_setup(continuation).await;
@@ -2340,8 +2015,8 @@ mod tests {
                 cmd: setup,
                 pre_backup_count: Some(0),
                 backup: None,
-                error: TapSignerReaderError::ManualRecoveryRequired,
             },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
         let task_continuation = continuation.clone();
         let task = tokio::spawn(async move { reader.continue_setup(task_continuation).await });
@@ -2357,7 +2032,10 @@ mod tests {
         task.abort();
         assert!(task.await.is_err());
 
-        let claim = continuation.claim().expect("canceled setup continuation is retryable");
+        let claim = continuation
+            .inner
+            .claim("TEST-CARD")
+            .expect("canceled setup continuation is retryable");
         claim.consume();
     }
 
@@ -2372,12 +2050,8 @@ mod tests {
         let cvc = Arc::new(TapSignerCvc::try_new("123456".to_string()).unwrap());
         let continuation = TapSignerOperationContinuation::new(
             "TEST-CARD".to_string(),
-            OperationContinuationStage::Backup {
-                cvc,
-                pre_backup_count: Some(0),
-                backup: None,
-                error: TapSignerReaderError::ManualRecoveryRequired,
-            },
+            OperationContinuationStage::Backup { cvc, pre_backup_count: Some(0), backup: None },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
 
         let result = reader.continue_operation(continuation.clone()).await;
@@ -2394,10 +2068,8 @@ mod tests {
         let cvc = Arc::new(TapSignerCvc::try_new("123456".to_string()).unwrap());
         let continuation = TapSignerOperationContinuation::new(
             "TEST-CARD".to_string(),
-            OperationContinuationStage::Derive {
-                cvc,
-                error: TapSignerReaderError::ManualRecoveryRequired,
-            },
+            OperationContinuationStage::Derive { cvc },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
         let task_continuation = continuation.clone();
         let task = tokio::spawn(async move { reader.continue_operation(task_continuation).await });
@@ -2428,8 +2100,8 @@ mod tests {
                 cmd: setup,
                 pre_backup_count: Some(MAX_BACKUPS),
                 backup: None,
-                error: TapSignerReaderError::ManualRecoveryRequired,
             },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
 
         let first_result = first.continue_setup(continuation.clone()).await;
@@ -2447,10 +2119,8 @@ mod tests {
         let other_cvc = Arc::new(TapSignerCvc::try_new("654321".to_string()).expect("valid cvc"));
         let pending = TapSignerOperationContinuation::new(
             "card".to_string(),
-            OperationContinuationStage::Derive {
-                cvc: cvc.clone(),
-                error: TapSignerReaderError::ManualRecoveryRequired,
-            },
+            OperationContinuationStage::Derive { cvc: cvc.clone() },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
 
         assert_eq!(
@@ -2467,7 +2137,7 @@ mod tests {
             TapSignerCommandResolution::PendingOperationConflict,
         );
 
-        let claim = pending.claim().expect("pending continuation is unclaimed");
+        let claim = pending.inner.claim("card").expect("pending continuation is unclaimed");
         claim.consume();
         assert_eq!(
             resolve_tap_signer_command(TapSignerCmd::Derive { cvc }, pending),
@@ -2488,8 +2158,8 @@ mod tests {
                 cmd: setup,
                 pre_backup_count: Some(0),
                 backup: None,
-                error: TapSignerReaderError::ManualRecoveryRequired,
             },
+            TapSignerReaderError::ManualRecoveryRequired,
         );
 
         let result = reader.continue_setup(continuation).await;
@@ -2551,7 +2221,7 @@ mod tests {
             reader_for_responses(vec![Ok(vec![0xff])], Some(vec![84, 0, 0]), Some(1));
         let current_cvc = Arc::new(TapSignerCvc::try_new("123456".to_string()).unwrap());
         let new_cvc = Arc::new(TapSignerCvc::try_new("654321".to_string()).unwrap());
-        *reader.cmd.write() = Some(TapSignerOperation::Change { current_cvc, new_cvc });
+        *reader.cmd.write() = Some(TapSignerCmd::Change { current_cvc, new_cvc });
 
         let result = reader.run().await.unwrap();
 
@@ -2626,10 +2296,10 @@ mod tests {
                 cmd: setup,
                 pre_backup_count: Some(MAX_BACKUPS),
                 backup: None,
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "backup response was lost".to_string(),
-                )),
             },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "backup response was lost".to_string(),
+            )),
         );
 
         let result = reader.continue_setup(continuation.clone()).await;
@@ -2653,10 +2323,10 @@ mod tests {
                 cmd: setup,
                 pre_backup_count: None,
                 backup: None,
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "backup response was lost".to_string(),
-                )),
             },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "backup response was lost".to_string(),
+            )),
         );
 
         let result = reader.continue_setup(continuation).await;
@@ -2745,7 +2415,7 @@ mod tests {
         assert!(matches!(
             third,
             SetupCmdResponse::Retry(continuation)
-                if continuation.message() == "TAPSIGNER backup needs to be retried"
+                if continuation.id() == first_id && continuation.message() == "TAPSIGNER backup needs to be retried"
         ));
         assert_eq!(command_names(&calls), vec!["new", "status", "status", "backup"]);
     }
@@ -2768,20 +2438,20 @@ mod tests {
             Arc::new(SetupCmd::try_new(factory_cvc, new_cvc, Some([0; 32].to_vec())).unwrap());
         let continuation = TapSignerSetupContinuation::new(
             "TEST-CARD".to_string(),
-            SetupContinuationStage::RetryDerive {
-                cmd: setup,
-                backup: vec![1, 2, 3],
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "derive response was lost".to_string(),
-                )),
-            },
+            SetupContinuationStage::RetryDerive { cmd: setup, backup: vec![1, 2, 3] },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "derive response was lost".to_string(),
+            )),
         );
 
+        let id = continuation.id();
         let first = reader.continue_setup(continuation).await.unwrap();
         let retry = match first {
             SetupCmdResponse::Retry(continuation) => continuation,
             SetupCmdResponse::Complete(_) => panic!("derive uncertainty must return a retry"),
         };
+
+        assert_eq!(retry.id(), id);
         assert_eq!(retry.message(), "TAPSIGNER derivation needs to be retried");
 
         let second = reader.continue_setup(retry).await.unwrap();
@@ -2789,6 +2459,8 @@ mod tests {
             SetupCmdResponse::Retry(continuation) => continuation,
             SetupCmdResponse::Complete(_) => panic!("change uncertainty must return a retry"),
         };
+
+        assert_eq!(next.id(), id);
         assert_eq!(next.message(), "TAPSIGNER CVC change needs card status reconciliation");
         assert_eq!(calls.lock().len(), 7);
         assert_eq!(
@@ -2817,10 +2489,10 @@ mod tests {
                 cmd: setup.clone(),
                 backup: vec![1, 2, 3],
                 derive_info: derive_info.clone(),
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "change response was lost".to_string(),
-                )),
             },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "change response was lost".to_string(),
+            )),
         );
 
         let retry = reader
@@ -2851,10 +2523,10 @@ mod tests {
                 cmd: setup.clone(),
                 backup: vec![1, 2, 3],
                 derive_info: derive_info.clone(),
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "change response was lost".to_string(),
-                )),
             },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "change response was lost".to_string(),
+            )),
         );
 
         let result = reader.reconcile_change(continuation, setup, vec![1, 2, 3], derive_info).await;
@@ -2880,10 +2552,10 @@ mod tests {
                 cmd: setup.clone(),
                 backup: vec![1, 2, 3],
                 derive_info: derive_info.clone(),
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "change response was lost".to_string(),
-                )),
             },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "change response was lost".to_string(),
+            )),
         );
 
         let result = reader
@@ -2950,13 +2622,10 @@ mod tests {
         let new_cvc = Arc::new(TapSignerCvc::try_new("654321".to_string()).unwrap());
         let continuation = TapSignerOperationContinuation::new(
             "TEST-CARD".to_string(),
-            OperationContinuationStage::Change {
-                current_cvc,
-                new_cvc,
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "change response was lost".to_string(),
-                )),
-            },
+            OperationContinuationStage::Change { current_cvc, new_cvc },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "change response was lost".to_string(),
+            )),
         );
 
         let response = reader.continue_operation(continuation).await.unwrap();
@@ -2998,13 +2667,10 @@ mod tests {
         let new_cvc = Arc::new(TapSignerCvc::try_new("654321".to_string()).unwrap());
         let continuation = TapSignerOperationContinuation::new(
             "TEST-CARD".to_string(),
-            OperationContinuationStage::Change {
-                current_cvc,
-                new_cvc,
-                error: TapSignerReaderError::TapSignerError(TransportError::Transport(
-                    "change response was lost".to_string(),
-                )),
-            },
+            OperationContinuationStage::Change { current_cvc, new_cvc },
+            TapSignerReaderError::TapSignerError(TransportError::Transport(
+                "change response was lost".to_string(),
+            )),
         );
 
         let error = reader.continue_operation(continuation).await.unwrap_err();
@@ -3095,8 +2761,8 @@ fn _ffi_tap_signer_setup_retry_continue_cmd(preview: bool) -> SetupCmdResponse {
             cmd: setup_cmd,
             backup: vec![0u8; 32],
             derive_info: ffi::derive_info(),
-            error: TapSignerReaderError::NoCommand,
         },
+        TapSignerReaderError::NoCommand,
     );
 
     SetupCmdResponse::Retry(continuation)

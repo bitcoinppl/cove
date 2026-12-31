@@ -3,10 +3,7 @@ use bip39::{Language, Mnemonic};
 use crate::mnemonic::WordAccess as _;
 
 #[derive(Debug, Clone, uniffi::Object)]
-pub enum SeedQr {
-    Standard(Mnemonic),
-    Compact(Mnemonic),
-}
+pub struct SeedQr(Mnemonic);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 #[uniffi::export(Display)]
@@ -59,31 +56,20 @@ impl SeedQr {
             indexes.iter().map(|index| word_list[*index as usize]).collect::<Vec<&str>>().join(" ");
 
         let mnemonic = Mnemonic::parse_in(Language::English, &words)?;
-        Ok(Self::Standard(mnemonic))
+        Ok(Self(mnemonic))
     }
 
     pub fn try_from_data(data: &[u8]) -> Result<Self, Error> {
         let mnemonic = Mnemonic::from_entropy(data)?;
-        Ok(Self::Compact(mnemonic))
+        Ok(Self(mnemonic))
     }
 
     pub const fn mnemonic(&self) -> &Mnemonic {
-        match self {
-            Self::Standard(mnemonic) => mnemonic,
-            Self::Compact(mnemonic) => mnemonic,
-        }
+        &self.0
     }
 
     pub fn into_mnemonic(self) -> Mnemonic {
-        match self {
-            Self::Standard(mnemonic) => mnemonic,
-            Self::Compact(mnemonic) => mnemonic,
-        }
-    }
-
-    fn words(&self) -> impl Iterator<Item = &'static str> + '_ {
-        let mnemonic = self.mnemonic();
-        mnemonic.words()
+        self.0
     }
 }
 
@@ -96,7 +82,7 @@ impl SeedQr {
 
     #[uniffi::method]
     pub fn get_words(&self) -> Vec<String> {
-        self.words().map(std::string::ToString::to_string).collect()
+        self.0.words().map(std::string::ToString::to_string).collect()
     }
 
     #[uniffi::method]
@@ -106,7 +92,7 @@ impl SeedQr {
 }
 
 fn parse_str_into_word_indexes(qr: &str) -> Result<Vec<u16>, SeedQrError> {
-    if !qr.is_ascii() || !qr.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !qr.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(SeedQrError::ContainsNonNumericChars);
     }
 

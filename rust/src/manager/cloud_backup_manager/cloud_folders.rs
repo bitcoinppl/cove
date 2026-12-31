@@ -142,8 +142,9 @@ impl<'a> ListedBackups<'a> {
             // every folder left lacks a wrapper, so only a failed read keeps it from being files
             // still unavailable
             listed = match (listed, folder) {
-                (Self::Unknown(failure), _) => Self::Unknown(failure),
-                (_, CloudFolder::Unreadable(Some(failure))) => Self::Unknown(failure),
+                (Self::Unknown(failure), _) | (_, CloudFolder::Unreadable(Some(failure))) => {
+                    Self::Unknown(failure)
+                }
                 _ => Self::FilesUnavailable,
             };
         }

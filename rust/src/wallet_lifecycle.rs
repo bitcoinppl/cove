@@ -1453,7 +1453,7 @@ impl WalletConstructionPermit {
         wallet_id: WalletId,
         wallet: Addr<WalletActor>,
         discovery: Option<Addr<WalletDiscoveryScanner>>,
-    ) -> (WalletActorRegistration, WalletManagerLifecycleToken) {
+    ) -> Arc<WalletActorRegistration> {
         debug_assert!(
             self.expected_wallet_id.as_ref().is_none_or(|expected| expected == &wallet_id),
             "construction registered a different wallet ID"
@@ -1484,12 +1484,7 @@ impl WalletConstructionPermit {
         self.active = false;
         self.coordinator.changed.notify_waiters();
 
-        (
-            WalletActorRegistration {
-                _lease: Arc::new(WalletActorRegistrationInner { registration_id }),
-            },
-            lifecycle,
-        )
+        Arc::new(WalletActorRegistration { registration_id, lifecycle })
     }
 }
 
@@ -1600,21 +1595,17 @@ impl Drop for PreparationReservation {
     }
 }
 
+/// The last persistent manager releases the registration and starts closing both actors.
 #[derive(Debug)]
-struct WalletActorRegistrationInner {
+pub(crate) struct WalletActorRegistration {
     registration_id: RegistrationId,
+    pub(crate) lifecycle: WalletManagerLifecycleToken,
 }
 
-impl Drop for WalletActorRegistrationInner {
+impl Drop for WalletActorRegistration {
     fn drop(&mut self) {
         WalletLifecycleCoordinator::global().close_registration(self.registration_id);
     }
-}
-
-/// RAII ownership attached to every persistent wallet manager clone
-#[derive(Debug, Clone)]
-pub(crate) struct WalletActorRegistration {
-    _lease: Arc<WalletActorRegistrationInner>,
 }
 
 const MANAGER_ACTIVE: u8 = 0;

@@ -89,10 +89,10 @@ impl RustOnboardingManager {
     }
 }
 
-impl From<CreatedWalletFlow> for OnboardingProgress {
-    fn from(flow: CreatedWalletFlow) -> Self {
+impl From<&CreatedWalletFlow> for OnboardingProgress {
+    fn from(flow: &CreatedWalletFlow) -> Self {
         Self::CreatedWallet {
-            wallet_id: flow.wallet_id,
+            wallet_id: flow.wallet_id.clone(),
             branch: flow.branch,
             network: flow.network,
             wallet_mode: flow.wallet_mode,
@@ -146,7 +146,7 @@ impl OnboardingProgress {
 
 fn default_initial_flow(has_wallets: bool) -> FlowState {
     if has_wallets {
-        FlowState::terms(TermsContext::SelectLatestOrNew, None)
+        FlowState::terms(TermsContext::SelectLatestOrNew)
     } else {
         FlowState::Welcome { error: None }
     }

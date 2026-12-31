@@ -430,54 +430,39 @@ impl RustCloudBackupManager {
             Zeroizing::new(*critical_key),
         );
 
+        use PendingWalletVerificationOutcome as Outcome;
+
         match reader.summary(record_id).await {
             Ok(WalletBackupLookup::Found(summary))
-                if summary.revision_hash != expected_revision =>
+                if summary.revision_hash == expected_revision =>
             {
-                if let Some(failure) = terminal_blob_failure(sync_state) {
-                    return Err(Box::new(self.pending_verification_failure(
-                        completion,
-                        upload_failure_reason(failure),
-                    )));
-                }
+                return Ok(Outcome::Verified);
+            }
 
-                warn!(
-                    "Pending verification: wallet backup is still stale expected_revision={} actual_revision={}",
-                    expected_revision, summary.revision_hash
-                );
-                Ok(PendingWalletVerificationOutcome::Pending)
-            }
-            Ok(WalletBackupLookup::Found(_)) => Ok(PendingWalletVerificationOutcome::Verified),
-            Ok(WalletBackupLookup::NotFound) => {
-                if let Some(failure) = terminal_blob_failure(sync_state) {
-                    return Err(Box::new(self.pending_verification_failure(
-                        completion,
-                        upload_failure_reason(failure),
-                    )));
-                }
-
-                warn!("Pending verification: wallet backup is not ready yet: not found");
-                Ok(PendingWalletVerificationOutcome::Pending)
-            }
-            Ok(WalletBackupLookup::UnsupportedVersion(_)) => {
-                Ok(PendingWalletVerificationOutcome::Unsupported)
-            }
-            Err(error) if error.is_cloud_error() => {
-                if let Some(failure) = terminal_blob_failure(sync_state) {
-                    return Err(Box::new(self.pending_verification_failure(
-                        completion,
-                        upload_failure_reason(failure),
-                    )));
-                }
-
-                warn!("Pending verification: wallet backup is not ready yet: {error}");
-                Ok(PendingWalletVerificationOutcome::Pending)
-            }
-            Err(error) => {
+            Ok(WalletBackupLookup::UnsupportedVersion(_)) => return Ok(Outcome::Unsupported),
+            Err(error) if !error.is_cloud_error() => {
                 warn!("Pending verification: failed to decrypt wallet backup: {error}");
-                Ok(PendingWalletVerificationOutcome::Failed)
+                return Ok(Outcome::Failed);
             }
+
+            Ok(WalletBackupLookup::Found(summary)) => warn!(
+                "Pending verification: wallet backup is still stale expected_revision={} actual_revision={}",
+                expected_revision, summary.revision_hash
+            ),
+            Ok(WalletBackupLookup::NotFound) => {
+                warn!("Pending verification: wallet backup is not ready yet: not found");
+            }
+
+            Err(error) => warn!("Pending verification: wallet backup is not ready yet: {error}"),
         }
+
+        if let Some(failure) = terminal_blob_failure(sync_state) {
+            return Err(Box::new(
+                self.pending_verification_failure(completion, upload_failure_reason(failure)),
+            ));
+        }
+
+        Ok(Outcome::Pending)
     }
 
     async fn pending_verification_detail(

@@ -637,12 +637,11 @@ impl DiscoveryScanTask {
                 self.progress_save_failed = false;
                 info!("wallet discovery scan progress for {wallet_type} saved again");
             }
-            Ok(()) => {}
             Err(error) if !self.progress_save_failed => {
                 self.progress_save_failed = true;
                 error!("unable to save wallet discovery scan progress for {wallet_type}: {error}");
             }
-            Err(_) => {}
+            Ok(()) | Err(_) => {}
         }
     }
 }

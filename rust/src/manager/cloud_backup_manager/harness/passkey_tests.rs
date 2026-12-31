@@ -27,7 +27,9 @@ use crate::manager::cloud_backup_manager::{
     SavedPasskeyConfirmationMode, VerificationState,
 };
 use crate::manager::connectivity_manager::ConnectivityStatus;
-use crate::manager::onboarding_manager::{CloudRestoreDiscovery, RustOnboardingManager};
+use crate::manager::onboarding_manager::{
+    CloudCheckOutcome, OnboardingCloudBackupEnableStart, RustOnboardingManager,
+};
 
 fn verify() -> CloudBackupManagerAction {
     CloudBackupManagerAction::StartVerification(CloudBackupVerificationSource::CloudBackupDetail)
@@ -433,7 +435,12 @@ fn a_registration_that_fails_after_presenting_is_not_retried() {
         app.passkey.set_mode(PasskeyMode::ProviderFailure);
 
         app.event("onboarding starts Cloud Backup with no backup found", |_| {
-            RustOnboardingManager::begin_cloud_backup_enable(CloudRestoreDiscovery::NoBackupFound);
+            RustOnboardingManager::begin_cloud_backup_enable(
+                OnboardingCloudBackupEnableStart::from_discovery(
+                    CloudCheckOutcome::NoBackupConfirmed.into(),
+                )
+                .unwrap(),
+            );
         })
         .then_cannot(&[N::TurnOff]);
         app.passkey.set_mode(PasskeyMode::Succeeds);

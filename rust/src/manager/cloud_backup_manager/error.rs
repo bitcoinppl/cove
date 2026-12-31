@@ -363,12 +363,10 @@ impl From<&CloudBackupError> for CloudStorageIssue {
             CloudBackupError::Offline(_) | CloudBackupError::Deferred(_) => Self::Offline,
             CloudBackupError::CloudStorage(error) => error.into(),
             CloudBackupError::CloudStorageContext { source, .. } => source.into(),
-            CloudBackupError::Cloud(_) => Self::Other,
-            // never persisted: the upload path keeps a paused row Dirty before it classifies an
-            // error, so this arm only names paused work for callers that report it
-            CloudBackupError::WritesPaused(_) => Self::Other,
-            CloudBackupError::NotAdmitted(_) => Self::Other,
-            CloudBackupError::NotSupported(_)
+            CloudBackupError::Cloud(_)
+            | CloudBackupError::WritesPaused(_)
+            | CloudBackupError::NotAdmitted(_)
+            | CloudBackupError::NotSupported(_)
             | CloudBackupError::UnsupportedPasskeyProvider
             | CloudBackupError::RecoveryRequired(_)
             | CloudBackupError::Passkey(_)
@@ -674,7 +672,7 @@ impl CloudBackupError {
                 CloudStorageIssue::from(error).into()
             }
             Self::Offline(_) => Reason::Offline,
-            Self::RecoveryRequired(_) => Reason::NeedsPasskey,
+            Self::RecoveryRequired(_) | Self::NeedsPasskey => Reason::NeedsPasskey,
             Self::NotSupported(_) => Reason::UnsupportedWallet,
             Self::Crypto(_) => Reason::CannotUnlock,
             Self::Compatibility(_) => Reason::UnsupportedVersion,
@@ -687,7 +685,6 @@ impl CloudBackupError {
             // a bare platform cancellation does not prove the reader cancelled, so the
             // copy states the outcome instead of claiming intent
             Self::PasskeyDiscoveryCancelled => Reason::PasskeyIncomplete,
-            Self::NeedsPasskey => Reason::NeedsPasskey,
             Self::PasskeyBusy => Reason::PasskeyBusy,
             Self::PasskeyMismatch => Reason::PasskeyMismatch,
             Self::NoBackupFound => Reason::NoBackupFound,

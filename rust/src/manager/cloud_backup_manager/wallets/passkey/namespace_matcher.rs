@@ -241,11 +241,9 @@ impl NamespacePasskeyMatcher {
         .await?;
         let passkey_hint = folders.passkey_hint().cloned();
         let outcome = match session.match_inspection(namespaces.len(), folders).await? {
-            NamespaceMatchSnapshotOutcome::Matched(matches) => {
-                NamespaceMatchOutcome::Matched(matches)
-            }
             NamespaceMatchSnapshotOutcome::UserDeclined => NamespaceMatchOutcome::UserDeclined,
-            NamespaceMatchSnapshotOutcome::Cancelled(matches) => {
+            NamespaceMatchSnapshotOutcome::Matched(matches)
+            | NamespaceMatchSnapshotOutcome::Cancelled(matches) => {
                 NamespaceMatchOutcome::Matched(matches)
             }
             // this session has no cancellation anyone can set

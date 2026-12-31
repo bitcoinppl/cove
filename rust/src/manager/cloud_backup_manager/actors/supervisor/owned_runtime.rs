@@ -211,11 +211,11 @@ impl OwnedRuntime {
                     manager.project_pending_enable_recovery(recovery.clone());
                 }
             }
-            Runtime::PendingEnableRecovery { op: Some(_), .. } => {}
 
             // a reset set the recovery aside, and it shows until the wipe ends its evidence or an
             // abandoned reset returns to it
-            Runtime::Resetting { recovery: Some(_), .. } => {}
+            Runtime::PendingEnableRecovery { op: Some(_), .. }
+            | Runtime::Resetting { recovery: Some(_), .. } => {}
             _ if projected.is_some() => {
                 manager.clear_pending_enable_recovery(Self::status_on(&self.runtime, record));
             }

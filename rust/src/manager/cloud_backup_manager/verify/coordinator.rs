@@ -177,15 +177,15 @@ impl CloudBackupVerificationCoordinator {
         match presentation {
             CloudBackupVerificationPresentation::ManualVerifying { source }
             | CloudBackupVerificationPresentation::Completed { source }
-            | CloudBackupVerificationPresentation::Failed { source, .. } => *source,
-            CloudBackupVerificationPresentation::BackgroundConfirming(source)
+            | CloudBackupVerificationPresentation::Failed { source, .. }
+            | CloudBackupVerificationPresentation::NeedsDecision { source, .. }
+            | CloudBackupVerificationPresentation::BackgroundConfirming(source)
             | CloudBackupVerificationPresentation::BackgroundBlockedOnAuthorization(source) => {
                 *source
             }
             CloudBackupVerificationPresentation::Hidden { source } => {
                 source.unwrap_or(CloudBackupVerificationSource::Settings)
             }
-            CloudBackupVerificationPresentation::NeedsDecision { source, .. } => *source,
         }
     }
 }

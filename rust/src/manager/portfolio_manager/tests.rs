@@ -12,7 +12,6 @@ use bitcoin::{
     transaction::Version,
 };
 use cove_tokio::task;
-use parking_lot::RwLock;
 
 use super::{
     projection::{PortfolioAmounts, PortfolioFreshness},
@@ -28,7 +27,7 @@ use crate::{
     manager::{
         auth_manager::test_support::{unlocked_default, unlocked_with_dashboard},
         deferred_sender::MessageSender,
-        wallet_manager::{WalletScanStatus, WalletSnapshot, actor::WalletActor},
+        wallet_manager::{actor::WalletActor, payjoin::PayjoinConfig},
     },
     network::Network,
     test_support::{bip84_keys::random_mnemonic, wallet_target::WalletTargetGuard},
@@ -191,14 +190,9 @@ fn open_and_closed_reads_do_not_start_watchers_or_node_requests() {
     let db =
         crate::database::wallet_data::WalletDataDb::new_or_existing(wallet.id.clone()).unwrap();
     let inventory = wallet.metadata.clone();
-    let snapshot = WalletSnapshot { balance: wallet.balance(), transactions: vec![] };
-    let mut actor = WalletActor::new_with_db(
-        wallet,
-        MessageSender::new(sender),
-        Arc::new(RwLock::new(WalletScanStatus::Idle)),
-        Arc::new(RwLock::new(snapshot)),
-        db,
-    );
+    let mut actor =
+        WalletActor::new(wallet, MessageSender::new(sender), db, PayjoinConfig::for_app());
+    actor.wallet_snapshot.write().transactions.clear();
 
     let before = traffic();
     let manager = unlocked_with_dashboard().portfolio_manager().unwrap();

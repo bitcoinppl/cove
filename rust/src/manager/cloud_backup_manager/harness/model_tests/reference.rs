@@ -283,6 +283,10 @@ pub(crate) enum Applied {
 }
 
 /// The reference state of one case
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the model tracks connectivity, provider calls and journal state independently"
+)]
 #[derive(Debug)]
 pub(crate) struct Reference {
     phase: Phase,
@@ -505,11 +509,8 @@ impl Reference {
     fn follow_off(&mut self, applied: Applied) -> Allowed {
         match applied {
             // the Enable and restore flows are followed through the phases the runtime reports
-            Applied::Tap(Tap::Enable | Tap::Restore) => {
-                self.lose_track();
-                Allowed::Any
-            }
-            Applied::Event(Event::ReleaseHeld | Event::DriveSwitch { .. }) => {
+            Applied::Tap(Tap::Enable | Tap::Restore)
+            | Applied::Event(Event::ReleaseHeld | Event::DriveSwitch { .. }) => {
                 self.lose_track();
                 Allowed::Any
             }
@@ -580,14 +581,12 @@ impl Reference {
                     ])
                 }
             },
-            Applied::Tap(Tap::Verify) => {
-                self.leave_review();
-                self.listing = Listing::Unknown;
-                configured
-            }
-            Applied::Tap(Tap::RefreshDetail | Tap::EnterDetail | Tap::SyncUnsynced) => configured,
-            Applied::Tap(
-                Tap::RestoreCloudWallet
+            Applied::Tap(Tap::RefreshDetail | Tap::EnterDetail | Tap::SyncUnsynced)
+            | Applied::Event(Event::AdvanceClock(_)) => configured,
+            Applied::Event(Event::WalletChanged)
+            | Applied::Tap(
+                Tap::Verify
+                | Tap::RestoreCloudWallet
                 | Tap::DeleteCloudWallet
                 | Tap::StartRestoreAll
                 | Tap::RetryRestoreAllRemaining
@@ -605,12 +604,6 @@ impl Reference {
                 self.listing = Listing::Fresh;
                 configured
             }
-            Applied::Event(Event::WalletChanged) => {
-                self.leave_review();
-                self.listing = Listing::Unknown;
-                configured
-            }
-            Applied::Event(Event::AdvanceClock(_)) => configured,
             Applied::Event(Event::Foreground) => {
                 if self.review == Review::Offline {
                     self.review = Review::Unknown;
@@ -963,14 +956,8 @@ fn check_body(phase: Phase, body: &CloudBackupScreenBody) -> Result<(), String> 
         | (Phase::Finishing { .. }, B::FinishingDisable(_))
         | (Phase::Recovery, B::PendingEnableRecovery(_))
         | (Phase::Paused, B::Enabling(_))
-        | (Phase::Unsettled, _) => true,
-        (Phase::Resuming, B::FinishingDisable(finishing)) => {
-            finishing.stage == CloudBackupFinishingDisableStage::Resuming
-        }
-        (Phase::Paused, B::SavedPasskeyConfirmation(paused)) => {
-            paused.lifecycle != CloudBackupSavedPasskeyLifecycle::DriveAccountSwitch
-        }
-        (Phase::Switch, B::DriveAccountSwitch(_))
+        | (Phase::Unsettled, _)
+        | (Phase::Switch, B::DriveAccountSwitch(_))
         | (
             Phase::Switch,
             B::SavedPasskeyConfirmation(CloudBackupSavedPasskeyScreen {
@@ -978,6 +965,12 @@ fn check_body(phase: Phase, body: &CloudBackupScreenBody) -> Result<(), String> 
                 ..
             }),
         ) => true,
+        (Phase::Resuming, B::FinishingDisable(finishing)) => {
+            finishing.stage == CloudBackupFinishingDisableStage::Resuming
+        }
+        (Phase::Paused, B::SavedPasskeyConfirmation(paused)) => {
+            paused.lifecycle != CloudBackupSavedPasskeyLifecycle::DriveAccountSwitch
+        }
         _ => false,
     };
 

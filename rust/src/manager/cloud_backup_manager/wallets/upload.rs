@@ -134,52 +134,6 @@ struct PreparedDirtyWalletUpload {
     upload: WalletUpload,
 }
 
-struct PreparedCloudWalletUpload {
-    prepared: PreparedWalletBackup,
-    upload: WalletUpload,
-}
-
-struct CloudWalletUploadBatch {
-    cloud: CloudStorageClient,
-    namespace: String,
-    previous_count: u32,
-    existing_cloud_record_ids: Option<HashSet<String>>,
-    existing_sync_state_record_ids: Option<HashSet<String>>,
-}
-
-impl CloudWalletUploadBatch {
-    fn count_refresh(&self, uploaded_record_ids: &[String]) -> CloudBackupWalletCountRefresh {
-        let uploaded_record_ids =
-            uploaded_record_ids.iter().map(String::as_str).collect::<HashSet<_>>();
-
-        let estimated_wallet_count =
-            self.existing_cloud_record_ids.as_ref().map(|existing_record_ids| {
-                let new_record_count = uploaded_record_ids
-                    .iter()
-                    .filter(|&&record_id| !existing_record_ids.contains(record_id))
-                    .count() as u32;
-
-                existing_record_ids.len() as u32 + new_record_count
-            });
-
-        let sync_state_estimated_wallet_count =
-            self.existing_sync_state_record_ids.as_ref().map(|existing_record_ids| {
-                let new_record_count = uploaded_record_ids
-                    .iter()
-                    .filter(|&&record_id| !existing_record_ids.contains(record_id))
-                    .count() as u32;
-
-                self.previous_count + new_record_count
-            });
-
-        CloudBackupWalletCountRefresh::new(
-            self.previous_count,
-            estimated_wallet_count,
-            sync_state_estimated_wallet_count,
-        )
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct CloudBackupWalletBatchUploadError {
     uploaded_wallets: Vec<CloudBackupUploadedWallet>,
@@ -277,85 +231,51 @@ impl RustCloudBackupManager {
             .and_then(|state| state.wallet_count())
             .unwrap_or(0);
 
-        let batch = CloudWalletUploadBatch {
-            cloud,
-            namespace,
-            previous_count,
-            existing_cloud_record_ids,
-            existing_sync_state_record_ids,
-        };
-        let mut uploaded_record_ids = Vec::with_capacity(wallets.len());
-        let mut uploaded_wallets = Vec::with_capacity(wallets.len());
-
-        for (index, metadata) in wallets.iter().enumerate() {
-            info!("Backup: uploading wallet {}/{}", index + 1, wallets.len());
-            let prepared_upload = match prepare_cloud_wallet_upload(
-                metadata,
-                &batch.namespace,
-                &critical_key,
-            )
+        let (to_record, result) = match self
+            .upload_wallets_with_writer(writes, cloud.clone(), &namespace, wallets, &critical_key)
             .await
-            {
-                Ok(prepared_upload) => prepared_upload,
-                Err(error) => {
-                    return self
-                        .finish_partial_cloud_wallet_upload_batch(
-                            writes,
-                            batch,
-                            uploaded_wallets,
-                            uploaded_record_ids,
-                            error,
-                        )
-                        .await;
-                }
-            };
-
-            let PreparedCloudWalletUpload { prepared, upload } = prepared_upload;
-            let outcome = writes
-                .upload_wallet_backup(batch.cloud.clone(), batch.namespace.clone(), upload)
-                .await;
-
-            match outcome {
-                Ok(WalletUploadOutcome::Uploaded) => {}
-
-                // the cloud copy stays as it is and the rest of the batch still uploads
-                Ok(WalletUploadOutcome::KeptKeyMaterial) => {
-                    info!("Backup: wallet {}/{} kept its cloud copy", index + 1, wallets.len());
-                    continue;
+        {
+            Ok(uploaded) => (uploaded.clone(), Ok(uploaded)),
+            Err(CloudBackupWalletBatchUploadError { uploaded_wallets, source }) => {
+                if uploaded_wallets.is_empty() {
+                    return Err(source);
                 }
 
-                Err(error) => {
-                    return self
-                        .finish_partial_cloud_wallet_upload_batch(
-                            writes,
-                            batch,
-                            uploaded_wallets,
-                            uploaded_record_ids,
-                            error,
-                        )
-                        .await;
-                }
+                (uploaded_wallets, Err(source))
             }
+        };
 
-            uploaded_record_ids.push(prepared.record_id.clone());
-            uploaded_wallets.push(CloudBackupUploadedWallet::new(
-                prepared.metadata.id,
-                prepared.record_id,
-                prepared.revision_hash,
-            ));
-            info!("Backup: wallet {}/{} uploaded", index + 1, wallets.len());
+        let uploaded_ids =
+            to_record.iter().map(|wallet| wallet.record_id.as_str()).collect::<HashSet<_>>();
+        let additional = |known: &HashSet<String>| {
+            uploaded_ids.iter().filter(|&&id| !known.contains(id)).count() as u32
+        };
+
+        let count_refresh = CloudBackupWalletCountRefresh::new(
+            previous_count,
+            existing_cloud_record_ids.as_ref().map(|known| known.len() as u32 + additional(known)),
+            existing_sync_state_record_ids.as_ref().map(|known| previous_count + additional(known)),
+        );
+
+        let recorded =
+            writes.complete_uploaded_wallet_batch(cloud, namespace, to_record, count_refresh).await;
+
+        match (result, recorded) {
+            (result, Ok(())) => result,
+            (Ok(_), Err(error))
+            | (
+                Err(error @ CloudBackupError::WritesPaused(_)),
+                Err(CloudBackupError::WritesPaused(_)),
+            ) => Err(error),
+            (Err(upload_error), Err(persist_error)) => {
+                let message = format!(
+                    "wallet upload failed: {upload_error}; \
+                     persist partial wallet upload batch failed: {persist_error}"
+                );
+
+                Err(CloudBackupError::Internal(message.into()))
+            }
         }
-
-        self.complete_cloud_wallet_upload_batch_for_records(
-            writes,
-            batch,
-            uploaded_wallets.clone(),
-            uploaded_record_ids,
-        )
-        .await?;
-
-        info!("Backed up {} wallet(s) to cloud", wallets.len());
-        Ok(uploaded_wallets)
     }
 
     pub(crate) async fn upload_wallets_with_writer(
@@ -370,98 +290,18 @@ impl RustCloudBackupManager {
 
         for (index, metadata) in wallets.iter().enumerate() {
             info!("Backup: uploading wallet {}/{}", index + 1, wallets.len());
-            let prepared_upload =
-                match prepare_cloud_wallet_upload(metadata, namespace, critical_key).await {
-                    Ok(prepared_upload) => prepared_upload,
-                    Err(error) => {
-                        return Err(CloudBackupWalletBatchUploadError::new(
-                            uploaded_wallets,
-                            error,
-                        ));
-                    }
-                };
-
-            let PreparedCloudWalletUpload { prepared, upload } = prepared_upload;
-            match writes.upload_wallet_backup(cloud.clone(), namespace.to_string(), upload).await {
-                Ok(WalletUploadOutcome::Uploaded) => {}
-
-                // the cloud copy stays as it is and the rest of the batch still uploads
-                Ok(WalletUploadOutcome::KeptKeyMaterial) => {
-                    info!("Backup: wallet {}/{} kept its cloud copy", index + 1, wallets.len());
-                    continue;
+            match upload_wallet(writes, &cloud, namespace, metadata, critical_key).await {
+                Ok(Some(uploaded)) => uploaded_wallets.push(uploaded),
+                Ok(None) => {
+                    info!("Backup: wallet {}/{} kept its cloud copy", index + 1, wallets.len())
                 }
-
                 Err(error) => {
                     return Err(CloudBackupWalletBatchUploadError::new(uploaded_wallets, error));
                 }
             }
-
-            uploaded_wallets.push(CloudBackupUploadedWallet::new(
-                prepared.metadata.id,
-                prepared.record_id,
-                prepared.revision_hash,
-            ));
-            info!("Backup: wallet {}/{} uploaded", index + 1, wallets.len());
         }
 
         Ok(uploaded_wallets)
-    }
-
-    async fn complete_cloud_wallet_upload_batch_for_records(
-        &self,
-        writes: &CloudBackupWriteClient,
-        batch: CloudWalletUploadBatch,
-        uploaded_wallets: Vec<CloudBackupUploadedWallet>,
-        uploaded_record_ids: Vec<String>,
-    ) -> Result<(), CloudBackupError> {
-        let count_refresh = batch.count_refresh(&uploaded_record_ids);
-
-        writes
-            .complete_uploaded_wallet_batch(
-                batch.cloud,
-                batch.namespace,
-                uploaded_wallets,
-                count_refresh,
-            )
-            .await
-    }
-
-    async fn finish_partial_cloud_wallet_upload_batch(
-        &self,
-        writes: &CloudBackupWriteClient,
-        batch: CloudWalletUploadBatch,
-        uploaded_wallets: Vec<CloudBackupUploadedWallet>,
-        uploaded_record_ids: Vec<String>,
-        upload_error: CloudBackupError,
-    ) -> Result<Vec<CloudBackupUploadedWallet>, CloudBackupError> {
-        if uploaded_wallets.is_empty() {
-            return Err(upload_error);
-        }
-
-        match self
-            .complete_cloud_wallet_upload_batch_for_records(
-                writes,
-                batch,
-                uploaded_wallets,
-                uploaded_record_ids,
-            )
-            .await
-        {
-            Ok(()) => Err(upload_error),
-
-            // the lane paused the batch, and recording its uploads is a lane write the same pause
-            // stops: the batch was paused, not broken
-            Err(CloudBackupError::WritesPaused(_))
-                if matches!(upload_error, CloudBackupError::WritesPaused(_)) =>
-            {
-                Err(upload_error)
-            }
-
-            Err(persist_error) => Err(CloudBackupError::Internal(format!(
-                "wallet upload failed: {upload_error}; persist partial wallet upload batch failed: {persist_error}"
-            )
-            .into())),
-        }
     }
 
     pub(crate) async fn do_upload_wallet_if_dirty(
@@ -844,15 +684,24 @@ impl RustCloudBackupManager {
     }
 }
 
-async fn prepare_cloud_wallet_upload(
-    metadata: &WalletMetadata,
+async fn upload_wallet(
+    writes: &CloudBackupWriteClient,
+    cloud: &CloudStorageClient,
     namespace: &str,
+    metadata: &WalletMetadata,
     critical_key: &[u8; 32],
-) -> Result<PreparedCloudWalletUpload, CloudBackupError> {
+) -> Result<Option<CloudBackupUploadedWallet>, CloudBackupError> {
     let prepared = prepare_wallet_backup(metadata, metadata.wallet_mode).await?;
     let upload = WalletUpload::encrypt(&prepared, namespace, critical_key)?;
 
-    Ok(PreparedCloudWalletUpload { prepared, upload })
+    match writes.upload_wallet_backup(cloud.clone(), namespace.to_owned(), upload).await? {
+        WalletUploadOutcome::Uploaded => Ok(Some(CloudBackupUploadedWallet::new(
+            prepared.metadata.id,
+            prepared.record_id,
+            prepared.revision_hash,
+        ))),
+        WalletUploadOutcome::KeptKeyMaterial => Ok(None),
+    }
 }
 
 #[cfg(test)]

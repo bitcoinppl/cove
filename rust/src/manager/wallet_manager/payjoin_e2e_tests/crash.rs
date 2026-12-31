@@ -27,11 +27,10 @@ use cove_device::keychain::WalletSecret;
 use cove_fake_node::{Protocol, Scripted};
 use cove_tokio::task::spawn_actor;
 use cove_types::address::AddressWithNetwork;
-use parking_lot::RwLock;
 
 use super::{
     super::{
-        Error, ReconcileChannel, SendFlowErrorAlert, WalletActor, WalletScanStatus, WalletSnapshot,
+        Error, ReconcileChannel, SendFlowErrorAlert, WalletActor,
         actor::test_support::drain_wallet_requests,
         payjoin::{
             PayjoinConfig, PayjoinIntent, PayjoinSessionStore, PayjoinTransactionKind,
@@ -44,10 +43,7 @@ use super::{
 use crate::{
     database::wallet_data::WalletDataDb,
     keychain::Keychain,
-    manager::{
-        import_wallet_manager::import_mnemonic_with_target,
-        wallet_manager::live_metadata::LiveWalletMetadata,
-    },
+    manager::import_wallet_manager::import_mnemonic_with_target,
     router::UnsignedPaymentMode,
     test_support::{
         loaded_host_wait,
@@ -831,19 +827,8 @@ impl WalletProcess {
 
         let channel = ReconcileChannel::new(100);
         let screen = ScreenUpdates::listen_to(&channel);
-        let metadata = Arc::new(LiveWalletMetadata::new(wallet.metadata.clone()));
-        let snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
-        let scan_status = Arc::new(RwLock::new(WalletScanStatus::Idle));
-        let actor = WalletActor::new_with_metadata_and_db(
-            wallet,
-            channel.sender().clone(),
-            scan_status,
-            snapshot,
-            db,
-            metadata,
-            config,
-        )
-        .with_payjoin_store_for_test(store);
+        let actor = WalletActor::new(wallet, channel.sender().clone(), db, config)
+            .with_payjoin_store_for_test(store);
 
         Self { actor: spawn_actor(actor), screen }
     }

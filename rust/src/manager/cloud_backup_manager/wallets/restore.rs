@@ -209,7 +209,7 @@ impl WalletBackupReader {
         Ok(self.read_entry(record_id).await?)
     }
 
-    async fn read_entry(
+    pub(crate) async fn read_entry(
         &self,
         record_id: &str,
     ) -> Result<WalletBackupLookup<WalletEntry>, WalletBackupReadError> {

@@ -1828,7 +1828,6 @@ name = "cove-bdk"
 version = "0.1.0"
 dependencies = [
  "bdk_wallet",
- "cove-util",
  "rand 0.10.4",
  "thiserror 2.0.18",
 ]
@@ -1871,7 +1870,6 @@ dependencies = [
  "memchr",
  "once_cell",
  "parking_lot",
- "redb",
  "serde",
  "serde_json",
  "tempfile",
@@ -1908,7 +1906,6 @@ dependencies = [
  "bip39",
  "bitcoin",
  "cove-cspp",
- "cove-tokio",
  "cove-types",
  "cove-util",
  "hex",
@@ -1966,7 +1963,6 @@ name = "cove-nfc"
 version = "0.1.0"
 dependencies = [
  "cove-macros",
- "cove-util",
  "hex",
  "once_cell",
  "parking_lot",
@@ -2067,7 +2063,6 @@ dependencies = [
  "bip39",
  "bitcoin",
  "cove-util",
- "eyre",
  "foundation-ur",
  "hex",
  "minicbor 2.2.1",
@@ -2092,7 +2087,6 @@ dependencies = [
  "rand 0.10.4",
  "serde_json",
  "thiserror 2.0.18",
- "tracing",
  "uniffi",
  "zeroize",
 ]

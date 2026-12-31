@@ -644,19 +644,21 @@ pub(crate) fn evaluate_admission(intent: &UserIntent, snapshot: &AdmissionSnapsh
             }
         },
 
+        // a tap while the inventory shows a load joins it, and the load after it lists with the
+        // tap's authority, since the running one may be silent; a silent refresh under a loaded
+        // inventory shows nothing, so the tap is accepted and queues the next load
+        I::RefreshDetail if snapshot.detail_checking => Coalesced(CoalescibleIntent::RefreshDetail),
+
         // presentation intents answer prompts; their handlers own the prompt they answer
         I::ConfirmPendingEnableCleanup
         | I::DismissPasskeyChoicePrompt
         | I::DismissMissingPasskeyReminder
         | I::DismissVerificationPrompt
         | I::PromptEnablePasskeyChoice(_)
-        | I::EnterDetail => Accepted,
-
-        // a tap while the inventory shows a load joins it, and the load after it lists with the
-        // tap's authority, since the running one may be silent; a silent refresh under a loaded
-        // inventory shows nothing, so the tap is accepted and queues the next load
-        I::RefreshDetail if snapshot.detail_checking => Coalesced(CoalescibleIntent::RefreshDetail),
-        I::RefreshDetail => Accepted,
+        | I::DismissNotice(_)
+        | I::EnterDetail
+        | I::LeaveDetail
+        | I::RefreshDetail => Accepted,
 
         I::Enable(kind, _) => starts_while_off(snapshot, kind.operation()),
 
@@ -710,8 +712,8 @@ pub(crate) fn evaluate_admission(intent: &UserIntent, snapshot: &AdmissionSnapsh
         },
         // Cancel reaches Turn Off until it commits: the review, and the drain before the commit
         I::CancelDisable => match (snapshot.body, snapshot.running, snapshot.turn_off) {
-            (AdmissionBody::Configured, Some(Op::Disable), _) => Accepted,
-            (
+            (AdmissionBody::Configured, Some(Op::Disable), _)
+            | (
                 AdmissionBody::Configured,
                 None,
                 TurnOffAdmission::Preparing
@@ -785,7 +787,6 @@ pub(crate) fn evaluate_admission(intent: &UserIntent, snapshot: &AdmissionSnapsh
             AdmissionBody::Corrupted => Accepted,
             _ => Rejected(Rejection::NothingToContinue),
         },
-        I::DismissNotice(_) | I::LeaveDetail => Accepted,
         // Reconnect on a committed Turn Off the provider stopped for consent resumes it with the
         // user's consent; on a configured backup it is the tapped inventory refresh, whose
         // listing may ask for consent, so it joins a refresh already loading as Check Again does
@@ -913,8 +914,7 @@ fn needs_inventory(
     needed: DetailInventory,
 ) -> Admission {
     let loaded = match (needed, snapshot.detail_inventory) {
-        (_, DetailInventory::Complete) => true,
-        (DetailInventory::Ready, DetailInventory::Ready) => true,
+        (_, DetailInventory::Complete) | (DetailInventory::Ready, DetailInventory::Ready) => true,
         (DetailInventory::NotLoaded | DetailInventory::Ready | DetailInventory::Complete, _) => {
             false
         }
