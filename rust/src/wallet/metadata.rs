@@ -16,6 +16,10 @@ use cove_util::format::NumberFormatter as _;
 
 pub use cove_types::{BlockSizeLast, WalletId};
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "verification and display preferences persist independently"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize, Hash, Eq, PartialEq, uniffi::Record)]
 #[uniffi::export(Eq, Hash)]
 pub struct WalletMetadata {

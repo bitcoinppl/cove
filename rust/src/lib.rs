@@ -1,4 +1,9 @@
-#![deny(clippy::option_option, clippy::fn_params_excessive_bools, clippy::match_same_arms)]
+#![deny(
+    clippy::fn_params_excessive_bools,
+    clippy::match_same_arms,
+    clippy::option_option,
+    clippy::struct_excessive_bools
+)]
 // Allow lints that are problematic due to uniffi requirements or too invasive
 #![allow(clippy::cast_precision_loss)]
 #![allow(clippy::cast_sign_loss)]

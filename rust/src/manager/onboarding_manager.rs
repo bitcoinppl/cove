@@ -94,6 +94,10 @@ pub enum OnboardingCloudRestoreState {
     Inconclusive,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the mobile snapshot exposes flags derived from the onboarding flow"
+)]
 #[derive(Clone, Default, derive_more::Debug, uniffi::Record)]
 pub struct OnboardingState {
     pub step: OnboardingStep,

@@ -27,7 +27,7 @@
 
 **Data model first.** Make impossible states impossible. When a feature or bug reveals that the current types do not describe the real domain, fix the model instead of spreading compensating logic through managers or platform code. Prefer typed states, enums, records, and persisted schema that encode valid states directly instead of allowing invalid field combinations. If the model has to change, update the UniFFI API, generated bindings, migrations, and Swift/Kotlin call sites together so every layer shares the same contract.
 
-The `cove` crate denies Clippy's `option_option`, `fn_params_excessive_bools` and `match_same_arms` lints. Name distinct outcomes with an enum and group cases that take the same action.
+The `cove` crate denies Clippy's `option_option`, `fn_params_excessive_bools`, `struct_excessive_bools` and `match_same_arms` lints. Model mutually exclusive states with an enum and group cases that take the same action. When a record needs independent flags, scope the lint expectation to that record and explain why.
 
 **Internal crates** (`rust/crates/`):
 

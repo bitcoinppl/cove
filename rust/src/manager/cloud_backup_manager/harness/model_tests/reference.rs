@@ -283,6 +283,10 @@ pub(crate) enum Applied {
 }
 
 /// The reference state of one case
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the model tracks connectivity, provider calls and journal state independently"
+)]
 #[derive(Debug)]
 pub(crate) struct Reference {
     phase: Phase,
