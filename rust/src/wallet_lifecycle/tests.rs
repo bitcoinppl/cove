@@ -61,7 +61,7 @@ fn register_preview_wallet(
     crate::wallet::metadata::WalletId,
     RegistrationId,
     crate::manager::wallet_manager::RustWalletManager,
-    super::WalletActorRegistration,
+    Arc<super::WalletActorRegistration>,
 ) {
     crate::test_support::ensure_tokio_runtime();
     crate::test_support::init_test_keychain();
@@ -69,8 +69,8 @@ fn register_preview_wallet(
     let wallet_id = manager.id.clone();
     let construction =
         coordinator.begin_construction(wallet_id.clone()).expect("construction starts");
-    let (registration, _) = construction.register(wallet_id.clone(), manager.actor.clone(), None);
-    let registration_id = registration._lease.registration_id;
+    let registration = construction.register(wallet_id.clone(), manager.actor.clone(), None);
+    let registration_id = registration.registration_id;
 
     (wallet_id, registration_id, manager, registration)
 }

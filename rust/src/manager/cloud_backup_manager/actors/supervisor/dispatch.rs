@@ -105,16 +105,9 @@ impl PermitTicket {
             | I::ResetOnThisDevice
             | I::PromptEnablePasskeyChoice(_)
             | I::CancelDriveAccountSwitch
-            | I::LocalReset => return None,
-
-            // a review button presents nothing itself; dispatch mints the ticket of the work it
-            // leaves for once the review names that work
-            I::LeaveReview { .. } => return None,
-
-            // Reconnect authorizes Google Drive: the tapped inventory refresh on a configured
-            // backup, or the committed Turn Off resumed with consent, and neither asks for the
-            // passkey, so checking the backup stays the separate Verify tap
-            I::ReconnectDrive => return None,
+            | I::LocalReset
+            | I::LeaveReview { .. }
+            | I::ReconnectDrive => return None,
         };
 
         Some(Self(permit))
@@ -598,14 +591,11 @@ impl CloudBackupSupervisor {
             // on a configured backup, Google Drive authorization is the tapped inventory refresh:
             // its listing may show the provider's consent sheet, and nothing on its path asks
             // for the passkey, so checking the backup stays the separate Verify tap
-            I::ReconnectDrive => {
+            I::ReconnectDrive | I::RefreshDetail => {
                 self.start_refresh_detail().await?;
             }
             // the backstop for every dismissal path the platform might miss
             I::LeaveDetail => self.leave_turn_off_review(),
-            I::RefreshDetail => {
-                self.start_refresh_detail().await?;
-            }
             I::EnterDetail => {
                 self.start_enter_detail().await?;
             }

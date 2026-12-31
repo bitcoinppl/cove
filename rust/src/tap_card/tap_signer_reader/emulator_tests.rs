@@ -47,7 +47,6 @@ impl TapSignerReader {
     /// Connects the way [`TapSignerReader::new`] does, minus the factory certificate check,
     /// which the emulator's self-signed chain cannot pass
     async fn connect_emulated(card: &EmulatedCard, cmd: TapSignerCmd) -> Result<Self> {
-        let operation = TapSignerOperation::try_from(cmd)?;
         let transport = TapcardTransport(Arc::new(card.nfc_transport().await));
 
         let card = match rust_cktap::shared::to_cktap(Arc::new(transport.clone()))
@@ -58,7 +57,7 @@ impl TapSignerReader {
             _ => panic!("the emulator was started as a TAPSIGNER"),
         };
 
-        Self::with_card(card, transport, Some(operation)).await
+        Self::with_card(card, transport, Some(cmd)).await
     }
 }
 

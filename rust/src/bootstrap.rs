@@ -230,7 +230,9 @@ pub(crate) fn ensure_rustls_provider_installed() {
 static STORAGE_BOOTSTRAPPED: AtomicBool = AtomicBool::new(false);
 static BOOTSTRAP_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Debug, Clone, uniffi::Error, thiserror::Error)]
+#[derive(Debug, Clone, uniffi::Error, thiserror::Error, strum::EnumDiscriminants)]
+#[strum_discriminants(name(ErrorCategory), vis(pub(crate)), derive(strum::AsRefStr))]
+#[strum_discriminants(strum(serialize_all = "snake_case"))]
 #[uniffi(flat_error)]
 pub enum AppInitError {
     #[error("Failed to derive encryption key: {0}")]

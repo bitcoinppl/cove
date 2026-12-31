@@ -307,32 +307,19 @@ fn canonical_base_path(url: &Url, network: Network, placeholder_marker: &str) ->
 
 /// Inserts the network path prefix required by known multi-network hosts
 fn canonicalize_known_host_path(host: Option<&str>, network: Network, path: &str) -> String {
-    let Some(host) = host else {
-        return path.to_string();
+    let prefix = match (host, network) {
+        (Some("mempool.space" | "blockstream.info"), Network::Testnet) => "testnet",
+        (Some("mempool.space"), Network::Testnet4) => "testnet4",
+        (Some("blockstream.info"), Network::Signet) => "signet",
+        _ => return path.to_owned(),
     };
 
-    let Some(prefix) = known_host_network_prefix(host, network) else {
-        return path.to_string();
-    };
-
-    if prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/")) {
-        return path.to_string();
-    }
-
-    if path.is_empty() { prefix.to_string() } else { format!("{prefix}/{path}") }
-}
-
-/// Returns the network path prefix for hosts whose URL paths encode network selection
-fn known_host_network_prefix(host: &str, network: Network) -> Option<&'static str> {
-    match (host, network) {
-        ("mempool.space", Network::Bitcoin) => Some(""),
-        ("mempool.space", Network::Testnet) => Some("testnet"),
-        ("mempool.space", Network::Testnet4) => Some("testnet4"),
-        ("blockstream.info", Network::Bitcoin) => Some(""),
-        ("blockstream.info", Network::Testnet) => Some("testnet"),
-        ("blockstream.info", Network::Signet) => Some("signet"),
-        ("mutinynet.com", Network::Signet) => Some(""),
-        _ => None,
+    if path.is_empty() {
+        prefix.to_owned()
+    } else if path.split('/').next() == Some(prefix) {
+        path.to_owned()
+    } else {
+        format!("{prefix}/{path}")
     }
 }
 

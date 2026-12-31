@@ -852,6 +852,44 @@ impl GlobalConfigTable {
     }
 }
 
+/// The network and wallet mode that together select which wallets are in scope
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectedWalletTarget {
+    pub network: Network,
+    pub mode: WalletMode,
+}
+
+impl GlobalConfigTable {
+    /// Read both halves from the same snapshot so a concurrent change cannot mix selections
+    pub fn wallet_target(&self) -> Result<SelectedWalletTarget> {
+        let read = self.db.begin_read()?;
+        let table = read.open_table(TABLE)?;
+        let get = |key: GlobalConfigKey| {
+            let key: &str = key.into();
+            table
+                .get(key)
+                .map_err_str(GlobalConfigTableError::Read)
+                .map(|item| item.map(|v| v.value()))
+        };
+
+        let mode = parse_mode(get(GlobalConfigKey::InDecoyMode)?.as_deref())?;
+        let network = match get(GlobalConfigKey::SelectedNetwork)? {
+            None => Network::Bitcoin,
+            Some(value) => value.parse::<Network>().map_err_str(GlobalConfigTableError::Read)?,
+        };
+
+        Ok(SelectedWalletTarget { network, mode })
+    }
+}
+
+fn parse_mode(value: Option<&str>) -> Result<WalletMode> {
+    match value {
+        None | Some("false") => Ok(WalletMode::Main),
+        Some("true") => Ok(WalletMode::Decoy),
+        Some(_) => Err(GlobalConfigTableError::Read("invalid app lock setting".into()).into()),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
@@ -1603,43 +1641,5 @@ mod tests {
         write_txn.commit().unwrap();
 
         table
-    }
-}
-
-/// The network and wallet mode that together select which wallets are in scope
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SelectedWalletTarget {
-    pub network: Network,
-    pub mode: WalletMode,
-}
-
-impl GlobalConfigTable {
-    /// Read both halves from the same snapshot so a concurrent change cannot mix selections
-    pub fn wallet_target(&self) -> Result<SelectedWalletTarget> {
-        let read = self.db.begin_read()?;
-        let table = read.open_table(TABLE)?;
-        let get = |key: GlobalConfigKey| {
-            let key: &str = key.into();
-            table
-                .get(key)
-                .map_err_str(GlobalConfigTableError::Read)
-                .map(|item| item.map(|v| v.value()))
-        };
-
-        let mode = parse_mode(get(GlobalConfigKey::InDecoyMode)?.as_deref())?;
-        let network = match get(GlobalConfigKey::SelectedNetwork)? {
-            None => Network::Bitcoin,
-            Some(value) => value.parse::<Network>().map_err_str(GlobalConfigTableError::Read)?,
-        };
-
-        Ok(SelectedWalletTarget { network, mode })
-    }
-}
-
-fn parse_mode(value: Option<&str>) -> Result<WalletMode> {
-    match value {
-        None | Some("false") => Ok(WalletMode::Main),
-        Some("true") => Ok(WalletMode::Decoy),
-        Some(_) => Err(GlobalConfigTableError::Read("invalid app lock setting".into()).into()),
     }
 }

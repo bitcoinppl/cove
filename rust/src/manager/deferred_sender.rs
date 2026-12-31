@@ -57,6 +57,17 @@ impl<T: DebugSend> DeferredSender<T> {
     pub fn queue(&mut self, message: T) {
         self.buffer.push(message);
     }
+
+    pub(crate) fn queue_change<V: PartialEq + Clone>(
+        &mut self,
+        old: &V,
+        new: &V,
+        message: fn(V) -> T,
+    ) {
+        if old != new {
+            self.queue(message(new.clone()));
+        }
+    }
 }
 
 /// Sends reconcile messages in the order they were sent, even when the bounded channel is full

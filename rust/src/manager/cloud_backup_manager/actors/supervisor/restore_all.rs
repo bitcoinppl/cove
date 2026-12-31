@@ -55,10 +55,8 @@ impl CloudBackupSupervisor {
         let frozen_count = batch.wallets().len() as u32;
         let projected_state = manager.projected_restore_all_state();
         let can_start = match (retry, projected_state) {
-            (false, CloudBackupRestoreAllState::StartAvailable { wallet_count }) => {
-                wallet_count == frozen_count
-            }
-            (true, CloudBackupRestoreAllState::RetryAvailable { wallet_count }) => {
+            (false, CloudBackupRestoreAllState::StartAvailable { wallet_count })
+            | (true, CloudBackupRestoreAllState::RetryAvailable { wallet_count }) => {
                 wallet_count == frozen_count
             }
             _ => false,

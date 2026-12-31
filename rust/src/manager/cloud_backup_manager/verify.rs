@@ -547,16 +547,14 @@ pub(crate) fn apply_persisted_verification_result(
 
         DeepVerificationResult::PasskeyMissing(_) => state.mark_passkey_missing(),
 
-        // cancellation does not provide new evidence about backup integrity
-        DeepVerificationResult::NotCompleted(_) => return false,
+        DeepVerificationResult::NotCompleted(_)
+        | DeepVerificationResult::AwaitingUploadConfirmation(_)
+        | DeepVerificationResult::PasskeyConfirmed(_)
+        | DeepVerificationResult::NotEnabled => return false,
 
         DeepVerificationResult::Failed(_) => {
             state.mark_verification_required(state.last_verification_requested_at());
         }
-
-        DeepVerificationResult::AwaitingUploadConfirmation(_)
-        | DeepVerificationResult::PasskeyConfirmed(_)
-        | DeepVerificationResult::NotEnabled => return false,
     }
 
     *state != previous

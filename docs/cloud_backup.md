@@ -1672,6 +1672,12 @@ Pending upload verification confirms that blobs marked
 revision. Authorization failures pause the verifier without rewriting the blob
 state, so the app can resume after the platform cloud authorization is restored.
 
+For a wallet upload, only the written copy can confirm the upload. The verifier
+uses the restore reader to check the format version, decrypt the entry and
+verify its wallet identity before comparing revisions. For a master key
+wrapper, the current copy can be a legacy file. The verifier compares the
+hash of the downloaded wrapper with the expected revision.
+
 The verifier reads each blob in the namespace its sync row names, and the upload
 owns that namespace: an upload, or the finalization of an Enable or
 reinitialize, writes the namespace it uploaded to into the row it starts or

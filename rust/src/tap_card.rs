@@ -155,11 +155,11 @@ impl From<TransportError> for CkTapTransportError {
             TransportError::CiborDe(message) => Self::CborDe(message),
             TransportError::CiborValue(message) => Self::CborValue(message),
             TransportError::CkTap(error) => Self::Card(error.into()),
-            TransportError::Transport(message) => Self::Transport(message),
-            TransportError::UnknownCardType(_) => Self::UnknownCardType,
-            TransportError::IncorrectSignature(message)
+            TransportError::Transport(message)
+            | TransportError::IncorrectSignature(message)
             | TransportError::CvcChangeError(message)
             | TransportError::UnknownError(message) => Self::Transport(message),
+            TransportError::UnknownCardType(_) => Self::UnknownCardType,
             TransportError::UnknownCardErrorCode { code, detail } => {
                 Self::UnknownErrorCode { code, message: detail }
             }

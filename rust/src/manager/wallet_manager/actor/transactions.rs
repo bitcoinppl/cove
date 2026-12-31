@@ -2338,7 +2338,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, sync::Arc};
+    use std::collections::HashSet;
 
     use bdk_wallet::{
         SignOptions,
@@ -2353,7 +2353,6 @@ mod tests {
         hashes::Hash as _,
     };
     use cove_types::{WalletId, confirm::confirm_details_preview_new, psbt::Psbt};
-    use parking_lot::RwLock;
     use std::str::FromStr as _;
 
     use act_zero::{Produces, WeakAddr};
@@ -2369,9 +2368,7 @@ mod tests {
         },
         manager::{
             deferred_sender::{MessageSender, SingleOrMany},
-            wallet_manager::{
-                SendFlowErrorAlert, WalletManagerReconcileMessage, WalletScanStatus, WalletSnapshot,
-            },
+            wallet_manager::{SendFlowErrorAlert, WalletManagerReconcileMessage},
         },
         wallet::{Wallet, metadata::WalletMetadata},
     };
@@ -2387,17 +2384,14 @@ mod tests {
         let mut wallet = Wallet::preview_new_wallet_with_metadata(metadata);
         let outpoint =
             receive_output(&mut wallet.bdk, Amount::from_sat(50_000), ReceiveTo::Mempool(1));
-        let wallet_snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
-        let scan_status = Arc::new(RwLock::new(WalletScanStatus::Idle));
         let wallet_data_db =
             WalletDataDb::new_in_memory(wallet.id.clone()).expect("in-memory label database opens");
         let (reconciler, _) = flume::bounded(1);
-        let actor = WalletActor::new_with_db(
+        let actor = WalletActor::new(
             wallet,
             MessageSender::new(reconciler),
-            scan_status,
-            wallet_snapshot,
             wallet_data_db,
+            Default::default(),
         );
 
         assert!(actor.transaction_for_tx_id(outpoint.txid).unwrap().is_some());
@@ -2549,16 +2543,10 @@ mod tests {
         crate::test_support::init_test_keychain();
 
         let wallet = Wallet::preview_new_wallet_with_metadata(WalletMetadata::preview_new());
-        let snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
         let db = WalletDataDb::new_in_memory(wallet.id.clone()).unwrap();
         let (sender, receiver) = flume::unbounded();
-        let mut actor = WalletActor::new_with_db(
-            wallet,
-            MessageSender::new(sender),
-            Arc::new(RwLock::new(WalletScanStatus::Idle)),
-            snapshot,
-            db,
-        );
+        let mut actor =
+            WalletActor::new(wallet, MessageSender::new(sender), db, Default::default());
 
         for (failure, expected) in [
             (

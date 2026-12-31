@@ -42,8 +42,8 @@ use cove_util::result_ext::ResultExt as _;
 use crate::{
     app::FfiApp,
     converter::{Converter, ConverterError},
-    database::{Database, error::DatabaseError, wallet_data::WalletDataDb},
-    discovery_scanner::{ScannerResponse, WalletDiscoveryScanner},
+    database::{Database, error::DatabaseError},
+    discovery_scanner::ScannerResponse,
     fee_client::{FEE_CLIENT, FeeClientError, FeeResponse},
     fiat::client::PriceResponse,
     keychain::{Keychain, KeychainError, WalletSecret},
@@ -62,9 +62,7 @@ use crate::{
         fingerprint::Fingerprint,
         metadata::{DiscoveryState, FiatOrBtc, WalletColor, WalletId, WalletMetadata, WalletType},
     },
-    wallet_lifecycle::{
-        WalletActorRegistration, WalletLifecycleFailure, WalletManagerLifecycleToken,
-    },
+    wallet_lifecycle::{WalletActorRegistration, WalletLifecycleFailure},
     word_validator::WordValidator,
 };
 
@@ -242,9 +240,6 @@ impl WalletSnapshot {
         scan_status: &WalletScanStatus,
     ) -> WalletLoadState {
         match (ledger_state, scan_status) {
-            (_, WalletScanStatus::Scanning(_) | WalletScanStatus::ScanningPendingProgress(_)) => {
-                WalletLoadState::Scanning(self.transactions.clone())
-            }
             (WalletLedgerState::Complete, WalletScanStatus::Idle) => {
                 WalletLoadState::Loaded(self.transactions.clone())
             }
@@ -253,36 +248,10 @@ impl WalletSnapshot {
             {
                 WalletLoadState::Loading
             }
-            (WalletLedgerState::InitialScanIncomplete(_), WalletScanStatus::Idle) => {
+            (_, WalletScanStatus::Scanning(_) | WalletScanStatus::ScanningPendingProgress(_))
+            | (WalletLedgerState::InitialScanIncomplete(_), WalletScanStatus::Idle) => {
                 WalletLoadState::Scanning(self.transactions.clone())
             }
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum WalletBootstrapUnsignedTransactions {
-    Database(WalletId),
-    InMemory(Vec<Arc<UnsignedTransaction>>),
-}
-
-impl WalletBootstrapUnsignedTransactions {
-    pub(crate) fn database(wallet_id: WalletId) -> Self {
-        Self::Database(wallet_id)
-    }
-
-    pub(crate) fn in_memory(unsigned_transactions: Vec<Arc<UnsignedTransaction>>) -> Self {
-        Self::InMemory(unsigned_transactions)
-    }
-
-    pub(crate) const fn is_in_memory(&self) -> bool {
-        matches!(self, Self::InMemory(_))
-    }
-
-    fn load(&self) -> Result<Vec<Arc<UnsignedTransaction>>, Error> {
-        match self {
-            Self::Database(wallet_id) => unsigned_transactions_for_wallet(wallet_id),
-            Self::InMemory(unsigned_transactions) => Ok(unsigned_transactions.clone()),
         }
     }
 }
@@ -306,12 +275,8 @@ pub struct RustWalletManager {
     pub reconciler: ReconcileChannel<Message>,
     scan_status: Arc<RwLock<WalletScanStatus>>,
     wallet_snapshot: Arc<RwLock<WalletSnapshot>>,
-    unsigned_transactions: WalletBootstrapUnsignedTransactions,
-
     label_manager: Arc<LabelManager>,
-    discovery_scanner: Option<Addr<WalletDiscoveryScanner>>,
-    lifecycle: Option<WalletManagerLifecycleToken>,
-    _actor_registration: Option<WalletActorRegistration>,
+    registration: Option<Arc<WalletActorRegistration>>,
 }
 
 pub type Error = WalletManagerError;
@@ -687,7 +652,7 @@ impl RustWalletManager {
     #[uniffi::method]
     pub fn initial_state(&self) -> WalletInitialState {
         let unsigned_transactions = if self.ensure_active().is_ok() {
-            self.unsigned_transactions.load()
+            self.get_unsigned_transactions_internal()
         } else {
             Ok(Vec::new())
         };
@@ -749,9 +714,10 @@ impl RustWalletManager {
         let metadata = self.current_metadata();
         let unspent =
             call!(self.actor.list_unspent()).await.map_err(|_| Error::ManagerClosed)??;
-        let lifecycle = self.lifecycle.clone().ok_or(Error::PreviewOperationUnavailable)?;
+        let registration = self.registration.as_ref().ok_or(Error::PreviewOperationUnavailable)?;
 
-        let manager = RustCoinControlManager::new(metadata, unspent, lifecycle);
+        let manager =
+            RustCoinControlManager::new(metadata, unspent, registration.lifecycle.clone());
         Ok(Arc::new(manager))
     }
 
@@ -1256,7 +1222,7 @@ impl RustWalletManager {
 
 impl RustWalletManager {
     fn uses_persistent_storage(&self) -> bool {
-        !self.unsigned_transactions.is_in_memory()
+        self.registration.is_some()
     }
 
     fn current_scan_status(&self) -> WalletScanStatus {
@@ -1277,8 +1243,8 @@ impl RustWalletManager {
     }
 
     pub(crate) fn ensure_active(&self) -> Result<(), Error> {
-        match &self.lifecycle {
-            Some(lifecycle) => lifecycle.ensure_active(),
+        match &self.registration {
+            Some(registration) => registration.lifecycle.ensure_active(),
             None => Ok(()),
         }
     }
@@ -1293,6 +1259,14 @@ fn preview_ledger_ready_metadata(mut metadata: WalletMetadata) -> WalletMetadata
     metadata
 }
 
+fn preview_wallet(metadata: WalletMetadata) -> Wallet {
+    let metadata = preview_ledger_ready_metadata(metadata);
+    let mut wallet = Wallet::preview_new_wallet_with_metadata(metadata.clone());
+
+    wallet.metadata = metadata;
+    wallet
+}
+
 #[uniffi::export]
 impl RustWalletManager {
     #[uniffi::constructor]
@@ -1303,59 +1277,16 @@ impl RustWalletManager {
 
     #[uniffi::constructor]
     pub fn preview_new_wallet_with_metadata(metadata: WalletMetadata) -> Self {
-        let metadata = preview_ledger_ready_metadata(metadata);
-        let wallet = Wallet::preview_new_wallet_with_metadata(metadata.clone());
-        Self::from_preview_wallet(metadata, wallet)
-    }
-}
-
-impl RustWalletManager {
-    fn from_preview_wallet(metadata: WalletMetadata, wallet: Wallet) -> Self {
-        let channel = ReconcileChannel::new(100);
-        let wallet_data_db = WalletDataDb::new_in_memory(wallet.metadata.id.clone())
-            .expect("failed to open in-memory wallet data database for preview wallet");
-        let label_manager = LabelManager::new_with_db(wallet_data_db.clone());
-        let wallet_snapshot = Arc::new(RwLock::new(WalletSnapshot::from_wallet(&wallet)));
-        let unsigned_transactions = WalletBootstrapUnsignedTransactions::in_memory(Vec::new());
-        let scan_status = Arc::new(RwLock::new(WalletScanStatus::Idle));
-        let shared_metadata = Arc::new(LiveWalletMetadata::new(metadata.clone()));
-        let wallet_actor = WalletActor::new_with_metadata_and_db(
-            wallet,
-            channel.sender().clone(),
-            scan_status.clone(),
-            wallet_snapshot.clone(),
-            wallet_data_db,
-            shared_metadata.clone(),
-            payjoin::PayjoinConfig::for_app(),
-        );
-        let actor = task::spawn_actor(wallet_actor);
-        let label_manager = label_manager.with_wallet_actor(actor.downgrade()).into();
-
-        Self {
-            id: metadata.id,
-            actor,
-            metadata: shared_metadata,
-            reconciler: channel,
-            scan_status,
-            wallet_snapshot,
-            unsigned_transactions,
-            label_manager,
-            discovery_scanner: None,
-            lifecycle: None,
-            _actor_registration: None,
-        }
+        Self::from_preview_wallet(preview_wallet(metadata))
     }
 }
 
 impl Drop for RustWalletManager {
     fn drop(&mut self) {
-        if self._actor_registration.is_none() {
+        if self.registration.is_none() {
             send!(self.actor.shutdown());
-
-            if let Some(discovery_scanner) = &self.discovery_scanner {
-                send!(discovery_scanner.shutdown());
-            }
         }
+
         debug!("[DROP] Wallet View manager: {}", self.id);
     }
 }
@@ -1424,8 +1355,8 @@ pub(crate) mod test_support {
     };
     use bitcoin::{Amount, BlockHash, hashes::Hash as _};
 
-    use super::{RustWalletManager, preview_ledger_ready_metadata};
-    use crate::wallet::{Wallet, metadata::WalletMetadata};
+    use super::{RustWalletManager, preview_wallet};
+    use crate::wallet::metadata::WalletMetadata;
 
     /// Builds an in-memory preview wallet manager with one confirmed output per amount
     pub(crate) fn funded_preview_wallet_manager(amounts_sats: &[u64]) -> RustWalletManager {
@@ -1438,8 +1369,7 @@ pub(crate) mod test_support {
         metadata: WalletMetadata,
         amounts_sats: &[u64],
     ) -> RustWalletManager {
-        let metadata = preview_ledger_ready_metadata(metadata);
-        let mut wallet = Wallet::preview_new_wallet_with_metadata(metadata.clone());
+        let mut wallet = preview_wallet(metadata);
         insert_checkpoint(
             &mut wallet.bdk,
             BlockId { height: 1, hash: BlockHash::from_byte_array([2; 32]) },
@@ -1449,7 +1379,7 @@ pub(crate) mod test_support {
             receive_output_in_latest_block(&mut wallet.bdk, Amount::from_sat(*amount));
         }
 
-        RustWalletManager::from_preview_wallet(metadata, wallet)
+        RustWalletManager::from_preview_wallet(wallet)
     }
 }
 
@@ -1548,8 +1478,11 @@ mod tests {
         let wallet_data_paths =
             crate::database::wallet_data::wallet_data_artifact_paths(&metadata.id);
 
-        let manager = RustWalletManager::preview_new_wallet_with_metadata(metadata);
+        let manager = RustWalletManager::preview_new_wallet_with_metadata(metadata.clone());
+        let preview = manager.current_metadata();
 
+        assert_eq!(preview.master_fingerprint, metadata.master_fingerprint);
+        assert_eq!(preview.origin, metadata.origin);
         assert!(manager.get_unsigned_transactions().unwrap().is_empty());
         assert_eq!(manager.non_default_account_number(), Ok(None));
         assert!(bdk_paths.iter().all(|path| !path.exists()));

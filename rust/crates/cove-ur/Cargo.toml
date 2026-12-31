@@ -10,7 +10,6 @@ authors = ["Praveen Perera <me@praveenperera.com>"]
 minicbor = { workspace = true }
 bitcoin = { workspace = true }
 thiserror = { workspace = true }
-eyre = { workspace = true }
 uniffi = { workspace = true }
 bip39 = { workspace = true }
 foundation-ur = { workspace = true }

@@ -230,6 +230,7 @@ nid = "3.0.0"
 # derive stuff
 derive_more = { workspace = true, features = [
     "display",
+    "debug",
     "add",
     "mul",
     "from",

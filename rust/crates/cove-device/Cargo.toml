@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 # cove crates
 cove-cspp = { path = "../cove-cspp" }
-cove-tokio = { path = "../cove-tokio" }
 cove-types = { path = "../cove-types" }
 cove-util = { path = "../cove-util" }
 

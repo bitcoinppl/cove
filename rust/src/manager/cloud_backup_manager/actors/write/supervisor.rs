@@ -473,15 +473,13 @@ impl CloudBackupWriteSupervisor {
             ))
         } else {
             match (self.ensure_current(&active.class), result) {
-                (Err(error), _) => Err(error),
-
                 // nothing was written, so there is no local state to record
                 (Ok(()), Ok(CloudBackupRemoteWriteResult::KeptKeyMaterial)) => {
                     Ok(LaneOutput::KeptKeyMaterial)
                 }
 
                 (Ok(()), Ok(output)) => self.apply_local_completion(&active, output).await,
-                (Ok(()), Err(error)) => Err(error),
+                (Err(error), _) | (Ok(()), Err(error)) => Err(error),
             }
         };
 
@@ -497,8 +495,8 @@ impl CloudBackupWriteSupervisor {
         output: CloudBackupRemoteWriteResult,
     ) -> Result<LaneOutput, CloudBackupError> {
         let manager = match (&active.completion, &output) {
-            (CloudBackupWriteLocalCompletion::None, _) => return Ok(LaneOutput::Done),
-            (
+            (CloudBackupWriteLocalCompletion::None, _)
+            | (
                 CloudBackupWriteLocalCompletion::KeychainSave,
                 CloudBackupRemoteWriteResult::Keychain(KeychainSave::Saved),
             ) => return Ok(LaneOutput::Done),

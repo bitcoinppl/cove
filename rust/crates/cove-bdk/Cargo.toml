@@ -5,9 +5,6 @@ edition = "2024"
 description = "Extensions to BDK"
 
 [dependencies]
-# from parent crate
-cove-util = { path = "../cove-util" }
-
 # error handling
 thiserror = { workspace = true }
 

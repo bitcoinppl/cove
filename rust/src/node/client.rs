@@ -67,7 +67,8 @@ impl core::fmt::Debug for NodeClient {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Error {
     #[error("failed to create node client: {0}")]
     CreateEsploraClient(EsploraError),
@@ -146,24 +147,12 @@ impl Error {
     /// credentials in it
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::CreateEsploraClient(_) => "create_esplora_client",
-            Self::CreateElectrumClient(_) => "create_electrum_client",
-            Self::CreatePinnedElectrumClient(_) => "create_pinned_electrum_client",
-            Self::PinnedCertificateUnsupported(_) => "pinned_certificate_unsupported",
-            Self::EsploraConnect(_) => "esplora_connect",
-            Self::ElectrumConnect(_) => "electrum_connect",
-            Self::ElectrumScan(_) => "electrum_scan",
-            Self::EsploraScan(_) => "esplora_scan",
-            Self::ProgressiveScan(_) => "progressive_scan",
-            Self::EsploraAddress(_) => "esplora_address",
-            Self::ElectrumAddress(_) => "electrum_address",
-            Self::EsploraBroadcast(_) => "esplora_broadcast",
-            Self::ElectrumBroadcast(_) => "electrum_broadcast",
-            Self::EsploraGetTransaction(_) => "esplora_get_transaction",
-            Self::ElectrumGetTransaction(_) => "electrum_get_transaction",
-            Self::Route(RouteError::TorUnavailable(_)) => "tor_unavailable",
-            Self::Route(RouteError::OnionNeedsTor) => "onion_needs_tor",
-            Self::Route(RouteError::Changed) => "route_changed",
+            Self::Route(route) => match route {
+                RouteError::TorUnavailable(_) => "tor_unavailable",
+                RouteError::OnionNeedsTor => "onion_needs_tor",
+                RouteError::Changed => "route_changed",
+            },
+            other => other.into(),
         }
     }
 

@@ -678,9 +678,10 @@ impl InventoryOwner {
             CloudBackupDetailState::Failed {
                 reason: CloudBackupInventoryIncompleteReason::Offline,
                 ..
-            } => None,
+            }
+            | CloudBackupDetailState::NotLoaded
+            | CloudBackupDetailState::Checking { .. } => None,
             CloudBackupDetailState::Failed { retained, .. } => retained.as_ref(),
-            CloudBackupDetailState::NotLoaded | CloudBackupDetailState::Checking { .. } => None,
         };
 
         loaded.is_some_and(|detail| {
@@ -1356,8 +1357,8 @@ mod tests {
     /// Every row the detail screen lists, local rows first, then loaded cloud-only rows
     fn visible_rows(owner: &InventoryOwner) -> Vec<(String, CloudBackupWalletStatus)> {
         let loaded = match owner.detail_state().clone() {
-            CloudBackupDetailState::Complete { state } => state,
-            CloudBackupDetailState::Checking { retained: Some(state) }
+            CloudBackupDetailState::Complete { state }
+            | CloudBackupDetailState::Checking { retained: Some(state) }
             | CloudBackupDetailState::Failed { retained: Some(state), .. } => state,
             other => panic!("expected a retained detail, got {other:?}"),
         };

@@ -424,7 +424,7 @@ mod tests {
         // failure messages name what was missing or leaked, never the captured text, since it
         // would carry the very values this test keeps out of logs
         for error in &errors {
-            let kind = error.kind();
+            let kind = error.as_ref();
             assert!(matches!(error, BackupError::Deserialization(_)), "unexpected {kind} error");
         }
 
@@ -439,7 +439,7 @@ mod tests {
         for secret in [secret_network, secret_created_at] {
             assert!(!logs.contains(secret), "logs quote a decrypted backup value");
             for error in &errors {
-                let kind = error.kind();
+                let kind = error.as_ref();
                 assert!(
                     !error.to_string().contains(secret),
                     "{kind} error quotes a decrypted backup value"

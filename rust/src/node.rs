@@ -255,8 +255,7 @@ impl Node {
 impl From<NodeSelection> for Node {
     fn from(node: NodeSelection) -> Self {
         match node {
-            NodeSelection::Preset(node) => node,
-            NodeSelection::Custom(node) => node,
+            NodeSelection::Preset(node) | NodeSelection::Custom(node) => node,
         }
     }
 }

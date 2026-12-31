@@ -408,7 +408,6 @@ fn verification_controls(
     use CloudBackupVerificationState as S;
 
     match &configured.verification {
-        S::NotVerified | S::Required | S::Verified { .. } | S::NotCompleted => vec![C::Verify],
         // the delete names the records the inventory listed as undecryptable, so it waits for
         // the listing
         S::NeedsAttention { report, .. } if report.wallet_issues.decryption_failed > 0 => {
@@ -417,7 +416,11 @@ fn verification_controls(
                 None => vec![C::Verify],
             }
         }
-        S::NeedsAttention { .. } => vec![C::Verify],
+        S::NotVerified
+        | S::Required
+        | S::Verified { .. }
+        | S::NotCompleted
+        | S::NeedsAttention { .. } => vec![C::Verify],
         // the progress section draws a running verification
         S::Running => Vec::new(),
         // the wait for the upload's confirmation offers what unblocks it, if anything does
@@ -508,11 +511,11 @@ fn other_backups_controls(
         // offers the switch that fixes both
         CloudBackupOtherBackupsState::LoadFailed {
             reason: CloudBackupInventoryIncompleteReason::AccountUnavailable,
-        } => Vec::new(),
-        CloudBackupOtherBackupsState::LoadFailed { .. } => vec![C::CheckAgain],
-        CloudBackupOtherBackupsState::NotChecked
+        }
+        | CloudBackupOtherBackupsState::NotChecked
         | CloudBackupOtherBackupsState::Checking
         | CloudBackupOtherBackupsState::Loaded { .. } => Vec::new(),
+        CloudBackupOtherBackupsState::LoadFailed { .. } => vec![C::CheckAgain],
     }
 }
 

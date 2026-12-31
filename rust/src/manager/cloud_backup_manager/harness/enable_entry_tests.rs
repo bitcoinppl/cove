@@ -23,7 +23,7 @@ use crate::manager::cloud_backup_manager::{
     CloudBackupPasskeyChoiceIntent, CloudBackupRootPrompt,
 };
 use crate::manager::onboarding_manager::{
-    CloudCheckIssue, CloudRestoreDiscovery, RustOnboardingManager,
+    CloudCheckIssue, CloudCheckOutcome, OnboardingCloudBackupEnableStart, RustOnboardingManager,
 };
 
 /// Onboarding's new-backup Enable is decided like a tap: while a restore holds the slot it is
@@ -40,7 +40,12 @@ fn onboarding_enable_while_a_restore_runs_is_rejected_as_busy() {
         app.block_on("the restore's listing to be held", hold.entered());
 
         app.event("onboarding starts Cloud Backup with no backup found", |_| {
-            RustOnboardingManager::begin_cloud_backup_enable(CloudRestoreDiscovery::NoBackupFound);
+            RustOnboardingManager::begin_cloud_backup_enable(
+                OnboardingCloudBackupEnableStart::from_discovery(
+                    CloudCheckOutcome::NoBackupConfirmed.into(),
+                )
+                .unwrap(),
+            );
         })
         .then_cannot(&[N::Enable]);
 
@@ -223,9 +228,12 @@ fn onboarding_with_pending_backup_metadata_offers_try_again_and_create_new() {
         app.cloud.inner.set_wallet_files(folder, Vec::new());
 
         app.event("onboarding starts Cloud Backup with backup metadata pending", |_| {
-            RustOnboardingManager::begin_cloud_backup_enable(CloudRestoreDiscovery::Inconclusive(
-                CloudCheckIssue::BackupMetadataPending,
-            ));
+            RustOnboardingManager::begin_cloud_backup_enable(
+                OnboardingCloudBackupEnableStart::from_discovery(
+                    CloudCheckOutcome::Inconclusive(CloudCheckIssue::BackupMetadataPending).into(),
+                )
+                .unwrap(),
+            );
         })
         .then_cannot(&[N::TurnOff]);
         let screen = app.manager().published_screen();
@@ -284,7 +292,11 @@ fn onboarding_finds_a_master_key_that_arrived_after_its_restore_check() {
             "onboarding starts Cloud Backup from a restore check that found no master key",
             |_| {
                 RustOnboardingManager::begin_cloud_backup_enable(
-                    CloudRestoreDiscovery::Inconclusive(CloudCheckIssue::BackupMetadataPending),
+                    OnboardingCloudBackupEnableStart::from_discovery(
+                        CloudCheckOutcome::Inconclusive(CloudCheckIssue::BackupMetadataPending)
+                            .into(),
+                    )
+                    .unwrap(),
                 );
             },
         )

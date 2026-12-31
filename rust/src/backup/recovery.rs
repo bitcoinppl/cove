@@ -681,11 +681,10 @@ impl WalletRestoreLease {
             Some(expected) if &snapshot != expected => {
                 return Err(BackupError::ImportApprovalStale(metadata.id.clone()));
             }
-            Some(_) => {}
             None if snapshot.is_occupied() => {
                 return Err(BackupError::WalletIdOccupied(metadata.id.clone()));
             }
-            None => {}
+            Some(_) | None => {}
         }
 
         Ok(Self { id, snapshot, _lock: lock })
@@ -1161,8 +1160,7 @@ fn rollback_metadata(
                     .push(format!("wallet id={}: failed to delete metadata: {error}", metadata.id));
             }
         }
-        Ok(None) => {}
-        Ok(Some(_)) => {}
+        Ok(_) => {}
         Err(error) => {
             failures.push(format!("wallet id={}: failed to read metadata: {error}", metadata.id));
         }

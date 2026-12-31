@@ -360,8 +360,7 @@ async fn coin_control_accounts_for_every_sat_of_each_selection() {
                     assert_eq!(outputs(&details)[0] + details.fee_total.to_sat(), total);
                     Some(outputs(&details)[0])
                 }
-                Err(Error::InsufficientFunds(_)) => None,
-                Err(Error::OutputBelowDustLimit) => None,
+                Err(Error::InsufficientFunds(_) | Error::OutputBelowDustLimit) => None,
                 Err(error) => panic!("Max of {selection:b} at {sat_per_vb}: {error}"),
             };
 

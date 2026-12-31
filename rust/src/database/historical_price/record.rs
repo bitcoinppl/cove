@@ -80,109 +80,48 @@ fn positive_or_none(value: f32) -> Option<f32> {
 impl HistoricalPriceRecord {
     /// Convert from bytes
     pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        // at minimum we need 1+8+4 = 13 bytes
-        if bytes.len() < 13 {
-            return Err(ByteReaderError::BufferTooSmall.into());
-        }
-
-        let mut r = ByteReader::new(bytes);
-        let flag = CurrencyFlag::from_bits_truncate(r.read_u8()?);
-
-        let time = r.read_u64_le()?;
-        let usd = r.read_f32_le()?;
-
-        // helper: if the bit is set, read 4 bytes as f32 and advance idx
-        let mut get_opt = |bit: CurrencyFlag| -> Result<Option<f32>, ByteReaderError> {
-            if flag.contains(bit) {
-                let v = r.read_f32_le()?;
-                Ok(Some(v))
-            } else {
-                Ok(None)
-            }
+        let mut input = bytes;
+        let [bits] = read(&mut input)?;
+        let flags = CurrencyFlag::from_bits_truncate(bits);
+        let time = u64::from_le_bytes(read(&mut input)?);
+        let usd = f32::from_le_bytes(read(&mut input)?);
+        let mut price = |flag| {
+            flags.contains(flag).then(|| read(&mut input).map(f32::from_le_bytes)).transpose()
         };
 
-        let eur = get_opt(CurrencyFlag::EUR)?;
-        let gbp = get_opt(CurrencyFlag::GBP)?;
-        let cad = get_opt(CurrencyFlag::CAD)?;
-        let chf = get_opt(CurrencyFlag::CHF)?;
-        let aud = get_opt(CurrencyFlag::AUD)?;
-        let jpy = get_opt(CurrencyFlag::JPY)?;
-
-        Ok(Self { time, usd, eur, gbp, cad, chf, aud, jpy })
+        Ok(Self {
+            time,
+            usd,
+            eur: price(CurrencyFlag::EUR)?,
+            gbp: price(CurrencyFlag::GBP)?,
+            cad: price(CurrencyFlag::CAD)?,
+            chf: price(CurrencyFlag::CHF)?,
+            aud: price(CurrencyFlag::AUD)?,
+            jpy: price(CurrencyFlag::JPY)?,
+        })
     }
 
-    /// Convert to bytes
     pub fn as_bytes(&self) -> Vec<u8> {
-        let flag = CurrencyFlag::from(*self).bits();
-        let mut bytes = Vec::with_capacity(8 + 4 + (6 * 4));
-
-        bytes.push(flag);
+        let flags = CurrencyFlag::from(*self).bits();
+        let mut bytes = Vec::with_capacity(13 + 4 * flags.count_ones() as usize);
+        bytes.push(flags);
         bytes.extend_from_slice(&self.time.to_le_bytes());
         bytes.extend_from_slice(&self.usd.to_le_bytes());
 
-        if let Some(eur) = self.eur {
-            bytes.extend_from_slice(&eur.to_le_bytes());
+        for price in
+            [self.eur, self.gbp, self.cad, self.chf, self.aud, self.jpy].into_iter().flatten()
+        {
+            bytes.extend_from_slice(&price.to_le_bytes());
         }
 
-        if let Some(gbp) = self.gbp {
-            bytes.extend_from_slice(&gbp.to_le_bytes());
-        }
-
-        if let Some(cad) = self.cad {
-            bytes.extend_from_slice(&cad.to_le_bytes());
-        }
-
-        if let Some(chf) = self.chf {
-            bytes.extend_from_slice(&chf.to_le_bytes());
-        }
-
-        if let Some(aud) = self.aud {
-            bytes.extend_from_slice(&aud.to_le_bytes());
-        }
-
-        if let Some(jpy) = self.jpy {
-            bytes.extend_from_slice(&jpy.to_le_bytes());
-        }
-
-        bytes.shrink_to_fit();
         bytes
     }
 }
 
-struct ByteReader<'a> {
-    bytes: &'a [u8],
-    index: usize,
-}
-
-impl<'a> ByteReader<'a> {
-    const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, index: 0 }
-    }
-
-    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], ByteReaderError> {
-        if self.bytes.len() < self.index + N {
-            return Err(ByteReaderError::BufferTooSmall);
-        }
-
-        let out = self.bytes[self.index..self.index + N]
-            .try_into()
-            .map_err(|_| ByteReaderError::BufferTooSmall)?;
-
-        self.index += N;
-        Ok(out)
-    }
-
-    fn read_u8(&mut self) -> Result<u8, ByteReaderError> {
-        Ok(self.read_array::<1>()?[0])
-    }
-
-    fn read_u64_le(&mut self) -> Result<u64, ByteReaderError> {
-        Ok(u64::from_le_bytes(self.read_array::<8>()?))
-    }
-
-    fn read_f32_le(&mut self) -> Result<f32, ByteReaderError> {
-        Ok(f32::from_le_bytes(self.read_array::<4>()?))
-    }
+fn read<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], ByteReaderError> {
+    let (value, rest) = input.split_first_chunk().ok_or(ByteReaderError::BufferTooSmall)?;
+    *input = rest;
+    Ok(*value)
 }
 
 impl From<HistoricalPriceRecord> for CurrencyFlag {
@@ -229,144 +168,64 @@ impl redb::Value for HistoricalPriceRecord {
 mod tests {
     use super::*;
 
-    fn make_record(
-        eur: bool,
-        gbp: bool,
-        cad: bool,
-        chf: bool,
-        aud: bool,
-        jpy: bool,
-    ) -> HistoricalPriceRecord {
-        HistoricalPriceRecord {
-            time: 0,
-            usd: 1.0,
-            eur: if eur { Some(1.1) } else { None },
-            gbp: if gbp { Some(1.2) } else { None },
-            cad: if cad { Some(1.3) } else { None },
-            chf: if chf { Some(1.4) } else { None },
-            aud: if aud { Some(1.5) } else { None },
-            jpy: if jpy { Some(1.6) } else { None },
+    #[test]
+    fn every_currency_combination_keeps_the_stored_byte_layout() {
+        for bits in 0u8..64 {
+            let record = HistoricalPriceRecord {
+                time: 1745268220,
+                usd: 1.0,
+                eur: (bits & 1 != 0).then_some(1.1),
+                gbp: (bits & 2 != 0).then_some(1.2),
+                cad: (bits & 4 != 0).then_some(1.3),
+                chf: (bits & 8 != 0).then_some(1.4),
+                aud: (bits & 16 != 0).then_some(1.5),
+                jpy: (bits & 32 != 0).then_some(1.6),
+            };
+
+            let mut legacy = vec![bits];
+            legacy.extend(1745268220u64.to_le_bytes());
+            legacy.extend(1.0f32.to_le_bytes());
+
+            for (index, price) in [1.1f32, 1.2, 1.3, 1.4, 1.5, 1.6].into_iter().enumerate() {
+                if bits & (1 << index) != 0 {
+                    legacy.extend(price.to_le_bytes());
+                }
+            }
+
+            assert_eq!(record.as_bytes(), legacy);
+            assert_eq!(HistoricalPriceRecord::try_from_bytes(&legacy), Ok(record));
+
+            for len in 0..legacy.len() {
+                assert_eq!(
+                    HistoricalPriceRecord::try_from_bytes(&legacy[..len]),
+                    Err(ByteReaderError::BufferTooSmall.into())
+                );
+            }
         }
-    }
-
-    fn random_record(rng: &mut impl rand::RngExt) -> HistoricalPriceRecord {
-        HistoricalPriceRecord {
-            time: 1745268220,
-            usd: rng.random_range(0.0..500_000.0),
-            eur: if rng.random_bool(0.5) { Some(rng.random()) } else { None },
-            gbp: if rng.random_bool(0.5) { Some(rng.random()) } else { None },
-            cad: if rng.random_bool(0.5) { Some(rng.random()) } else { None },
-            chf: if rng.random_bool(0.5) { Some(rng.random()) } else { None },
-            aud: if rng.random_bool(0.5) { Some(rng.random()) } else { None },
-            jpy: if rng.random_bool(0.5) { Some(rng.random()) } else { None },
-        }
-    }
-
-    #[test]
-    fn no_optional_currencies() {
-        let rec = make_record(false, false, false, false, false, false);
-        assert_eq!(CurrencyFlag::from(rec), CurrencyFlag::empty());
-    }
-
-    #[test]
-    fn single_currency_present() {
-        let rec = make_record(true, false, false, false, false, false);
-        assert_eq!(CurrencyFlag::from(rec), CurrencyFlag::EUR);
-    }
-
-    #[test]
-    fn multiple_currencies_present() {
-        let rec = make_record(true, true, false, true, false, true);
-        let expected =
-            CurrencyFlag::EUR | CurrencyFlag::GBP | CurrencyFlag::CHF | CurrencyFlag::JPY;
-        assert_eq!(CurrencyFlag::from(rec), expected);
-    }
-
-    #[test]
-    fn all_currencies_present() {
-        let rec = make_record(true, true, true, true, true, true);
-        let expected = CurrencyFlag::all();
-        assert_eq!(CurrencyFlag::from(rec), expected);
-    }
-
-    #[test]
-    fn round_trip_records() {
-        let record = HistoricalPriceRecord {
-            time: 1745268220,
-            usd: 1.0,
-            eur: Some(1.1),
-            gbp: Some(1.2),
-            cad: None,
-            chf: Some(1.4),
-            aud: Some(1.5),
-            jpy: Some(1.6),
-        };
-
-        let bytes = record.as_bytes();
-        let parsed = HistoricalPriceRecord::try_from_bytes(&bytes).expect("roundtrip failed");
-        assert_eq!(record, parsed);
-
-        let record = HistoricalPriceRecord {
-            time: 1745268220,
-            usd: 1.0,
-            eur: Some(1.1),
-            gbp: Some(1.2),
-            cad: Some(47.0),
-            chf: Some(1.4),
-            aud: Some(1.5),
-            jpy: None,
-        };
-
-        let bytes = record.as_bytes();
-        let parsed = HistoricalPriceRecord::try_from_bytes(&bytes).expect("roundtrip failed");
-        assert_eq!(record, parsed);
-
-        let record = HistoricalPriceRecord {
-            time: 1745268220,
-            usd: 1.0,
-            eur: None,
-            gbp: Some(1.2),
-            cad: Some(47.0),
-            chf: Some(1.4),
-            aud: Some(1.5),
-            jpy: None,
-        };
-
-        let bytes = record.as_bytes();
-        let parsed = HistoricalPriceRecord::try_from_bytes(&bytes).expect("roundtrip failed");
-        assert_eq!(record, parsed);
     }
 
     #[test]
     fn round_trip_random_records() {
+        use rand::RngExt as _;
+
         let mut rng = rand::rng();
 
         for _ in 0..100 {
-            let rec = random_record(&mut rng);
-            let bytes = rec.as_bytes();
-            let parsed = HistoricalPriceRecord::try_from_bytes(&bytes).expect("roundtrip failed");
+            let time = rng.random();
+            let usd = rng.random_range(0.0..500_000.0);
+            let mut price = || rng.random_bool(0.5).then(|| rng.random());
+            let record = HistoricalPriceRecord {
+                time,
+                usd,
+                eur: price(),
+                gbp: price(),
+                cad: price(),
+                chf: price(),
+                aud: price(),
+                jpy: price(),
+            };
 
-            assert_eq!(rec.time, parsed.time, "time mismatch");
-            assert!((rec.usd - parsed.usd).abs() < f32::EPSILON, "usd mismatch");
-
-            macro_rules! assert_opt_f32 {
-                ($a:expr, $b:expr, $name:literal) => {
-                    match ($a, $b) {
-                        (Some(x), Some(y)) => {
-                            assert!((x - y).abs() < f32::EPSILON, "{} mismatch", $name)
-                        }
-                        (None, None) => {}
-                        _ => panic!("{} presence mismatch", $name),
-                    }
-                };
-            }
-
-            assert_opt_f32!(rec.eur, parsed.eur, "eur");
-            assert_opt_f32!(rec.gbp, parsed.gbp, "gbp");
-            assert_opt_f32!(rec.cad, parsed.cad, "cad");
-            assert_opt_f32!(rec.chf, parsed.chf, "chf");
-            assert_opt_f32!(rec.aud, parsed.aud, "aud");
-            assert_opt_f32!(rec.jpy, parsed.jpy, "jpy");
+            assert_eq!(HistoricalPriceRecord::try_from_bytes(&record.as_bytes()), Ok(record));
         }
     }
 }

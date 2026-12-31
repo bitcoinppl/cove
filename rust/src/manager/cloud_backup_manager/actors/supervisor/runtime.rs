@@ -554,12 +554,14 @@ impl Runtime {
         match self {
             Self::Disabled { op } => op.as_ref().map(DisabledOp::claim),
             Self::Configured(ConfiguredBody::Running(op)) => Some(op.claim()),
-            Self::Configured(ConfiguredBody::Idle { .. }) => None,
             Self::FinishingDisable { op, .. } => op.as_ref().map(|op| op.0.claim),
             Self::DriveAccountSwitch { op } => op.as_ref().map(|op| op.0.claim),
             Self::PendingEnableRecovery { op, .. } => op.as_ref().map(RecoveryOp::claim),
-            // the held effect answers only through `accepts_completion`; nothing else may use it
-            Self::Corrupted { .. } | Self::LoadFailed { .. } | Self::Resetting { .. } => None,
+
+            Self::Configured(ConfiguredBody::Idle { .. })
+            | Self::Corrupted { .. }
+            | Self::LoadFailed { .. }
+            | Self::Resetting { .. } => None,
         }
     }
 
@@ -1266,7 +1268,9 @@ impl Runtime {
             Self::Disabled { op } => *op = None,
             // an idle body keeps its review; a running one has none to keep
             Self::Configured(body @ ConfiguredBody::Running(_)) => *body = ConfiguredBody::IDLE,
-            Self::Configured(ConfiguredBody::Idle { .. }) => {}
+            Self::Configured(ConfiguredBody::Idle { .. })
+            | Self::Corrupted { .. }
+            | Self::LoadFailed { .. } => {}
             Self::FinishingDisable { op, .. } => *op = None,
             Self::DriveAccountSwitch { op } => *op = None,
             Self::PendingEnableRecovery { op, .. } => *op = None,
@@ -1275,7 +1279,6 @@ impl Runtime {
                     run.effect_reported();
                 }
             }
-            Self::Corrupted { .. } | Self::LoadFailed { .. } => {}
         }
     }
 

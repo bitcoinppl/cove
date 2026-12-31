@@ -738,18 +738,14 @@ impl RustCloudBackupManager {
     }
 
     fn start_connectivity_listener(self: &Arc<Self>) {
-        // use a weak reference so the listener thread exits when the manager is dropped
         let manager = Arc::downgrade(self);
-        let receiver = CONNECTIVITY_MANAGER.subscribe();
+        let mut status = CONNECTIVITY_MANAGER.subscribe();
 
-        std::thread::spawn(move || {
-            while receiver.recv().is_ok() {
-                let Some(manager) = manager.upgrade() else {
-                    break;
-                };
-
-                let status = CONNECTIVITY_MANAGER.connection_status();
-                manager.handle_connectivity_change(status);
+        cove_tokio::task::spawn(async move {
+            while status.changed().await.is_ok() {
+                let Some(manager) = manager.upgrade() else { break };
+                let current = *status.borrow_and_update();
+                manager.handle_connectivity_change(current);
             }
         });
     }

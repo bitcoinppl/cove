@@ -106,7 +106,6 @@ impl SendFlowError {
     pub fn from_address_error(error: AddressError, address: String) -> Self {
         match error {
             AddressError::EmptyAddress => Self::EmptyAddress,
-            AddressError::InvalidAddress => Self::InvalidAddress(address),
             AddressError::WrongNetwork { current, valid_for } => {
                 Self::WrongNetwork { address, valid_for, current }
             }
